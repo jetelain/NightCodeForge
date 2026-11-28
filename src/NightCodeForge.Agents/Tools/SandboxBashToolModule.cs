@@ -26,7 +26,7 @@ public sealed record BashToolExecutionResult(
 /// <summary>
 /// Composable tool module encapsulating sandbox command execution (<c>bash</c>),
 /// virtual path translation via <see cref="ISandboxPathResolver"/>, <see cref="ReadOnlyCommandValidator"/>,
-/// dynamic build/test timeout escalation, /tmp raw output offloading, and semantic CLI output filtering.
+/// default suite timeout resolution with explicit per-call timeout overrides, /tmp raw output offloading, and semantic CLI output filtering.
 /// </summary>
 public sealed class SandboxBashToolModule : IAgentToolModule
 {
@@ -109,7 +109,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
     [
         AIFunctionFactory.Create(
             async ([Description("Shell command line to execute")] string command,
-             [Description("Timeout in seconds")] int? timeout = null,
+             [Description("Optional timeout override in seconds. Omit to use the default workspace suite timeout.")] int? timeout = null,
              [Description("Working directory relative to repo root")] string? working_directory = null,
              [Description("Optional. Set to true to bypass smart output filtering and receive raw, uncompressed CLI output")] bool? disable_filter = null,
              CancellationToken ct = default) =>
@@ -149,7 +149,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
 
     /// <summary>
     /// Executes a command through the full <c>bash</c> tool pipeline (path resolution, read-only validation,
-    /// dynamic timeout escalation, /tmp offloading, and CLI output filtering) and returns structured metadata alongside the rendered output.
+    /// default suite timeout resolution with explicit per-call timeout overrides, /tmp offloading, and CLI output filtering) and returns structured metadata alongside the rendered output.
     /// </summary>
     public async Task<BashToolExecutionResult> ExecuteStructuredAsync(
         string command,
@@ -220,7 +220,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         int combinedSuiteTimeout = Math.Max(WorkflowDefaults.MinimumBashToolTimeoutSeconds, configuredBuildTimeout + configuredTestTimeout);
 
         int effectiveTimeout = timeout is > 0
-            ? Math.Max(timeout.Value, combinedSuiteTimeout)
+            ? Math.Max(timeout.Value, WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds)
             : combinedSuiteTimeout;
 
         CommandResult res;

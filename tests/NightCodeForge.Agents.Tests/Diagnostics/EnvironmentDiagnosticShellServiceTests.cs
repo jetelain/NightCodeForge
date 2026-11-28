@@ -229,7 +229,7 @@ public class EnvironmentDiagnosticShellServiceTests
         Assert.StartsWith("[READ-ONLY VIOLATION]:", blocked.Output);
         envMock.Verify(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()), Times.Never);
 
-        // AgentBashTool allowed command routes through SandboxBashToolModule (dynamic timeout escalation + formatted output)
+        // AgentBashTool allowed command routes through SandboxBashToolModule (default suite timeout + explicit timeout override + formatted output)
         var bashResult = await service.ExecuteCommandAsync(
             new EnvironmentDiagnosticTarget(
                 WorkspaceId: workspace.Id,
@@ -240,7 +240,19 @@ public class EnvironmentDiagnosticShellServiceTests
 
         Assert.Equal(0, bashResult.ExitCode);
         Assert.Equal("/workspace/src", bashResult.EffectiveWorkingDirectory);
-        Assert.Contains("ran:echo hello|wd:/workspace/src", bashResult.Output);
+        Assert.Contains($"ran:echo hello|wd:/workspace/src|to:{WorkflowDefaults.MinimumBashToolTimeoutSeconds}", bashResult.Output);
+
+        var bashOverrideResult = await service.ExecuteCommandAsync(
+            new EnvironmentDiagnosticTarget(
+                WorkspaceId: workspace.Id,
+                SecurityTier: SandboxSecurityTier.Standard,
+                Pipeline: DiagnosticExecutionPipeline.AgentBashTool,
+                WorkingDirectoryOverride: "/workspace/src",
+                TimeoutSecondsOverride: 30),
+            "echo fast");
+
+        Assert.Equal(0, bashOverrideResult.ExitCode);
+        Assert.Contains("ran:echo fast|wd:/workspace/src|to:30", bashOverrideResult.Output);
 
         // RawExecutionEnvironment passes command, working directory, and timeout override directly
         var rawResult = await service.ExecuteCommandAsync(

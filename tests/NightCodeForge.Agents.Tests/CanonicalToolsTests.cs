@@ -1,5 +1,6 @@
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Tools;
+using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Agents.Tests;
 
@@ -169,7 +170,7 @@ public class Service
     }
 
     [Fact]
-    public async Task BashAsync_ExplicitTimeoutBelowSuiteCeiling_IsPromotedToCeiling()
+    public async Task BashAsync_ExplicitTimeoutBelowDefaultSuiteTimeout_IsHonored()
     {
         var env = new FakeEnv();
         var tools = TestCanonicalToolsBuilder.Create(
@@ -179,12 +180,118 @@ public class Service
 
         await tools.BashAsync("git status", timeout: 60);
 
-        // Combined suite timeout is 300 (defaults: 120 + 120 = 240, floor 300). Explicit 60 is promoted to 300.
-        Assert.Equal(300, env.LastTimeoutSeconds);
+        Assert.Equal(60, env.LastTimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task BashAsync_ExplicitTimeoutBelowMinimumGuard_IsClampedToMinimumExplicitTimeout(int requestedTimeout)
+    {
+        var env = new FakeEnv();
+        var tools = TestCanonicalToolsBuilder.Create(
+            AppContext.BaseDirectory,
+            executionEnv: env,
+            pathResolver: TestPathResolver.Create());
+
+        await tools.BashAsync("git status", timeout: requestedTimeout);
+
+        Assert.Equal(WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds, env.LastTimeoutSeconds);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(-60)]
+    public async Task BashAsync_NonPositiveTimeout_FallsBackToCombinedSuiteTimeout(int requestedTimeout)
+    {
+        var defaultEnv = new FakeEnv();
+        var defaultTools = TestCanonicalToolsBuilder.Create(
+            AppContext.BaseDirectory,
+            executionEnv: defaultEnv,
+            pathResolver: TestPathResolver.Create());
+
+        await defaultTools.BashAsync("git status", timeout: requestedTimeout);
+
+        Assert.Equal(WorkflowDefaults.MinimumBashToolTimeoutSeconds, defaultEnv.LastTimeoutSeconds);
+
+        var customEnv = new FakeEnv();
+        var customTools = new TestCanonicalToolsBuilder
+        {
+            WorkspaceRoot = AppContext.BaseDirectory,
+            PathResolver = TestPathResolver.Create(),
+            ExecutionEnv = customEnv,
+            BuildTimeoutSeconds = 150,
+            TestTimeoutSeconds = 200
+        }.Build();
+
+        await customTools.BashAsync("dotnet test", timeout: requestedTimeout);
+
+        Assert.Equal(350, customEnv.LastTimeoutSeconds);
     }
 
     [Fact]
-    public async Task BashAsync_ExplicitTimeoutAboveSuiteCeiling_IsHonored()
+    public async Task BashAsync_ExplicitShortTimeout_TimeoutMessageReportsHonoredTimeout()
+    {
+        var env = new FakeEnv
+        {
+            NextResult = new NightCodeForge.Core.Interfaces.CommandResult(
+                WorkflowDefaults.ProcessTimeoutExitCode,
+                string.Empty,
+                "Timed out",
+                TimeSpan.FromSeconds(60))
+        };
+        var tools = TestCanonicalToolsBuilder.Create(
+            AppContext.BaseDirectory,
+            executionEnv: env,
+            pathResolver: TestPathResolver.Create());
+
+        var output = await tools.BashAsync("dotnet test", timeout: 60);
+
+        Assert.Equal(60, env.LastTimeoutSeconds);
+        Assert.Contains("[TIMEOUT]", output);
+        Assert.Contains("60s", output);
+
+        var throwingEnv = new TimeoutThrowingEnv();
+        var throwingTools = TestCanonicalToolsBuilder.Create(
+            AppContext.BaseDirectory,
+            executionEnv: throwingEnv,
+            pathResolver: TestPathResolver.Create());
+
+        var exceptionOutput = await throwingTools.BashAsync("dotnet test", timeout: 60);
+
+        Assert.Equal(60, throwingEnv.LastTimeoutSeconds);
+        Assert.Contains($"Exit Code: {WorkflowDefaults.ProcessTimeoutExitCode}", exceptionOutput);
+        Assert.Contains("[TIMEOUT]", exceptionOutput);
+        Assert.Contains("60s", exceptionOutput);
+    }
+
+    [Fact]
+    public async Task BashAsync_ClampedMinimumExplicitTimeout_TimeoutMessageReportsEnforcedTimeout()
+    {
+        var env = new FakeEnv
+        {
+            NextResult = new NightCodeForge.Core.Interfaces.CommandResult(
+                WorkflowDefaults.ProcessTimeoutExitCode,
+                string.Empty,
+                "Timed out",
+                TimeSpan.FromSeconds(WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds))
+        };
+        var tools = TestCanonicalToolsBuilder.Create(
+            AppContext.BaseDirectory,
+            executionEnv: env,
+            pathResolver: TestPathResolver.Create());
+
+        var output = await tools.BashAsync("sleep 30", timeout: 1);
+
+        Assert.Equal(WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds, env.LastTimeoutSeconds);
+        Assert.Contains("[TIMEOUT]", output);
+        Assert.Contains($"{WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds}s", output);
+        Assert.DoesNotContain("after 1s", output);
+    }
+
+    [Fact]
+    public async Task BashAsync_ExplicitTimeoutAboveDefaultSuiteTimeout_IsHonored()
     {
         var env = new FakeEnv();
         var tools = TestCanonicalToolsBuilder.Create(
@@ -222,6 +329,7 @@ public class Service
     private class TimeoutThrowingEnv : NightCodeForge.Core.Interfaces.IExecutionEnvironment
     {
         public NightCodeForge.Core.Interfaces.ExecutionTier Tier => NightCodeForge.Core.Interfaces.ExecutionTier.BareHost;
+        public int? LastTimeoutSeconds { get; private set; }
         public Task<NightCodeForge.Core.Interfaces.CommandResult> ExecuteAsync(
             string command,
             string? workingDirectory = null,
@@ -229,6 +337,7 @@ public class Service
             IReadOnlyDictionary<string, string>? environmentVariables = null,
             CancellationToken cancellationToken = default)
         {
+            LastTimeoutSeconds = timeoutSeconds;
             throw new TimeoutException("Simulated process hang");
         }
     }
