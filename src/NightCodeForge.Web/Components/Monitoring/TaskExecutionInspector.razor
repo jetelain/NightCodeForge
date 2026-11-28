@@ -16,80 +16,80 @@
 @inject ITaskMutationService TaskMutationService
 @inject ToastService ToastService
 
-<div class="task-execution-inspector card-surface" id="task-execution-inspector" style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.5rem; margin-top: 1.5rem;">
+<div class="task-execution-inspector card-surface" id="task-execution-inspector">
     @if (_isLoading)
     {
-        <div style="text-align: center; padding: 3rem 0; color: var(--text-muted);">
-            <div style="font-size: 2rem; margin-bottom: 0.5rem;">⏳</div>
+        <div class="tei-loading-state">
+            <div class="tei-state-icon">⏳</div>
             <span>Loading task execution details and conversations...</span>
         </div>
     }
     else if (_task == null)
     {
-        <div style="text-align: center; padding: 3rem 0; color: var(--accent-crimson);">
-            <div style="font-size: 2rem; margin-bottom: 0.5rem;">❌</div>
+        <div class="tei-not-found-state">
+            <div class="tei-state-icon">❌</div>
             <span>Task #@TaskId was not found.</span>
         </div>
     }
     else
     {
         <!-- Header Bar -->
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 1rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 1.25rem;">
+        <div class="tei-header">
             <div>
-                <div style="display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                    <span style="font-weight: 800; font-size: 1.25rem; color: var(--text-primary);">
+                <div class="tei-title-row">
+                    <span class="tei-title">
                         Task #@_task.Id: @_task.Title
                     </span>
-                    <span class="forge-badge @GetStatusBadgeClass(_task.Status)" style="font-size: 0.78rem;">
+                    <span class="forge-badge @GetStatusBadgeClass(_task.Status) tei-badge-md">
                         @TaskInspectorPresentationHelper.FormatStatusBadgeLabel(_task)
                     </span>
                     @if (TaskInspectorPresentationHelper.IsTriageSession(_task))
                     {
-                        <span class="forge-badge badge-teal" style="font-size: 0.76rem;">
+                        <span class="forge-badge badge-teal tei-badge-sm">
                             Origin: @TaskInspectorPresentationHelper.FormatTaskOrigin(_task.Origin)
                         </span>
                         @if (!string.IsNullOrWhiteSpace(_task.ExternalSource))
                         {
-                            <span class="forge-badge badge-zinc" style="font-size: 0.76rem;">
+                            <span class="forge-badge badge-zinc tei-badge-sm">
                                 Source: @_task.ExternalSource
                             </span>
                         }
                         @if (!string.IsNullOrWhiteSpace(_task.ExternalReferenceId))
                         {
-                            <span class="forge-badge badge-zinc" style="font-size: 0.76rem; font-family: var(--font-mono);">
+                            <span class="forge-badge badge-zinc tei-badge-mono">
                                 Ref: @_task.ExternalReferenceId
                             </span>
                         }
                     }
                     else
                     {
-                        <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(_task.Difficulty)"
-                              style="font-size: 0.78rem; @TaskDifficultyPresentationHelper.GetBadgeStyle(_task.Difficulty)"
+                        <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(_task.Difficulty) tei-badge-md"
+                              style="@TaskDifficultyPresentationHelper.GetBadgeStyle(_task.Difficulty)"
                               title="@TaskDifficultyPresentationHelper.GetDescription(_task.Difficulty)">
                             @TaskDifficultyPresentationHelper.GetDisplayLabel(_task.Difficulty)
                         </span>
                     }
                     @if (_task.Workflow != null && TaskInspectorPresentationHelper.ShouldShowPipelineStepper(_task))
                     {
-                        <span class="forge-badge badge-indigo" style="font-size: 0.78rem; display: inline-flex; align-items: center; gap: 0.35rem;" title="Active Workflow Pipeline">
+                        <span class="forge-badge badge-indigo tei-workflow-badge" title="Active Workflow Pipeline">
                             <span>@_task.Workflow.Icon</span>
                             <span>Workflow: @_task.Workflow.Name (@(_task.Workflow.Stages?.Count ?? 0) stages)</span>
                         </span>
                     }
                     @if (!string.IsNullOrWhiteSpace(_task.SquashCommitSha))
                     {
-                        <span class="forge-badge badge-teal" style="font-size: 0.76rem; font-family: var(--font-mono);" title="Squash Commit SHA">
+                        <span class="forge-badge badge-teal tei-badge-mono" title="Squash Commit SHA">
                             🔀 Commit: @_task.SquashCommitSha[..Math.Min(8, _task.SquashCommitSha.Length)]
                         </span>
                     }
                     @if (_task.IsWaitingForHuman)
                     {
-                        <span class="forge-badge badge-amber" style="font-size: 0.76rem;">
+                        <span class="forge-badge badge-amber tei-badge-sm">
                             ⚠️ Waiting For Human
                         </span>
                     }
                 </div>
-                <div style="font-size: 0.8rem; color: var(--text-secondary); display: flex; gap: 1.25rem; flex-wrap: wrap;">
+                <div class="tei-meta-row">
                     @if (TaskInspectorPresentationHelper.ShouldShowBranchAndMergeMetadata(_task))
                     {
                         <span>Branch: <code>@_task.FeatureBranch</code> → <code>@_task.BaseBranch</code></span>
@@ -105,17 +105,16 @@
             </div>
 
             <!-- Action Buttons: Reschedule & Refresh -->
-            <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+            <div class="tei-header-actions">
                 @if (!string.IsNullOrWhiteSpace(_actionMessage))
                 {
-                    <span style="font-size: 0.78rem; color: var(--accent-teal);">@_actionMessage</span>
+                    <span class="tei-action-msg">@_actionMessage</span>
                 }
 
                 @if (TaskInspectorPresentationHelper.ShouldShowPipelineActionButtons(_task))
                 {
                     <button type="button"
-                            class="forge-btn forge-btn-secondary"
-                            style="padding: 0.35rem 0.75rem; font-size: 0.8rem;"
+                            class="forge-btn forge-btn-secondary tei-action-btn"
                             disabled="@(_isActionInProgress || _task?.Status == TaskOverallStatus.Closed)"
                             @onclick="RetryCurrentStageAsync"
                             title="Retry the current or failed stage">
@@ -123,8 +122,7 @@
                     </button>
 
                     <button type="button"
-                            class="forge-btn forge-btn-secondary"
-                            style="padding: 0.35rem 0.75rem; font-size: 0.8rem;"
+                            class="forge-btn forge-btn-secondary tei-action-btn"
                             disabled="@(_isActionInProgress || _task?.Status == TaskOverallStatus.Closed || _task?.SquashCommitSha != null)"
                             @onclick="RestartPipelineAsync"
                             title="@(_task?.SquashCommitSha != null ? "Cannot restart a task that has already been merged" : "Restart the entire workflow pipeline from stage 1")">
@@ -133,8 +131,7 @@
                 }
 
                 <button type="button"
-                        class="forge-btn forge-btn-secondary"
-                        style="padding: 0.35rem 0.75rem; font-size: 0.8rem;"
+                        class="forge-btn forge-btn-secondary tei-action-btn"
                         disabled="@_isActionInProgress"
                         @onclick="RefreshTaskAsync"
                         title="Reload execution data">
@@ -146,7 +143,7 @@
         <!-- Workflow Pipeline Stepper -->
         @if (TaskInspectorPresentationHelper.ShouldShowPipelineStepper(_task))
         {
-            <div style="margin-bottom: 1.25rem;">
+            <div class="tei-stepper-wrap">
                 <PipelineStepper @ref="_stepperRef"
                                  TaskId="_task!.Id"
                                  WorkflowStages="_workflowStages"
@@ -160,37 +157,32 @@
         }
 
         <!-- Navigation Tabs -->
-        <div style="display: flex; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); margin-bottom: 1.25rem; padding-bottom: 0.5rem; flex-wrap: wrap;">
+        <div class="tei-nav-tabs">
             <button type="button"
-                    class="forge-btn @(_activeTab == "conversations" ? "forge-btn-primary" : "forge-btn-secondary")"
-                    style="font-size: 0.84rem; padding: 0.4rem 0.9rem;"
+                    class="forge-btn @(_activeTab == "conversations" ? "forge-btn-primary" : "forge-btn-secondary") tei-nav-btn"
                     @onclick='() => _activeTab = "conversations"'>
                 💬 Stage Conversations (@_conversations.Count)
             </button>
             <button type="button"
-                    class="forge-btn @(_activeTab == "overview" ? "forge-btn-primary" : "forge-btn-secondary")"
-                    style="font-size: 0.84rem; padding: 0.4rem 0.9rem;"
+                    class="forge-btn @(_activeTab == "overview" ? "forge-btn-primary" : "forge-btn-secondary") tei-nav-btn"
                     @onclick='() => _activeTab = "overview"'>
                 📋 Task Overview &amp; Requirements
             </button>
             @if (TaskInspectorPresentationHelper.ShouldShowGitDiffTab(_task))
             {
                 <button type="button"
-                        class="forge-btn @(_activeTab == "diff" ? "forge-btn-primary" : "forge-btn-secondary")"
-                        style="font-size: 0.84rem; padding: 0.4rem 0.9rem;"
+                        class="forge-btn @(_activeTab == "diff" ? "forge-btn-primary" : "forge-btn-secondary") tei-nav-btn"
                         @onclick='SwitchToDiffTabAsync'>
                     🔀 Git Diff &amp; Changes @(_diffFiles.Count > 0 ? $"({_diffFiles.Count})" : "")
                 </button>
             }
             <button type="button"
-                    class="forge-btn @(_activeTab == "terminal" ? "forge-btn-primary" : "forge-btn-secondary")"
-                    style="font-size: 0.84rem; padding: 0.4rem 0.9rem;"
+                    class="forge-btn @(_activeTab == "terminal" ? "forge-btn-primary" : "forge-btn-secondary") tei-nav-btn"
                     @onclick='() => _activeTab = "terminal"'>
                 🖥 Terminal &amp; Logs
             </button>
             <button type="button"
-                    class="forge-btn @(_activeTab == "history" ? "forge-btn-primary" : "forge-btn-secondary")"
-                    style="font-size: 0.84rem; padding: 0.4rem 0.9rem;"
+                    class="forge-btn @(_activeTab == "history" ? "forge-btn-primary" : "forge-btn-secondary") tei-nav-btn"
                     @onclick='() => _activeTab = "history"'>
                 🕰️ Revisions &amp; History
             </button>
@@ -203,7 +195,7 @@
         {
             <div class="inspector-conversations-grid">
                 <!-- Left: Stage and Run Selector (Sticky) -->
-                <div style="position: sticky; top: 1rem; align-self: start; max-height: calc(100vh - 2.5rem); overflow-y: auto;">
+                <div class="tei-run-selector-sticky">
                     <StageRunSelector Conversations="@_conversations"
                                       SelectedConversation="@_selectedConversation"
                                       WorkflowStages="@_workflowStages"
@@ -212,7 +204,7 @@
                 </div>
 
                 <!-- Right: Active / Selected Conversation Viewer -->
-                <div style="min-width: 0;">
+                <div class="tei-conv-viewer-col">
                     <StageConversationViewer Conversation="@_selectedConversation"
                                              Task="@_task"
                                              WorkflowStages="@_workflowStages"
@@ -230,17 +222,17 @@
         <!-- Tab 2: Task Overview & Requirements -->
         @if (_activeTab == "overview")
         {
-            <div class="task-overview-tab" style="display: flex; flex-direction: column; gap: 1.25rem;">
+            <div class="task-overview-tab">
                 <!-- Full Description Card -->
-                <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1.25rem;">
-                    <div style="font-weight: 700; color: var(--text-primary); font-size: 0.95rem; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.4rem;">
+                <div class="card-surface tei-overview-card">
+                    <div class="tei-section-heading">
                         <span>📝</span>
                         <span>@TaskInspectorPresentationHelper.GetDescriptionHeading(_task)</span>
                     </div>
-                    <div class="task-description-markdown forge-markdown" style="font-size: 0.9rem; line-height: 1.65;">
+                    <div class="task-description-markdown forge-markdown">
                         @if (string.IsNullOrWhiteSpace(_task!.Description))
                         {
-                            <span class="text-muted" style="color: var(--text-muted); font-style: italic;">No description provided.</span>
+                            <span class="text-muted tei-empty-desc">No description provided.</span>
                         }
                         else
                         {
@@ -250,73 +242,73 @@
                 </div>
 
                 <!-- Target Branch & Isolation Details -->
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem;">
-                    <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-                            <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Base Branch (Target)</span>
+                <div class="tei-details-grid">
+                    <div class="card-surface tei-detail-card">
+                        <div class="tei-detail-header">
+                            <span class="tei-detail-label">Base Branch (Target)</span>
                             @if (_task.Status != TaskOverallStatus.Closed && !TaskInspectorPresentationHelper.IsTriageSession(_task) && !_isEditingBaseBranch)
                             {
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs edit-inspector-basebranch-btn" style="padding: 0.1rem 0.4rem; font-size: 0.72rem;" @onclick="StartEditingBaseBranch" title="Edit base branch">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs edit-inspector-basebranch-btn" @onclick="StartEditingBaseBranch" title="Edit base branch">
                                     ✏️ Edit
                                 </button>
                             }
                         </div>
                         @if (_isEditingBaseBranch)
                         {
-                            <div class="edit-inspector-basebranch-box" style="display: flex; gap: 0.35rem; align-items: center; margin-top: 0.35rem;">
-                                <input class="form-control-dark font-mono form-control-sm" style="font-size: 0.85rem; padding: 0.25rem 0.5rem; flex: 1;"
+                            <div class="edit-inspector-basebranch-box">
+                                <input class="forge-input font-mono form-control-sm tei-basebranch-input"
                                        @bind="_editedBaseBranch" placeholder="e.g. main or master" />
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs" style="padding: 0.2rem 0.45rem; font-size: 0.75rem;" @onclick="CancelEditingBaseBranch" disabled="@_isSavingBaseBranch">Cancel</button>
-                                <button type="button" class="forge-btn forge-btn-primary btn-xs" style="padding: 0.2rem 0.55rem; font-size: 0.75rem;" @onclick="SaveBaseBranchAsync" disabled="@_isSavingBaseBranch">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs tei-branch-cancel-btn" @onclick="CancelEditingBaseBranch" disabled="@_isSavingBaseBranch">Cancel</button>
+                                <button type="button" class="forge-btn forge-btn-primary forge-btn-xs tei-branch-save-btn" @onclick="SaveBaseBranchAsync" disabled="@_isSavingBaseBranch">
                                     @(_isSavingBaseBranch ? "..." : "Save")
                                 </button>
                             </div>
                         }
                         else
                         {
-                            <code style="color: var(--text-primary); font-size: 0.9rem;">@_task.BaseBranch</code>
+                            <code class="tei-detail-code">@_task.BaseBranch</code>
                         }
                     </div>
                     @if (TaskInspectorPresentationHelper.ShouldShowBranchAndMergeMetadata(_task))
                     {
-                        <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                            <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">Feature Branch</span>
-                            <code style="color: var(--text-primary); font-size: 0.9rem;">@_task.FeatureBranch</code>
+                        <div class="card-surface tei-detail-card">
+                            <span class="tei-detail-label-block">Feature Branch</span>
+                            <code class="tei-detail-code">@_task.FeatureBranch</code>
                         </div>
-                        <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                            <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">Merge Mode</span>
-                            <span class="forge-badge badge-indigo" style="font-size: 0.8rem;">@_task.MergeMode</span>
+                        <div class="card-surface tei-detail-card">
+                            <span class="tei-detail-label-block">Merge Mode</span>
+                            <span class="forge-badge badge-indigo tei-detail-badge">@_task.MergeMode</span>
                         </div>
                         @if (!string.IsNullOrWhiteSpace(_task.SquashCommitSha))
                         {
-                            <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                                <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">Squash Commit SHA</span>
-                                <code style="color: var(--accent-teal); font-size: 0.88rem;">@_task.SquashCommitSha</code>
+                            <div class="card-surface tei-detail-card">
+                                <span class="tei-detail-label-block">Squash Commit SHA</span>
+                                <code class="tei-detail-sha">@_task.SquashCommitSha</code>
                             </div>
                         }
                     }
                     else
                     {
-                        <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                            <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">Intake Origin</span>
-                            <span class="forge-badge badge-teal" style="font-size: 0.8rem;">@TaskInspectorPresentationHelper.FormatTaskOrigin(_task.Origin)</span>
+                        <div class="card-surface tei-detail-card">
+                            <span class="tei-detail-label-block">Intake Origin</span>
+                            <span class="forge-badge badge-teal tei-detail-badge">@TaskInspectorPresentationHelper.FormatTaskOrigin(_task.Origin)</span>
                         </div>
-                        <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                            <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">Execution Stage</span>
-                            <span class="forge-badge badge-indigo" style="font-size: 0.8rem;">@StageConversationParser.FormatStageName(_task.CurrentStageId, _workflowStages)</span>
+                        <div class="card-surface tei-detail-card">
+                            <span class="tei-detail-label-block">Execution Stage</span>
+                            <span class="forge-badge badge-indigo tei-detail-badge">@StageConversationParser.FormatStageName(_task.CurrentStageId, _workflowStages)</span>
                         </div>
                         @if (!string.IsNullOrWhiteSpace(_task.ExternalSource))
                         {
-                            <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                                <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">External Source</span>
-                                <code style="color: var(--text-primary); font-size: 0.9rem;">@_task.ExternalSource</code>
+                            <div class="card-surface tei-detail-card">
+                                <span class="tei-detail-label-block">External Source</span>
+                                <code class="tei-detail-code">@_task.ExternalSource</code>
                             </div>
                         }
                         @if (!string.IsNullOrWhiteSpace(_task.ExternalReferenceId))
                         {
-                            <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem;">
-                                <span style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 0.35rem;">External Reference</span>
-                                <code style="color: var(--text-primary); font-size: 0.9rem;">@_task.ExternalReferenceId</code>
+                            <div class="card-surface tei-detail-card">
+                                <span class="tei-detail-label-block">External Reference</span>
+                                <code class="tei-detail-code">@_task.ExternalReferenceId</code>
                             </div>
                         }
                     }
@@ -325,19 +317,19 @@
                 <!-- Questions & Clarifications -->
                 @if (_task.Questions != null && _task.Questions.Any())
                 {
-                    <div class="card-surface" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1.25rem;">
-                        <div style="font-weight: 700; color: var(--text-primary); font-size: 0.95rem; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.4rem;">
+                    <div class="card-surface tei-overview-card">
+                        <div class="tei-section-heading">
                             <span>❓</span>
                             <span>Clarification Questions (@_task.Questions.Count)</span>
                         </div>
-                        <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                        <div class="tei-questions-list">
                             @foreach (var q in _task.Questions)
                             {
-                                <div style="border-left: 3px solid var(--accent-amber); padding-left: 0.75rem;">
-                                    <div style="font-weight: 600; font-size: 0.84rem; color: var(--text-primary);">@q.Prompt</div>
+                                <div class="tei-question-item">
+                                    <div class="tei-question-prompt">@q.Prompt</div>
                                     @if (!string.IsNullOrWhiteSpace(q.Answer))
                                     {
-                                        <div class="forge-markdown" style="color: #a5b4fc; font-size: 0.84rem; margin-top: 0.25rem;">
+                                        <div class="forge-markdown tei-question-answer">
                                             <strong>Answer:</strong> @MarkdownHelper.ToMarkupString(q.Answer, TaskLinkContext)
                                         </div>
                                     }
@@ -353,8 +345,8 @@
         @if (_activeTab == "diff")
         {
             <div class="git-diff-tab">
-                <div style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                    <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.84rem; color: var(--text-secondary);">
+                <div class="tei-diff-toolbar">
+                    <div class="tei-diff-summary">
                         @if (_diffResult != null)
                         {
                             @switch (_diffResult.Provenance)
@@ -383,8 +375,8 @@
                             <span>against <code>@(_diffResult.BaseBranch)</code>.</span>
                             @if (_diffResult.Files.Count > 0)
                             {
-                                <span style="color: var(--accent-green); margin-left: 0.5rem;">+@_diffResult.TotalAdditions</span>
-                                <span style="color: var(--accent-red); margin-left: 0.25rem;">-@_diffResult.TotalDeletions</span>
+                                <span class="tei-diff-additions">+@_diffResult.TotalAdditions</span>
+                                <span class="tei-diff-deletions">-@_diffResult.TotalDeletions</span>
                             }
                         }
                         else
@@ -392,28 +384,28 @@
                             <span>Displaying diff against <code>@(_task?.BaseBranch ?? "")</code>.</span>
                         }
                     </div>
-                    <button type="button" class="forge-btn forge-btn-secondary" style="padding: 0.25rem 0.65rem; font-size: 0.78rem;" @onclick="LoadDiffFilesAsync">
+                    <button type="button" class="forge-btn forge-btn-secondary tei-diff-refresh-btn" @onclick="LoadDiffFilesAsync">
                         🔄 Refresh Diff
                     </button>
                 </div>
 
                 @if (_isLoadingDiff)
                 {
-                    <div style="text-align: center; padding: 2.5rem 0; color: var(--text-muted);">
+                    <div class="tei-diff-loading">
                         <span>Calculating diff...</span>
                     </div>
                 }
                 else if (!string.IsNullOrWhiteSpace(_diffLoadError))
                 {
-                    <div style="text-align: center; padding: 3rem 0; color: var(--accent-crimson); background: var(--bg-input); border-radius: var(--radius-sm);" id="inspector-diff-error">
-                        <span style="font-size: 1.5rem; display: block; margin-bottom: 0.5rem;">⚠️</span>
+                    <div class="tei-diff-error" id="inspector-diff-error">
+                        <span class="tei-diff-state-icon">⚠️</span>
                         <span>Failed to calculate git diff: @_diffLoadError</span>
                     </div>
                 }
                 else if (!_diffFiles.Any())
                 {
-                    <div style="text-align: center; padding: 3rem 0; color: var(--text-muted); background: var(--bg-input); border-radius: var(--radius-sm);">
-                        <span style="font-size: 1.5rem; display: block; margin-bottom: 0.5rem;">📂</span>
+                    <div class="tei-diff-empty">
+                        <span class="tei-diff-state-icon">📂</span>
                         <span>No file modifications detected between feature branch and base branch.</span>
                     </div>
                 }
@@ -425,7 +417,7 @@
         }
 
         <!-- Tab 4: Terminal & Logs -->
-        <div style="display: @(_activeTab == "terminal" ? "block" : "none");">
+        <div class="@(_activeTab == "terminal" ? "" : "tei-tab-hidden")">
             <TerminalConsole @ref="_terminalRef" FilterTaskId="@(_task?.Id ?? TaskId)" />
         </div>
 

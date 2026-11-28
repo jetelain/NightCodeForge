@@ -1,0 +1,221 @@
+.hs-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 1.5rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.hs-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.hs-header-icon {
+    font-size: 1.25rem;
+}
+
+.hs-title {
+    font-weight: 600;
+    font-size: 1.2rem;
+    margin: 0;
+}
+
+.hs-subtitle {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    max-width: 720px;
+}
+
+.hs-probing-state {
+    padding: 2rem;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.hs-probing-icon {
+    font-size: 1.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.hs-sections-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 1.5rem;
+}
+
+.hs-section-panel {
+    background: var(--surface-tint-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+}
+
+.hs-section-panel-wide {
+    background: var(--surface-tint-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    grid-column: 1 / -1;
+}
+
+.hs-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.hs-panel-header-wrap {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.hs-panel-title {
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.hs-list-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.hs-empty-note {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.hs-mount-row {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+}
+
+.hs-ro-badge {
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+}
+
+.hs-path-text {
+    color: var(--text-secondary);
+    word-break: break-all;
+}
+
+.hs-cmd-row {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.75rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+}
+
+.hs-cmd-name {
+    color: var(--accent-indigo);
+    min-width: 80px;
+}
+
+.hs-cmd-path {
+    color: var(--text-secondary);
+    word-break: break-all;
+    text-align: right;
+}
+
+.hs-env-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 0.75rem;
+}
+
+.hs-env-item {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.75rem;
+}
+
+.hs-env-key {
+    font-weight: 600;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    margin-bottom: 0.2rem;
+}
+
+.hs-env-val {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    word-break: break-all;
+}
+
+.hs-companion-sub {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.hs-install-btn {
+    font-size: 0.85rem;
+    padding: 0.4rem 0.9rem;
+}
+
+.hs-companion-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 1rem;
+}
+
+.hs-companion-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.75rem 1rem;
+}
+
+.hs-companion-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.35rem;
+}
+
+.hs-companion-name {
+    font-size: 0.9rem;
+    color: var(--text-primary);
+}
+
+.hs-companion-badge {
+    font-size: 0.75rem;
+}
+
+.hs-companion-pkg {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-bottom: 0.25rem;
+}
+
+.hs-companion-path {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    word-break: break-all;
+}

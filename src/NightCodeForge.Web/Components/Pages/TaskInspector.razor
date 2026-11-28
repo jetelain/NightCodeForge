@@ -46,7 +46,7 @@
     <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
         <span style="font-size: 1.15rem;">🎯</span>
         <span style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary);">Inspected Task:</span>
-        <select class="form-control-dark" id="task-selector-dropdown" style="min-width: 280px; padding: 0.3rem 0.6rem; font-size: 0.84rem;"
+        <select class="forge-select" id="task-selector-dropdown" style="min-width: 280px; padding: 0.3rem 0.6rem; font-size: 0.84rem;"
                 value="@(_inspectedTaskId ?? 0)"
                 @onchange="HandleTaskSelectionChanged">
             @if (!_availableTasks.Any())

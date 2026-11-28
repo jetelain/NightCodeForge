@@ -1,0 +1,51 @@
+.think-accordion-container {
+    background: var(--bg-card);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-lg);
+    margin-bottom: 1.5rem;
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+}
+
+.think-accordion-summary {
+    padding: 0.75rem 1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    background: var(--tint-amber-xs);
+    user-select: none;
+    border-bottom: 1px solid var(--border-amber);
+}
+
+.think-summary-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--accent-amber);
+}
+
+.think-token-pill {
+    font-size: 0.72rem;
+    font-family: var(--font-mono);
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber-soft);
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-full);
+}
+
+.think-accordion-content {
+    background: var(--bg-think);
+    padding: 1rem;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    color: var(--text-slate-light);
+    line-height: 1.55;
+    max-height: 240px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}

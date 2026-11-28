@@ -1,0 +1,102 @@
+.task-card-preview {
+    background: var(--surface-glass-card);
+    backdrop-filter: var(--glass-backdrop-sm);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    transition: all var(--transition-fast);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.task-card-preview:hover {
+    border-color: var(--border-indigo);
+    background: var(--surface-glass-card-hover);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
+.task-proposal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.task-proposal-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.task-proposal-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.task-proposal-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.task-proposal-desc {
+    line-height: 1.55;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+.task-proposal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--surface-tint-border);
+}
+
+.task-proposal-tags {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.task-created-time {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.badge-suggested {
+    background: var(--tint-amber-sm);
+    color: var(--accent-amber);
+    border: 1px solid var(--border-amber);
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-sm);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.task-id-badge {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.priority-badge {
+    background: var(--tint-crimson-sm);
+    border-color: var(--border-crimson);
+    color: var(--text-crimson);
+    font-weight: 700;
+}
+
+.branch-tag code {
+    color: var(--text-indigo);
+}

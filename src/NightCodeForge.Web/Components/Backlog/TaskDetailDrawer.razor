@@ -25,10 +25,10 @@
         <aside class="task-drawer card-glass" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Task Details">
             <!-- Header -->
             <div class="task-drawer-header">
-                <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem;">
+                <div class="tdd-header-top">
                     <div>
-                        <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                            <span class="font-mono text-secondary" style="font-weight: 700; font-size: 1rem;">#@Task.Id</span>
+                        <div class="tdd-badges-row">
+                            <span class="font-mono text-secondary tdd-task-id">#@Task.Id</span>
                             <span class="forge-badge @GetStatusBadgeClass(Task.Status)">@Task.Status</span>
                             <span class="forge-badge badge-priority-@Task.Priority">P@(Task.Priority)</span>
                             <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(Task.Difficulty)"
@@ -48,54 +48,54 @@
                         </div>
                         @if (_isEditingTitle)
                         {
-                            <div class="edit-title-box" style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.35rem;">
-                                <input class="form-control-dark font-mono" style="font-size: 1rem; font-weight: 600; padding: 0.3rem 0.6rem; flex: 1;"
+                            <div class="edit-title-box">
+                                <input class="forge-input font-mono tdd-title-input"
                                        @bind="_editedTitle" />
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs" @onclick="CancelEditingTitle" disabled="@_isSavingTitle">Cancel</button>
-                                <button type="button" class="forge-btn forge-btn-primary btn-xs" @onclick="SaveTitleAsync" disabled="@_isSavingTitle">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="CancelEditingTitle" disabled="@_isSavingTitle">Cancel</button>
+                                <button type="button" class="forge-btn forge-btn-primary forge-btn-xs" @onclick="SaveTitleAsync" disabled="@_isSavingTitle">
                                     @(_isSavingTitle ? "Saving..." : "Save")
                                 </button>
                             </div>
                         }
                         else
                         {
-                            <div style="display: flex; align-items: center; gap: 0.5rem;">
-                                <h2 style="font-size: 1.25rem; font-weight: 600; margin: 0; line-height: 1.3; color: var(--text-primary);">
+                            <div class="tdd-title-row">
+                                <h2 class="tdd-title-heading">
                                     @Task.Title
                                 </h2>
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs edit-title-btn" style="padding: 0.15rem 0.45rem; font-size: 0.72rem;" @onclick="StartEditingTitle" title="Edit task title">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs edit-title-btn" @onclick="StartEditingTitle" title="Edit task title">
                                     ✏️
                                 </button>
                             </div>
                         }
                     </div>
-                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <div class="tdd-header-actions">
                         @if (!string.IsNullOrWhiteSpace(Task.PullRequestUrl))
                         {
-                            <a href="@Task.PullRequestUrl" target="_blank" rel="noopener noreferrer" class="forge-btn forge-btn-secondary btn-xs" id="btn-drawer-open-github-pr" style="padding: 0.25rem 0.6rem; font-size: 0.78rem; text-decoration: none;">
+                            <a href="@Task.PullRequestUrl" target="_blank" rel="noopener noreferrer" class="forge-btn forge-btn-secondary forge-btn-xs tdd-header-link-btn" id="btn-drawer-open-github-pr">
                                 🐙 @GitHubPullRequestUiHelper.GetOpenPullRequestLabel(Task.PullRequestNumber)
                             </a>
                         }
                         @if (IdeationRefinementHelper.CanRefine(Task))
                         {
-                            <a href="@IdeationRefinementHelper.BuildRefineUrl(Task)" class="forge-btn forge-btn-secondary btn-xs" style="padding: 0.25rem 0.6rem; font-size: 0.78rem; text-decoration: none;" id="btn-drawer-refine-ideation" title="Refine in Ideation">
+                            <a href="@IdeationRefinementHelper.BuildRefineUrl(Task)" class="forge-btn forge-btn-secondary forge-btn-xs tdd-header-link-btn" id="btn-drawer-refine-ideation" title="Refine in Ideation">
                                 💡 Refine
                             </a>
                         }
-                        <a href="/inspector/@Task.Id" class="forge-btn forge-btn-secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem; text-decoration: none;">
+                        <a href="/inspector/@Task.Id" class="forge-btn forge-btn-secondary tdd-header-link-btn">
                             🔍 Inspect
                         </a>
-                        <button type="button" class="btn-icon" @onclick="Close" aria-label="Close drawer">✕</button>
+                        <button type="button" class="forge-btn-icon" @onclick="Close" aria-label="Close drawer">✕</button>
                     </div>
                 </div>
 
                 @if (Task.IsWaitingForHuman)
                 {
-                    <div class="human-waiting-alert" style="margin-top: 0.75rem; background: rgba(245, 158, 11, 0.15); border: 1px solid var(--accent-amber); border-radius: var(--radius-md); padding: 0.6rem 0.85rem; display: flex; align-items: center; gap: 0.5rem; color: #fde68a; font-size: 0.85rem;">
+                    <div class="human-waiting-alert">
                         <span class="pulse-dot-amber"></span>
                         <div>
                             <strong>Paused: Awaiting Human Clarification</strong>
-                            <div style="font-size: 0.8rem; color: #fef3c7;">Stage: @(Task.InterruptedStageId ?? "Unknown") | Agent: @(Task.InterruptedAgentProfileId ?? "Default")</div>
+                            <div class="tdd-waiting-meta">Stage: @(Task.InterruptedStageId ?? "Unknown") | Agent: @(Task.InterruptedAgentProfileId ?? "Default")</div>
                         </div>
                     </div>
                 }
@@ -108,7 +108,7 @@
                 }
                 @if (drawerIsSuspended)
                 {
-                    <div id="drawer-suspension-banner" class="suspension-alert" role="status" style="margin-top: 0.75rem;">
+                    <div id="drawer-suspension-banner" class="suspension-alert tdd-suspension-alert" role="status">
                         <div class="suspension-alert-header">
                             <strong>@TaskDependencyPresentationHelper.FormatSuspendedBadgeText(drawerUnclosedBlockers)</strong>
                         </div>
@@ -128,16 +128,14 @@
             <!-- Drawer Body -->
             <div class="task-drawer-body">
                 <!-- Drawer Sub-Navigation Tabs -->
-                <div class="drawer-nav-tabs" style="display: flex; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); margin-bottom: 1rem; padding-bottom: 0.5rem;">
+                <div class="drawer-nav-tabs">
                     <button type="button"
-                            class="forge-btn @(_activeDrawerTab == "details" ? "forge-btn-primary" : "forge-btn-secondary") btn-xs"
-                            style="padding: 0.35rem 0.75rem; font-size: 0.82rem;"
+                            class="forge-btn @(_activeDrawerTab == "details" ? "forge-btn-primary" : "forge-btn-secondary") forge-btn-xs tdd-nav-btn"
                             @onclick='() => _activeDrawerTab = "details"'>
                         📋 Task Details
                     </button>
                     <button type="button"
-                            class="forge-btn @(_activeDrawerTab == "history" ? "forge-btn-primary" : "forge-btn-secondary") btn-xs"
-                            style="padding: 0.35rem 0.75rem; font-size: 0.82rem;"
+                            class="forge-btn @(_activeDrawerTab == "history" ? "forge-btn-primary" : "forge-btn-secondary") forge-btn-xs tdd-nav-btn"
                             @onclick='() => _activeDrawerTab = "history"'>
                         🕰️ Revisions &amp; History
                     </button>
@@ -150,50 +148,48 @@
                 else
                 {
                     <!-- Interactive Priority & Merge Mode Section -->
-                    <div class="drawer-section priority-mergemode-controls card-glass" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 0.85rem; margin-bottom: 1rem;">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                    <div class="drawer-section priority-mergemode-controls card-glass">
+                    <div class="tdd-controls-grid">
                         <!-- Editable Priority -->
                         <div>
-                            <label class="meta-label" style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text-primary); font-size: 0.82rem;">
+                            <label class="meta-label tdd-field-label">
                                 Priority Level
                             </label>
-                            <div class="priority-chip-row" style="display: flex; gap: 0.3rem; flex-wrap: wrap;">
+                            <div class="priority-chip-row">
                                 @foreach (var p in TaskPriority.All)
                                 {
                                     var isSelected = Task.Priority == p;
                                     <button type="button"
-                                            class="forge-btn btn-xs priority-chip-btn @(isSelected ? "selected" : "")"
-                                            style="border: 1px solid @(isSelected ? TaskPriority.GetBadgeColor(p) : "var(--border-subtle)"); background: @(isSelected ? "rgba(32, 36, 51, 0.95)" : "var(--bg-input)"); color: @(isSelected ? "#fff" : "var(--text-secondary)"); cursor: pointer; padding: 0.25rem 0.5rem; border-radius: var(--radius-sm); font-size: 0.78rem; font-weight: @(isSelected ? "700" : "500"); display: flex; align-items: center; gap: 0.3rem;"
+                                            class="forge-btn forge-btn-xs priority-chip-btn @(isSelected ? "selected" : "")"
+                                            style="@(isSelected ? $"border-color: {TaskPriority.GetBadgeColor(p)};" : "")"
                                             @onclick="() => UpdatePriorityAsync(p)"
                                             disabled="@_isUpdatingPriority"
                                             title="@TaskPriority.GetDescription(p)">
-                                        <span class="badge-dot" style="width: 8px; height: 8px; border-radius: 50%; background: @TaskPriority.GetBadgeColor(p); display: inline-block;"></span>
+                                        <span class="badge-dot tdd-priority-dot" style="background: @TaskPriority.GetBadgeColor(p);"></span>
                                         <span>P@(p)</span>
                                     </button>
                                 }
                             </div>
-                            <small class="text-secondary" style="display: block; margin-top: 0.3rem; font-size: 0.75rem;">
+                            <small class="text-secondary tdd-hint-text">
                                 @TaskPriority.GetLabel(Task.Priority)
                             </small>
                         </div>
 
                         <!-- Editable MergeMode -->
                         <div>
-                            <label class="meta-label" style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text-primary); font-size: 0.82rem;">
+                            <label class="meta-label tdd-field-label">
                                 Merge Delivery Mode
                             </label>
-                            <div style="display: flex; gap: 0.35rem;">
+                            <div class="tdd-mergemode-row">
                                 <button type="button"
-                                        class="forge-btn btn-xs @(Task.MergeMode == MergeMode.ManualReviewRequired ? "forge-btn-primary" : "forge-btn-secondary")"
-                                        style="padding: 0.25rem 0.55rem; font-size: 0.78rem;"
+                                        class="forge-btn forge-btn-xs @(Task.MergeMode == MergeMode.ManualReviewRequired ? "forge-btn-primary" : "forge-btn-secondary") tdd-mergemode-btn"
                                         @onclick="() => UpdateMergeModeAsync(MergeMode.ManualReviewRequired)"
                                         disabled="@_isUpdatingMergeMode"
                                         title="Pauses at Ready for human review in Review Room">
                                     🔍 Manual
                                 </button>
                                 <button type="button"
-                                        class="forge-btn btn-xs @(Task.MergeMode == MergeMode.Automatic ? "forge-btn-primary" : "forge-btn-secondary")"
-                                        style="padding: 0.25rem 0.55rem; font-size: 0.78rem;"
+                                        class="forge-btn forge-btn-xs @(Task.MergeMode == MergeMode.Automatic ? "forge-btn-primary" : "forge-btn-secondary") tdd-mergemode-btn"
                                         @onclick="() => UpdateMergeModeAsync(MergeMode.Automatic)"
                                         disabled="@_isUpdatingMergeMode"
                                         title="Auto-squashes and merges to base branch upon reaching Ready">
@@ -203,8 +199,7 @@
                                 {
                                     <button type="button"
                                             id="btn-drawer-mergemode-pr"
-                                            class="forge-btn btn-xs @(Task.MergeMode == MergeMode.ExternalPullRequest ? "forge-btn-primary" : "forge-btn-secondary")"
-                                            style="padding: 0.25rem 0.55rem; font-size: 0.78rem;"
+                                            class="forge-btn forge-btn-xs @(Task.MergeMode == MergeMode.ExternalPullRequest ? "forge-btn-primary" : "forge-btn-secondary") tdd-mergemode-btn"
                                             @onclick="() => UpdateMergeModeAsync(MergeMode.ExternalPullRequest)"
                                             disabled="@(_isUpdatingMergeMode || !_isPrDeliveryAvailable)"
                                             title="@MergeModeHelper.GetDescription(MergeMode.ExternalPullRequest)">
@@ -212,24 +207,24 @@
                                     </button>
                                 }
                             </div>
-                            <small class="text-secondary" style="display: block; margin-top: 0.3rem; font-size: 0.75rem;">
+                            <small class="text-secondary tdd-hint-text">
                                 @MergeModeHelper.GetLabel(Task.MergeMode)
                             </small>
                         </div>
                     </div>
 
                     <!-- Editable Difficulty -->
-                    <div style="margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border-subtle);">
-                        <label class="meta-label" style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text-primary); font-size: 0.82rem;">
+                    <div class="tdd-difficulty-section">
+                        <label class="meta-label tdd-field-label">
                             Difficulty Tier
                         </label>
-                        <div class="difficulty-chip-row" style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                        <div class="difficulty-chip-row">
                             @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
                             {
                                 var isSelected = Task.Difficulty == difficulty;
                                 <button type="button"
-                                        class="forge-btn btn-xs difficulty-chip-btn @(isSelected ? "selected" : "")"
-                                        style="cursor: pointer; padding: 0.25rem 0.6rem; border-radius: var(--radius-sm); font-size: 0.78rem; @TaskDifficultyPresentationHelper.GetChipStyle(difficulty, isSelected)"
+                                        class="forge-btn forge-btn-xs difficulty-chip-btn @(isSelected ? "selected" : "")"
+                                        style="@TaskDifficultyPresentationHelper.GetChipStyle(difficulty, isSelected)"
                                         @onclick="() => UpdateDifficultyAsync(difficulty)"
                                         disabled="@_isUpdatingDifficulty"
                                         title="@TaskDifficultyPresentationHelper.GetDescription(difficulty)">
@@ -247,22 +242,22 @@
                         <span class="meta-val font-mono">@(string.IsNullOrWhiteSpace(Task.CurrentStageId) ? "None" : Task.CurrentStageId)</span>
                     </div>
                     <div class="meta-item">
-                        <div style="display: flex; align-items: center; justify-content: space-between;">
+                        <div class="tdd-branch-label-row">
                             <span class="meta-label">Base Branch</span>
                             @if (Task.Status != TaskOverallStatus.Closed && !_isEditingBaseBranch)
                             {
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs edit-basebranch-btn" style="padding: 0.1rem 0.35rem; font-size: 0.7rem;" @onclick="StartEditingBaseBranch" title="Edit base branch">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs edit-basebranch-btn" @onclick="StartEditingBaseBranch" title="Edit base branch">
                                     ✏️
                                 </button>
                             }
                         </div>
                         @if (_isEditingBaseBranch)
                         {
-                            <div class="edit-basebranch-box" style="display: flex; gap: 0.35rem; align-items: center; margin-top: 0.3rem;">
-                                <input class="form-control-dark font-mono form-control-sm" style="font-size: 0.82rem; padding: 0.2rem 0.45rem; flex: 1;"
+                            <div class="edit-basebranch-box">
+                                <input class="forge-input font-mono form-control-sm tdd-basebranch-input"
                                        @bind="_editedBaseBranch" placeholder="e.g. main or master" />
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs" style="padding: 0.15rem 0.4rem; font-size: 0.72rem;" @onclick="CancelEditingBaseBranch" disabled="@_isSavingBaseBranch">Cancel</button>
-                                <button type="button" class="forge-btn forge-btn-primary btn-xs" style="padding: 0.15rem 0.5rem; font-size: 0.72rem;" @onclick="SaveBaseBranchAsync" disabled="@_isSavingBaseBranch">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs tdd-branch-cancel-btn" @onclick="CancelEditingBaseBranch" disabled="@_isSavingBaseBranch">Cancel</button>
+                                <button type="button" class="forge-btn forge-btn-primary forge-btn-xs tdd-branch-save-btn" @onclick="SaveBaseBranchAsync" disabled="@_isSavingBaseBranch">
                                     @(_isSavingBaseBranch ? "..." : "Save")
                                 </button>
                             </div>
@@ -284,11 +279,11 @@
 
                 <!-- Description -->
                 <div class="drawer-section">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <h4 class="section-title" style="margin: 0;">Description &amp; Specification</h4>
+                    <div class="tdd-section-header">
+                        <h4 class="section-title tdd-section-title-reset">Description &amp; Specification</h4>
                         @if (!_isEditingDescription)
                         {
-                            <button type="button" class="forge-btn forge-btn-secondary btn-xs" style="padding: 0.2rem 0.55rem; font-size: 0.76rem;" @onclick="StartEditingDescription">
+                            <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs tdd-edit-desc-btn" @onclick="StartEditingDescription">
                                 ✏️ Edit
                             </button>
                         }
@@ -296,15 +291,15 @@
 
                     @if (_isEditingDescription)
                     {
-                        <div class="edit-description-box" style="margin-top: 0.5rem;">
-                            <textarea class="form-control-dark font-mono" rows="6" style="width: 100%; font-size: 0.85rem; padding: 0.65rem;"
+                        <div class="edit-description-box">
+                            <textarea class="forge-input font-mono tdd-desc-textarea" rows="6"
                                       @bind="_editedDescription"
                                       placeholder="Task description and acceptance criteria in Markdown..."></textarea>
-                            <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.5rem;">
-                                <button type="button" class="forge-btn forge-btn-secondary btn-xs" @onclick="CancelEditingDescription" disabled="@_isSavingDescription">
+                            <div class="tdd-edit-desc-actions">
+                                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="CancelEditingDescription" disabled="@_isSavingDescription">
                                     Cancel
                                 </button>
-                                <button type="button" class="forge-btn forge-btn-primary btn-xs" @onclick="SaveDescriptionAsync" disabled="@_isSavingDescription">
+                                <button type="button" class="forge-btn forge-btn-primary forge-btn-xs" @onclick="SaveDescriptionAsync" disabled="@_isSavingDescription">
                                     @(_isSavingDescription ? "Saving..." : "Save Changes")
                                 </button>
                             </div>
@@ -329,12 +324,12 @@
 
                 <!-- Linked Attachments -->
                 <div class="drawer-section task-attachments-section">
-                    <h4 class="section-title" style="margin: 0 0 0.5rem 0;">
+                    <h4 class="section-title tdd-section-title-spaced">
                         📎 Linked Attachments (@_taskAttachments.Count)
                     </h4>
                     @if (_taskAttachments.Count == 0)
                     {
-                        <div class="text-muted" style="font-size: 0.84rem;">
+                        <div class="text-muted tdd-attachments-empty">
                             No context attachments linked to this task.
                         </div>
                     }
@@ -350,7 +345,7 @@
                                     <span>@AttachmentPresentationHelper.GetContentKindIcon(att.ContentKind)</span>
                                     <span class="font-mono">#@att.Id</span>
                                     <span class="attachment-chip-title">@att.Title</span>
-                                    <span class="font-mono text-muted" style="font-size: 0.72rem;">
+                                    <span class="font-mono text-muted tdd-attachment-size">
                                         @AttachmentPresentationHelper.FormatSizeBytes(att.SizeBytes)
                                     </span>
                                 </button>
@@ -361,18 +356,18 @@
 
                 <!-- Prerequisites Gating -->
                 <div class="drawer-section">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <h4 class="section-title" style="margin: 0;">
+                    <div class="tdd-section-header">
+                        <h4 class="section-title tdd-section-title-reset">
                             Prerequisites (@drawerPrerequisiteItems.Count)
                         </h4>
-                        <button type="button" class="forge-btn forge-btn-secondary btn-sm" @onclick="HandleLinkDependencies">
+                        <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm" @onclick="HandleLinkDependencies">
                             ✏️ Edit
                         </button>
                     </div>
 
                     @if (drawerPrerequisiteItems.Count == 0)
                     {
-                        <div class="text-muted" style="font-size: 0.85rem; padding: 0.5rem 0;">
+                        <div class="text-muted tdd-prereq-empty">
                             No prerequisites configured. Eligible to execute immediately when Open.
                         </div>
                     }
@@ -381,33 +376,33 @@
                         <div class="dependency-list">
                             @foreach (var item in drawerPrerequisiteItems)
                             {
-                                <a href="@item.TaskUrl" class="dependency-item @item.CssClass" style="text-decoration: none;">
-                                    <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                                <a href="@item.TaskUrl" class="dependency-item @item.CssClass tdd-dep-link">
+                                    <div class="tdd-dep-left">
                                         <span class="font-mono text-secondary">#@item.TaskId</span>
                                         <span class="dep-title">@item.Title</span>
                                     </div>
-                                    <div style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
+                                    <div class="tdd-dep-right">
                                         @if (item.IsClosed)
                                         {
-                                            <span class="forge-badge badge-emerald" style="font-size: 0.75rem;">✅ Satisfied</span>
+                                            <span class="forge-badge badge-emerald tdd-dep-badge">✅ Satisfied</span>
                                         }
                                         else if (item.RequiresUpstreamAttention)
                                         {
-                                            <span class="badge-upstream-warning" style="font-size: 0.72rem;" title="Upstream attention required">⚠️ Attention</span>
-                                            <span class="forge-badge @GetStatusBadgeClass(item.Status)" style="font-size: 0.75rem;">
+                                            <span class="badge-upstream-warning tdd-upstream-badge" title="Upstream attention required">⚠️ Attention</span>
+                                            <span class="forge-badge @GetStatusBadgeClass(item.Status) tdd-dep-badge">
                                                 @item.StatusLabel
                                             </span>
                                         }
                                         else if (item.IsBlocking)
                                         {
-                                            <span class="forge-badge badge-amber" style="font-size: 0.75rem;">🔒 Blocking</span>
-                                            <span class="forge-badge @GetStatusBadgeClass(item.Status)" style="font-size: 0.75rem;">
+                                            <span class="forge-badge badge-amber tdd-dep-badge">🔒 Blocking</span>
+                                            <span class="forge-badge @GetStatusBadgeClass(item.Status) tdd-dep-badge">
                                                 @item.StatusLabel
                                             </span>
                                         }
                                         else
                                         {
-                                            <span class="forge-badge @GetStatusBadgeClass(item.Status)" style="font-size: 0.75rem;">
+                                            <span class="forge-badge @GetStatusBadgeClass(item.Status) tdd-dep-badge">
                                                 @item.StatusLabel
                                             </span>
                                         }
@@ -426,12 +421,12 @@
                         <div class="dependency-list">
                             @foreach (var item in TaskDependencyPresentationHelper.ResolveDependentItems(DependentIds, AllTasks, WorkspaceState.ActiveWorkspace?.Id, Task.WorkspaceId))
                             {
-                                <a href="@item.TaskUrl" class="dependency-item @item.CssClass" style="text-decoration: none;">
-                                    <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                                <a href="@item.TaskUrl" class="dependency-item @item.CssClass tdd-dep-link">
+                                    <div class="tdd-dep-left">
                                         <span class="font-mono text-secondary">#@item.TaskId</span>
                                         <span class="dep-title">@item.Title</span>
                                     </div>
-                                    <span class="forge-badge @GetStatusBadgeClass(item.Status)" style="font-size: 0.75rem;">
+                                    <span class="forge-badge @GetStatusBadgeClass(item.Status) tdd-dep-badge">
                                         @item.StatusLabel
                                     </span>
                                 </a>
@@ -451,19 +446,19 @@
                                 <div class="timeline-item">
                                     <div class="timeline-badge @(rec.Status == StageExecutionStatus.Completed ? "success" : "failed")"></div>
                                     <div class="timeline-content">
-                                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                                        <div class="tdd-rec-header">
                                             <strong>@rec.StageId</strong>
-                                            <div style="display: flex; align-items: center; gap: 0.5rem;">
+                                            <div class="tdd-rec-right">
                                                 @if (rec.Cost.HasValue)
                                                 {
-                                                    <span class="font-mono text-muted" style="font-size: 0.75rem;" title="@TaskCostPresentationHelper.BuildStageCostTooltip(rec)">
+                                                    <span class="font-mono text-muted tdd-rec-metric" title="@TaskCostPresentationHelper.BuildStageCostTooltip(rec)">
                                                         💰 @TaskCostPresentationHelper.FormatStageCost(rec)
                                                     </span>
                                                 }
-                                                <span class="text-muted" style="font-size: 0.75rem;">@(rec.DurationMs)ms</span>
+                                                <span class="text-muted tdd-rec-metric">@(rec.DurationMs)ms</span>
                                             </div>
                                         </div>
-                                        <div style="font-size: 0.8rem; color: var(--text-secondary);">
+                                        <div class="tdd-rec-meta">
                                             Agent: @rec.AgentProfileId | Model: @rec.ModelName
                                         </div>
                                     </div>
@@ -530,7 +525,7 @@
                         🗑️ Reject Task
                     </button>
                 }
-                <a href="/inspector/@Task.Id" class="forge-btn forge-btn-secondary" style="font-size: 0.82rem; text-decoration: none;">
+                <a href="/inspector/@Task.Id" class="forge-btn forge-btn-secondary tdd-footer-inspect-link">
                     🔍 Inspect Execution &amp; Stages
                 </a>
                 <button type="button" class="forge-btn forge-btn-secondary" @onclick="HandleLinkDependencies">

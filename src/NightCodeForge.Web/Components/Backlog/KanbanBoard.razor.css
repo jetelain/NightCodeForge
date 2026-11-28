@@ -1,0 +1,102 @@
+.kanban-board-container {
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 1rem;
+}
+
+.kanban-columns-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(290px, 1fr));
+    gap: 1rem;
+    align-items: flex-start;
+}
+
+.kanban-column {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    display: flex;
+    flex-direction: column;
+    min-height: 480px;
+    max-height: calc(100vh - 240px);
+    overflow: hidden;
+    transition: border-color var(--transition-normal);
+}
+
+.kanban-column.column-suggested { border-top: 3px solid var(--accent-amber); }
+.kanban-column.column-open { border-top: 3px solid var(--accent-indigo); }
+.kanban-column.column-inflight { border-top: 3px solid var(--accent-purple); }
+.kanban-column.column-ready { border-top: 3px solid var(--accent-teal); }
+.kanban-column.column-closed { border-top: 3px solid var(--accent-emerald); }
+
+.column-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.75rem 1rem;
+    background: var(--surface-glass-panel);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.column-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.column-icon {
+    font-size: 1rem;
+}
+
+.column-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.column-count-badge {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-full);
+}
+
+.column-cards-container {
+    padding: 0.75rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    flex: 1;
+}
+
+.column-empty-state {
+    padding: 2.5rem 1rem;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    border: 1px dashed var(--border-subtle);
+    border-radius: var(--radius-md);
+    margin: 0.5rem 0;
+}
+
+@media (max-width: 767.98px) {
+    .kanban-board-container {
+        scroll-snap-type: x mandatory;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .kanban-columns-grid {
+        grid-template-columns: repeat(5, 85vw);
+    }
+
+    .kanban-column {
+        scroll-snap-align: center;
+        max-height: calc(100dvh - 260px);
+        min-height: 320px;
+    }
+}

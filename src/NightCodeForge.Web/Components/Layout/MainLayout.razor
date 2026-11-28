@@ -35,13 +35,13 @@
                 }
             </ChildContent>
             <ErrorContent Context="ex">
-                <div class="forge-card" style="margin: 2rem; border-color: var(--forge-border-danger, #ef4444); background: rgba(239, 68, 68, 0.08);">
-                    <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; color: #ef4444; font-weight: 600;">
-                        <span class="bi bi-exclamation-triangle-fill"></span>
+                <div class="forge-card forge-error-boundary">
+                    <div class="forge-error-boundary-header">
+                        <span aria-hidden="true">⚠</span>
                         <span>An unexpected error occurred in this view</span>
                     </div>
-                    <p style="margin: 0 0 1rem 0; font-size: 0.875rem; color: var(--forge-text-muted, #94a3b8);">@ex.Message</p>
-                    <button class="forge-button forge-button-secondary" style="font-size: 0.8rem;" @onclick="() => _errorBoundary?.Recover()">
+                    <p class="forge-error-boundary-message">@ex.Message</p>
+                    <button class="forge-btn forge-btn-secondary forge-btn-sm" @onclick="() => _errorBoundary?.Recover()">
                         Try to recover
                     </button>
                 </div>

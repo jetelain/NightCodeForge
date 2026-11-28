@@ -15,7 +15,7 @@
         @if (ProbeResult?.AvailableBranches != null && ProbeResult.AvailableBranches.Count > 0)
         {
             <div class="select-wrapper">
-                <select id="base-branch-select" class="form-control-dark" @bind="Model.DefaultBaseBranch">
+                <select id="base-branch-select" class="forge-select" @bind="Model.DefaultBaseBranch">
                     @foreach (var branch in ProbeResult.AvailableBranches)
                     {
                         <option value="@branch">@branch</option>
@@ -27,7 +27,7 @@
         {
             <input id="base-branch-select" 
                    type="text" 
-                   class="form-control-dark font-mono" 
+                   class="forge-input font-mono" 
                    placeholder="main" 
                    @bind="Model.DefaultBaseBranch" 
                    @bind:event="oninput" />

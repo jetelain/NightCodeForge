@@ -1,0 +1,234 @@
+.allowed-models-container {
+    margin-top: 1.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.amt-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.amt-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.amt-title-icon {
+    font-size: 1.25rem;
+}
+
+.amt-title-text {
+    font-size: 1rem;
+    color: var(--text-primary);
+}
+
+.amt-mandatory-badge {
+    font-size: 0.75rem;
+}
+
+.amt-subtitle {
+    margin: 0.25rem 0 0 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.empty-models-alert {
+    padding: 2rem;
+    text-align: center;
+    border: 1px dashed var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    font-size: 0.88rem;
+}
+
+.amt-table-wrap {
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+    background: var(--bg-surface);
+}
+
+.allowed-models-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+.amt-thead-row {
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+}
+
+.amt-th {
+    padding: 0.75rem 1rem;
+    text-align: left;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.amt-th-right {
+    padding: 0.75rem 1rem;
+    text-align: right;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.allowed-model-row {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.amt-td {
+    padding: 0.75rem 1rem;
+}
+
+.model-id-cell {
+    padding: 0.75rem 1rem;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.display-name-cell {
+    padding: 0.75rem 1rem;
+    color: var(--text-secondary);
+}
+
+.context-limit-cell {
+    padding: 0.75rem 1rem;
+    color: var(--accent-teal);
+    font-weight: 600;
+}
+
+.max-output-cell {
+    padding: 0.75rem 1rem;
+    color: var(--text-muted);
+}
+
+.vision-cell {
+    padding: 0.75rem 1rem;
+}
+
+.amt-cell-badge {
+    font-size: 0.75rem;
+}
+
+.amt-cell-muted {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.amt-actions-td {
+    padding: 0.75rem 1rem;
+    text-align: right;
+}
+
+.amt-actions-group {
+    display: inline-flex;
+    gap: 0.35rem;
+}
+
+.allowed-model-editor {
+    padding: 1.5rem;
+    background: var(--bg-input);
+    border: 1px solid var(--accent-indigo);
+    border-radius: var(--radius-md);
+}
+
+.amt-editor-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.amt-editor-title {
+    font-size: 1rem;
+    color: var(--text-primary);
+}
+
+.amt-validation-alert {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.82rem;
+}
+
+.amt-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.amt-context-block {
+    margin-bottom: 1rem;
+}
+
+.amt-context-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.35rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.amt-label-reset {
+    margin: 0;
+}
+
+.preset-chips {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.amt-presets-label {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.preset-chip {
+    padding: 0.15rem 0.45rem;
+    font-size: 0.75rem;
+}
+
+.amt-grid-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.amt-reasoning-wrap {
+    padding-top: 0.5rem;
+}
+
+.amt-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.amt-grid-pricing {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.amt-editor-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.75rem;
+}

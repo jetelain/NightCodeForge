@@ -257,16 +257,23 @@ public class DevQueueComponentTests : BunitContext
     }
 
     [Fact]
-    public void DevQueueStyles_AreDefinedInAppCss()
+    public void DevQueueStyles_AreDefinedInLayeredAndScopedCss()
     {
         var webRoot = WebProjectTestHelper.FindWebProjectRoot();
-        var appCssPath = Path.Combine(webRoot, "wwwroot", "css", "app.css");
-        Assert.True(File.Exists(appCssPath), $"Missing app.css at {appCssPath}");
+        var componentsCssPath = Path.Combine(webRoot, "wwwroot", "css", "components.css");
+        var devQueueScopedCssPath = Path.Combine(webRoot, "Components", "Pages", "DevQueue.razor.css");
+        Assert.True(File.Exists(componentsCssPath), $"Missing components.css at {componentsCssPath}");
+        Assert.True(File.Exists(devQueueScopedCssPath), $"Missing scoped DevQueue.razor.css at {devQueueScopedCssPath}");
 
-        var appCss = File.ReadAllText(appCssPath);
-        string[] requiredSelectors =
+        var componentsCss = File.ReadAllText(componentsCssPath);
+        var devQueueScopedCss = File.ReadAllText(devQueueScopedCssPath);
+
+        Assert.True(
+            WebProjectTestHelper.ContainsCssSelector(devQueueScopedCss, ".devqueue-metrics-grid"),
+            "Expected CSS selector '.devqueue-metrics-grid' to be defined in DevQueue.razor.css");
+
+        string[] sharedSelectors =
         [
-            ".devqueue-metrics-grid",
             ".table-responsive",
             ".table",
             ".table-dark",
@@ -279,15 +286,15 @@ public class DevQueueComponentTests : BunitContext
             ".text-end",
             ".ms-2",
             ".me-2",
-            ".btn-outline-warning",
-            ".btn-outline-danger"
+            ".forge-btn-outline-warning",
+            ".forge-btn-outline-danger"
         ];
 
-        foreach (var selector in requiredSelectors)
+        foreach (var selector in sharedSelectors)
         {
             Assert.True(
-                WebProjectTestHelper.ContainsCssSelector(appCss, selector),
-                $"Expected CSS selector '{selector}' to be defined in app.css");
+                WebProjectTestHelper.ContainsCssSelector(componentsCss, selector),
+                $"Expected CSS selector '{selector}' to be defined in components.css");
         }
     }
 }

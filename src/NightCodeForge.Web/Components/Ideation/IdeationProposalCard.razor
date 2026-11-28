@@ -19,8 +19,8 @@
         </div>
         <div class="proposal-priority-wrapper" style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 0.35rem;">
-                <label class="form-label-sm">Priority:</label>
-                <select class="form-control-dark proposal-priority-select font-mono" 
+                <label class="forge-label-sm">Priority:</label>
+                <select class="forge-select proposal-priority-select font-mono" 
                         @bind="Proposal.Priority" 
                         disabled="@Proposal.IsAdded"
                         aria-label="Task Priority">
@@ -32,8 +32,8 @@
                 </select>
             </div>
             <div style="display: flex; align-items: center; gap: 0.35rem;">
-                <label class="form-label-sm">Difficulty:</label>
-                <select class="form-control-dark proposal-difficulty-select"
+                <label class="forge-label-sm">Difficulty:</label>
+                <select class="forge-select proposal-difficulty-select"
                         @bind="Proposal.Difficulty"
                         disabled="@Proposal.IsAdded"
                         aria-label="Task Difficulty">
@@ -48,7 +48,7 @@
 
     <!-- Title Input -->
     <div class="proposal-field">
-        <input class="form-control-dark proposal-title-input" 
+        <input class="forge-input proposal-title-input" 
                @bind="Proposal.Title" 
                placeholder="Task title..." 
                disabled="@Proposal.IsAdded"
@@ -82,7 +82,7 @@
 
         @if (!_isPreviewDescription)
         {
-            <textarea class="form-control-dark proposal-desc-textarea @(_isExpanded ? "expanded" : "")" 
+            <textarea class="forge-input proposal-desc-textarea @(_isExpanded ? "expanded" : "")" 
                       rows="14" 
                       @bind="Proposal.Description" 
                       placeholder="Technical scope, implementation details, and acceptance criteria..." 

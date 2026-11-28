@@ -128,7 +128,7 @@ public class PwaManifestAndServiceWorkerTests
 
         Assert.Contains("/", precacheList);
         var staticUrls = precacheList.Where(u => u != "/").ToList();
-        Assert.Equal(10, staticUrls.Count);
+        Assert.Equal(12, staticUrls.Count);
 
         foreach (var relativeUrl in staticUrls)
         {

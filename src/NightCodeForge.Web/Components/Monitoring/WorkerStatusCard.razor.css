@@ -1,0 +1,307 @@
+.worker-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.5rem;
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 1.5rem;
+    position: relative;
+    overflow: hidden;
+}
+
+.worker-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1.25rem;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.worker-card-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.worker-card-title {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.worker-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: var(--radius-full);
+    font-size: 0.78rem;
+    font-weight: 600;
+    font-family: var(--font-mono);
+}
+
+.worker-status-pill.status-running {
+    background: var(--tint-emerald-sm);
+    border: 1px solid var(--accent-emerald);
+    color: var(--text-emerald);
+    box-shadow: var(--shadow-glow-emerald);
+}
+
+.worker-status-pill.status-waiting {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--accent-amber);
+    color: var(--text-amber-soft);
+    box-shadow: var(--shadow-glow-amber);
+}
+
+.worker-status-pill.status-blocked {
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--accent-crimson);
+    color: var(--text-crimson);
+}
+
+.worker-status-pill.status-idle {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+}
+
+.worker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1.25rem;
+}
+
+.worker-metric-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.worker-metric-label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.worker-metric-value {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.worker-stopwatch {
+    font-family: var(--font-mono);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--accent-indigo);
+    background: var(--tint-indigo-xs);
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-indigo);
+    width: fit-content;
+}
+
+.hardware-gauge-meter {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-full);
+    height: 8px;
+    width: 100%;
+    overflow: hidden;
+    margin-top: 0.4rem;
+}
+
+.hardware-gauge-fill {
+    height: 100%;
+    border-radius: var(--radius-full);
+    transition: width 0.3s ease;
+}
+
+.hardware-gauge-fill.gpu {
+    background: linear-gradient(90deg, var(--accent-indigo), var(--text-indigo));
+    box-shadow: var(--shadow-glow-indigo);
+}
+
+.hardware-gauge-fill.cpu {
+    background: linear-gradient(90deg, var(--accent-teal), var(--text-teal));
+    box-shadow: var(--shadow-glow-teal);
+}
+
+.hardware-gauge-fill.idle {
+    background: var(--border-subtle);
+}
+
+.wsc-card-icon {
+    font-size: 1.5rem;
+}
+
+.wsc-ws-row {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.wsc-ws-name {
+    color: var(--text-primary);
+}
+
+.wsc-running-spinner {
+    width: 10px;
+    height: 10px;
+    border-width: 1.5px;
+    border-top-color: var(--text-emerald);
+}
+
+.wsc-pending-alert {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--accent-amber);
+    border-radius: var(--radius-md);
+    padding: 0.65rem 1rem;
+    margin-bottom: 1.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.wsc-pending-msg {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--text-amber-soft);
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.wsc-inbox-btn {
+    padding: 0.3rem 0.75rem;
+    font-size: 0.78rem;
+    border-color: var(--accent-amber);
+    color: var(--text-amber-soft);
+}
+
+.wsc-utilization {
+    font-weight: 500;
+    font-size: 0.72rem;
+    color: var(--accent-indigo);
+    margin-left: 0.35rem;
+}
+
+.wsc-active-tasks-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-top: 0.25rem;
+}
+
+.wsc-active-task-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+}
+
+.wsc-active-task-left {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wsc-task-id {
+    color: var(--accent-indigo);
+}
+
+.wsc-task-title-ellipsis {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wsc-stage-badge {
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+
+.wsc-single-title {
+    font-size: 0.88rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wsc-branch-row {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.wsc-idle-task {
+    color: var(--text-muted);
+    font-size: 0.88rem;
+}
+
+.wsc-elapsed-stage {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+.wsc-elapsed-stage-val {
+    color: var(--text-secondary);
+}
+
+.wsc-metric-val-sm {
+    font-size: 0.88rem;
+}
+
+.wsc-metric-val-wrap {
+    font-size: 0.88rem;
+    flex-wrap: wrap;
+}
+
+.wsc-metric-val-preload {
+    font-size: 0.82rem;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.wsc-hw-target {
+    color: var(--accent-teal);
+}
+
+.wsc-gauge-caption {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+    margin-top: 0.15rem;
+}
+
+.wsc-harness-badge {
+    font-size: 0.72rem;
+}
+
+.wsc-model-name {
+    font-size: 0.8rem;
+    color: var(--text-indigo);
+}
+
+.wsc-context-note {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.wsc-preload-summary {
+    font-size: 0.76rem;
+}

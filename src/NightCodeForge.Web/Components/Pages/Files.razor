@@ -14,7 +14,7 @@
 
 <PageTitle>Repository Files - NightCodeForge</PageTitle>
 
-<div class="files-page-container" id="files-page">
+<div class="files-page-container @(WorkspaceState.ActiveWorkspace == null ? "is-empty-workspace" : "")" id="files-page">
     @if (WorkspaceState.ActiveWorkspace == null)
     {
         <WorkspaceEmptyStateHero />

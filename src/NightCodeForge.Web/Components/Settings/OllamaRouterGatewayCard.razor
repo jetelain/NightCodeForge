@@ -14,48 +14,48 @@
 @inject IApiKeySettingsUiService ApiKeySettingsUi
 @inject ToastService ToastService
 
-<div class="forge-card mt-3" style="padding: 2rem;">
+<div class="forge-card mt-3 gw-card">
     <!-- Header -->
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1.5rem;">
+    <div class="gw-header">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                <span style="font-size: 1.75rem;">@(_selectedProvider == LlmProviderType.OpenAiCompatible ? "🌐" : "🦙")</span>
-                <h3 style="font-weight: 700; font-size: 1.35rem; margin: 0; color: var(--text-primary);">
+            <div class="gw-title-row">
+                <span class="gw-title-icon">@(_selectedProvider == LlmProviderType.OpenAiCompatible ? "🌐" : "🦙")</span>
+                <h3 class="gw-title">
                     @GetHeaderTitle()
                 </h3>
                 @if (_status != null)
                 {
-                    <span class="forge-badge @(_status.IsConnected ? "badge-teal" : "badge-gray")" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;">
+                    <span class="forge-badge @(_status.IsConnected ? "badge-teal" : "badge-gray") gw-header-badge">
                         @(_status.IsConnected ? "🟢 Gateway Connected" : "🔴 Gateway Offline")
                     </span>
-                    <span class="forge-badge @GetProviderBadgeClass()" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;">
+                    <span class="forge-badge @GetProviderBadgeClass() gw-header-badge">
                         @GetActiveProviderBadgeText()
                     </span>
                 }
             </div>
-            <p style="margin: 0; font-size: 0.92rem; color: var(--text-secondary); line-height: 1.6; max-width: 820px;">
+            <p class="gw-subtitle">
                 @GetHeaderDescription()
             </p>
         </div>
-        <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+        <div class="gw-header-actions">
             @if (_selectedProvider == LlmProviderType.OllamaRouter)
             {
-                <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline" style="padding: 0.65rem 1.25rem; font-size: 0.92rem; text-decoration: none;">
+                <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline gw-action-btn">
                     🖥️ Open OllamaRouter App
                 </a>
-                <a id="link-run-ollamarouter-wizard" href="@OllamaRouterGatewayUiHelper.SetupWizardUri" class="forge-btn forge-btn-outline" style="padding: 0.65rem 1.25rem; font-size: 0.92rem; text-decoration: none;">
+                <a id="link-run-ollamarouter-wizard" href="@OllamaRouterGatewayUiHelper.SetupWizardUri" class="forge-btn forge-btn-outline gw-action-btn">
                     🧙 Run Router Setup Wizard
                 </a>
-                <button type="button" id="btn-sync-recommended-models" class="forge-btn forge-btn-outline" style="padding: 0.65rem 1.25rem; font-size: 0.92rem;" @onclick="SyncRecommendedModelsAsync" disabled="@(_isSyncingRecommendations || _isLoading || _isSaving)">
+                <button type="button" id="btn-sync-recommended-models" class="forge-btn forge-btn-outline gw-action-btn" @onclick="SyncRecommendedModelsAsync" disabled="@(_isSyncingRecommendations || _isLoading || _isSaving)">
                     @(_isSyncingRecommendations ? "Syncing..." : "🔄 Sync Recommended Models")
                 </button>
             }
-            <button type="button" class="forge-btn forge-btn-outline" style="padding: 0.65rem 1.25rem; font-size: 0.92rem;" @onclick="RefreshAsync" disabled="@_isLoading">
+            <button type="button" class="forge-btn forge-btn-outline gw-action-btn" @onclick="RefreshAsync" disabled="@_isLoading">
                 @(_isLoading ? "Refreshing..." : "🔄 Refresh")
             </button>
             @if (_selectedProvider != LlmProviderType.OpenAiCompatible)
             {
-                <button type="button" class="forge-btn forge-btn-primary" style="padding: 0.65rem 1.4rem; font-size: 0.92rem; font-weight: 600;" @onclick="ReclaimVramAsync" disabled="@_isReclaiming">
+                <button type="button" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="ReclaimVramAsync" disabled="@_isReclaiming">
                     @(_isReclaiming ? "Reclaiming VRAM..." : "🧹 Reclaim GPU VRAM")
                 </button>
             }
@@ -63,38 +63,38 @@
     </div>
 
     <!-- Provider Selection Strip -->
-    <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; margin-bottom: 2rem;">
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
-            <div style="display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap;" class="provider-radio-group">
-                <strong style="font-size: 0.95rem; color: var(--text-primary);">LLM Provider Selection:</strong>
-                <label style="display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.9rem;">
+    <div class="gw-panel">
+        <div class="gw-provider-strip-row">
+            <div class="provider-radio-group">
+                <strong class="gw-provider-strip-title">LLM Provider Selection:</strong>
+                <label class="gw-radio-option">
                     <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.Ollama)" @onchange="() => OnProviderSelectionChanged(LlmProviderType.Ollama)" />
                     <span>Standalone Ollama</span>
                 </label>
-                <label style="display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.9rem;">
+                <label class="gw-radio-option">
                     <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.OllamaRouter)" @onchange="() => OnProviderSelectionChanged(LlmProviderType.OllamaRouter)" />
                     <span>OllamaRouter</span>
                 </label>
-                <label style="display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.9rem;">
+                <label class="gw-radio-option">
                     <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.OpenAiCompatible)" @onchange="() => OnProviderSelectionChanged(LlmProviderType.OpenAiCompatible)" />
                     <span>OpenAI Compatible</span>
                 </label>
             </div>
-            <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
-                <label for="input-max-concurrent-tasks" style="font-size: 0.88rem; font-weight: 600; color: var(--text-primary); margin: 0;">
+            <div class="gw-concurrent-row">
+                <label for="input-max-concurrent-tasks" class="gw-concurrent-label">
                     Max Concurrent Tasks:
                 </label>
-                <input type="number" id="input-max-concurrent-tasks" class="forge-input" style="width: 75px; padding: 0.35rem 0.5rem; text-align: center;" min="@LlmProviderOptions.MinConcurrentInferenceTasks" max="@LlmProviderOptions.MaxConcurrentInferenceTasksLimit" @bind="_maxConcurrentTasks" />
+                <input type="number" id="input-max-concurrent-tasks" class="forge-input gw-concurrent-input" min="@LlmProviderOptions.MinConcurrentInferenceTasks" max="@LlmProviderOptions.MaxConcurrentInferenceTasksLimit" @bind="_maxConcurrentTasks" />
             </div>
             @if (_selectedProvider != GatewayService.ProviderType)
             {
-                <span class="forge-badge badge-amber" style="font-size: 0.78rem;">
+                <span class="forge-badge badge-amber gw-restart-badge">
                     ⚠️ Restart required after saving to activate @_selectedProvider
                 </span>
             }
             else if (_maxConcurrentTasks != _initialMaxConcurrentTasks)
             {
-                <span class="forge-badge badge-amber" style="font-size: 0.78rem;">
+                <span class="forge-badge badge-amber gw-restart-badge">
                     ⚠️ Restart required after saving changes
                 </span>
             }
@@ -105,79 +105,76 @@
     @if (_selectedProvider == LlmProviderType.OpenAiCompatible)
     {
         <!-- OpenAI Compatible Endpoint & Credentials Card -->
-        <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem; margin-bottom: 2rem;">
-            <h4 style="font-size: 1.1rem; font-weight: 700; margin: 0 0 1.25rem 0; color: var(--text-primary);">
+        <div class="gw-section-panel">
+            <h4 class="gw-section-heading">
                 🌐 OpenAI-Compatible Endpoint &amp; Credentials
             </h4>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem;">
+            <div class="gw-fields-grid">
                 <div>
                     <label class="forge-field-label">Endpoint URL *</label>
                     <input type="text"
                            id="openai-endpoint-input"
-                           class="forge-input font-mono"
-                           style="width: 100%;"
+                           class="forge-input font-mono gw-control-full"
                            value="@_openAiEndpoint"
                            @oninput="OnOpenAiEndpointChanged"
                            @onchange="OnOpenAiEndpointChanged"
                            placeholder="https://api.openai.com/v1" />
-                    <span class="field-hint" style="display: block; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem;">
+                    <span class="field-hint">
                         Base completions URL (e.g. https://openrouter.ai/api/v1, http://localhost:1234/v1).
                     </span>
                 </div>
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                        <label class="forge-field-label" style="margin: 0;">API Key</label>
+                    <div class="gw-apikey-label-row">
+                        <label class="forge-field-label gw-label-tight">API Key</label>
                         @if (_openAiCredentialStatus != null)
                         {
-                            <span id="openai-apikey-status-badge" class="forge-badge @_openAiCredentialStatus.BadgeCssClass" style="font-size: 0.75rem; padding: 0.2rem 0.55rem;">
+                            <span id="openai-apikey-status-badge" class="forge-badge @_openAiCredentialStatus.BadgeCssClass gw-apikey-badge">
                                 @_openAiCredentialStatus.BadgeText
                             </span>
                         }
                     </div>
-                    <div style="display: flex; gap: 0.5rem;">
+                    <div class="gw-apikey-input-row">
                         <input type="@(_showApiKey ? "text" : "password")"
                                id="openai-apikey-input"
-                               class="forge-input font-mono"
-                               style="flex: 1;"
+                               class="forge-input font-mono gw-control-flex"
                                value="@_openAiApiKeyInput"
                                @oninput="OnOpenAiApiKeyChanged"
                                @onchange="OnOpenAiApiKeyChanged"
                                autocomplete="new-password"
                                placeholder="@(_openAiCredentialStatus?.InputPlaceholder ?? "sk-... (leave empty for local runtimes)")" />
-                        <button type="button" class="forge-btn forge-btn-outline" style="padding: 0.5rem 0.85rem;" @onclick="() => _showApiKey = !_showApiKey">
+                        <button type="button" class="forge-btn forge-btn-outline gw-apikey-btn" @onclick="() => _showApiKey = !_showApiKey">
                             @(_showApiKey ? "🔒 Hide" : "👁️ Show")
                         </button>
                         @if (_openAiCredentialStatus?.HasKeyringEntry == true)
                         {
                             <button type="button"
                                     id="btn-clear-openai-apikey"
-                                    class="forge-btn forge-btn-outline"
-                                    style="padding: 0.5rem 0.85rem; color: var(--accent-crimson, #ef4444);"
+                                    class="forge-btn forge-btn-outline gw-apikey-clear-btn"
                                     @onclick="ClearOpenAiApiKey"
                                     disabled="@(_isSaving || _isVerifying)">
                                 ✕ Clear Key
                             </button>
                         }
                     </div>
-                    <span class="field-hint" style="display: block; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem;">
+                    <span class="field-hint">
                         @(_openAiCredentialStatus?.StorageNoticeText ?? ApiKeySettingsUiService.OpenAiStorageNotice)
                     </span>
                 </div>
                 <div>
                     <label class="forge-field-label">Organization ID (Optional)</label>
-                    <input type="text" id="openai-orgid-input" class="forge-input font-mono" style="width: 100%;" @bind="_openAiOrgId" placeholder="e.g. org-..." />
-                    <span class="field-hint" style="display: block; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem;">
+                    <input type="text" id="openai-orgid-input" class="forge-input font-mono gw-control-full" @bind="_openAiOrgId" placeholder="e.g. org-..." />
+                    <span class="field-hint">
                         Transmitted in the OpenAI-Organization request header.
                     </span>
                 </div>
             </div>
 
             <!-- Dynamic Discovery Status Strip -->
-            <div style="margin-top: 1rem; margin-bottom: 1rem;">
+            <div class="gw-discovery-strip">
                 @if (_isVerifying)
                 {
-                    <div class="forge-alert forge-alert-indigo" style="display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem;">
+                    <div class="forge-alert forge-alert-indigo gw-discovery-alert">
                         <span class="status-dot waiting"></span>
                         <span>Probing /api/v1/models and discovering available models...</span>
                     </div>
@@ -188,14 +185,14 @@
                     {
                         @if (_verificationResult.DiscoveredCount > 0)
                         {
-                            <div id="discovery-status-badge" class="forge-alert forge-alert-teal" style="display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem;">
+                            <div id="discovery-status-badge" class="forge-alert forge-alert-teal gw-discovery-alert">
                                 <span>✓</span>
                                 <span>Probed /api/v1/models: @_verificationResult.DiscoveredCount models discovered automatically</span>
                             </div>
                         }
                         else
                         {
-                            <div id="discovery-status-badge" class="forge-alert forge-alert-amber" style="display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem;">
+                            <div id="discovery-status-badge" class="forge-alert forge-alert-amber gw-discovery-alert">
                                 <span>⚠️</span>
                                 <span>@(_verificationResult.WarningMessage ?? "Probed /api/v1/models: 0 models returned by endpoint.")</span>
                             </div>
@@ -203,14 +200,14 @@
                     }
                     else if (IsDiscoveryNotImplemented(_verificationResult))
                     {
-                        <div id="discovery-status-badge" class="forge-alert forge-alert-amber" style="display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem;">
+                        <div id="discovery-status-badge" class="forge-alert forge-alert-amber gw-discovery-alert">
                             <span>⚠️</span>
                             <span>/api/v1/models not implemented (HTTP 404/501). Manual model configuration required.</span>
                         </div>
                     }
                     else
                     {
-                        <div id="discovery-status-badge" class="forge-alert forge-alert-crimson" style="display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem;">
+                        <div id="discovery-status-badge" class="forge-alert forge-alert-crimson gw-discovery-alert">
                             <span>❌</span>
                             <span>Connection or probe failed: @(_verificationResult.ErrorMessage ?? _verificationResult.WarningMessage)</span>
                         </div>
@@ -219,13 +216,13 @@
             </div>
 
             <!-- Model Selection & Role Differentiation -->
-            <div style="border-top: 1px solid var(--border-subtle); padding-top: 1.25rem; margin-top: 1.25rem;">
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-bottom: 1rem;">
+            <div class="gw-model-section">
+                <div class="gw-fields-grid-tight-mb">
                     <div>
                         <label class="forge-field-label">Default Model</label>
                         @if (_availableModels.Count > 0)
                         {
-                            <select id="select-default-model" class="forge-input font-mono" style="width: 100%;" @bind="_defaultModelId">
+                            <select id="select-default-model" class="forge-input font-mono gw-control-full" @bind="_defaultModelId">
                                 <option value="">Auto-select (Strategy-based: lowest prompt cost)</option>
                                 @if (!string.IsNullOrWhiteSpace(_defaultModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _defaultModelId, StringComparison.OrdinalIgnoreCase)))
                                 {
@@ -239,7 +236,7 @@
                         }
                         else if (_allowedModels.Count > 0)
                         {
-                            <select id="select-default-model" class="forge-input font-mono" style="width: 100%;" @bind="_defaultModelId">
+                            <select id="select-default-model" class="forge-input font-mono gw-control-full" @bind="_defaultModelId">
                                 <option value="">Auto-select (Strategy-based: lowest prompt cost)</option>
                                 @if (!string.IsNullOrWhiteSpace(_defaultModelId) && !_allowedModels.Any(m => string.Equals(m.ModelId, _defaultModelId, StringComparison.OrdinalIgnoreCase)))
                                 {
@@ -253,17 +250,17 @@
                         }
                         else
                         {
-                            <input type="text" id="select-default-model" class="forge-input font-mono" style="width: 100%;" @bind="_defaultModelId" placeholder="e.g. deepseek-chat" />
+                            <input type="text" id="select-default-model" class="forge-input font-mono gw-control-full" @bind="_defaultModelId" placeholder="e.g. deepseek-chat" />
                         }
-                        <span class="field-hint" style="display: block; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem;">
+                        <span class="field-hint">
                             Primary model used across stages when not explicitly overridden.
                         </span>
                     </div>
 
                     <div>
                         <label class="forge-field-label">Role Differentiation</label>
-                        <div style="padding-top: 0.5rem;">
-                            <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem; color: var(--text-primary); cursor: pointer;">
+                        <div class="gw-checkbox-wrap">
+                            <label class="gw-checkbox-label">
                                 <input type="checkbox" id="chk-differentiate-roles" @bind="_differentiateRoles" />
                                 <span>Differentiate Implementation &amp; Review Roles</span>
                             </label>
@@ -273,12 +270,12 @@
 
                 @if (_differentiateRoles)
                 {
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-top: 1rem; padding: 1rem; background: var(--bg-input); border-radius: var(--radius-md);">
+                    <div class="gw-role-diff-grid">
                         <div>
                             <label class="forge-field-label">Coder Model</label>
                             @if (_availableModels.Count > 0)
                             {
-                                <select id="select-coder-model" class="forge-input font-mono" style="width: 100%;" @bind="_coderModelId">
+                                <select id="select-coder-model" class="forge-input font-mono gw-control-full" @bind="_coderModelId">
                                     <option value="">Inherit Default Model</option>
                                     @if (!string.IsNullOrWhiteSpace(_coderModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _coderModelId, StringComparison.OrdinalIgnoreCase)))
                                     {
@@ -292,7 +289,7 @@
                             }
                             else if (_allowedModels.Count > 0)
                             {
-                                <select id="select-coder-model" class="forge-input font-mono" style="width: 100%;" @bind="_coderModelId">
+                                <select id="select-coder-model" class="forge-input font-mono gw-control-full" @bind="_coderModelId">
                                     <option value="">Inherit Default Model</option>
                                     @if (!string.IsNullOrWhiteSpace(_coderModelId) && !_allowedModels.Any(m => string.Equals(m.ModelId, _coderModelId, StringComparison.OrdinalIgnoreCase)))
                                     {
@@ -306,14 +303,14 @@
                             }
                             else
                             {
-                                <input type="text" id="select-coder-model" class="forge-input font-mono" style="width: 100%;" @bind="_coderModelId" placeholder="Inherit Default" />
+                                <input type="text" id="select-coder-model" class="forge-input font-mono gw-control-full" @bind="_coderModelId" placeholder="Inherit Default" />
                             }
                         </div>
                         <div>
                             <label class="forge-field-label">Architect Model</label>
                             @if (_availableModels.Count > 0)
                             {
-                                <select id="select-architect-model" class="forge-input font-mono" style="width: 100%;" @bind="_architectModelId">
+                                <select id="select-architect-model" class="forge-input font-mono gw-control-full" @bind="_architectModelId">
                                     <option value="">Inherit Default Model</option>
                                     @if (!string.IsNullOrWhiteSpace(_architectModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _architectModelId, StringComparison.OrdinalIgnoreCase)))
                                     {
@@ -327,7 +324,7 @@
                             }
                             else if (_allowedModels.Count > 0)
                             {
-                                <select id="select-architect-model" class="forge-input font-mono" style="width: 100%;" @bind="_architectModelId">
+                                <select id="select-architect-model" class="forge-input font-mono gw-control-full" @bind="_architectModelId">
                                     <option value="">Inherit Default Model</option>
                                     @if (!string.IsNullOrWhiteSpace(_architectModelId) && !_allowedModels.Any(m => string.Equals(m.ModelId, _architectModelId, StringComparison.OrdinalIgnoreCase)))
                                     {
@@ -341,7 +338,7 @@
                             }
                             else
                             {
-                                <input type="text" id="select-architect-model" class="forge-input font-mono" style="width: 100%;" @bind="_architectModelId" placeholder="Inherit Default" />
+                                <input type="text" id="select-architect-model" class="forge-input font-mono gw-control-full" @bind="_architectModelId" placeholder="Inherit Default" />
                             }
                         </div>
                     </div>
@@ -351,14 +348,14 @@
             <!-- Allowed Models Table -->
             @if (IsDiscoveryNotImplemented(_verificationResult))
             {
-                <div style="margin-top: 1.5rem;">
+                <div class="gw-allowed-mandatory">
                     <AllowedModelsTable Models="_allowedModels" IsMandatory="true" ModelsChanged="OnAllowedModelsChanged" />
                 </div>
             }
             else
             {
-                <details style="margin-top: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1rem 1.25rem;">
-                    <summary style="font-weight: 600; font-size: 0.92rem; color: var(--text-primary); cursor: pointer;">
+                <details class="gw-allowed-details">
+                    <summary class="gw-allowed-summary">
                         Custom Model Overrides &amp; Explicit Restrictions (Optional - Click to expand)
                     </summary>
                     <AllowedModelsTable Models="_allowedModels" IsMandatory="false" ModelsChanged="OnAllowedModelsChanged" />
@@ -366,11 +363,11 @@
             }
 
             <!-- Action buttons for OpenAI Provider -->
-            <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.5rem; border-top: 1px solid var(--border-subtle); padding-top: 1.25rem;">
-                <button type="button" id="btn-test-connection" class="forge-btn forge-btn-outline" style="padding: 0.65rem 1.25rem; font-size: 0.92rem;" @onclick="TestConnectionAsync" disabled="@_isVerifying">
+            <div class="gw-openai-footer">
+                <button type="button" id="btn-test-connection" class="forge-btn forge-btn-outline gw-action-btn" @onclick="TestConnectionAsync" disabled="@_isVerifying">
                     @(_isVerifying ? "Verifying..." : "🔌 Test Connection & Verify Models")
                 </button>
-                <button type="button" id="btn-save-settings" class="forge-btn forge-btn-primary" style="padding: 0.65rem 1.4rem; font-size: 0.92rem; font-weight: 600;" @onclick="SaveSettingsAsync" disabled="@_isSaving">
+                <button type="button" id="btn-save-settings" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="SaveSettingsAsync" disabled="@_isSaving">
                     @(_isSaving ? "Saving..." : "💾 Save Settings")
                 </button>
             </div>
@@ -381,41 +378,41 @@
         <!-- Dual-Compute Topology Callout (Router mode only) -->
         @if (_selectedProvider == LlmProviderType.OllamaRouter)
         {
-            <div style="padding: 1.25rem 1.5rem; border-radius: var(--radius-lg); background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25); display: flex; align-items: flex-start; gap: 1rem; margin-bottom: 2rem;">
-                <span style="font-size: 1.5rem; line-height: 1;">💡</span>
-                <div style="font-size: 0.9rem; color: var(--text-secondary); line-height: 1.6;">
-                    <strong style="color: var(--text-primary);">Fleet Architecture:</strong> Both <strong>Host GPU</strong> (Desktop) and <strong>Dedicated LAN Server</strong> (Remote) are 100% on-premise private resources. OllamaRouter dynamically routes heavy dev-queue tasks to high-capacity nodes, preserving local GPU for interactive <strong>Ideation Chat</strong> without queue contention.
+            <div class="gw-fleet-callout">
+                <span class="gw-fleet-callout-icon">💡</span>
+                <div class="gw-fleet-callout-body">
+                    <strong class="gw-fleet-callout-strong">Fleet Architecture:</strong> Both <strong>Host GPU</strong> (Desktop) and <strong>Dedicated LAN Server</strong> (Remote) are 100% on-premise private resources. OllamaRouter dynamically routes heavy dev-queue tasks to high-capacity nodes, preserving local GPU for interactive <strong>Ideation Chat</strong> without queue contention.
                 </div>
             </div>
         }
 
         <!-- Target Backends Status -->
-        <div style="margin-bottom: 2rem;">
-            <label style="display: block; font-size: 0.82rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.85rem;">
+        <div class="gw-targets-section">
+            <label class="gw-targets-label">
                 @(_selectedProvider == LlmProviderType.OllamaRouter ? "Fleet Routing Endpoints & Hardware Topology" : "Host Inference Backend & Health")
             </label>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem;">
+            <div class="gw-targets-grid">
                 @if (_status?.FleetTargets != null && _status.FleetTargets.Count > 0)
                 {
                     @foreach (var target in _status.FleetTargets)
                     {
-                        <div class="forge-subcard" style="padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); box-shadow: var(--shadow-sm);">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                                <strong style="font-size: 1.05rem; color: var(--text-primary); font-weight: 700;">@target.Name</strong>
-                                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <div class="forge-subcard gw-target-card">
+                            <div class="gw-target-header">
+                                <strong class="gw-target-name">@target.Name</strong>
+                                <div class="gw-target-meta-right">
                                     @if (target.LatencyMs.HasValue)
                                     {
-                                        <span class="font-mono" style="font-size: 0.8rem; color: var(--accent-teal); font-weight: 600;">@target.LatencyMs.Value ms</span>
+                                        <span class="font-mono gw-target-latency">@target.LatencyMs.Value ms</span>
                                     }
-                                    <span class="forge-badge @OperationsTelemetryUiService.GetTargetBackendBadgeClass(target.State)" style="padding: 0.25rem 0.65rem; font-size: 0.8rem;">
+                                    <span class="forge-badge @OperationsTelemetryUiService.GetTargetBackendBadgeClass(target.State) gw-target-state-badge">
                                         @target.State
                                     </span>
                                 </div>
                             </div>
-                            <div style="font-size: 0.85rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 0.5rem;">
+                            <div class="gw-target-hw">
                                 @if (!string.IsNullOrWhiteSpace(target.Hardware?.HardwareHint))
                                 {
-                                    <span class="forge-badge badge-indigo" style="font-size: 0.75rem; margin-right: 0.35rem;">@target.Hardware.HardwareHint</span>
+                                    <span class="forge-badge badge-indigo gw-target-hw-badge">@target.Hardware.HardwareHint</span>
                                 }
                                 <span>@(target.Hardware?.GpuVendor ?? "Host")</span>
                                 @if (target.Hardware?.MaxVramMB.HasValue == true)
@@ -423,7 +420,7 @@
                                     <span> • @(target.Hardware.MaxVramMB.Value / 1024) GB VRAM</span>
                                 }
                             </div>
-                            <div style="font-size: 0.8rem; color: var(--text-muted); display: flex; justify-content: space-between;">
+                            <div class="gw-target-footer">
                                 <span>Active: @(target.Execution?.ActiveModel ?? "Idle")</span>
                                 <span>@(target.Execution?.ContextAllocation ?? "Dynamic")</span>
                             </div>
@@ -432,7 +429,7 @@
                 }
                 else
                 {
-                    <div style="padding: 2.5rem; text-align: center; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); grid-column: 1 / -1; font-size: 0.95rem;">
+                    <div class="gw-targets-empty">
                         Querying gateway targets...
                     </div>
                 }
@@ -440,28 +437,28 @@
         </div>
 
         <!-- Resident VRAM Models Table (/api/ps) -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: gap: 0.5rem;">
-            <h4 style="font-size: 1.15rem; font-weight: 700; margin: 0; color: var(--text-primary);">Resident Models in GPU Memory (/api/ps)</h4>
-            <span class="forge-badge badge-indigo" style="font-size: 0.85rem; padding: 0.3rem 0.75rem;">
+        <div class="gw-vram-header">
+            <h4 class="gw-vram-title">Resident Models in GPU Memory (/api/ps)</h4>
+            <span class="forge-badge badge-indigo gw-vram-badge">
                 @(_residentModels.Count == 1 ? "1 model resident in VRAM" : $"{_residentModels.Count} models resident in VRAM")
             </span>
         </div>
 
-        <div style="border-radius: var(--radius-lg); border: 1px solid var(--border-subtle); overflow: hidden; background: var(--bg-surface); margin-bottom: 1.5rem;">
-            <table class="font-mono" style="width: 100%; border-collapse: collapse; font-size: 0.92rem;">
+        <div class="gw-vram-table-wrap">
+            <table class="font-mono gw-vram-table">
                 <thead>
-                    <tr style="border-bottom: 1px solid var(--border-subtle); background: var(--bg-input);">
-                        <th style="padding: 1rem 1.25rem; text-align: left; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Model</th>
-                        <th style="padding: 1rem 1.25rem; text-align: left; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">VRAM Footprint</th>
-                        <th style="padding: 1rem 1.25rem; text-align: left; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Total Size</th>
-                        <th style="padding: 1rem 1.25rem; text-align: left; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Expires At</th>
+                    <tr class="gw-vram-thead-row">
+                        <th class="gw-vram-th">Model</th>
+                        <th class="gw-vram-th">VRAM Footprint</th>
+                        <th class="gw-vram-th">Total Size</th>
+                        <th class="gw-vram-th">Expires At</th>
                     </tr>
                 </thead>
                 <tbody>
                     @if (_residentModels.Count == 0)
                     {
                         <tr>
-                            <td colspan="4" style="padding: 3rem 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.95rem;">
+                            <td colspan="4" class="gw-vram-empty">
                                 @(_status?.IsConnected == true ? "No models currently resident in GPU VRAM." : "Gateway unreachable at " + (_status?.BaseUrl ?? "configured endpoint"))
                             </td>
                         </tr>
@@ -470,11 +467,11 @@
                     {
                         @foreach (var rm in _residentModels)
                         {
-                            <tr style="border-bottom: 1px solid var(--border-subtle);">
-                                <td style="padding: 1.15rem 1.25rem; color: var(--text-primary); font-weight: 600;">@rm.Name</td>
-                                <td style="padding: 1.15rem 1.25rem; color: var(--accent-teal); font-weight: 700;">@rm.SizeVramFormatted</td>
-                                <td style="padding: 1.15rem 1.25rem; color: var(--text-secondary);">@rm.SizeTotalFormatted</td>
-                                <td style="padding: 1.15rem 1.25rem; color: var(--text-muted);">@rm.ExpiresAtFormatted</td>
+                            <tr class="gw-vram-row">
+                                <td class="gw-vram-td-name">@rm.Name</td>
+                                <td class="gw-vram-td-vram">@rm.SizeVramFormatted</td>
+                                <td class="gw-vram-td-total">@rm.SizeTotalFormatted</td>
+                                <td class="gw-vram-td-exp">@rm.ExpiresAtFormatted</td>
                             </tr>
                         }
                     }
@@ -483,20 +480,20 @@
         </div>
 
         <!-- Ollama Endpoint Settings & Save -->
-        <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-            <h4 style="font-size: 1.05rem; font-weight: 700; margin: 0 0 1rem 0; color: var(--text-primary);">
+        <div class="gw-endpoint-panel">
+            <h4 class="gw-sub-heading">
                 ⚙️ Provider Endpoint &amp; Model Selection
             </h4>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem;">
+            <div class="gw-fields-grid">
                 <div>
                     <label class="forge-field-label">Endpoint URL</label>
-                    <input type="text" id="ollama-endpoint-input" class="forge-input font-mono" style="width: 100%;" @bind="_ollamaEndpoint" placeholder="@LlmProviderOptions.DefaultEndpoint" />
+                    <input type="text" id="ollama-endpoint-input" class="forge-input font-mono gw-control-full" @bind="_ollamaEndpoint" placeholder="@LlmProviderOptions.DefaultEndpoint" />
                 </div>
                 <div>
                     <label class="forge-field-label">Default Model</label>
                     @if (_availableModels.Count > 0)
                     {
-                        <select id="select-default-model" class="forge-input font-mono" style="width: 100%;" @bind="_defaultModelId">
+                        <select id="select-default-model" class="forge-input font-mono gw-control-full" @bind="_defaultModelId">
                             <option value="">Auto-select (Most capable: largest context)</option>
                             @if (!string.IsNullOrWhiteSpace(_defaultModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _defaultModelId, StringComparison.OrdinalIgnoreCase)))
                             {
@@ -510,13 +507,13 @@
                     }
                     else
                     {
-                        <input type="text" id="select-default-model" class="forge-input font-mono" style="width: 100%;" @bind="_defaultModelId" placeholder="e.g. qwen2.5-coder:32b" />
+                        <input type="text" id="select-default-model" class="forge-input font-mono gw-control-full" @bind="_defaultModelId" placeholder="e.g. qwen2.5-coder:32b" />
                     }
                 </div>
                 <div>
                     <label class="forge-field-label">Role Differentiation</label>
-                    <div style="padding-top: 0.5rem;">
-                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem; color: var(--text-primary); cursor: pointer;">
+                    <div class="gw-checkbox-wrap">
+                        <label class="gw-checkbox-label">
                             <input type="checkbox" id="chk-differentiate-roles" @bind="_differentiateRoles" />
                             <span>Differentiate Implementation &amp; Review Roles</span>
                         </label>
@@ -525,12 +522,12 @@
             </div>
             @if (_differentiateRoles)
             {
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem; padding: 1rem; background: var(--bg-input); border-radius: var(--radius-md);">
+                <div class="gw-role-diff-grid-ollama">
                     <div>
                         <label class="forge-field-label">Coder Model</label>
                         @if (_availableModels.Count > 0)
                         {
-                            <select id="select-coder-model" class="forge-input font-mono" style="width: 100%;" @bind="_coderModelId">
+                            <select id="select-coder-model" class="forge-input font-mono gw-control-full" @bind="_coderModelId">
                                 <option value="">Inherit Default Model</option>
                                 @if (!string.IsNullOrWhiteSpace(_coderModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _coderModelId, StringComparison.OrdinalIgnoreCase)))
                                 {
@@ -544,14 +541,14 @@
                         }
                         else
                         {
-                            <input type="text" id="select-coder-model" class="forge-input font-mono" style="width: 100%;" @bind="_coderModelId" placeholder="Inherit Default" />
+                            <input type="text" id="select-coder-model" class="forge-input font-mono gw-control-full" @bind="_coderModelId" placeholder="Inherit Default" />
                         }
                     </div>
                     <div>
                         <label class="forge-field-label">Architect Model</label>
                         @if (_availableModels.Count > 0)
                         {
-                            <select id="select-architect-model" class="forge-input font-mono" style="width: 100%;" @bind="_architectModelId">
+                            <select id="select-architect-model" class="forge-input font-mono gw-control-full" @bind="_architectModelId">
                                 <option value="">Inherit Default Model</option>
                                 @if (!string.IsNullOrWhiteSpace(_architectModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _architectModelId, StringComparison.OrdinalIgnoreCase)))
                                 {
@@ -565,13 +562,13 @@
                         }
                         else
                         {
-                            <input type="text" id="select-architect-model" class="forge-input font-mono" style="width: 100%;" @bind="_architectModelId" placeholder="Inherit Default" />
+                            <input type="text" id="select-architect-model" class="forge-input font-mono gw-control-full" @bind="_architectModelId" placeholder="Inherit Default" />
                         }
                     </div>
                 </div>
             }
-            <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
-                <button type="button" id="btn-save-settings-ollama" class="forge-btn forge-btn-primary" style="padding: 0.65rem 1.4rem; font-size: 0.92rem; font-weight: 600;" @onclick="SaveSettingsAsync" disabled="@(_isSaving || _isSyncingRecommendations)">
+            <div class="gw-ollama-footer">
+                <button type="button" id="btn-save-settings-ollama" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="SaveSettingsAsync" disabled="@(_isSaving || _isSyncingRecommendations)">
                     @(_isSaving ? "Saving..." : "💾 Save Settings")
                 </button>
             </div>

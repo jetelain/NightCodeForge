@@ -6,11 +6,11 @@
 <div class="worker-card card-surface" id="worker-telemetry-card">
     <div class="worker-card-header">
         <div class="worker-card-title-group">
-            <span style="font-size: 1.5rem;">⚡</span>
+            <span class="wsc-card-icon">⚡</span>
             <div>
                 <div class="worker-card-title">Engine Worker &amp; Hardware Telemetry</div>
-                <div style="font-size: 0.78rem; color: var(--text-secondary);">
-                    Workspace: <strong style="color: var(--text-primary);">@(WorkspaceState.ActiveWorkspace?.Name ?? "Global / All Workspaces")</strong>
+                <div class="wsc-ws-row">
+                    Workspace: <strong class="wsc-ws-name">@(WorkspaceState.ActiveWorkspace?.Name ?? "Global / All Workspaces")</strong>
                 </div>
             </div>
         </div>
@@ -18,7 +18,7 @@
             @switch (CurrentSnapshot.Status)
             {
                 case WorkerExecutionStatus.Running:
-                    <span class="spinner-pulse" style="width: 10px; height: 10px; border-width: 1.5px; border-top-color: #34d399;"></span>
+                    <span class="spinner-pulse wsc-running-spinner"></span>
                     <span>@WorkerStateService.FormatRunningStatusLabel(CurrentSnapshot)</span>
                     break;
                 case WorkerExecutionStatus.WaitingForHuman:
@@ -36,12 +36,12 @@
 
     @if (CurrentSnapshot.PendingQuestionCount > 0)
     {
-        <div style="background: rgba(245, 158, 11, 0.15); border: 1px solid var(--accent-amber); border-radius: var(--radius-md); padding: 0.65rem 1rem; margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: space-between;">
-            <div style="display: flex; align-items: center; gap: 0.6rem; color: #fde68a; font-size: 0.85rem; font-weight: 500;">
+        <div class="wsc-pending-alert">
+            <div class="wsc-pending-msg">
                 <span>✋</span>
                 <span>Worker paused: @CurrentSnapshot.PendingQuestionCount pending question@(CurrentSnapshot.PendingQuestionCount > 1 ? "s" : "") awaiting developer input.</span>
             </div>
-            <a href="/inbox" class="forge-btn forge-btn-secondary" style="padding: 0.3rem 0.75rem; font-size: 0.78rem; border-color: var(--accent-amber); color: #fde68a;">
+            <a href="/inbox" class="forge-btn forge-btn-secondary wsc-inbox-btn">
                 Open Inbox →
             </a>
         </div>
@@ -54,22 +54,22 @@
                 Active Task &amp; Scope
                 @if (CurrentSnapshot.ConfiguredWorkerCount > 1 || CurrentSnapshot.ActiveTasks.Count > 1)
                 {
-                    <span style="font-weight: 500; font-size: 0.72rem; color: var(--accent-indigo); margin-left: 0.35rem;">
+                    <span class="wsc-utilization">
                         (@WorkerStateService.FormatWorkerUtilizationLabel(CurrentSnapshot))
                     </span>
                 }
             </div>
             @if (CurrentSnapshot.ActiveTasks.Count > 1)
             {
-                <div style="display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.25rem;">
+                <div class="wsc-active-tasks-list">
                     @foreach (var task in CurrentSnapshot.ActiveTasks)
                     {
-                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.85rem;">
-                            <div style="display: flex; align-items: center; gap: 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                <span class="card-id font-mono" style="color: var(--accent-indigo);">#@task.TaskId</span>
-                                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@task.TaskTitle</span>
+                        <div class="wsc-active-task-row">
+                            <div class="wsc-active-task-left">
+                                <span class="card-id font-mono wsc-task-id">#@task.TaskId</span>
+                                <span class="wsc-task-title-ellipsis">@task.TaskTitle</span>
                             </div>
-                            <span class="forge-badge badge-purple" style="font-size: 0.7rem; white-space: nowrap;">@task.CurrentStageId</span>
+                            <span class="forge-badge badge-purple wsc-stage-badge">@task.CurrentStageId</span>
                         </div>
                     }
                 </div>
@@ -77,14 +77,14 @@
             else if (CurrentSnapshot.ActiveTaskId.HasValue)
             {
                 <div class="worker-metric-value">
-                    <span class="card-id font-mono" style="color: var(--accent-indigo);">#@CurrentSnapshot.ActiveTaskId.Value</span>
-                    <span style="font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    <span class="card-id font-mono wsc-task-id">#@CurrentSnapshot.ActiveTaskId.Value</span>
+                    <span class="wsc-single-title">
                         @(CurrentSnapshot.ActiveTaskTitle ?? "In progress")
                     </span>
                 </div>
                 @if (!string.IsNullOrEmpty(CurrentSnapshot.BranchName))
                 {
-                    <div style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono); display: flex; align-items: center; gap: 0.35rem;">
+                    <div class="wsc-branch-row">
                         <span>🌿</span>
                         <span>@CurrentSnapshot.BranchName</span>
                     </div>
@@ -93,7 +93,7 @@
             else
             {
                 <div class="worker-metric-value">
-                    <span style="color: var(--text-muted); font-size: 0.88rem;">No active task running</span>
+                    <span class="wsc-idle-task">No active task running</span>
                 </div>
             }
         </div>
@@ -104,21 +104,21 @@
             <div class="worker-stopwatch" id="worker-stopwatch-display">
                 @GetElapsedDisplay()
             </div>
-            <div style="font-size: 0.74rem; color: var(--text-muted);">
-                Stage: <strong style="color: var(--text-secondary);">@(CurrentSnapshot.StageId ?? "Standby")</strong>
+            <div class="wsc-elapsed-stage">
+                Stage: <strong class="wsc-elapsed-stage-val">@(CurrentSnapshot.StageId ?? "Standby")</strong>
             </div>
         </div>
 
         <!-- Hardware & Routing Target -->
         <div class="worker-metric-group">
             <div class="worker-metric-label">Hardware Target &amp; Gauge</div>
-            <div class="worker-metric-value" style="font-size: 0.88rem;">
-                <span style="color: var(--accent-teal);">🖥️ @CurrentSnapshot.HardwareTarget</span>
+            <div class="worker-metric-value wsc-metric-val-sm">
+                <span class="wsc-hw-target">🖥️ @CurrentSnapshot.HardwareTarget</span>
             </div>
             <div class="hardware-gauge-meter">
                 <div class="hardware-gauge-fill @GetGaugeFillClass()" style="width: @GetGaugePercentage()%;"></div>
             </div>
-            <div style="font-size: 0.72rem; color: var(--text-muted); display: flex; justify-content: space-between; margin-top: 0.15rem;">
+            <div class="wsc-gauge-caption">
                 <span>@(IsGpuActive() ? "GPU Inference Active" : (IsDeterministicActive() ? "Deterministic CPU (0 GPU)" : "Engine Standby"))</span>
                 <span class="font-mono">@GetGaugePercentage()%</span>
             </div>
@@ -127,11 +127,11 @@
         <!-- Harness & LLM Model -->
         <div class="worker-metric-group">
             <div class="worker-metric-label">Harness &amp; Model</div>
-            <div class="worker-metric-value" style="font-size: 0.88rem; flex-wrap: wrap;">
-                <span class="step-badge badge-gpu" style="font-size: 0.72rem;">@CurrentSnapshot.Harness</span>
-                <span class="font-mono" style="font-size: 0.8rem; color: #a5b4fc;">@CurrentSnapshot.Model</span>
+            <div class="worker-metric-value wsc-metric-val-wrap">
+                <span class="step-badge badge-gpu wsc-harness-badge">@CurrentSnapshot.Harness</span>
+                <span class="font-mono wsc-model-name">@CurrentSnapshot.Model</span>
             </div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">
+            <div class="wsc-context-note">
                 Context: Local Ollama / Crucible VFS
             </div>
         </div>
@@ -140,11 +140,11 @@
         {
             <div class="worker-metric-group" id="worker-preload-group">
                 <div class="worker-metric-label">JIT Warmup &amp; Model Residency</div>
-                <div class="worker-metric-value" style="font-size: 0.82rem; flex-wrap: wrap; gap: 0.35rem;">
-                    <span id="worker-preload-badge" class="forge-badge @OperationsTelemetryUiService.GetPreloadBadgeClass(WorkerState.LatestModelPreload)" style="font-size: 0.72rem;">
+                <div class="worker-metric-value wsc-metric-val-preload">
+                    <span id="worker-preload-badge" class="forge-badge @OperationsTelemetryUiService.GetPreloadBadgeClass(WorkerState.LatestModelPreload) wsc-harness-badge">
                         @OperationsTelemetryUiService.GetPreloadStatusText(WorkerState.LatestModelPreload)
                     </span>
-                    <span class="font-mono text-secondary" style="font-size: 0.76rem;">
+                    <span class="font-mono text-secondary wsc-preload-summary">
                         @OperationsTelemetryUiService.FormatPreloadSummary(WorkerState.LatestModelPreload)
                     </span>
                 </div>

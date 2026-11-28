@@ -1,0 +1,112 @@
+.dag-visualizer-container {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    display: flex;
+    flex-direction: column;
+    min-height: 520px;
+    overflow: hidden;
+}
+
+.dag-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.75rem 1.25rem;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.dag-toolbar-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+
+.dag-node-count-badge {
+    margin-left: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+}
+
+.zoom-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.zoom-level-text {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    min-width: 42px;
+    text-align: center;
+}
+
+.dag-legend {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 1.25rem;
+    background: var(--surface-slate-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.legend-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+}
+
+.legend-dot.status-suggested { background: var(--accent-yellow); }
+.legend-dot.status-ready-run { background: var(--accent-emerald); }
+.legend-dot.status-blocked { background: var(--accent-crimson); }
+.legend-dot.status-inflight { background: var(--accent-purple); }
+.legend-dot.status-ready { background: var(--accent-teal); }
+.legend-dot.status-closed { background: var(--accent-emerald-hover); }
+
+.legend-line {
+    width: 16px;
+    height: 2px;
+}
+
+.legend-line.edge-completed { background: var(--accent-emerald); }
+.legend-line.edge-pending {
+    background: var(--accent-indigo);
+    border-top: 1px dashed var(--accent-indigo);
+}
+
+.dag-canvas-viewport {
+    flex: 1;
+    overflow: auto;
+    background: radial-gradient(circle at 50% 50%, var(--tint-indigo-xs) 0%, transparent 80%), var(--bg-canvas);
+    min-height: 480px;
+    position: relative;
+    padding: 1.5rem;
+}
+
+.dag-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 380px;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.dag-node-group:hover .dag-node-box {
+    filter: brightness(1.25);
+    stroke-width: 2px;
+}

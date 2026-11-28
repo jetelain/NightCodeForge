@@ -1,0 +1,108 @@
+.diff-pane {
+    width: 100%;
+}
+
+.diff-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.diff-header-col {
+    padding: 0.4rem 0.75rem;
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    text-align: left;
+    font-size: 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.diff-row {
+    border-bottom: 1px solid var(--surface-tint-subtle);
+}
+
+.diff-row:hover {
+    background: var(--surface-tint-subtle);
+}
+
+.diff-action-cell {
+    width: 28px;
+    text-align: center;
+    padding: 2px 4px;
+    vertical-align: top;
+}
+
+.btn-add-comment {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    opacity: 0.25;
+    font-size: 0.75rem;
+    padding: 2px;
+    border-radius: var(--radius-xs);
+    transition: opacity var(--transition-fast), background var(--transition-fast);
+}
+
+.diff-row:hover .btn-add-comment {
+    opacity: 0.85;
+}
+
+.btn-add-comment:hover {
+    opacity: 1;
+    background: var(--surface-tint-border);
+}
+
+.line-inserted {
+    background: var(--tint-emerald-sm);
+    color: var(--text-emerald-pale);
+}
+
+.line-deleted {
+    background: var(--tint-crimson-sm);
+    color: var(--text-crimson-soft);
+}
+
+.line-modified {
+    background: var(--tint-amber-sm);
+    color: var(--text-amber-soft);
+}
+
+.line-unchanged {
+    background: transparent;
+}
+
+.diff-comment-row td {
+    padding: 0;
+}
+
+.inline-comment-thread {
+    background: var(--surface-slate-dark);
+    border-left: 3px solid var(--accent-amber);
+    margin: 0.35rem 0.5rem;
+    border-radius: var(--radius-sm);
+}
+
+.comment-bubble {
+    background: var(--surface-tint-subtle);
+    border: 1px solid var(--surface-tint-border);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.75rem;
+}
+
+.comment-meta {
+    font-size: 0.75rem;
+    color: var(--accent-amber);
+    margin-bottom: 0.25rem;
+}
+
+.comment-text {
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+}
+
+.comment-input-box textarea {
+    width: 100%;
+    resize: vertical;
+}

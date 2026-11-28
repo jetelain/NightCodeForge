@@ -131,7 +131,7 @@
                     </div>
                     <textarea id="clarification-input-@curQId"
                               data-testid="input-answer-@curQId"
-                              class="agent-question-input form-control-dark question-textarea"
+                              class="agent-question-input forge-input question-textarea"
                               placeholder="@(isMulti ? $"Type your answer for question #{index + 1}..." : "Type your response or select an option above...")"
                               value="@_answerTexts.GetValueOrDefault(index, string.Empty)"
                               @oninput="(e) => OnInputChanged(index, e.Value?.ToString())"></textarea>

@@ -659,31 +659,40 @@ public class EnvironmentDiagnosticShellPageTests : BunitContext
     }
 
     [Fact]
-    public void DiagnosticShellStyles_AreDefinedInAppCss_AndDoNotUseUnlinkedScopedCss()
+    public void DiagnosticShellStyles_AreDefinedInScopedAndSharedCss()
     {
         var webRoot = WebProjectTestHelper.FindWebProjectRoot();
-        var appCssPath = Path.Combine(webRoot, "wwwroot", "css", "app.css");
+        var componentsCssPath = Path.Combine(webRoot, "wwwroot", "css", "components.css");
         var scopedCssPath = Path.Combine(webRoot, "Components", "Pages", "EnvironmentDiagnosticShell.razor.css");
+        var appRazorPath = Path.Combine(webRoot, "Components", "App.razor");
 
-        Assert.True(File.Exists(appCssPath), $"Missing app.css at {appCssPath}");
-        Assert.False(File.Exists(scopedCssPath), $"Unlinked scoped CSS file must not exist because App.razor does not load *.styles.css: {scopedCssPath}");
+        Assert.True(File.Exists(componentsCssPath), $"Missing components.css at {componentsCssPath}");
+        Assert.True(File.Exists(scopedCssPath), $"Missing scoped EnvironmentDiagnosticShell.razor.css at {scopedCssPath}");
+        Assert.True(File.Exists(appRazorPath), $"Missing App.razor at {appRazorPath}");
 
-        var appCss = File.ReadAllText(appCssPath);
-        string[] requiredSelectors =
+        var appRazor = File.ReadAllText(appRazorPath);
+        Assert.Contains("NightCodeForge.Web.styles.css", appRazor, StringComparison.Ordinal);
+
+        var scopedCss = File.ReadAllText(scopedCssPath);
+        string[] scopedSelectors =
         [
             ".diag-shell-page",
             ".diag-target-grid",
             ".diag-preset-btn",
-            ".diag-command-bar",
-            ".forge-btn-danger"
+            ".diag-command-bar"
         ];
 
-        foreach (var selector in requiredSelectors)
+        foreach (var selector in scopedSelectors)
         {
             Assert.True(
-                WebProjectTestHelper.ContainsCssSelector(appCss, selector),
-                $"Expected CSS selector '{selector}' to be defined in app.css");
+                WebProjectTestHelper.ContainsCssSelector(scopedCss, selector),
+                $"Expected CSS selector '{selector}' to be defined in EnvironmentDiagnosticShell.razor.css");
         }
+
+        var componentsCss = File.ReadAllText(componentsCssPath);
+        Assert.True(
+            WebProjectTestHelper.ContainsCssSelector(componentsCss, ".forge-btn-danger"),
+            "Expected CSS selector '.forge-btn-danger' to be defined in components.css");
     }
 
     private void RegisterPageServices(

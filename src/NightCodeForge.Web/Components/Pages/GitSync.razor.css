@@ -1,0 +1,68 @@
+.gitsync-container {
+    padding: 1.75rem 2rem;
+    height: 100%;
+    overflow-y: auto;
+}
+
+.gitsync-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    margin-top: 1rem;
+    align-items: stretch;
+}
+
+.dirty-alert-banner {
+    border-left: 4px solid var(--accent-amber);
+    background: linear-gradient(135deg, var(--tint-amber-xs), transparent);
+    border-radius: var(--radius-md);
+    transition: all var(--transition-normal);
+}
+
+.dirty-alert-banner:hover {
+    box-shadow: var(--shadow-glow-amber);
+}
+
+.mirror-meta .meta-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.65rem 0.85rem;
+    background: var(--surface-tint-subtle);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+}
+
+.mirror-meta .meta-label {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.mirror-meta .meta-val {
+    color: var(--accent-indigo);
+    font-size: 0.85rem;
+    word-break: break-all;
+}
+
+.worktree-list {
+    max-height: 480px;
+    overflow-y: auto;
+}
+
+.worktree-item {
+    background: var(--surface-tint-subtle);
+    border: 1px solid var(--border-subtle);
+    transition: all var(--transition-fast);
+}
+
+.worktree-item:hover {
+    background: var(--surface-tint-hover);
+    border-color: var(--border-accent);
+}
+
+@media (max-width: 1024px) {
+    .gitsync-grid {
+        grid-template-columns: 1fr;
+    }
+}

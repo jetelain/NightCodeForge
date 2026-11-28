@@ -13,14 +13,14 @@
         <div class="terminal-actions">
             <!-- Search Filter -->
             <input type="text"
-                   class="form-control-dark"
+                   class="forge-input"
                    placeholder="Search logs..."
                    style="width: 160px; font-size: 0.78rem; padding: 0.25rem 0.5rem;"
                    @bind="_searchFilter"
                    @bind:event="oninput" />
 
             <!-- Log Level Filter -->
-            <select class="form-control-dark"
+            <select class="forge-select"
                     style="width: 120px; font-size: 0.78rem; padding: 0.25rem 0.5rem;"
                     @bind="_selectedLevel">
                 <option value="All">All Levels</option>

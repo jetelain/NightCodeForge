@@ -20,25 +20,23 @@
         <!-- 1. Left Sidebar: Transcript Navigator -->
         <div class="transcript-sidebar">
             <!-- Mode Switcher: Sessions vs Fleet -->
-            <div style="display: flex; gap: 0.35rem; margin-bottom: 1rem; background: var(--bg-surface); padding: 0.25rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
+            <div class="tr-mode-switcher">
                 <button type="button"
-                        class="forge-btn @(_viewMode == "Sessions" ? "forge-btn-primary" : "forge-btn-ghost")"
-                        style="flex: 1; padding: 0.35rem 0.5rem; font-size: 0.8rem; border-radius: var(--radius-sm);"
+                        class="forge-btn @(_viewMode == "Sessions" ? "forge-btn-primary" : "forge-btn-ghost") tr-mode-btn"
                         @onclick='() => _viewMode = "Sessions"'>
                     📜 Sessions
                 </button>
                 <button type="button"
-                        class="forge-btn @(_viewMode == "Fleet" ? "forge-btn-primary" : "forge-btn-ghost")"
-                        style="flex: 1; padding: 0.35rem 0.5rem; font-size: 0.8rem; border-radius: var(--radius-sm);"
+                        class="forge-btn @(_viewMode == "Fleet" ? "forge-btn-primary" : "forge-btn-ghost") tr-mode-btn"
                         @onclick='() => _viewMode = "Fleet"'>
                     📊 Fleet Analysis (@_fleetAnalyses.Count)
                 </button>
             </div>
 
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <span style="font-size: 1.25rem;">📜</span>
-                    <h4 style="margin: 0; font-weight: 700; font-size: 1.1rem; color: var(--text-primary);">
+            <div class="tr-sidebar-header">
+                <div class="tr-sidebar-title-row">
+                    <span class="tr-sidebar-icon">📜</span>
+                    <h4 class="tr-sidebar-title">
                         Session Transcripts
                     </h4>
                 </div>
@@ -46,15 +44,14 @@
             </div>
 
             <!-- Recent Window Selector & Coverage Badge -->
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
-                <span class="forge-badge" data-testid="sidebar-window-badge" style="font-size: 0.72rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--text-secondary);">
+            <div class="tr-window-row">
+                <span class="forge-badge tr-window-badge" data-testid="sidebar-window-badge">
                     @SidebarWindowBadgeText
                 </span>
-                <div style="display: flex; align-items: center; gap: 0.35rem;">
-                    <label for="sidebar-window-select" style="font-size: 0.74rem; color: var(--text-muted);">Window:</label>
+                <div class="tr-window-controls">
+                    <label for="sidebar-window-select" class="tr-window-label">Window:</label>
                     <select id="sidebar-window-select"
-                            class="forge-input"
-                            style="min-height: 28px; padding: 0.15rem 0.45rem; font-size: 0.76rem; width: auto;"
+                            class="forge-input tr-window-select"
                             value="@WindowSelectValue"
                             @onchange="HandleSidebarWindowSelectChanged">
                         @foreach (var preset in TranscriptAnalysisDefaults.WindowPresets)
@@ -67,30 +64,29 @@
             </div>
 
             <!-- Search Filter -->
-            <div style="margin-bottom: 0.75rem;">
+            <div class="tr-search-wrap">
                 <input type="text"
-                       class="forge-input"
-                       style="padding: 0.45rem 0.75rem; font-size: 0.85rem; min-height: 36px;"
+                       class="forge-input tr-search-input"
                        placeholder="Filter task, stage, model..."
                        @bind="_searchTerm"
                        @bind:event="oninput" />
             </div>
 
             <!-- Status Filter Chips -->
-            <div style="display: flex; gap: 0.35rem; margin-bottom: 1rem; overflow-x: auto; padding-bottom: 0.25rem;">
-                <button type="button" class="forge-btn-ghost @(_selectedFilter == "All" ? "active-filter" : "")" style="padding: 0.2rem 0.55rem; font-size: 0.75rem; border-radius: var(--radius-sm);" @onclick='() => SetFilter("All")'>
+            <div class="tr-filter-chips">
+                <button type="button" class="forge-btn-ghost @(_selectedFilter == "All" ? "active-filter" : "") tr-filter-chip" @onclick='() => SetFilter("All")'>
                     All
                 </button>
-                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Friction" ? "active-filter" : "")" style="padding: 0.2rem 0.55rem; font-size: 0.75rem; border-radius: var(--radius-sm); color: #f87171;" @onclick='() => SetFilter("Friction")'>
+                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Friction" ? "active-filter" : "") tr-filter-chip tr-filter-chip-danger" @onclick='() => SetFilter("Friction")'>
                     ⚠️ Friction
                 </button>
-                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Failed" ? "active-filter" : "")" style="padding: 0.2rem 0.55rem; font-size: 0.75rem; border-radius: var(--radius-sm); color: #f87171;" @onclick='() => SetFilter("Failed")'>
+                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Failed" ? "active-filter" : "") tr-filter-chip tr-filter-chip-danger" @onclick='() => SetFilter("Failed")'>
                     Failed
                 </button>
-                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Completed" ? "active-filter" : "")" style="padding: 0.2rem 0.55rem; font-size: 0.75rem; border-radius: var(--radius-sm); color: #34d399;" @onclick='() => SetFilter("Completed")'>
+                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Completed" ? "active-filter" : "") tr-filter-chip tr-filter-chip-success" @onclick='() => SetFilter("Completed")'>
                     Completed
                 </button>
-                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Waiting" ? "active-filter" : "")" style="padding: 0.2rem 0.55rem; font-size: 0.75rem; border-radius: var(--radius-sm); color: #fbbf24;" @onclick='() => SetFilter("Waiting")'>
+                <button type="button" class="forge-btn-ghost @(_selectedFilter == "Waiting" ? "active-filter" : "") tr-filter-chip tr-filter-chip-warning" @onclick='() => SetFilter("Waiting")'>
                     Waiting
                 </button>
             </div>
@@ -98,16 +94,16 @@
             <!-- File List -->
             @if (_isLoading)
             {
-                <div style="padding: 2rem; text-align: center; color: var(--text-muted);">
+                <div class="tr-sidebar-loading">
                     <div class="spinner-border spinner-border-sm mb-2" role="status"></div>
-                    <p style="font-size: 0.85rem; margin: 0;">Scanning transcripts...</p>
+                    <p class="tr-sidebar-loading-text">Scanning transcripts...</p>
                 </div>
             }
             else if (_filteredTranscripts.Count == 0)
             {
-                <div style="padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: 0.85rem;">
-                    <p style="margin-bottom: 0.75rem;">No session transcripts found.</p>
-                    <button type="button" class="forge-btn forge-btn-outline" style="font-size: 0.8rem; padding: 0.4rem 0.8rem;" @onclick="CreateSampleTranscriptAsync">
+                <div class="tr-sidebar-empty">
+                    <p class="tr-sidebar-empty-text">No session transcripts found.</p>
+                    <button type="button" class="forge-btn forge-btn-outline tr-sample-btn" @onclick="CreateSampleTranscriptAsync">
                         ⚡ Generate Sample
                     </button>
                 </div>
@@ -121,26 +117,26 @@
                         <li class="file-item @(isSelected ? "active" : "")"
                             @onclick="() => SelectTranscript(item)">
                             <span class="badge-status @item.Status.ToLowerInvariant()">@item.Status</span>
-                            <div class="file-info" style="flex: 1; min-width: 0;">
-                                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                                    <strong style="font-size: 0.88rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block;">
+                            <div class="file-info tr-file-info">
+                                <div class="tr-file-top">
+                                    <strong class="tr-file-title">
                                         Task #@item.TaskId: @item.StageId
                                     </strong>
                                     @if (item.HasFriction)
                                     {
-                                        <span class="forge-badge" style="background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); font-size: 0.68rem; padding: 0.05rem 0.35rem; margin-left: 0.35rem; flex-shrink: 0;">
+                                        <span class="forge-badge tr-friction-badge">
                                             ⚠️ Friction
                                         </span>
                                     }
                                 </div>
-                                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.2rem;">
-                                    <small class="text-muted font-mono" style="font-size: 0.75rem;">@item.ModelName</small>
-                                    <div style="display: flex; align-items: center; gap: 0.35rem;">
+                                <div class="tr-file-meta">
+                                    <small class="text-muted font-mono tr-file-meta-val">@item.ModelName</small>
+                                    <div class="tr-file-metrics">
                                         @if (item.TotalErrors > 0)
                                         {
-                                            <small style="color: #f87171; font-size: 0.72rem; font-family: var(--font-mono);">@item.TotalErrors err</small>
+                                            <small class="tr-file-errors">@item.TotalErrors err</small>
                                         }
-                                        <small class="text-muted font-mono" style="font-size: 0.75rem;">@((item.DurationMs / 1000.0).ToString("F0"))s</small>
+                                        <small class="text-muted font-mono tr-file-meta-val">@((item.DurationMs / 1000.0).ToString("F0"))s</small>
                                     </div>
                                 </div>
                             </div>
@@ -167,10 +163,9 @@
                                         OnDiagnoseRequested="OpenDiagnosticsModal" />
 
                 <!-- Canvas Navigation Tabs -->
-                <div style="display: flex; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); margin-bottom: 1.25rem; padding-bottom: 0.5rem; flex-wrap: wrap;">
+                <div class="tr-main-tabs">
                     <button type="button" 
-                            class="forge-btn @(_activeTab == "dialogue" ? "forge-btn-primary" : "forge-btn-ghost")" 
-                            style="padding: 0.4rem 0.95rem; font-size: 0.85rem;"
+                            class="forge-btn @(_activeTab == "dialogue" ? "forge-btn-primary" : "forge-btn-ghost") tr-main-tab-btn" 
                             @onclick='() => _activeTab = "dialogue"'>
                         💬 Turn-by-Turn Dialogue (@_selectedTranscriptDetail.Turns.Count)
                     </button>
@@ -178,8 +173,7 @@
                     @if (_selectedTranscriptDetail.Analysis != null)
                     {
                         <button type="button" 
-                                class="forge-btn @(_activeTab == "analysis" ? "forge-btn-primary" : "forge-btn-ghost")" 
-                                style="padding: 0.4rem 0.95rem; font-size: 0.85rem; @(_selectedTranscriptDetail.Analysis.HasFriction ? "border-color: rgba(239, 68, 68, 0.4);" : "")"
+                                class="forge-btn @(_activeTab == "analysis" ? "forge-btn-primary" : "forge-btn-ghost") tr-main-tab-btn @(_selectedTranscriptDetail.Analysis.HasFriction ? "tr-friction-tab" : "")" 
                                 @onclick='() => _activeTab = "analysis"'>
                             📊 Analysis &amp; Friction @(_selectedTranscriptDetail.Analysis.HasFriction ? "⚠️" : "🟢")
                         </button>
@@ -188,8 +182,7 @@
                     @if (!string.IsNullOrWhiteSpace(_selectedTranscriptDetail.SystemPrompt) || _selectedTranscriptDetail.AvailableTools.Count > 0)
                     {
                         <button type="button" 
-                                class="forge-btn @(_activeTab == "environment" ? "forge-btn-primary" : "forge-btn-ghost")" 
-                                style="padding: 0.4rem 0.95rem; font-size: 0.85rem;"
+                                class="forge-btn @(_activeTab == "environment" ? "forge-btn-primary" : "forge-btn-ghost") tr-main-tab-btn" 
                                 @onclick='() => _activeTab = "environment"'>
                             ⚙️ Environment &amp; Tools (@_selectedTranscriptDetail.AvailableTools.Count)
                         </button>
@@ -198,16 +191,14 @@
                     @if (!string.IsNullOrWhiteSpace(_selectedTranscriptDetail.ModelCallsMarkdown))
                     {
                         <button type="button" 
-                                class="forge-btn @(_activeTab == "model_calls" ? "forge-btn-primary" : "forge-btn-ghost")" 
-                                style="padding: 0.4rem 0.95rem; font-size: 0.85rem;"
+                                class="forge-btn @(_activeTab == "model_calls" ? "forge-btn-primary" : "forge-btn-ghost") tr-main-tab-btn" 
                                 @onclick='() => _activeTab = "model_calls"'>
                             📡 Model Call Snapshots
                         </button>
                     }
 
                     <button type="button" 
-                            class="forge-btn @(_activeTab == "raw" ? "forge-btn-primary" : "forge-btn-ghost")" 
-                            style="padding: 0.4rem 0.95rem; font-size: 0.85rem;"
+                            class="forge-btn @(_activeTab == "raw" ? "forge-btn-primary" : "forge-btn-ghost") tr-main-tab-btn" 
                             @onclick='() => _activeTab = "raw"'>
                         📄 Raw Markdown
                     </button>
@@ -216,11 +207,11 @@
                 <!-- Tab 1: Dialogue -->
                 @if (_activeTab == "dialogue")
                 {
-                    <div class="transcript-dialogue chat-messages-container" style="display: flex; flex-direction: column; gap: 0.75rem;">
+                    <div class="transcript-dialogue chat-messages-container tr-dialogue-stack">
                         @if (_selectedTranscriptDetail.Turns.Count == 0)
                         {
                             <!-- Fallback to rendered HTML from raw markdown if turn markers weren't present -->
-                            <div class="card-surface p-4 font-sans" style="line-height: 1.7; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
+                            <div class="card-surface p-4 font-sans tr-fallback-markdown">
                                 @MarkdownHelper.ToMarkupString(_selectedTranscriptDetail.RawMarkdown, TranscriptLinkContext)
                             </div>
                         }
@@ -258,7 +249,7 @@
                                         }
                                         else if (!string.IsNullOrWhiteSpace(turn.Content))
                                         {
-                                            <div class="chat-content-wrap forge-markdown turn-content-markdown" style="font-size: 0.88rem; line-height: 1.6;">
+                                            <div class="chat-content-wrap forge-markdown turn-content-markdown tr-turn-content">
                                                 @MarkdownHelper.ToMarkupString(turn.Content, TranscriptLinkContext)
                                             </div>
                                         }
@@ -277,47 +268,47 @@
                     }
                     else
                     {
-                        <div class="card-surface p-4 text-center text-muted" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 3rem 1.5rem;">
-                            <p style="margin: 0; font-size: 0.92rem;">Analysis data is not available for this transcript.</p>
+                        <div class="card-surface p-4 text-center text-muted tr-analysis-empty">
+                            <p class="tr-analysis-empty-text">Analysis data is not available for this transcript.</p>
                         </div>
                     }
                 }
                 <!-- Tab 3: Environment -->
                 else if (_activeTab == "environment")
                 {
-                    <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-                        <h4 style="font-weight: 700; margin-bottom: 1rem; color: var(--text-primary);">Available Tools Catalog</h4>
-                        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem;">
+                    <div class="card-surface p-4 tr-panel-card">
+                        <h4 class="tr-panel-heading">Available Tools Catalog</h4>
+                        <div class="tr-chip-wrap">
                             @foreach (var tool in _selectedTranscriptDetail.AvailableTools)
                             {
-                                <span class="forge-badge badge-teal" style="font-size: 0.85rem; padding: 0.35rem 0.75rem;">🔧 @tool</span>
+                                <span class="forge-badge badge-teal tr-env-badge">🔧 @tool</span>
                             }
                         </div>
 
                         @if (_selectedTranscriptDetail.ActiveSkills.Count > 0)
                         {
-                            <h4 style="font-weight: 700; margin-bottom: 1rem; color: var(--text-primary);">Active Skills</h4>
-                            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem;">
+                            <h4 class="tr-panel-heading">Active Skills</h4>
+                            <div class="tr-chip-wrap">
                                 @foreach (var skill in _selectedTranscriptDetail.ActiveSkills)
                                 {
-                                    <span class="forge-badge badge-indigo" style="font-size: 0.85rem; padding: 0.35rem 0.75rem;">📚 @skill</span>
+                                    <span class="forge-badge badge-indigo tr-env-badge">📚 @skill</span>
                                 }
                             </div>
                         }
 
                         @if (!string.IsNullOrWhiteSpace(_selectedTranscriptDetail.SystemPrompt))
                         {
-                            <h4 style="font-weight: 700; margin-bottom: 0.75rem; color: var(--text-primary);">Full Fidelity System Prompt</h4>
-                            <pre style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem; font-size: 0.85rem; white-space: pre-wrap; color: var(--text-secondary); max-height: 450px; overflow-y: auto;"><code>@_selectedTranscriptDetail.SystemPrompt</code></pre>
+                            <h4 class="tr-panel-heading-prompt">Full Fidelity System Prompt</h4>
+                            <pre class="tr-system-prompt-pre"><code>@_selectedTranscriptDetail.SystemPrompt</code></pre>
                         }
                     </div>
                 }
                 <!-- Tab 3: Model Calls -->
                 else if (_activeTab == "model_calls")
                 {
-                    <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-                        <h4 style="font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary);">Model Calls (Requests As Sent To The LLM)</h4>
-                        <p class="text-muted" style="font-size: 0.85rem; margin-bottom: 1.25rem;">
+                    <div class="card-surface p-4 tr-panel-card">
+                        <h4 class="tr-panel-heading-tight">Model Calls (Requests As Sent To The LLM)</h4>
+                        <p class="text-muted tr-panel-subdesc">
                             Inspects delta changes across successive requests, rewritten history, and tool declarations.
                         </p>
                         <div class="model-calls-content">
@@ -328,20 +319,20 @@
                 <!-- Tab 4: Raw Markdown -->
                 else if (_activeTab == "raw")
                 {
-                    <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-                        <pre style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem; font-size: 0.82rem; white-space: pre-wrap; color: var(--text-secondary); max-height: 600px; overflow-y: auto;"><code>@_selectedTranscriptDetail.RawMarkdown</code></pre>
+                    <div class="card-surface p-4 tr-panel-card">
+                        <pre class="tr-raw-pre"><code>@_selectedTranscriptDetail.RawMarkdown</code></pre>
                     </div>
                 }
             }
             else
             {
-                <div class="card-surface p-5 text-center text-muted" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 4rem 2rem; margin: auto 0;">
-                    <span style="font-size: 3rem; display: block; margin-bottom: 1rem;">📜</span>
-                    <h3 style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.5rem;">No Transcript Selected</h3>
-                    <p style="max-width: 450px; margin: 0 auto 1.5rem auto; font-size: 0.92rem;">
+                <div class="card-surface p-5 text-center text-muted tr-empty-hero">
+                    <span class="tr-empty-hero-icon">📜</span>
+                    <h3 class="tr-empty-hero-title">No Transcript Selected</h3>
+                    <p class="tr-empty-hero-desc">
                         Select a session transcript from the sidebar to review the turn-by-turn conversation trace, tool execution parameters, and model call snapshots.
                     </p>
-                    <div style="display: flex; justify-content: center; gap: 0.75rem; flex-wrap: wrap;">
+                    <div class="tr-empty-hero-actions">
                         <button type="button" class="forge-btn forge-btn-outline" @onclick='() => _viewMode = "Fleet"'>
                             📊 View Fleet Analysis (@_fleetAnalyses.Count)
                         </button>
@@ -366,14 +357,6 @@
                       OnClosed="() => _showDiagnosticsModal = false"
                       OnRemediationApplied="HandleRemediationApplied" />
 }
-
-<style>
-    .active-filter {
-        background: rgba(99, 102, 241, 0.2) !important;
-        color: #ffffff !important;
-        border-color: var(--accent-indigo) !important;
-    }
-</style>
 
 @code {
     [Parameter] public int? WorkspaceId { get; set; }

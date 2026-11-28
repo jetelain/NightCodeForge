@@ -37,7 +37,7 @@
             @if (Session.WorkspaceSessions.Count > 0)
             {
                 <div class="session-dropdown-container">
-                    <select class="form-control-dark session-select"
+                    <select class="forge-select session-select"
                             value="@Session.ActiveConversationId"
                             @onchange="HandleSessionSelectedAsync"
                             disabled="@Session.IsGenerating"
@@ -114,7 +114,7 @@
                     @if (!string.IsNullOrWhiteSpace(Session.LatestFullTranscriptMarkdown))
                     {
                         <div class="transcript-actions-bar">
-                            <button type="button" class="forge-btn forge-btn-secondary btn-sm" @onclick="CopyTranscriptAsync">
+                            <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm" @onclick="CopyTranscriptAsync">
                                 📋 Copy Markdown
                             </button>
                             @if (!string.IsNullOrEmpty(Session.LatestTranscriptPath))
@@ -143,7 +143,7 @@
                 <span class="system-prompt-title">Custom Architect System Prompt (Optional)</span>
                 <span class="font-mono text-muted" style="font-size: 0.75rem;">Overrides default discovery instructions</span>
             </div>
-            <textarea class="form-control-dark font-mono system-prompt-textarea" 
+            <textarea class="forge-input font-mono system-prompt-textarea" 
                       rows="2" 
                       @bind="Session.CustomSystemPrompt"
                       @bind:after="HandleConfigChangedAsync"
@@ -526,7 +526,7 @@
             <!-- Chat Input Area -->
             <div class="chat-input-area">
                 <div class="ideation-composer-attachments-bar">
-                    <label class="forge-btn forge-btn-secondary btn-xs ideation-file-drop-zone"
+                    <label class="forge-btn forge-btn-secondary forge-btn-xs ideation-file-drop-zone"
                            title="Drop or select files to store as workspace attachments">
                         <InputFile id="ideation-attachment-file-input"
                                    class="ideation-input-file"
@@ -539,7 +539,7 @@
                     <div class="ideation-host-file-group">
                         <input id="ideation-host-file-input"
                                type="text"
-                               class="form-control-dark attach-host-file-input"
+                               class="forge-input attach-host-file-input"
                                placeholder="Attach host file path (e.g. C:\dev\poc\router-spikes.md)..."
                                @bind="_hostFilePathInput"
                                @bind:event="oninput"
@@ -547,7 +547,7 @@
                                aria-label="Host File Path" />
                         <button id="btn-attach-host-file"
                                 type="button"
-                                class="forge-btn forge-btn-secondary btn-xs attach-host-file-btn"
+                                class="forge-btn forge-btn-secondary forge-btn-xs attach-host-file-btn"
                                 @onclick="HandleAttachHostFileAsync"
                                 disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null || string.IsNullOrWhiteSpace(_hostFilePathInput))">
                             🔗 Attach Host File
@@ -611,7 +611,7 @@
                 }
 
                 <textarea id="@ComposerTextareaElementId"
-                          class="form-control-dark chat-textarea" 
+                          class="forge-input chat-textarea" 
                           rows="3" 
                           @bind="_userInput" 
                           @bind:event="oninput" 
@@ -736,7 +736,7 @@
                         <div class="workspace-attachments-toolbar">
                             <input id="ideation-attachment-search-input"
                                    type="text"
-                                   class="form-control-dark workspace-attachments-search"
+                                   class="forge-input workspace-attachments-search"
                                    placeholder="Filter workspace attachments by title, source, or #id..."
                                    @bind="_attachmentSearchQuery"
                                    @bind:event="oninput" />
@@ -781,19 +781,19 @@
                                         </div>
                                         <div class="workspace-attachment-actions">
                                             <button type="button"
-                                                    class="forge-btn forge-btn-secondary btn-xs attachment-cite-btn"
+                                                    class="forge-btn forge-btn-secondary forge-btn-xs attachment-cite-btn"
                                                     @onclick="() => CiteAttachmentInChat(att)"
                                                     disabled="@Session.IsGenerating"
                                                     title="Insert @AttachmentPresentationHelper.FormatCitationToken(att.Id) into composer">
                                                 💬 Cite in Chat
                                             </button>
                                             <button type="button"
-                                                    class="forge-btn forge-btn-secondary btn-xs attachment-preview-btn"
+                                                    class="forge-btn forge-btn-secondary forge-btn-xs attachment-preview-btn"
                                                     @onclick="() => OpenAttachmentPreview(att.Id)">
                                                 👁️ Preview
                                             </button>
                                             <button type="button"
-                                                    class="forge-btn forge-btn-danger btn-xs attachment-delete-btn"
+                                                    class="forge-btn forge-btn-danger forge-btn-xs attachment-delete-btn"
                                                     @onclick="() => OpenAttachmentDeleteConfirm(att.Id)">
                                                 🗑️ Delete
                                             </button>

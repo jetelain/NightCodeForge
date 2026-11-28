@@ -1,0 +1,194 @@
+.wn-card {
+    padding: 2rem;
+}
+
+.wn-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 2rem;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+}
+
+.wn-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.wn-header-icon {
+    font-size: 1.75rem;
+}
+
+.wn-title {
+    font-weight: 700;
+    font-size: 1.35rem;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.wn-perm-badge {
+    padding: 0.3rem 0.75rem;
+    font-size: 0.82rem;
+}
+
+.wn-subtitle {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+    max-width: 820px;
+}
+
+.wn-header-actions {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.wn-request-btn {
+    padding: 0.65rem 1.4rem;
+    font-size: 0.92rem;
+    font-weight: 600;
+}
+
+.wn-test-btn {
+    padding: 0.65rem 1.25rem;
+    font-size: 0.92rem;
+}
+
+.wn-advisory-info {
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-lg);
+    background: var(--tint-blue-xs);
+    border: 1px solid var(--border-blue);
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.wn-advisory-danger {
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-lg);
+    background: var(--tint-crimson-xs);
+    border: 1px solid var(--border-crimson);
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.wn-advisory-icon {
+    font-size: 1.5rem;
+    line-height: 1;
+}
+
+.wn-advisory-body {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+.wn-advisory-heading {
+    color: var(--text-primary);
+}
+
+.wn-advisory-text {
+    margin: 0.35rem 0 0 0;
+}
+
+.wn-prefs-subcard {
+    padding: 1.75rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+}
+
+.wn-prefs-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin: 0 0 1.25rem 0;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.wn-master-card {
+    margin-bottom: 1.5rem;
+    padding: 1.1rem 1.25rem;
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+}
+
+.wn-master-label {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+    display: block;
+    margin-bottom: 0.25rem;
+    cursor: pointer;
+}
+
+.wn-subjects-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.wn-subject-card {
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    transition: opacity 0.2s ease;
+}
+
+.wn-subject-card.disabled {
+    opacity: 0.55;
+}
+
+.wn-subject-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.wn-subject-label {
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: var(--text-primary);
+    margin: 0;
+    cursor: pointer;
+}
+
+.wn-subject-code-badge {
+    font-size: 0.72rem;
+    padding: 0.15rem 0.45rem;
+}
+
+.wn-switch-desc {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    display: block;
+}
+
+.wn-checkbox {
+    width: 1.25rem;
+    height: 1.25rem;
+    cursor: pointer;
+}

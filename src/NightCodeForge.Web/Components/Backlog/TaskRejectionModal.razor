@@ -16,7 +16,7 @@
                         Reject Task #@TargetTask.Id
                     </h3>
                 </div>
-                <button type="button" class="btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
+                <button type="button" class="forge-btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
             </div>
 
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 1rem;">
@@ -33,7 +33,7 @@
                     </label>
                     <textarea id="rejection-reason-input"
                               data-testid="reject-reason-input"
-                              class="form-control-dark font-mono"
+                              class="forge-input font-mono"
                               rows="3"
                               style="width: 100%; font-size: 0.85rem; padding: 0.5rem;"
                               placeholder="Reason for rejecting this task (e.g. duplicate, obsolete, out of scope)..."

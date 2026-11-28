@@ -1,0 +1,89 @@
+.workspace-empty-hero {
+    background: radial-gradient(ellipse at top, var(--tint-indigo-md) 0%, var(--bg-scrim-soft) 75%), var(--bg-card);
+    border: 1px solid var(--border-accent);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg), var(--shadow-glow-indigo);
+    padding: 2.5rem 2rem;
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+}
+
+.workspace-empty-hero::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 20%;
+    right: 20%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent-indigo), transparent);
+}
+
+.empty-hero-content {
+    max-width: 680px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.empty-hero-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: var(--tint-indigo-sm);
+    border: 1px solid var(--border-indigo);
+    padding: 0.3rem 0.85rem;
+    border-radius: var(--radius-full);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-indigo);
+    margin-bottom: 1.25rem;
+}
+
+.empty-hero-title {
+    font-size: 1.85rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    margin: 0 0 0.85rem 0;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+}
+
+.empty-hero-desc {
+    font-size: 0.95rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+    margin: 0 0 1.5rem 0;
+}
+
+.empty-hero-features {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.6rem;
+    margin-bottom: 2rem;
+}
+
+.feature-chip {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+}
+
+.hero-launch-btn {
+    font-size: 1rem;
+    padding: 0.75rem 1.75rem;
+    font-weight: 700;
+    box-shadow: var(--shadow-glow-indigo-lg);
+    transition: all var(--transition-fast);
+}
+
+.hero-launch-btn:hover {
+    box-shadow: var(--shadow-glow-indigo-xl);
+    transform: translateY(-2px);
+}

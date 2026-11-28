@@ -12,24 +12,23 @@
 <div class="task-by-file-page" id="task-by-file-page">
     @if (_isResolving)
     {
-        <div class="card-surface card-glass" id="task-by-file-loading" style="padding: 2.5rem 1.5rem; text-align: center; color: var(--text-muted); border-radius: var(--radius-lg); border: 1px solid var(--border-subtle); margin-top: 1rem;">
-            <div class="status-dot running" style="margin: 0 auto 1rem auto; width: 14px; height: 14px;"></div>
-            <h3 style="color: var(--text-primary); font-size: 1.1rem; margin-bottom: 0.35rem;">Resolving Task File…</h3>
-            <p style="font-size: 0.88rem; margin: 0;">Looking up <code>@PathQuery</code> in workspace <strong>@(WorkspaceState.ActiveWorkspace?.Name ?? $"#{TargetWorkspaceId}")</strong>.</p>
+        <div class="card-surface card-glass task-by-file-state-card task-by-file-loading" id="task-by-file-loading">
+            <div class="status-dot running task-by-file-spinner"></div>
+            <h3 class="task-by-file-loading-title">Resolving Task File…</h3>
+            <p class="task-by-file-loading-desc">Looking up <code>@PathQuery</code> in workspace <strong>@(WorkspaceState.ActiveWorkspace?.Name ?? $"#{TargetWorkspaceId}")</strong>.</p>
         </div>
     }
     else if (_result is { Outcome: not TaskFileResolutionOutcome.TaskFound and not TaskFileResolutionOutcome.FallbackToFileViewer })
     {
-        <div class="card-surface card-glass" id="task-by-file-not-found" style="padding: 2.5rem 1.5rem; text-align: center; border-radius: var(--radius-lg); border: 1px solid var(--border-subtle); margin-top: 1rem;">
-            <div style="font-size: 2.5rem; margin-bottom: 0.75rem;">📂</div>
-            <h2 style="color: var(--text-primary); font-size: 1.25rem; margin-bottom: 0.5rem;">Task File Not Found</h2>
-            <p style="color: var(--text-secondary); font-size: 0.9rem; max-width: 520px; margin: 0 auto 1.5rem auto;">
+        <div class="card-surface card-glass task-by-file-state-card" id="task-by-file-not-found">
+            <div class="task-by-file-empty-icon">📂</div>
+            <h2 class="task-by-file-not-found-title">Task File Not Found</h2>
+            <p class="task-by-file-not-found-desc">
                 @(_result.ErrorMessage ?? $"Could not resolve '{PathQuery}'.")
             </p>
             <a id="task-by-file-backlog-link"
                href="@WorkspaceState.GetPath("backlog")"
-               class="forge-btn forge-btn-primary"
-               style="text-decoration: none; padding: 0.45rem 1rem;">
+               class="forge-btn forge-btn-primary task-by-file-backlog-link">
                 ← Return to Backlog &amp; DAG
             </a>
         </div>

@@ -1,0 +1,110 @@
+.wsl-platform-card {
+    background: var(--tint-indigo-xs);
+    border: 1px solid var(--border-indigo);
+    border-radius: var(--radius-md);
+    padding: 1rem 1.15rem;
+}
+
+.wsl-platform-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.platform-icon { font-size: 1.4rem; }
+.platform-title-row { display: flex; align-items: center; gap: 0.6rem; }
+.platform-title { font-size: 0.88rem; color: var(--text-primary); }
+.platform-desc { font-size: 0.8rem; color: var(--text-secondary); margin: 0.2rem 0 0 0; }
+
+.execution-modes-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.85rem;
+    margin-top: 0.4rem;
+}
+
+.mode-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1rem;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+    display: flex;
+    flex-direction: column;
+}
+
+.mode-card:hover {
+    border-color: var(--border-focus);
+    background: var(--bg-card-hover);
+}
+
+.mode-card.selected {
+    border-color: var(--accent-indigo);
+    background: var(--tint-indigo-xs);
+    box-shadow: var(--shadow-glow-indigo);
+}
+
+.mode-card-header {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.5rem;
+}
+
+.mode-icon { font-size: 1.3rem; }
+.mode-card-title { display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem; }
+.mode-desc { font-size: 0.78rem; color: var(--text-secondary); margin: 0; line-height: 1.4; }
+
+.mode-field-subgroup {
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.mode-sublabel {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+.mode-warning-note {
+    margin-top: 0.75rem;
+    font-size: 0.75rem;
+    color: var(--accent-amber);
+}
+
+.agent-profile-optin-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.15rem;
+}
+
+.checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    cursor: pointer;
+}
+
+.forge-checkbox {
+    width: 17px;
+    height: 17px;
+    cursor: pointer;
+    accent-color: var(--accent-indigo);
+}
+
+.checkbox-label { font-size: 0.88rem; color: var(--text-primary); cursor: pointer; }
+.checkbox-desc { font-size: 0.8rem; color: var(--text-secondary); margin: 0.35rem 0 0 1.65rem; line-height: 1.4; }
+
+.dedicated-profile-panel {
+    margin-left: 1.65rem;
+    padding: 1rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}

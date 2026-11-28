@@ -319,7 +319,15 @@ public class TaskExecutionInspectorComponentTests : BunitContext
 
         var selector = cut.FindComponent<StageRunSelector>();
         Assert.NotNull(selector);
-        Assert.Contains("position: sticky", cut.Markup);
+        Assert.NotNull(cut.Find(".tei-run-selector-sticky"));
+        var inspectorCssPath = Path.Combine(
+            WebProjectTestHelper.FindWebProjectRoot(),
+            "Components",
+            "Monitoring",
+            "TaskExecutionInspector.razor.css");
+        var inspectorCss = await File.ReadAllTextAsync(inspectorCssPath);
+        Assert.Contains(".tei-run-selector-sticky", inspectorCss);
+        Assert.Contains("position: sticky", inspectorCss);
         Assert.Contains("Pipeline Stages &amp; Runs", cut.Markup);
     }
 

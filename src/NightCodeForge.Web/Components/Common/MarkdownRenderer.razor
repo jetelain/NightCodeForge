@@ -2,7 +2,7 @@
 
 @if (!string.IsNullOrEmpty(Content))
 {
-    <div class="markdown-body @Class">
+    <div class="forge-markdown @Class">
         @MarkdownHelper.ToMarkupString(Content, Context)
     </div>
 }
