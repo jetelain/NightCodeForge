@@ -95,6 +95,7 @@ Define strongly-typed shared models in `NightCodeForge.Core` used identically by
      - `bool AutoMergeDowngraded`
      - `string? Notice` (e.g. skip reason or same-model-family warning)
 8. **`TaskSecurityReport` & `TaskSecurityReportExtractor` (`NightCodeForge.Core`):**
+   - Define both `PipelineDataBagKeys.SastReport` (`"sast.report"`) and `PipelineDataBagKeys.SecurityGuardrailReport` (`"security.guardrail.report"`) in Step 12.7A so `TaskSecurityReportExtractor` compiles cleanly before Step 12.7B populates the guardrail report.
    - Aggregates `SecurityScannerReport? SastReport` (from `PipelineDataBagKeys.SastReport`) and `SecurityScannerReport? GuardrailReport` (from `PipelineDataBagKeys.SecurityGuardrailReport`, populated in Step 12.7B) into one unified task-level model:
      - `IReadOnlyList<SecurityFinding> AllFindings` (combined, deterministically ordered)
      - `IReadOnlyList<SecurityFinding> HumanReviewFindings` (`Disposition == HumanReviewRequired`)
@@ -150,12 +151,14 @@ Define strongly-typed shared models in `NightCodeForge.Core` used identically by
    - **Default Ignore Globs:** Always exclude VCS and build output directories by default (`**/.git/**,**/bin/**,**/obj/**,**/node_modules/**,**/TestResults/**,**/target/**,**/.nightcodeforge/**`), merged with any configured `IgnoreGlobs`.
 4. **Companion Provisioning & Missing Tool Policy:**
    - Register `Microsoft.CST.DevSkim.CLI` (`ToolCommand: "devskim"`, `PackageId: "Microsoft.CST.DevSkim.CLI"`, `ApplicableStacks: [CodeStack.Universal]`) in [`CompanionToolInstaller`](../../src/NightCodeForge.Infrastructure/Execution/CompanionToolInstaller.cs) (`ICompanionToolInstaller`).
+   - Add single-tool `EnsureToolInstalledAsync(string command, bool useWsl = false, string? wslDistribution = null, CancellationToken ct = default)` to `ICompanionToolInstaller` / `CompanionToolInstaller` (used by Step 12.7A for `devskim` and reused by Step 12.7B for `diffguard`).
+   - Respect [`SecurityOptions.AirGappedMode`](../../src/NightCodeForge.Core/Security/SecurityOptions.cs): never attempt `dotnet tool install` downloads when `AirGappedMode == true`; instead fall straight through to the missing-tool policy below.
    - Verify tool availability before scanning:
      - If `devskim` is missing and `AllowMissingTool == true`, skip gracefully with `UnavailableCommandSuffix`, set `sast.gate.status = "skipped"`, persist a `SecurityScanStatus.Skipped` `SecurityScannerReport` with an explanatory `Notice`, and log a warning (never report `"Passed"` when skipped).
      - Otherwise (default), fail fast with an actionable prerequisite error instructing how to install `dotnet tool install -g Microsoft.CST.DevSkim.CLI` (including inside WSL2 on Windows) — no silent fallback ([AGENTS.md](../../AGENTS.md)).
 
 ### 4.3 Unified Settings Foundation (`SecuritySettings` / `SecuritySastOptions` & `ISecuritySettingsService`)
-Define the unified security configuration contracts in `NightCodeForge.Core` (implemented in `NightCodeForge.Infrastructure` and extended with `SecurityGuardrailOptions` in Step 12.7B, then surfaced in one UI tab in Step 12.7C):
+Define the unified security configuration contracts in `NightCodeForge.Core` (implemented in `NightCodeForge.Infrastructure` and extended with `SecurityGuardrailOptions` in Step 12.7B, then surfaced in one UI tab in Step 12.7C). Keep `SecuritySettings` / `SecuritySastOptions` distinct from the existing [`NightCodeForge.Core.Security.SecurityOptions`](../../src/NightCodeForge.Core/Security/SecurityOptions.cs) (which governs CSP and `AirGappedMode`):
 
 1. **`SecuritySastOptions`:**
    - `bool Enabled = true`
@@ -167,9 +170,10 @@ Define the unified security configuration contracts in `NightCodeForge.Core` (im
    - `string? CustomCommand`
 2. **`SecuritySettings` Container:**
    - Holds `SecuritySastOptions Sast { get; set; } = new();` (and will hold `SecurityGuardrailOptions Guardrail` in Step 12.7B).
-3. **`ISecuritySettingsService`:**
-   - Resolves effective global settings and optional per-workspace overrides (e.g. persisted in app config / `.nightcodeforge/security.json` and merging `.nightcodeforge/config.json` SAST fields).
-   - Provides `AddSastIgnoredRuleAsync(string ruleId, int? workspaceId = null, ...)` for 1-click rule suppression (consumed in Step 12.7C) and `ResetToDefaultsAsync(...)`.
+3. **`ISecuritySettingsService` & Persistence:**
+   - Persist global settings and optional per-workspace overrides in `AppDbContext.SystemSettings` (following the existing pattern of [`GlobalOptimizationSettingsService`](../../src/NightCodeForge.Infrastructure/Data/GlobalOptimizationSettingsService.cs) / [`WebSearchSettingsService`](../../src/NightCodeForge.Infrastructure/Data/WebSearchSettingsService.cs)), merged with repository `.nightcodeforge/config.json` SAST fields.
+   - Explicit resolution precedence (highest to lowest): `PipelineDataBag` / stage `ConfigurationJson` overrides > per-workspace UI overrides > `.nightcodeforge/config.json` > global UI settings > code defaults.
+   - Provides `AddSastIgnoredRuleAsync(string ruleId, int? workspaceId = null, ...)` for 1-click rule suppression (consumed in Step 12.7C) and `ResetToDefaultsAsync(int? workspaceId = null, ...)`.
 4. **`.nightcodeforge/config.json`, Stage Config & DataBag Compatibility:**
    - Extend [`WorkspaceProjectConfig`](../../src/NightCodeForge.Core/Domain/CodeStack.cs) (deserialized case-insensitively) with `sastEnabled`, `sastFailSeverity`, `sastIgnoreRules`, `sastIgnoreGlobs`, `sastAllowMissingTool`, `sastTimeoutSeconds`.
    - Validate `sastFailSeverity` against `SecurityFindingSeverity` (plus DevSkim aliases `Important` → `High`, `Moderate` → `Medium`, `BestPractice` → `Low`, `ManualReview`/`Informational` → `Info`); fail fast with a clear validation error on unrecognized values.
@@ -184,20 +188,23 @@ Define the unified security configuration contracts in `NightCodeForge.Core` (im
    - Apply case-insensitive `IgnoreRules` filtering as defense-in-depth on diff-scoped findings.
    - Tag findings with `Severity >= effectiveFailThreshold` as `Disposition = SecurityFindingDisposition.AgentLoopback`.
    - Tag findings with `Severity < effectiveFailThreshold` as `Disposition = SecurityFindingDisposition.Advisory`.
-3. **DataBag Persistence ([`PipelineDataBagKeys`](../../src/NightCodeForge.Core/Workflow/PipelineDataBagKeys.cs)):**
+3. **DataBag & Historical Turn Persistence ([`PipelineDataBagKeys`](../../src/NightCodeForge.Core/Workflow/PipelineDataBagKeys.cs)):**
    - Define named constants (no magic strings/numbers):
      - `PipelineDataBagKeys.SastReport` (`"sast.report"`) — serialized `SecurityScannerReport` (latest run overwrites prior run so Stage 6 re-run updates the task's current SAST state).
+     - `PipelineDataBagKeys.SecurityGuardrailReport` (`"security.guardrail.report"`) — serialized `SecurityScannerReport` placeholder key (populated in Step 12.7B) defined here so `TaskSecurityReportExtractor` compiles cleanly.
      - `PipelineDataBagKeys.SastGateStatus` (`"sast.gate.status"`) — `"passed"`, `"warning"`, `"failed"`, or `"skipped"`.
      - `PipelineDataBagKeys.SastFindingsSummary` (`"sast.findings.summary"`) — concise summary string.
      - `PipelineDataBagKeys.SastFailureReason` (`"sast.failure.reason"`) — structured markdown diagnostics (cleared on pass/skip).
+   - **Per-Run Inspector Metadata:** In addition to writing `PipelineDataBagKeys.SastReport`, attach the serialized `SecurityScannerReport` JSON to the `StageTurnRole.ToolResult` turn's `MetadataJson` (persisted by `CompositeDeterministicStage` / `DeterministicSastStage`), so Step 12.7C's `StageConversationViewer.razor` can render historical Stage 4 failed loopback findings even after subsequent retries or Stage 6 overwrite `PipelineDataBagKeys.SastReport`.
    - Ensure [`StartupRecoveryService`](../../src/NightCodeForge.Core/Services/StartupRecoveryService.cs) clears stale `SastReport`, `SastGateStatus`, `SastFindingsSummary`, and `SastFailureReason` when resetting interrupted/recovered task state where appropriate.
 4. **Loopback Diagnostic Artifact:**
    - On policy breach (`BlockingCount > 0`):
      - Format a structured markdown report containing severity counts and a violation table (Rule ID, Severity, `FilePath:StartLine`, Message/Description, Recommendation).
      - Store in `PipelineDataBagKeys.SastFailureReason` and `PipelineDataBagKeys.StageOutput(StageId)` (preserving historical Stage 4 loopback transcripts/outputs even after subsequent remediation passes).
-     - Resolve target stage (`bag.Get<string>(PipelineDataBagKeys.LoopBackId) ?? LoopBackStageId`, defaulting to `StandardStageIds.Implementation`) and return `StageExecutionResult.Failure(errorMessage, loopBackStageId: targetStage)`.
+     - Resolve target stage (`bag.Get<string>(PipelineDataBagKeys.LoopBackId) ?? LoopBackStageId`, defaulting to `StandardStageIds.Implementation`) and return `StageExecutionResult.Failure(markdownReport, loopBackStageId: targetStage)`. `TaskOrchestrator.PopulateDiagnosticsIntoDataBag` records that failure message into `PipelineDataBagKeys.CompilerErrors`, which Stage 3 (`Implementation`) renders under `[Prior Diagnostic Failures to Remediate]`.
 5. **Real-Time SignalR Telemetry:**
-   - Emit deterministic gate completion telemetry via `IAgentActivityStreamer` and bridge it in [`SignalRActivityBridgeService`](../../src/NightCodeForge.Infrastructure/Hubs/SignalRActivityBridgeService.cs) to [`IOrchestratorHubClient.ReceiveDeterministicGateResult`](../../src/NightCodeForge.Infrastructure/Hubs/IOrchestratorHubClient.cs) (`gateName = "sast"`, `passed`, `metricsSummary`).
+   - Extend [`AgentActivityKind`](../../src/NightCodeForge.Core/Streaming/AgentActivityModels.cs) with `DeterministicGateResult` and add canonical keys in `AgentActivityMetadataKeys` (`GateName`, `GatePassed`, `MetricsSummary`).
+   - Emit `AgentActivityKind.DeterministicGateResult` via `IAgentActivityStreamer` and handle it in [`SignalRActivityBridgeService.DispatchActivityEventAsync`](../../src/NightCodeForge.Infrastructure/Hubs/SignalRActivityBridgeService.cs) to invoke [`IOrchestratorHubClient.ReceiveDeterministicGateResult`](../../src/NightCodeForge.Infrastructure/Hubs/IOrchestratorHubClient.cs) (`gateName = "sast"`, `passed`, `metricsSummary`), providing one shared telemetry path reused by Step 12.7B (`gateName = "security-guardrail"`).
 
 ---
 
@@ -208,19 +215,19 @@ Define the unified security configuration contracts in `NightCodeForge.Core` (im
   - [ ] Implement `Sarif210Parser` (`runs[]`, `rules[]`, `suppressions[]`, `file://` URI decoding, Windows/WSL path relativization, empty/malformed fail-fast) and `DevSkimSarifMapper` in `NightCodeForge.Core`.
   - [ ] Implement `TaskSecurityReportExtractor` in `NightCodeForge.Core`.
 - [ ] **Settings, Keys & Configuration:**
-  - [ ] Add `SastReport`, `SastGateStatus`, `SastFindingsSummary`, `SastFailureReason`, and cap constants to [`PipelineDataBagKeys`](../../src/NightCodeForge.Core/Workflow/PipelineDataBagKeys.cs) / [`DeterministicStageConstants`](../../src/NightCodeForge.Core/Workflow/DeterministicStageConstants.cs) (and fix `DefaultSastCommand`).
-  - [ ] Define `SecuritySastOptions`, `SecuritySettings`, and `ISecuritySettingsService` (Core + Infrastructure) with `AddSastIgnoredRuleAsync` and `.nightcodeforge/config.json` merge/validation.
+  - [ ] Add `SastReport`, `SecurityGuardrailReport`, `SastGateStatus`, `SastFindingsSummary`, `SastFailureReason`, and cap constants to [`PipelineDataBagKeys`](../../src/NightCodeForge.Core/Workflow/PipelineDataBagKeys.cs) / [`DeterministicStageConstants`](../../src/NightCodeForge.Core/Workflow/DeterministicStageConstants.cs) (and fix `DefaultSastCommand`).
+  - [ ] Define `SecuritySastOptions`, `SecuritySettings`, and `ISecuritySettingsService` (Core + Infrastructure backed by `AppDbContext.SystemSettings`) with `AddSastIgnoredRuleAsync`, `ResetToDefaultsAsync`, `.nightcodeforge/config.json` merge/validation, and explicit precedence.
   - [ ] Extend [`WorkspaceProjectConfig`](../../src/NightCodeForge.Core/Domain/CodeStack.cs) and [`DeterministicStageConfig`](../../src/NightCodeForge.Core/Workflow/Configuration/DeterministicStageConfig.cs).
 - [ ] **DevSkim Runner & Companion Provisioning:**
   - [ ] Define `IDevSkimSastRunner` in `NightCodeForge.Core` and implement it in `NightCodeForge.Infrastructure` (diff-file scope resolution, WSL on Windows via `WslPathConverter`, host on Linux/macOS, `$HOME/.dotnet/tools` `PATH` injection, temp SARIF outside worktree with `finally` cleanup, default ignore globs).
-  - [ ] Register `Microsoft.CST.DevSkim.CLI` (`devskim`) in [`CompanionToolInstaller`](../../src/NightCodeForge.Infrastructure/Execution/CompanionToolInstaller.cs).
+  - [ ] Register `Microsoft.CST.DevSkim.CLI` (`devskim`) in [`CompanionToolInstaller`](../../src/NightCodeForge.Infrastructure/Execution/CompanionToolInstaller.cs) and add single-tool `EnsureToolInstalledAsync` to `ICompanionToolInstaller` (respecting `SecurityOptions.AirGappedMode`).
 - [ ] **Stage, Workflow, Recovery & Telemetry Wiring:**
-  - [ ] Upgrade [`DeterministicSastStage`](../../src/NightCodeForge.Core/Workflow/Stages/DeterministicSastStage.cs) (opt-out skip, custom command fallback via `IExecutionEnvironment`, diff-scoped DevSkim runner, missing-tool policy, threshold & ignore filtering, disposition tagging, markdown loopback report, `SecurityScannerReport` DataBag persistence & activity telemetry).
-  - [ ] Update [`StandardWorkflowDefinitions`](../../src/NightCodeForge.Core/Domain/StandardWorkflowDefinitions.cs) so Stage 6 (`PostReviewVerification`) includes `sast` (`build,test-with-coverage,sast`), plus [`WorkflowStageRegistry`](../../src/NightCodeForge.Core/Workflow/WorkflowStageRegistry.cs), [`StartupRecoveryService`](../../src/NightCodeForge.Core/Services/StartupRecoveryService.cs), and [`SignalRActivityBridgeService`](../../src/NightCodeForge.Infrastructure/Hubs/SignalRActivityBridgeService.cs).
+  - [ ] Upgrade [`DeterministicSastStage`](../../src/NightCodeForge.Core/Workflow/Stages/DeterministicSastStage.cs) (opt-out skip, custom command fallback via `IExecutionEnvironment`, diff-scoped DevSkim runner, missing-tool & air-gapped policy, threshold & ignore filtering, disposition tagging, markdown loopback report, `SecurityScannerReport` DataBag + `ToolResult.MetadataJson` persistence & `DeterministicGateResult` telemetry).
+  - [ ] Update [`StandardWorkflowDefinitions`](../../src/NightCodeForge.Core/Domain/StandardWorkflowDefinitions.cs) so Stage 6 (`PostReviewVerification`) includes `sast` (`build,test-with-coverage,sast`), plus [`WorkflowStageRegistry`](../../src/NightCodeForge.Core/Workflow/WorkflowStageRegistry.cs), [`CompositeDeterministicStage`](../../src/NightCodeForge.Core/Workflow/Stages/CompositeDeterministicStage.cs), [`StartupRecoveryService`](../../src/NightCodeForge.Core/Services/StartupRecoveryService.cs), `AgentActivityKind.DeterministicGateResult`, and [`SignalRActivityBridgeService`](../../src/NightCodeForge.Infrastructure/Hubs/SignalRActivityBridgeService.cs).
 - [ ] **Automated Test Suite:**
   - [ ] Unit tests for `Sarif210Parser` & `DevSkimSarifMapper` (DevSkim severity & alias mapping, SARIF level fallback, inline suppressions, Windows/WSL/`file://` path relativization, empty SARIF, malformed JSON fail-fast).
-  - [ ] Unit tests for `TaskSecurityReportExtractor` and `ISecuritySettingsService` (global + workspace overrides, `.nightcodeforge/config.json` merge, rule allowlist persistence, invalid severity fail-fast).
-  - [ ] Unit tests for `DeterministicSastStage` (diff-file scoping excluding untouched pre-existing findings, Stage 4 & Stage 6 execution, threshold & ignore rules, `Enabled: false` skip, missing tool fail-fast vs `AllowMissingTool: true` skip, custom `SastCommand`, DataBag cap, loopback routing; update obsolete no-command skip test per clean-break policy).
-  - [ ] Unit tests for `SignalRActivityBridgeService` (`ReceiveDeterministicGateResult` dispatch).
+  - [ ] Unit tests for `TaskSecurityReportExtractor` and `ISecuritySettingsService` (global + workspace overrides in `SystemSettings`, `.nightcodeforge/config.json` merge, rule allowlist persistence, invalid severity fail-fast).
+  - [ ] Unit tests for `DeterministicSastStage` (diff-file scoping excluding untouched pre-existing findings, Stage 4 & Stage 6 execution, threshold & ignore rules, `Enabled: false` skip, missing tool fail-fast vs `AllowMissingTool: true` skip, `AirGappedMode` skip/fail, custom `SastCommand`, DataBag cap, `ToolResult.MetadataJson`, loopback routing; update obsolete no-command skip test per clean-break policy).
+  - [ ] Unit tests for `SignalRActivityBridgeService` (`AgentActivityKind.DeterministicGateResult` → `ReceiveDeterministicGateResult` dispatch).
   - [ ] Integration tests verifying synthetic vulnerable code in a task diff (`MD5.Create()`) triggers gate failure + SARIF extraction + loopback, pre-existing vulnerable code in an untouched file does not fail the gate, clean diffs pass, and zero untracked SARIF files remain in the worktree.
   - [ ] Run fast tests during development (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`) and the full test suite on completion per [AGENTS.md](../../AGENTS.md).
