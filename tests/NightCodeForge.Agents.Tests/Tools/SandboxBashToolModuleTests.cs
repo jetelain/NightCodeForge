@@ -1,10 +1,12 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Core.Workflow.Filtering;
 using Xunit;
@@ -239,5 +241,242 @@ public sealed class SandboxBashToolModuleTests : IDisposable
         var hugeResult = await module.BashAsync("echo huge");
         Assert.True(hugeResult.Length <= WorkflowDefaults.MaxToolInlineChars);
         Assert.Contains("... additional ", hugeResult);
+    }
+
+    [Fact]
+    public async Task ExecuteStructuredAsync_BinaryOutput_CannotBeBypassed_SkipsFilter_PreservesTmp_AndSanitizesAuditAndLogs()
+    {
+        var tmpDir = Path.Combine(_workspaceRoot, "tmp-offload");
+        Directory.CreateDirectory(tmpDir);
+
+        var mountTable = SandboxMountTable.ForWorkspace(
+            hostWorkingDirectory: _workspaceRoot,
+            isReadOnly: false,
+            hostTmpDirectory: tmpDir);
+        var scopeDescriptor = SandboxScopeDescriptor.ForWorkspace(
+            new Workspace { Id = 1, Name = "BinaryBashWS", RepositoryPath = _workspaceRoot },
+            SandboxSecurityTier.Standard,
+            taskId: null,
+            mountTable: mountTable,
+            hostWorkspacePath: _workspaceRoot);
+        var resolver = new SandboxPathResolver(scopeDescriptor);
+
+        // .coverage-style output emitted via a command matching DotNetCliOutputFilter ("dotnet test")
+        var binaryPayload = "COV\0\x01\x02\x03" + new string('\uFFFD', 120) + "RAW_SECRET_PAYLOAD_MARKER";
+        var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
+        execEnv.SetupGet(e => e.Tier).Returns(ExecutionTier.ContainerSandbox);
+        execEnv
+            .Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(1, binaryPayload, string.Empty, TimeSpan.FromMilliseconds(12)));
+
+        var strictFilterRegistry = new Mock<ICliOutputFilterRegistry>(MockBehavior.Strict);
+        var logger = new RecordingLogger();
+        BashExecutionAuditEntry? capturedAudit = null;
+
+        var toolScope = new CanonicalToolScope(
+            _workspaceRoot,
+            SandboxScope: scopeDescriptor) with
+        {
+            OnBashExecutionAudited = entry => capturedAudit = entry
+        };
+
+        var module = new SandboxBashToolModule(
+            toolScope,
+            resolver,
+            execEnv.Object,
+            strictFilterRegistry.Object,
+            logger);
+
+        // Both smart-filter-enabled and disable_filter=true must trigger binary guard without calling CLI filter registry
+        var resDefault = await module.ExecuteStructuredAsync("dotnet test --no-build");
+        var resDisableFilter = await module.ExecuteStructuredAsync("dotnet test --no-build", disableFilter: true);
+
+        foreach (var res in new[] { resDefault, resDisableFilter })
+        {
+            Assert.True(res.IsTruncated);
+            Assert.StartsWith("Exit Code: 1\n", res.FormattedOutput);
+            Assert.Contains(BinaryContentDetector.BinaryOutputNoticePrefix, res.FormattedOutput);
+            Assert.Contains("Full output saved to /tmp/bash-", res.FormattedOutput);
+            Assert.Contains(BinaryContentDetector.BinaryOutputActionableHint, res.FormattedOutput);
+            Assert.DoesNotContain("RAW_SECRET_PAYLOAD_MARKER", res.FormattedOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("\0", res.FormattedOutput, StringComparison.Ordinal);
+        }
+
+        Assert.NotNull(capturedAudit);
+        Assert.Equal(binaryPayload.Length, capturedAudit.RawChars);
+        Assert.Equal(resDisableFilter.FormattedOutput.Length, capturedAudit.FilteredChars);
+        Assert.False(capturedAudit.WasSmartFiltered);
+        Assert.True(capturedAudit.WasTruncated);
+        Assert.NotNull(capturedAudit.VirtualTmpPath);
+        Assert.StartsWith(BinaryContentDetector.BinaryAuditPlaceholderPrefix, capturedAudit.RawOutput);
+        Assert.DoesNotContain("RAW_SECRET_PAYLOAD_MARKER", capturedAudit.RawOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("\0", capturedAudit.RawOutput, StringComparison.Ordinal);
+
+        var hostTmpFile = resolver.ResolveHostPath(capturedAudit.VirtualTmpPath!, forWrite: false);
+        Assert.True(File.Exists(hostTmpFile));
+        Assert.Equal(binaryPayload, File.ReadAllText(hostTmpFile));
+
+        // Logs must record warning without dumping raw binary payload
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Binary output detected", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("RAW_SECRET_PAYLOAD_MARKER", StringComparison.Ordinal));
+        strictFilterRegistry.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ExecuteStructuredAsync_BinaryOutput_WithoutTmpMount_OmitsTmpPath_AndSanitizesBinaryStderr()
+    {
+        var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
+        execEnv.SetupGet(e => e.Tier).Returns(ExecutionTier.BareHost);
+
+        var largeCleanStdout = new string('L', 40_000);
+        var binaryStderr = "\x01\x02\x03\x04\x05" + new string('\uFFFD', 60) + "STDERR_BINARY_MARKER";
+
+        execEnv
+            .Setup(e => e.ExecuteAsync("run-bin-stderr", _workspaceRoot, It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(2, largeCleanStdout, binaryStderr, TimeSpan.FromMilliseconds(10)));
+
+        execEnv
+            .Setup(e => e.ExecuteAsync("run-bin-timeout", _workspaceRoot, It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(WorkflowDefaults.ProcessTimeoutExitCode, string.Empty, binaryStderr, TimeSpan.FromSeconds(5)));
+
+        // SandboxPathResolver with hostTmpDirectory: null causes TrySaveRawOutputToTmp to return null
+        var mountTableWithoutTmp = SandboxMountTable.ForWorkspace(
+            hostWorkingDirectory: _workspaceRoot,
+            isReadOnly: false,
+            hostTmpDirectory: null);
+        var scopeWithoutTmp = SandboxScopeDescriptor.ForWorkspace(
+            new Workspace { Id = 2, Name = "NoTmpWS", RepositoryPath = _workspaceRoot },
+            SandboxSecurityTier.Standard,
+            taskId: null,
+            mountTable: mountTableWithoutTmp,
+            hostWorkspacePath: _workspaceRoot);
+        var resolverWithoutTmp = new SandboxPathResolver(scopeWithoutTmp);
+
+        var module = new SandboxBashToolModule(
+            new CanonicalToolScope(_workspaceRoot, SandboxScope: scopeWithoutTmp),
+            resolverWithoutTmp,
+            execEnv.Object,
+            CliOutputFilterRegistry.Default,
+            NullLogger.Instance);
+
+        var stderrResult = await module.ExecuteStructuredAsync("run-bin-stderr");
+        Assert.True(stderrResult.IsTruncated);
+        Assert.StartsWith("Exit Code: 2\n", stderrResult.FormattedOutput);
+        Assert.Contains(BinaryContentDetector.BinaryOutputNoticePrefix, stderrResult.FormattedOutput);
+        Assert.DoesNotContain("/tmp/bash-", stderrResult.FormattedOutput);
+        Assert.StartsWith(BinaryContentDetector.BinaryStderrNoticePrefix, stderrResult.Error);
+        Assert.DoesNotContain("STDERR_BINARY_MARKER", stderrResult.Error);
+
+        var timeoutResult = await module.ExecuteStructuredAsync("run-bin-timeout");
+        Assert.True(timeoutResult.IsTruncated);
+        Assert.StartsWith(BinaryContentDetector.BinaryStderrNoticePrefix, timeoutResult.Error);
+        Assert.DoesNotContain("STDERR_BINARY_MARKER", timeoutResult.Error);
+    }
+
+    [Fact]
+    public async Task ExecuteStructuredAsync_DilutionResistant_CatchesBinaryBeforeLargeTrailingOutput()
+    {
+        var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
+        execEnv.SetupGet(e => e.Tier).Returns(ExecutionTier.BareHost);
+
+        var binaryThenHugeTail = new string('\uFFFD', 60) + "BIN_PREFIX\n" + new string('T', WorkflowDefaults.MaxToolInlineChars + 8_000);
+        execEnv
+            .Setup(e => e.ExecuteAsync("cat mixed.bin", _workspaceRoot, It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(0, binaryThenHugeTail, string.Empty, TimeSpan.FromMilliseconds(5)));
+
+        var module = new SandboxBashToolModule(
+            new CanonicalToolScope(_workspaceRoot),
+            _pathResolver,
+            execEnv.Object,
+            CliOutputFilterRegistry.Default,
+            NullLogger.Instance);
+
+        var result = await module.ExecuteStructuredAsync("cat mixed.bin");
+        Assert.True(result.IsTruncated);
+        Assert.Contains(BinaryContentDetector.BinaryOutputNoticePrefix, result.FormattedOutput);
+        Assert.DoesNotContain("BIN_PREFIX", result.FormattedOutput);
+    }
+
+    [Fact]
+    public async Task ExecuteStructuredAsync_WhenSmartFilterLiftsBinaryBeyondInlineWindow_BlocksPreservesTmpAndSanitizesAudit()
+    {
+        var tmpDir = Path.Combine(_workspaceRoot, "tmp-postfilter");
+        Directory.CreateDirectory(tmpDir);
+
+        var mountTable = SandboxMountTable.ForWorkspace(
+            hostWorkingDirectory: _workspaceRoot,
+            isReadOnly: false,
+            hostTmpDirectory: tmpDir);
+        var scopeDescriptor = SandboxScopeDescriptor.ForWorkspace(
+            new Workspace { Id = 3, Name = "PostFilterWS", RepositoryPath = _workspaceRoot },
+            SandboxSecurityTier.Standard,
+            taskId: null,
+            mountTable: mountTable,
+            hostWorkspacePath: _workspaceRoot);
+        var resolver = new SandboxPathResolver(scopeDescriptor);
+
+        var liftedBinary = new string('\uFFFD', 80) + "LIFTED_BINARY_SECRET";
+        var fullPayload = new string('C', WorkflowDefaults.MaxToolInlineChars + 500) + "\n" + liftedBinary;
+
+        var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
+        execEnv.SetupGet(e => e.Tier).Returns(ExecutionTier.ContainerSandbox);
+        execEnv
+            .Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(0, fullPayload, string.Empty, TimeSpan.FromMilliseconds(15)));
+
+        var mockFilter = new Mock<ICliOutputFilter>(MockBehavior.Strict);
+        mockFilter
+            .Setup(f => f.FilterOutput(fullPayload, _workspaceRoot, It.IsAny<CommandFilterOptions>()))
+            .Returns(liftedBinary);
+
+        var mockRegistry = new Mock<ICliOutputFilterRegistry>(MockBehavior.Strict);
+        mockRegistry
+            .Setup(r => r.GetFilter("dotnet test"))
+            .Returns(mockFilter.Object);
+
+        var logger = new RecordingLogger();
+        BashExecutionAuditEntry? capturedAudit = null;
+        var toolScope = new CanonicalToolScope(_workspaceRoot, SandboxScope: scopeDescriptor) with
+        {
+            OnBashExecutionAudited = entry => capturedAudit = entry
+        };
+
+        var module = new SandboxBashToolModule(toolScope, resolver, execEnv.Object, mockRegistry.Object, logger);
+
+        var result = await module.ExecuteStructuredAsync("dotnet test");
+
+        Assert.True(result.IsTruncated);
+        Assert.StartsWith("Exit Code: 0\n", result.FormattedOutput);
+        Assert.Contains(BinaryContentDetector.BinaryOutputNoticePrefix, result.FormattedOutput);
+        Assert.Contains("Full output saved to /tmp/bash-", result.FormattedOutput);
+        Assert.DoesNotContain("LIFTED_BINARY_SECRET", result.FormattedOutput, StringComparison.Ordinal);
+
+        Assert.NotNull(capturedAudit);
+        Assert.False(capturedAudit.WasSmartFiltered);
+        Assert.True(capturedAudit.WasTruncated);
+        Assert.NotNull(capturedAudit.VirtualTmpPath);
+        Assert.StartsWith(BinaryContentDetector.BinaryAuditPlaceholderPrefix, capturedAudit.RawOutput);
+        Assert.DoesNotContain("LIFTED_BINARY_SECRET", capturedAudit.RawOutput, StringComparison.Ordinal);
+
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Binary output detected", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("LIFTED_BINARY_SECRET", StringComparison.Ordinal));
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, formatter(state, exception)));
+        }
     }
 }
