@@ -229,6 +229,43 @@ public sealed class BenchmarkCliArgumentParserTests
         Assert.False(options.VerifyWithTests);
     }
 
+    [Fact]
+    public void ParseDatasetMergeOptions_RepeatableInputsAndRequiredOptions_ParsesCorrectly()
+    {
+        var args = new[]
+        {
+            "--manifest", "benchmarks/datasets/v1-smoke.manifest.json",
+            "--input", "a.jsonl",
+            "--input=b.jsonl",
+            "--out", "merged.jsonl"
+        };
+
+        var options = BenchmarkCliArgumentParser.ParseDatasetMergeOptions(args, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(options);
+        Assert.Equal("benchmarks/datasets/v1-smoke.manifest.json", options.ManifestPath);
+        Assert.Equal(["a.jsonl", "b.jsonl"], options.InputPaths);
+        Assert.Equal("merged.jsonl", options.OutputPath);
+    }
+
+    [Theory]
+    [InlineData(new[] { "--manifest", "m.json", "--out", "o.jsonl" }, "--input")]
+    [InlineData(new[] { "--input", "--manifest", "m.json", "--out", "o.jsonl" }, "Missing value for option '--input'")]
+    [InlineData(new[] { "--input=", "--manifest", "m.json", "--out", "o.jsonl" }, "Value for option '--input' cannot be empty")]
+    [InlineData(new[] { "--input", "a.jsonl", "--out", "o.jsonl" }, "--manifest")]
+    [InlineData(new[] { "--input", "a.jsonl", "--manifest", "m.json" }, "--out")]
+    [InlineData(new[] { "--input", "a.jsonl", "--manifest", "m.json", "--out", "o.jsonl", "--bad" }, "Unrecognized option")]
+    [InlineData(new[] { "--input", "a.jsonl", "--manifest", "m.json", "--out", "o.jsonl", "pos" }, "Unexpected positional argument")]
+    public void ParseDatasetMergeOptions_InvalidInputs_ReturnExpectedError(string[] args, string expectedSubstring)
+    {
+        var options = BenchmarkCliArgumentParser.ParseDatasetMergeOptions(args, out var error);
+
+        Assert.Null(options);
+        Assert.NotNull(error);
+        Assert.Contains(expectedSubstring, error, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData(new string[0], "--dataset")]
     [InlineData(new[] { "--dataset", "ds.jsonl", "--category", "invalid" }, "--category")]

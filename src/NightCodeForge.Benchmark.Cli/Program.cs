@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Benchmark.Cli.Cli;
 using NightCodeForge.Benchmark.Cli.Commands;
 using NightCodeForge.Benchmark.Cli.Datasets;
+using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Hosting;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
@@ -210,6 +211,18 @@ public static class Program
             return await command.ExecuteAsync(options, stdout.WriteLine, cancellationToken).ConfigureAwait(false);
         }
 
+        if (subCommand.Equals(BenchmarkCliConstants.SubCommandMerge, StringComparison.OrdinalIgnoreCase))
+        {
+            var options = BenchmarkCliArgumentParser.ParseDatasetMergeOptions(subArgs, out var parseError);
+            if (options == null)
+            {
+                return PrintUsageError(stdout, stderr, parseError!);
+            }
+
+            var command = new DatasetMergeCommand(new BenchmarkDatasetLoader());
+            return await command.ExecuteAsync(options, stdout.WriteLine, cancellationToken).ConfigureAwait(false);
+        }
+
         if (subCommand.Equals(BenchmarkCliConstants.SubCommandValidate, StringComparison.OrdinalIgnoreCase))
         {
             var options = BenchmarkCliArgumentParser.ParseDatasetValidateOptions(subArgs, out var parseError);
@@ -279,6 +292,7 @@ USAGE:
   ncf-bench run --dataset <path.jsonl|json> (--models <m1,m2> | --config <candidates.json>) [--manifest <manifest.json>] [options]
   ncf-bench report <resultsDir1> [<resultsDir2> ...] [--baseline <resultsDir>] [--format markdown|ascii|json]
   ncf-bench dataset import --source <swe-sharp-bench|swebench-multilingual|multi-swe-bench|swebench-verified> --input <path> --manifest <manifest.json> --out <path.jsonl>
+  ncf-bench dataset merge --manifest <manifest.json> --input <path.jsonl> [--input <path.jsonl> ...] --out <path.jsonl>
   ncf-bench dataset validate --dataset <path.jsonl> [--manifest <manifest.json>] [--category <implementation|code-review|task-review>] [--filter <id1,id2>] [--limit <N>] [--concurrency <N>] [--verify|--no-verify] [--workspaces-dir <dir>] [--wsl-workspaces|--no-wsl-workspaces]
   ncf-bench --version
   ncf-bench --help
@@ -319,6 +333,10 @@ DATASET OPTIONS:
     --input <path>              Raw external dataset file (.jsonl or .json)
     --manifest <manifest.json>  Pinned selection manifest JSON file
     --out <path.jsonl>          Destination normalized BenchmarkInstance JSONL file
+  merge:
+    --manifest <manifest.json>  Pinned selection manifest JSON file (sibling crafted review JSONLs auto-loaded)
+    --input <path.jsonl>        Normalized dataset JSONL file to merge (repeatable)
+    --out <path.jsonl>          Destination UTF-8 no-BOM BenchmarkInstance JSONL file
   validate:
     --dataset <path>            Path to benchmark dataset (.jsonl or .json)
     --manifest <manifest.json>  Optional pinned manifest for metadata & crafted review overlay

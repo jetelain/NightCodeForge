@@ -25,6 +25,7 @@ public static class BenchmarkCliConstants
     public const string CommandVersion = "version";
 
     public const string SubCommandImport = "import";
+    public const string SubCommandMerge = "merge";
     public const string SubCommandValidate = "validate";
 
     public const string FlagHelp = "--help";

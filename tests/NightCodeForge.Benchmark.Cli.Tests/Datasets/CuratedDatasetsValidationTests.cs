@@ -171,6 +171,11 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Equal(
             ["Moq.Tests.Regressions.IssueReportsFixture+Issue1054.String_variable"],
             moq1081.PassToPass ?? []);
+
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "tokio-rs__tokio-7139");
+        var axum1934 = Assert.Single(full.Entries, e => e.InstanceId == "tokio-rs__axum-1934");
+        Assert.Equal("tokio-rs/axum", axum1934.Repo);
+        Assert.Contains("cargo test -p axum --lib", axum1934.CustomTestCommand);
     }
 
     [Fact]

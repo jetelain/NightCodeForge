@@ -8,7 +8,7 @@ namespace NightCodeForge.Benchmark.Cli.Cli;
 
 /// <summary>
 /// Parses and validates command-line arguments for <c>ncf-bench run</c>, <c>ncf-bench report</c>,
-/// <c>ncf-bench dataset import</c>, and <c>ncf-bench dataset validate</c>.
+/// <c>ncf-bench dataset import</c>, <c>ncf-bench dataset merge</c>, and <c>ncf-bench dataset validate</c>.
 /// </summary>
 public static class BenchmarkCliArgumentParser
 {
@@ -375,6 +375,68 @@ public static class BenchmarkCliArgumentParser
         if (string.IsNullOrWhiteSpace(options.InputPath))
         {
             error = $"Missing required option '{BenchmarkCliConstants.OptionInput} <path>'.";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(options.ManifestPath))
+        {
+            error = $"Missing required option '{BenchmarkCliConstants.OptionManifest} <manifest.json>'.";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(options.OutputPath))
+        {
+            error = $"Missing required option '{BenchmarkCliConstants.OptionOut} <path.jsonl>'.";
+            return null;
+        }
+
+        return options;
+    }
+
+    public static DatasetMergeCommandOptions? ParseDatasetMergeOptions(string[] args, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        error = null;
+        var options = new DatasetMergeCommandOptions();
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            var rawArg = args[i].Trim();
+            if (string.IsNullOrEmpty(rawArg))
+            {
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionInput, out var inputVal, out error))
+            {
+                if (error != null) return null;
+                options.InputPaths.Add(inputVal!);
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionManifest, out var manifestVal, out error))
+            {
+                if (error != null) return null;
+                options.ManifestPath = manifestVal!;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOut, out var outVal, out error))
+            {
+                if (error != null) return null;
+                options.OutputPath = outVal!;
+                continue;
+            }
+
+            error = rawArg.StartsWith('-')
+                ? $"Unrecognized option '{rawArg}'."
+                : $"Unexpected positional argument '{rawArg}'.";
+            return null;
+        }
+
+        if (options.InputPaths.Count == 0)
+        {
+            error = $"Missing required option '{BenchmarkCliConstants.OptionInput} <path>' (repeat for multiple files).";
             return null;
         }
 

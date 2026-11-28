@@ -13,6 +13,11 @@ public interface IBenchmarkDatasetLoader
         string? manifestPath = null,
         Action<string>? diagnosticCallback = null,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<BenchmarkInstance>> LoadRawAsync(
+        string datasetPath,
+        BenchmarkProblemCategory? categoryOverride = null,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

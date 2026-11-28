@@ -65,6 +65,16 @@ public sealed class DatasetImportCommandOptions
 }
 
 /// <summary>
+/// Parsed CLI options for <c>ncf-bench dataset merge</c>.
+/// </summary>
+public sealed class DatasetMergeCommandOptions
+{
+    public List<string> InputPaths { get; } = [];
+    public string ManifestPath { get; set; } = string.Empty;
+    public string OutputPath { get; set; } = string.Empty;
+}
+
+/// <summary>
 /// Parsed CLI options for <c>ncf-bench dataset validate</c>.
 /// </summary>
 public sealed class DatasetValidateCommandOptions

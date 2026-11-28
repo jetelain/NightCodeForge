@@ -41,6 +41,19 @@ ncf-bench dataset import \
   --out ~/.nightcodeforge/benchmarks/datasets/v1-smoke-python.jsonl
 ```
 
+### Merging Imported Splits into a Unified Suite (`ncf-bench dataset merge`)
+
+Always use `ncf-bench dataset merge` (never PowerShell `Get-Content` / `Out-File` or shell concatenation, which can introduce UTF-8 mojibake on Windows) to assemble the per-source JSONL splits plus sibling crafted review files in exact manifest order and strict UTF-8 without BOM:
+
+```bash
+ncf-bench dataset merge \
+  --manifest benchmarks/datasets/v1-smoke.manifest.json \
+  --input ~/.nightcodeforge/benchmarks/datasets/v1-smoke-csharp.jsonl \
+  --input ~/.nightcodeforge/benchmarks/datasets/v1-smoke-multilingual.jsonl \
+  --input ~/.nightcodeforge/benchmarks/datasets/v1-smoke-python.jsonl \
+  --out ~/.nightcodeforge/benchmarks/datasets/v1-smoke.jsonl
+```
+
 ## Pre-Flight Dataset Validation
 
 Verify gold patches, candidate diffs, and task markdown frontmatter inside `NightCodeForgeContainerExecutor` before running model sweeps:

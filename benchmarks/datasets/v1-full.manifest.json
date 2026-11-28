@@ -600,13 +600,13 @@
       "custom_test_command": "pytest sympy/combinatorics/tests/test_homomorphisms.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
     },
     {
-      "instance_id": "tokio-rs__tokio-7139",
+      "instance_id": "tokio-rs__axum-1934",
       "source": "swebench-multilingual",
       "category": "Implementation",
       "language": "rust",
-      "repo": "tokio-rs/tokio",
+      "repo": "tokio-rs/axum",
       "test_result_format": "CargoTest",
-      "custom_test_command": "cargo test --manifest-path tokio/Cargo.toml --features full --test fs_file --no-fail-fast"
+      "custom_test_command": "cargo test -p axum --lib --no-fail-fast"
     },
     {
       "instance_id": "tokio-rs__tokio-6724",

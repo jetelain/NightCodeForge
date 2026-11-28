@@ -13,6 +13,8 @@ namespace NightCodeForge.Benchmark.Cli.Engine;
 /// </summary>
 public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
 {
+    private static readonly UTF8Encoding StrictUtf8Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     internal static readonly JsonDocumentOptions DocumentOptions = new()
     {
         AllowTrailingCommas = true,
@@ -69,6 +71,7 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
                     effective.TaskSpecification,
                     effective.ExpectedVerdict,
                     effective.ExpectedDifficulty);
+                BenchmarkDatasetEncodingGuard.ValidateOrThrow(effective, resolvedManifestPath);
 
                 overlaidCount++;
                 diagnosticCallback?.Invoke(
@@ -105,10 +108,10 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
         return overlaid;
     }
 
-    private async Task<IReadOnlyList<BenchmarkInstance>> LoadRawAsync(
+    public async Task<IReadOnlyList<BenchmarkInstance>> LoadRawAsync(
         string datasetPath,
-        BenchmarkProblemCategory? categoryOverride,
-        CancellationToken cancellationToken)
+        BenchmarkProblemCategory? categoryOverride = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(datasetPath))
         {
@@ -125,12 +128,24 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
 
         if (string.Equals(extension, BenchmarkDatasetConstants.JsonlExtension, StringComparison.OrdinalIgnoreCase))
         {
-            using var reader = new StreamReader(datasetPath);
+            using var reader = new StreamReader(datasetPath, StrictUtf8Encoding, detectEncodingFromByteOrderMarks: true);
             int lineNumber = 0;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                string? line;
+                try
+                {
+                    line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (DecoderFallbackException ex)
+                {
+                    throw new BenchmarkDatasetException(
+                        $"Invalid UTF-8 byte sequence on line {lineNumber + 1} of '{datasetPath}': {ex.Message}. Re-materialize the dataset cleanly in UTF-8 without BOM using 'ncf-bench dataset merge'.",
+                        ex,
+                        datasetPath);
+                }
+
                 if (line is null)
                 {
                     break;
@@ -152,7 +167,9 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
                             datasetPath);
                     }
 
-                    records.Add(ParseInstance(doc.RootElement, datasetPath, $"line {lineNumber}", categoryOverride));
+                    var parsed = ParseInstance(doc.RootElement, datasetPath, $"line {lineNumber}", categoryOverride);
+                    BenchmarkDatasetEncodingGuard.ValidateOrThrow(parsed, datasetPath);
+                    records.Add(parsed);
                 }
                 catch (JsonException ex)
                 {
@@ -165,7 +182,19 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
         }
         else if (string.Equals(extension, BenchmarkDatasetConstants.JsonExtension, StringComparison.OrdinalIgnoreCase))
         {
-            var content = await File.ReadAllTextAsync(datasetPath, cancellationToken).ConfigureAwait(false);
+            string content;
+            try
+            {
+                content = await File.ReadAllTextAsync(datasetPath, StrictUtf8Encoding, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DecoderFallbackException ex)
+            {
+                throw new BenchmarkDatasetException(
+                    $"Invalid UTF-8 byte sequence in '{datasetPath}': {ex.Message}. Re-materialize the dataset cleanly in UTF-8 without BOM using 'ncf-bench dataset merge'.",
+                    ex,
+                    datasetPath);
+            }
+
             if (string.IsNullOrWhiteSpace(content))
             {
                 throw new BenchmarkDatasetException($"Benchmark dataset file '{datasetPath}' is empty.", datasetPath);
@@ -187,13 +216,17 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
                                 datasetPath);
                         }
 
-                        records.Add(ParseInstance(elem, datasetPath, $"index {index}", categoryOverride));
+                        var parsed = ParseInstance(elem, datasetPath, $"index {index}", categoryOverride);
+                        BenchmarkDatasetEncodingGuard.ValidateOrThrow(parsed, datasetPath);
+                        records.Add(parsed);
                         index++;
                     }
                 }
                 else if (doc.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    records.Add(ParseInstance(doc.RootElement, datasetPath, "root", categoryOverride));
+                    var parsed = ParseInstance(doc.RootElement, datasetPath, "root", categoryOverride);
+                    BenchmarkDatasetEncodingGuard.ValidateOrThrow(parsed, datasetPath);
+                    records.Add(parsed);
                 }
                 else
                 {
@@ -324,7 +357,13 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
             var instances = await LoadRawAsync(siblingPath, categoryOverride: null, cancellationToken).ConfigureAwait(false);
             foreach (var inst in instances)
             {
-                crafted[inst.InstanceId] = inst;
+                if (!crafted.TryAdd(inst.InstanceId, inst))
+                {
+                    throw new BenchmarkDatasetException(
+                        $"Duplicate instance_id '{inst.InstanceId}' found across sibling crafted dataset files (while loading '{siblingPath}').",
+                        siblingPath,
+                        inst.InstanceId);
+                }
             }
         }
 
@@ -402,7 +441,7 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
         return true;
     }
 
-    private static BenchmarkInstance ApplyManifestEntryOverrides(
+    internal static BenchmarkInstance ApplyManifestEntryOverrides(
         BenchmarkInstance current,
         BenchmarkManifestEntry entry)
     {
@@ -537,7 +576,7 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
         };
     }
 
-    private static void ValidateCategoryRequirements(
+    internal static void ValidateCategoryRequirements(
         BenchmarkProblemCategory effectiveCategory,
         string datasetPath,
         string instanceId,
