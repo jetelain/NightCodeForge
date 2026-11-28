@@ -140,7 +140,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
     }
 
     [Fact]
-    public async Task BashAsync_CalculatesCombinedSuiteTimeout_AndRespectsLargerExplicitTimeout()
+    public async Task BashAsync_UsesCombinedSuiteTimeoutByDefault_AndHonorsExplicitTimeouts()
     {
         var capturedTimeouts = new List<int?>();
         var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
@@ -153,10 +153,25 @@ public sealed class SandboxBashToolModuleTests : IDisposable
         var scope = new CanonicalToolScope(_workspaceRoot, BuildTimeoutSeconds: 400, TestTimeoutSeconds: 500);
         var module = new SandboxBashToolModule(scope, _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
 
-        await module.BashAsync("echo 1", timeout: 60);
-        await module.BashAsync("echo 2", timeout: 1200);
+        await module.BashAsync("echo omitted");
+        await module.BashAsync("echo zero", timeout: 0);
+        await module.BashAsync("echo negative", timeout: -10);
+        await module.BashAsync("echo tiny", timeout: 1);
+        await module.BashAsync("echo min", timeout: WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds);
+        await module.BashAsync("echo short", timeout: 60);
+        await module.BashAsync("echo long", timeout: 1200);
 
-        Assert.Equal([900, 1200], capturedTimeouts);
+        Assert.Equal(
+            [
+                900,
+                900,
+                900,
+                WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds,
+                WorkflowDefaults.MinimumExplicitBashToolTimeoutSeconds,
+                60,
+                1200
+            ],
+            capturedTimeouts);
     }
 
     [Fact]
