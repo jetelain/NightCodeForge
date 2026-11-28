@@ -23,7 +23,7 @@
 <div class="create-task-page">
     @if (WorkspaceState.ActiveWorkspace == null)
     {
-        <div class="empty-workspace-notice card-glass" style="margin-bottom: 1.5rem; padding: 1.5rem; border-radius: var(--radius-lg); text-align: center;">
+        <div class="empty-workspace-notice card-glass">
             <h3>No Active Workspace Selected</h3>
             <p class="text-secondary">Please select or onboard a workspace before authoring tasks.</p>
         </div>
@@ -34,29 +34,29 @@
         <!-- Page Header & Breadcrumbs -->
         <div class="create-task-header">
             <div class="header-breadcrumb">
-                <a href="@WorkspaceState.GetPath("backlog")" class="text-secondary font-mono" style="text-decoration: none; font-size: 0.85rem;">
+                <a href="@WorkspaceState.GetPath("backlog")" class="text-secondary font-mono create-task-back-link">
                     ← Back to Backlog &amp; DAG
                 </a>
             </div>
-            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-top: 0.4rem; flex-wrap: wrap;">
+            <div class="create-task-header-row">
                 <div>
-                    <h1 style="margin: 0; font-size: 1.6rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 0.6rem;">
+                    <h1 class="create-task-title">
                         <span>📝</span> Create New Task
                     </h1>
-                    <p style="margin: 0.3rem 0 0 0; font-size: 0.88rem; color: var(--text-secondary);">
+                    <p class="create-task-subtitle">
                         Author structured implementation tasks, configure priority queues, define DAG prerequisites, and choose delivery lifecycle for
-                        <strong style="color: var(--accent-indigo);">@WorkspaceState.ActiveWorkspace.Name</strong>
+                        <strong class="create-task-ws-highlight">@WorkspaceState.ActiveWorkspace.Name</strong>
                     </p>
                 </div>
-                <div class="workspace-pill font-mono" style="background: var(--bg-card); border: 1px solid var(--border-subtle); padding: 0.35rem 0.8rem; border-radius: var(--radius-full); font-size: 0.8rem; color: var(--text-secondary);">
-                    Branch Target: <strong style="color: var(--text-primary);">@_baseBranch</strong>
+                <div class="workspace-pill font-mono">
+                    Branch Target: <strong class="workspace-pill-branch">@_baseBranch</strong>
                 </div>
             </div>
         </div>
 
         @if (!string.IsNullOrWhiteSpace(_validationError))
         {
-            <div class="forge-alert alert-error" style="background: rgba(239, 68, 68, 0.15); border: 1px solid var(--accent-crimson); border-radius: var(--radius-md); padding: 0.75rem 1rem; color: #fca5a5; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;">
+            <div class="forge-alert alert-error create-task-alert-error">
                 <span>⚠️</span>
                 <span>@_validationError</span>
             </div>
@@ -68,39 +68,36 @@
             <div class="grid-column-main">
                 <!-- Title Input -->
                 <div class="forge-card card-glass form-section">
-                    <label for="task-title-input" class="form-label" style="display: block; font-weight: 600; font-size: 0.95rem; margin-bottom: 0.5rem; color: var(--text-primary);">
-                        Task Title <span style="color: var(--accent-crimson);">*</span>
+                    <label for="task-title-input" class="form-label ct-form-label">
+                        Task Title <span class="ct-required-star">*</span>
                     </label>
                     <input id="task-title-input"
                            type="text"
-                           class="form-control-dark"
+                           class="forge-input ct-title-input"
                            placeholder="e.g., Implement OAuth2 token refresh and rotation endpoint"
                            @bind="_title"
                            @bind:event="oninput"
-                           disabled="@_isSubmitting"
-                           style="font-size: 1.05rem; padding: 0.75rem 1rem;" />
-                    <small class="text-secondary" style="display: block; margin-top: 0.4rem; font-size: 0.8rem;">
+                           disabled="@_isSubmitting" />
+                    <small class="text-secondary ct-help-text">
                         A concise, action-oriented summary of the feature, fix, or refactoring.
                     </small>
                 </div>
 
                 <!-- Description & Live Markdown Preview -->
-                <div class="forge-card card-glass form-section" style="margin-top: 1.25rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
-                        <label for="task-desc-input" class="form-label" style="font-weight: 600; font-size: 0.95rem; margin: 0; color: var(--text-primary);">
+                <div class="forge-card card-glass form-section ct-section-spaced">
+                    <div class="ct-section-header">
+                        <label for="task-desc-input" class="form-label ct-form-label-tight">
                             Description &amp; Technical Requirements
                         </label>
-                        <div class="editor-tabs" style="display: flex; gap: 0.35rem; background: var(--bg-input); padding: 3px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
+                        <div class="editor-tabs">
                             <button type="button"
-                                    class="forge-tab-btn @(!_previewMode ? "active" : "")"
-                                    @onclick="() => _previewMode = false"
-                                    style="padding: 0.25rem 0.65rem; font-size: 0.8rem; border-radius: var(--radius-sm); border: none; background: @(!_previewMode ? "var(--accent-indigo)" : "transparent"); color: @(!_previewMode ? "#fff" : "var(--text-secondary)"); cursor: pointer;">
+                                    class="forge-tab-btn ct-editor-tab-btn @(!_previewMode ? "active" : "")"
+                                    @onclick="() => _previewMode = false">
                                 ✏️ Write
                             </button>
                             <button type="button"
-                                    class="forge-tab-btn @(_previewMode ? "active" : "")"
-                                    @onclick="() => _previewMode = true"
-                                    style="padding: 0.25rem 0.65rem; font-size: 0.8rem; border-radius: var(--radius-sm); border: none; background: @(_previewMode ? "var(--accent-indigo)" : "transparent"); color: @(_previewMode ? "#fff" : "var(--text-secondary)"); cursor: pointer;">
+                                    class="forge-tab-btn ct-editor-tab-btn @(_previewMode ? "active" : "")"
+                                    @onclick="() => _previewMode = true">
                                 👁️ Preview
                             </button>
                         </div>
@@ -108,10 +105,10 @@
 
                     @if (_previewMode)
                     {
-                        <div class="markdown-preview-pane font-sans forge-markdown" style="min-height: 240px; max-height: 480px; overflow-y: auto; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1rem; color: var(--text-primary);">
+                        <div class="markdown-preview-pane font-sans forge-markdown">
                             @if (string.IsNullOrWhiteSpace(_description))
                             {
-                                <span class="text-muted" style="font-style: italic;">No description entered yet. Switch back to Write mode to add details.</span>
+                                <span class="text-muted ct-preview-empty">No description entered yet. Switch back to Write mode to add details.</span>
                             }
                             else
                             {
@@ -122,27 +119,26 @@
                     else
                     {
                         <textarea id="task-desc-input"
-                                  class="form-control-dark font-mono"
+                                  class="forge-input font-mono ct-desc-textarea"
                                   rows="10"
                                   placeholder="Specify functional requirements, affected files, edge cases, acceptance criteria, and expected test coverage... Supports GitHub-flavored Markdown."
                                   @bind="_description"
                                   @bind:event="oninput"
-                                  disabled="@_isSubmitting"
-                                  style="resize: vertical; font-size: 0.88rem; line-height: 1.5;"></textarea>
+                                  disabled="@_isSubmitting"></textarea>
                     }
-                    <small class="text-secondary" style="display: block; margin-top: 0.4rem; font-size: 0.8rem;">
+                    <small class="text-secondary ct-help-text">
                         Markdown formatting is supported (tables, code blocks, lists, alerts).
                     </small>
                 </div>
 
                 <!-- DAG Prerequisites Dependency Selector -->
-                <div class="forge-card card-glass form-section" style="margin-top: 1.25rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+                <div class="forge-card card-glass form-section ct-section-spaced">
+                    <div class="ct-section-header">
                         <div>
-                            <h4 style="margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary);">
+                            <h4 class="ct-block-heading">
                                 🕸️ Prerequisite Tasks (@_selectedPrereqIds.Count selected)
                             </h4>
-                            <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: var(--text-secondary);">
+                            <p class="ct-block-sub">
                                 This task will remain blocked in the DAG until all selected prerequisites reach Closed.
                             </p>
                         </div>
@@ -150,35 +146,34 @@
 
                     @if (_selectedPrereqIds.Count > 0)
                     {
-                        <div class="selected-prereqs-chips" style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem;">
+                        <div class="selected-prereqs-chips">
                             @foreach (var prereqId in _selectedPrereqIds)
                             {
                                 var prereq = _availableTasks.FirstOrDefault(t => t.Id == prereqId);
-                                <span class="forge-chip" style="background: rgba(99, 102, 241, 0.2); border: 1px solid var(--accent-indigo); color: var(--text-primary); border-radius: var(--radius-full); padding: 0.2rem 0.65rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.4rem;">
+                                <span class="forge-chip ct-prereq-chip">
                                     <span class="font-mono text-secondary">#@prereqId</span>
                                     <span>@(prereq?.Title ?? $"Task #{prereqId}")</span>
-                                    <button type="button" class="btn-chip-remove" @onclick="() => TogglePrerequisite(prereqId)" style="background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0; font-size: 0.85rem;" aria-label="Remove prerequisite">✕</button>
+                                    <button type="button" class="btn-chip-remove" @onclick="() => TogglePrerequisite(prereqId)" aria-label="Remove prerequisite">✕</button>
                                 </span>
                             }
                         </div>
                     }
 
-                    <div class="prereq-search-box" style="margin-bottom: 0.6rem;">
+                    <div class="prereq-search-box">
                         <input type="text"
-                               class="form-control-dark"
+                               class="forge-input ct-search-input"
                                placeholder="Search workspace tasks to add as prerequisites..."
                                @bind="_prereqSearch"
-                               @bind:event="oninput"
-                               style="font-size: 0.85rem; padding: 0.5rem 0.8rem;" />
+                               @bind:event="oninput" />
                     </div>
 
-                    <div class="prereq-options-container" style="max-height: 180px; overflow-y: auto; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 0.4rem;">
+                    <div class="prereq-options-container">
                         @{
                             var filteredPrereqs = GetFilteredPrerequisiteTasks();
                         }
                         @if (filteredPrereqs.Count == 0)
                         {
-                            <div class="text-muted" style="padding: 0.75rem; text-align: center; font-size: 0.82rem;">
+                            <div class="text-muted ct-empty-options">
                                 No matching open tasks found in this workspace.
                             </div>
                         }
@@ -188,16 +183,15 @@
                             {
                                 var isChecked = _selectedPrereqIds.Contains(opt.Id);
                                 <div class="prereq-option-item @(isChecked ? "selected" : "")"
-                                     @onclick="() => TogglePrerequisite(opt.Id)"
-                                     style="display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0.6rem; border-radius: var(--radius-sm); cursor: pointer; background: @(isChecked ? "rgba(99, 102, 241, 0.15)" : "transparent"); margin-bottom: 2px;">
-                                    <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                                     @onclick="() => TogglePrerequisite(opt.Id)">
+                                    <div class="ct-opt-left">
                                         <input type="checkbox" checked="@isChecked" @onclick:stopPropagation="true" @onchange="() => TogglePrerequisite(opt.Id)" />
-                                        <span class="font-mono text-secondary" style="font-size: 0.8rem;">#@opt.Id</span>
-                                        <span style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@opt.Title</span>
+                                        <span class="font-mono text-secondary ct-opt-id">#@opt.Id</span>
+                                        <span class="ct-opt-title">@opt.Title</span>
                                     </div>
-                                    <div style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
-                                        <span class="forge-badge badge-priority-@opt.Priority" style="font-size: 0.72rem;">P@(opt.Priority)</span>
-                                        <span class="forge-badge badge-secondary" style="font-size: 0.72rem;">@opt.Status</span>
+                                    <div class="ct-opt-badges">
+                                        <span class="forge-badge badge-priority-@opt.Priority ct-opt-badge">P@(opt.Priority)</span>
+                                        <span class="forge-badge badge-secondary ct-opt-badge">@opt.Status</span>
                                     </div>
                                 </div>
                             }
@@ -206,13 +200,13 @@
                 </div>
 
                 <!-- Attachments Picker Section -->
-                <div id="create-task-attachments-section" class="forge-card card-glass form-section attachments-picker-section" style="margin-top: 1.25rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+                <div id="create-task-attachments-section" class="forge-card card-glass form-section attachments-picker-section ct-section-spaced">
+                    <div class="ct-section-header">
                         <div>
-                            <h4 style="margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary);">
+                            <h4 class="ct-block-heading">
                                 📎 Context Attachments (@_selectedAttachmentIds.Count selected)
                             </h4>
-                            <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: var(--text-secondary);">
+                            <p class="ct-block-sub">
                                 Select existing workspace attachments, drop files, or map a host file as a WSL2 symlink.
                             </p>
                         </div>
@@ -231,14 +225,14 @@
                     }
                     @if (!string.IsNullOrWhiteSpace(taskVisionWarning))
                     {
-                        <div id="create-task-vision-warning" class="forge-alert forge-alert-amber vision-gating-warning" style="margin-bottom: 0.75rem; padding: 0.55rem 0.8rem; font-size: 0.82rem;">
+                        <div id="create-task-vision-warning" class="forge-alert forge-alert-amber vision-gating-warning">
                             ⚠️ @taskVisionWarning
                         </div>
                     }
 
                     @if (_selectedAttachmentIds.Count > 0)
                     {
-                        <div class="selected-attachments-chips" style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem;">
+                        <div class="selected-attachments-chips">
                             @foreach (var attId in _selectedAttachmentIds.OrderBy(id => id))
                             {
                                 var att = _availableAttachments.FirstOrDefault(a => a.Id == attId);
@@ -259,9 +253,8 @@
                         </div>
                     }
 
-                    <div class="create-task-attachment-intake" style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.65rem;">
-                        <label class="forge-btn forge-btn-secondary btn-sm create-task-file-drop-zone"
-                               style="cursor: pointer; margin: 0;">
+                    <div class="create-task-attachment-intake">
+                        <label class="forge-btn forge-btn-secondary forge-btn-sm create-task-file-drop-zone">
                             <InputFile id="create-task-attachment-file-input"
                                        class="create-task-attachment-input-file"
                                        accept="@AttachmentConstants.HtmlAcceptExtensions"
@@ -270,18 +263,17 @@
                                        disabled="@(_isSubmitting || _isUploadingAttachment)" />
                             <span>📎 Drop / Upload File</span>
                         </label>
-                        <div style="display: flex; gap: 0.4rem; flex: 1; min-width: 240px;">
+                        <div class="ct-host-file-row">
                             <input id="create-task-host-file-input"
                                    type="text"
-                                   class="form-control-dark attach-host-file-input"
+                                   class="forge-input attach-host-file-input"
                                    placeholder="Host file path (e.g. C:\dev\poc\router-spikes.md)..."
                                    @bind="_hostFilePathInput"
                                    @bind:event="oninput"
-                                   disabled="@(_isSubmitting || _isUploadingAttachment)"
-                                   style="font-size: 0.85rem; padding: 0.45rem 0.75rem;" />
+                                   disabled="@(_isSubmitting || _isUploadingAttachment)" />
                             <button id="btn-create-task-attach-host-file"
                                     type="button"
-                                    class="forge-btn forge-btn-secondary btn-sm attach-host-file-btn"
+                                    class="forge-btn forge-btn-secondary forge-btn-sm attach-host-file-btn"
                                     @onclick="HandleAttachHostFileAsync"
                                     disabled="@(_isSubmitting || _isUploadingAttachment || string.IsNullOrWhiteSpace(_hostFilePathInput))">
                                 🔗 Attach Host File
@@ -289,23 +281,22 @@
                         </div>
                     </div>
 
-                    <div class="attachment-search-box" style="margin-bottom: 0.6rem;">
+                    <div class="attachment-search-box">
                         <input id="attachment-search-input"
                                type="text"
-                               class="form-control-dark attachment-search-input"
+                               class="forge-input attachment-search-input ct-search-input"
                                placeholder="Search workspace attachments by title, source, or #id..."
                                @bind="_attachmentSearch"
-                               @bind:event="oninput"
-                               style="font-size: 0.85rem; padding: 0.5rem 0.8rem;" />
+                               @bind:event="oninput" />
                     </div>
 
-                    <div class="attachment-options-container" style="max-height: 180px; overflow-y: auto; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 0.4rem;">
+                    <div class="attachment-options-container">
                         @{
                             var filteredAttachments = GetFilteredAttachments();
                         }
                         @if (filteredAttachments.Count == 0)
                         {
-                            <div class="text-muted" style="padding: 0.75rem; text-align: center; font-size: 0.82rem;">
+                            <div class="text-muted ct-empty-options">
                                 No matching workspace attachments found.
                             </div>
                         }
@@ -315,22 +306,21 @@
                             {
                                 var isChecked = _selectedAttachmentIds.Contains(opt.Id);
                                 <div class="attachment-option-item @(isChecked ? "selected" : "")"
-                                     @onclick="() => ToggleAttachment(opt.Id)"
-                                     style="display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0.6rem; border-radius: var(--radius-sm); cursor: pointer; background: @(isChecked ? "rgba(99, 102, 241, 0.15)" : "transparent"); margin-bottom: 2px;">
-                                    <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                                     @onclick="() => ToggleAttachment(opt.Id)">
+                                    <div class="ct-opt-left">
                                         <input type="checkbox"
                                                checked="@isChecked"
                                                @onclick:stopPropagation="true"
                                                @onchange="() => ToggleAttachment(opt.Id)" />
-                                        <span class="font-mono text-secondary" style="font-size: 0.8rem;">#@opt.Id</span>
+                                        <span class="font-mono text-secondary ct-opt-id">#@opt.Id</span>
                                         <span>@AttachmentPresentationHelper.GetContentKindIcon(opt.ContentKind)</span>
-                                        <span style="font-size: 0.85rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="@opt.SourceRef">@opt.Title</span>
+                                        <span class="ct-opt-title" title="@opt.SourceRef">@opt.Title</span>
                                     </div>
-                                    <div style="display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;">
-                                        <span class="forge-badge badge-gray" style="font-size: 0.7rem;">@AttachmentPresentationHelper.FormatContentKindLabel(opt.ContentKind)</span>
-                                        <span class="font-mono text-muted" style="font-size: 0.72rem;">@AttachmentPresentationHelper.FormatSizeBytes(opt.SizeBytes)</span>
+                                    <div class="ct-opt-badges">
+                                        <span class="forge-badge badge-gray ct-att-badge">@AttachmentPresentationHelper.FormatContentKindLabel(opt.ContentKind)</span>
+                                        <span class="font-mono text-muted ct-att-size">@AttachmentPresentationHelper.FormatSizeBytes(opt.SizeBytes)</span>
                                         <button type="button"
-                                                class="forge-btn forge-btn-secondary btn-xs attachment-preview-btn"
+                                                class="forge-btn forge-btn-secondary forge-btn-xs attachment-preview-btn"
                                                 @onclick:stopPropagation="true"
                                                 @onclick="() => _previewAttachmentId = opt.Id"
                                                 title="Preview attachment #@opt.Id">
@@ -348,55 +338,55 @@
             <div class="grid-column-sidebar">
                 <!-- Priority Selector (P1 to P5) -->
                 <div class="forge-card card-glass form-section">
-                    <label class="form-label" style="display: block; font-weight: 600; font-size: 0.95rem; margin-bottom: 0.35rem; color: var(--text-primary);">
+                    <label class="form-label ct-form-label-prio">
                         Priority Scheduling
                     </label>
-                    <p class="text-secondary" style="font-size: 0.8rem; margin: 0 0 0.75rem 0;">
+                    <p class="text-secondary ct-sidebar-hint">
                         Controls autonomous Hangfire dispatch queue and backlog execution sequence.
                     </p>
 
-                    <div class="priority-chips-grid" style="display: flex; flex-direction: column; gap: 0.5rem;">
+                    <div class="priority-chips-grid">
                         @foreach (var p in TaskPriority.All)
                         {
                             var isSelected = _selectedPriority == p;
                             var color = TaskPriority.GetBadgeColor(p);
                             <div class="priority-select-chip @(isSelected ? "selected" : "")"
                                  @onclick="() => _selectedPriority = p"
-                                 style="display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.85rem; border-radius: var(--radius-md); cursor: pointer; border: 1px solid @(isSelected ? color : "var(--border-subtle)"); background: @(isSelected ? "rgba(32, 36, 51, 0.9)" : "var(--bg-input)"); transition: all var(--transition-fast); box-shadow: @(isSelected ? $"0 0 8px {color}40" : "none");">
-                                <div style="display: flex; align-items: center; gap: 0.6rem;">
-                                    <span class="forge-badge badge-priority-@p" style="font-weight: 700; font-size: 0.78rem;">
+                                 style="border: 1px solid @(isSelected ? color : "var(--border-subtle)"); box-shadow: @(isSelected ? $"0 0 8px {color}40" : "none");">
+                                <div class="ct-prio-left">
+                                    <span class="forge-badge badge-priority-@p ct-prio-badge">
                                         P@(p)
                                     </span>
                                     <div>
-                                        <div style="font-weight: 600; font-size: 0.85rem; color: var(--text-primary);">
+                                        <div class="ct-prio-label">
                                             @TaskPriority.GetLabel(p)
                                         </div>
-                                        <div style="font-size: 0.75rem; color: var(--text-muted); line-height: 1.2;">
+                                        <div class="ct-prio-desc">
                                             @TaskPriority.GetDescription(p)
                                         </div>
                                     </div>
                                 </div>
-                                <div class="priority-radio-indicator" style="width: 16px; height: 16px; border-radius: 50%; border: 2px solid @(isSelected ? color : "var(--border-subtle)"); background: @(isSelected ? color : "transparent"); flex-shrink: 0;"></div>
+                                <div class="priority-radio-indicator" style="border: 2px solid @(isSelected ? color : "var(--border-subtle)"); background: @(isSelected ? color : "transparent");"></div>
                             </div>
                         }
                     </div>
                 </div>
 
                 <!-- Difficulty Tier Selector -->
-                <div class="forge-card card-glass form-section" style="margin-top: 1.25rem;">
-                    <label for="difficulty-select" class="form-label" style="display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 0.4rem; color: var(--text-primary);">
+                <div class="forge-card card-glass form-section ct-section-spaced">
+                    <label for="difficulty-select" class="form-label ct-form-label-sm">
                         Task Difficulty Tier
                     </label>
-                    <p class="text-secondary" style="font-size: 0.78rem; margin: 0 0 0.65rem 0;">
+                    <p class="text-secondary ct-sidebar-hint-sm">
                         Controls role escalation in the pipeline matrix (can also be adjusted by Task Review).
                     </p>
-                    <div class="difficulty-chips-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.45rem;">
+                    <div class="difficulty-chips-grid">
                         @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
                         {
                             var isSelected = _selectedDifficulty == difficulty;
                             <button type="button"
-                                    class="forge-btn btn-sm difficulty-chip-btn @(isSelected ? "selected" : "")"
-                                    style="padding: 0.45rem 0.4rem; font-size: 0.8rem; @TaskDifficultyPresentationHelper.GetChipStyle(difficulty, isSelected)"
+                                    class="forge-btn forge-btn-sm difficulty-chip-btn @(isSelected ? "selected" : "")"
+                                    style="@TaskDifficultyPresentationHelper.GetChipStyle(difficulty, isSelected)"
                                     @onclick="() => SelectDifficultyAsync(difficulty)"
                                     disabled="@_isSubmitting"
                                     title="@TaskDifficultyPresentationHelper.GetDescription(difficulty)">
@@ -407,15 +397,14 @@
                 </div>
 
                 <!-- Execution Workflow Pipeline Selector -->
-                <div class="forge-card card-glass form-section" style="margin-top: 1.25rem;">
-                    <label for="workflow-select" class="form-label" style="display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 0.4rem; color: var(--text-primary);">
+                <div class="forge-card card-glass form-section ct-section-spaced">
+                    <label for="workflow-select" class="form-label ct-form-label-sm">
                         Execution Workflow Pipeline
                     </label>
                     <select id="workflow-select"
-                            class="form-control-dark"
+                            class="forge-select ct-workflow-select"
                             @bind="_selectedWorkflowId"
-                            disabled="@_isSubmitting"
-                            style="font-size: 0.88rem;">
+                            disabled="@_isSubmitting">
                         @foreach (var w in _workflows)
                         {
                             <option value="@w.Id">
@@ -423,73 +412,69 @@
                             </option>
                         }
                     </select>
-                    <small class="text-secondary" style="display: block; margin-top: 0.35rem; font-size: 0.8rem;">
+                    <small class="text-secondary ct-help-text-sm">
                         Stages, deterministic quality gates, and agent profiles applied.
                     </small>
                 </div>
 
                 <!-- Branching Configuration -->
-                <div class="forge-card card-glass form-section" style="margin-top: 1.25rem;">
-                    <label for="base-branch-input" class="form-label" style="display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 0.4rem; color: var(--text-primary);">
+                <div class="forge-card card-glass form-section ct-section-spaced">
+                    <label for="base-branch-input" class="form-label ct-form-label-sm">
                         Target Base Branch
                     </label>
                     <input id="base-branch-input"
                            type="text"
-                           class="form-control-dark font-mono"
+                           class="forge-input font-mono ct-base-branch-input"
                            placeholder="main"
                            @bind="_baseBranch"
-                           disabled="@_isSubmitting"
-                           style="font-size: 0.88rem; margin-bottom: 0.85rem;" />
+                           disabled="@_isSubmitting" />
 
-                    <label for="feature-branch-input" class="form-label" style="display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 0.4rem; color: var(--text-primary);">
+                    <label for="feature-branch-input" class="form-label ct-form-label-sm">
                         Feature Branch Override (Optional)
                     </label>
                     <input id="feature-branch-input"
                            type="text"
-                           class="form-control-dark font-mono"
+                           class="forge-input font-mono ct-feature-branch-input"
                            placeholder="e.g. feature/oauth2-refresh (Auto-generated if empty)"
                            @bind="_featureBranch"
-                           disabled="@_isSubmitting"
-                           style="font-size: 0.88rem;" />
+                           disabled="@_isSubmitting" />
                 </div>
 
                 <!-- MergeMode Selector -->
-                <div class="forge-card card-glass form-section" style="margin-top: 1.25rem;">
-                    <label class="form-label" style="display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 0.35rem; color: var(--text-primary);">
+                <div class="forge-card card-glass form-section ct-section-spaced">
+                    <label class="form-label ct-form-label-merge">
                         Merge Lifecycle Mode
                     </label>
-                    <p class="text-secondary" style="font-size: 0.8rem; margin: 0 0 0.75rem 0;">
+                    <p class="text-secondary ct-sidebar-hint">
                         How the task delivers its code changes once all quality gates pass.
                     </p>
 
-                    <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+                    <div class="ct-mergemode-stack">
                         <!-- Option 1: Manual Review Required (Default) -->
-                        <div class="mergemode-card @(_selectedMergeMode == MergeMode.ManualReviewRequired ? "selected" : "")"
-                             @onclick="() => _selectedMergeMode = MergeMode.ManualReviewRequired"
-                             style="padding: 0.75rem; border-radius: var(--radius-md); border: 1px solid @(_selectedMergeMode == MergeMode.ManualReviewRequired ? "var(--accent-indigo)" : "var(--border-subtle)"); background: @(_selectedMergeMode == MergeMode.ManualReviewRequired ? "rgba(99, 102, 241, 0.12)" : "var(--bg-input)"); cursor: pointer;">
-                            <div style="display: flex; align-items: center; justify-content: space-between;">
-                                <div style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.4rem;">
+                        <div class="mergemode-card mode-manual @(_selectedMergeMode == MergeMode.ManualReviewRequired ? "selected" : "")"
+                             @onclick="() => _selectedMergeMode = MergeMode.ManualReviewRequired">
+                            <div class="ct-mergemode-top">
+                                <div class="ct-mergemode-title">
                                     <span>🔍</span> Manual Review Required
-                                    <span class="forge-badge badge-indigo" style="font-size: 0.7rem;">Recommended</span>
+                                    <span class="forge-badge badge-indigo ct-recommended-badge">Recommended</span>
                                 </div>
-                                <div class="priority-radio-indicator" style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid @(_selectedMergeMode == MergeMode.ManualReviewRequired ? "var(--accent-indigo)" : "var(--border-subtle)"); background: @(_selectedMergeMode == MergeMode.ManualReviewRequired ? "var(--accent-indigo)" : "transparent");"></div>
+                                <div class="priority-radio-indicator ct-mergemode-dot"></div>
                             </div>
-                            <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.35rem; line-height: 1.3;">
+                            <div class="ct-mergemode-desc">
                                 Pauses at Ready state for maintainer visual diff and test review in the Review Room before merging.
                             </div>
                         </div>
 
                         <!-- Option 2: Automatic Merge -->
-                        <div class="mergemode-card @(_selectedMergeMode == MergeMode.Automatic ? "selected" : "")"
-                             @onclick="() => _selectedMergeMode = MergeMode.Automatic"
-                             style="padding: 0.75rem; border-radius: var(--radius-md); border: 1px solid @(_selectedMergeMode == MergeMode.Automatic ? "var(--accent-teal)" : "var(--border-subtle)"); background: @(_selectedMergeMode == MergeMode.Automatic ? "rgba(20, 184, 166, 0.12)" : "var(--bg-input)"); cursor: pointer;">
-                            <div style="display: flex; align-items: center; justify-content: space-between;">
-                                <div style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.4rem;">
+                        <div class="mergemode-card mode-auto @(_selectedMergeMode == MergeMode.Automatic ? "selected" : "")"
+                             @onclick="() => _selectedMergeMode = MergeMode.Automatic">
+                            <div class="ct-mergemode-top">
+                                <div class="ct-mergemode-title">
                                     <span>⚡</span> Automatic Merge
                                 </div>
-                                <div class="priority-radio-indicator" style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid @(_selectedMergeMode == MergeMode.Automatic ? "var(--accent-teal)" : "var(--border-subtle)"); background: @(_selectedMergeMode == MergeMode.Automatic ? "var(--accent-teal)" : "transparent");"></div>
+                                <div class="priority-radio-indicator ct-mergemode-dot"></div>
                             </div>
-                            <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.35rem; line-height: 1.3;">
+                            <div class="ct-mergemode-desc">
                                 Automatically squashes and merges to target branch immediately when the final stage completes green.
                             </div>
                         </div>
@@ -497,17 +482,16 @@
                         @if (_isPrDeliveryAvailable)
                         {
                             <!-- Option 3: External Pull Request (GitHub) -->
-                            <div class="mergemode-card @(_selectedMergeMode == MergeMode.ExternalPullRequest ? "selected" : "")"
+                            <div class="mergemode-card mode-pr @(_selectedMergeMode == MergeMode.ExternalPullRequest ? "selected" : "")"
                                  id="mergemode-option-external-pr"
-                                 @onclick="() => _selectedMergeMode = MergeMode.ExternalPullRequest"
-                                 style="padding: 0.75rem; border-radius: var(--radius-md); border: 1px solid @(_selectedMergeMode == MergeMode.ExternalPullRequest ? "var(--accent-purple, #a855f7)" : "var(--border-subtle)"); background: @(_selectedMergeMode == MergeMode.ExternalPullRequest ? "rgba(168, 85, 247, 0.12)" : "var(--bg-input)"); cursor: pointer;">
-                                <div style="display: flex; align-items: center; justify-content: space-between;">
-                                    <div style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.4rem;">
+                                 @onclick="() => _selectedMergeMode = MergeMode.ExternalPullRequest">
+                                <div class="ct-mergemode-top">
+                                    <div class="ct-mergemode-title">
                                         <span>@MergeModeHelper.GetIcon(MergeMode.ExternalPullRequest)</span> @MergeModeHelper.GetLabel(MergeMode.ExternalPullRequest)
                                     </div>
-                                    <div class="priority-radio-indicator" style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid @(_selectedMergeMode == MergeMode.ExternalPullRequest ? "var(--accent-purple, #a855f7)" : "var(--border-subtle)"); background: @(_selectedMergeMode == MergeMode.ExternalPullRequest ? "var(--accent-purple, #a855f7)" : "transparent");"></div>
+                                    <div class="priority-radio-indicator ct-mergemode-dot"></div>
                                 </div>
-                                <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.35rem; line-height: 1.3;">
+                                <div class="ct-mergemode-desc">
                                     @MergeModeHelper.GetDescription(MergeMode.ExternalPullRequest)
                                 </div>
                             </div>
@@ -516,43 +500,40 @@
                 </div>
 
                 <!-- Submission Actions Box -->
-                <div class="forge-card card-glass form-section submission-box" style="margin-top: 1.25rem;">
-                    <h4 style="margin: 0 0 0.85rem 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary);">
+                <div class="forge-card card-glass form-section submission-box ct-section-spaced">
+                    <h4 class="submission-heading">
                         Submission Targets
                     </h4>
 
-                    <div style="display: flex; flex-direction: column; gap: 0.65rem;">
+                    <div class="submission-actions">
                         <!-- Target 1: Save & Launch Immediately -->
                         <button type="button"
                                 id="btn-save-and-launch"
-                                class="forge-btn forge-btn-primary"
+                                class="forge-btn forge-btn-primary ct-btn-launch"
                                 @onclick="SaveAndLaunchAsync"
-                                disabled="@_isSubmitting"
-                                style="justify-content: center; padding: 0.7rem 1rem; font-weight: 600; font-size: 0.9rem; background: linear-gradient(135deg, var(--accent-indigo) 0%, #4338ca 100%);">
+                                disabled="@_isSubmitting">
                             🚀 Save &amp; Launch Immediately
                         </button>
 
                         <!-- Target 2: Save as Open -->
                         <button type="button"
                                 id="btn-save-as-open"
-                                class="forge-btn forge-btn-secondary"
+                                class="forge-btn forge-btn-secondary ct-btn-open"
                                 @onclick="SaveAsOpenAsync"
-                                disabled="@_isSubmitting"
-                                style="justify-content: center; padding: 0.65rem 1rem; font-weight: 500; font-size: 0.88rem;">
+                                disabled="@_isSubmitting">
                             📂 Save as Open (Backlog Queue)
                         </button>
 
                         <!-- Target 3: Save as Suggested -->
                         <button type="button"
                                 id="btn-save-as-suggested"
-                                class="forge-btn forge-btn-secondary"
+                                class="forge-btn forge-btn-secondary ct-btn-suggested"
                                 @onclick="SaveAsSuggestedAsync"
-                                disabled="@_isSubmitting"
-                                style="justify-content: center; padding: 0.65rem 1rem; font-weight: 500; font-size: 0.88rem; color: var(--accent-amber);">
+                                disabled="@_isSubmitting">
                             💡 Save as Suggested (Triage Queue)
                         </button>
 
-                        <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-ghost" style="text-align: center; text-decoration: none; font-size: 0.82rem; margin-top: 0.25rem;">
+                        <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-ghost ct-btn-cancel">
                             Cancel
                         </a>
                     </div>

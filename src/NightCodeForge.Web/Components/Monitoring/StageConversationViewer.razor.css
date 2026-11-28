@@ -1,0 +1,196 @@
+.stage-conversation-viewer ::deep .chat-bubble {
+    max-width: 100%;
+    min-width: 0;
+}
+
+.stage-conversation-viewer ::deep .chat-bubble-body {
+    max-width: 100%;
+    min-width: 0;
+    width: 100%;
+}
+
+.stage-conversation-viewer ::deep .chat-bubble.user .chat-bubble-body {
+    align-items: stretch;
+}
+
+.stage-conversation-viewer ::deep .chat-content-wrap {
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.stage-conversation-viewer ::deep pre {
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre;
+    word-break: normal;
+    word-wrap: normal;
+}
+
+.stage-conversation-viewer ::deep pre code {
+    white-space: pre;
+    word-break: normal;
+    word-wrap: normal;
+}
+
+.stage-scroll-bottom-btn {
+    position: sticky;
+    bottom: 1.5rem;
+    float: right;
+    margin-top: -48px;
+    margin-right: 0.5rem;
+    z-index: 25;
+}
+
+.stage-conversation-viewer {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    min-width: 0;
+    position: relative;
+}
+
+.scv-empty-state {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 2rem 0;
+}
+
+.scv-empty-icon {
+    font-size: 1.5rem;
+    display: block;
+    margin-bottom: 0.5rem;
+}
+
+.scv-header {
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.scv-header-flex {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.scv-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.25rem;
+}
+
+.scv-title {
+    margin: 0;
+    font-size: 1.15rem;
+    color: var(--text-primary);
+}
+
+.scv-badge-sm {
+    font-size: 0.72rem;
+}
+
+.scv-live-badge {
+    font-size: 0.68rem;
+}
+
+.scv-meta-row {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.stage-summary-box {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 0.85rem;
+    font-size: 0.82rem;
+    max-width: 480px;
+    flex: 1 1 300px;
+}
+
+.scv-summary-label {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    font-weight: 600;
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+.stage-summary-markdown {
+    font-size: 0.82rem;
+    line-height: 1.5;
+}
+
+.conversation-turns-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+}
+
+.scv-no-turns {
+    color: var(--text-muted);
+    font-style: italic;
+    font-size: 0.84rem;
+}
+
+.turn-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.visual-inspection-badge {
+    font-size: 0.72rem;
+    margin-left: 0.35rem;
+}
+
+.visual-image-refs-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+}
+
+.visual-image-ref-chip {
+    font-size: 0.76rem;
+}
+
+.scv-user-markdown {
+    font-size: 0.86rem;
+    line-height: 1.55;
+    max-height: 450px;
+    overflow-y: auto;
+    overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.scv-assistant-markdown {
+    font-size: 0.88rem;
+    line-height: 1.6;
+    overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.scv-full-width-body {
+    width: 100%;
+}
+
+.scv-chars-count {
+    margin-left: 0.4rem;
+}

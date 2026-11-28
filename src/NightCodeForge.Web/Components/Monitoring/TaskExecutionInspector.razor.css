@@ -1,0 +1,350 @@
+.inspector-conversations-grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+}
+
+.task-execution-inspector {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.5rem;
+    margin-top: 1.5rem;
+}
+
+.tei-loading-state {
+    text-align: center;
+    padding: 3rem 0;
+    color: var(--text-muted);
+}
+
+.tei-not-found-state {
+    text-align: center;
+    padding: 3rem 0;
+    color: var(--accent-crimson);
+}
+
+.tei-state-icon {
+    font-size: 2rem;
+    margin-bottom: 0.5rem;
+}
+
+.tei-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 1.25rem;
+    flex-wrap: wrap;
+    gap: 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 1.25rem;
+}
+
+.tei-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.tei-title {
+    font-weight: 800;
+    font-size: 1.25rem;
+    color: var(--text-primary);
+}
+
+.tei-badge-md {
+    font-size: 0.78rem;
+}
+
+.tei-badge-sm {
+    font-size: 0.76rem;
+}
+
+.tei-badge-mono {
+    font-size: 0.76rem;
+    font-family: var(--font-mono);
+}
+
+.tei-workflow-badge {
+    font-size: 0.78rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.tei-meta-row {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    display: flex;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+}
+
+.tei-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.tei-action-msg {
+    font-size: 0.78rem;
+    color: var(--accent-teal);
+}
+
+.tei-action-btn {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.8rem;
+}
+
+.tei-stepper-wrap {
+    margin-bottom: 1.25rem;
+}
+
+.tei-nav-tabs {
+    display: flex;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.tei-nav-btn {
+    font-size: 0.84rem;
+    padding: 0.4rem 0.9rem;
+}
+
+.tei-run-selector-sticky {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    max-height: calc(100vh - 2.5rem);
+    overflow-y: auto;
+}
+
+.tei-conv-viewer-col {
+    min-width: 0;
+}
+
+.task-overview-tab {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.tei-overview-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 1.25rem;
+}
+
+.tei-section-heading {
+    font-weight: 700;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    margin-bottom: 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.task-description-markdown {
+    font-size: 0.9rem;
+    line-height: 1.65;
+}
+
+.tei-empty-desc {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.tei-details-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+}
+
+.tei-detail-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 1rem;
+}
+
+.tei-detail-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.35rem;
+}
+
+.tei-detail-label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.tei-detail-label-block {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    font-weight: 600;
+    display: block;
+    margin-bottom: 0.35rem;
+}
+
+.edit-inspector-basebranch-btn {
+    padding: 0.1rem 0.4rem;
+    font-size: 0.72rem;
+}
+
+.edit-inspector-basebranch-box {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    margin-top: 0.35rem;
+}
+
+.tei-basebranch-input {
+    font-size: 0.85rem;
+    padding: 0.25rem 0.5rem;
+    flex: 1;
+}
+
+.tei-branch-cancel-btn {
+    padding: 0.2rem 0.45rem;
+    font-size: 0.75rem;
+}
+
+.tei-branch-save-btn {
+    padding: 0.2rem 0.55rem;
+    font-size: 0.75rem;
+}
+
+.tei-detail-code {
+    color: var(--text-primary);
+    font-size: 0.9rem;
+}
+
+.tei-detail-sha {
+    color: var(--accent-teal);
+    font-size: 0.88rem;
+}
+
+.tei-detail-badge {
+    font-size: 0.8rem;
+}
+
+.tei-questions-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.tei-question-item {
+    border-left: 3px solid var(--accent-amber);
+    padding-left: 0.75rem;
+}
+
+.tei-question-prompt {
+    font-weight: 600;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+}
+
+.tei-question-answer {
+    color: var(--text-indigo);
+    font-size: 0.84rem;
+    margin-top: 0.25rem;
+}
+
+.tei-diff-toolbar {
+    margin-bottom: 1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.tei-diff-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+.tei-diff-additions {
+    color: var(--status-success);
+    margin-left: 0.5rem;
+}
+
+.tei-diff-deletions {
+    color: var(--accent-crimson);
+    margin-left: 0.25rem;
+}
+
+.tei-diff-refresh-btn {
+    padding: 0.25rem 0.65rem;
+    font-size: 0.78rem;
+}
+
+.tei-diff-loading {
+    text-align: center;
+    padding: 2.5rem 0;
+    color: var(--text-muted);
+}
+
+.tei-diff-error {
+    text-align: center;
+    padding: 3rem 0;
+    color: var(--accent-crimson);
+    background: var(--bg-input);
+    border-radius: var(--radius-sm);
+}
+
+.tei-diff-empty {
+    text-align: center;
+    padding: 3rem 0;
+    color: var(--text-muted);
+    background: var(--bg-input);
+    border-radius: var(--radius-sm);
+}
+
+.tei-diff-state-icon {
+    font-size: 1.5rem;
+    display: block;
+    margin-bottom: 0.5rem;
+}
+
+.tei-tab-hidden {
+    display: none;
+}
+
+.task-execution-inspector ::deep pre {
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre;
+    word-break: normal;
+    word-wrap: normal;
+}
+
+.task-execution-inspector ::deep pre code {
+    white-space: pre;
+    word-break: normal;
+    word-wrap: normal;
+}
+
+@media (max-width: 767.98px) {
+    .inspector-conversations-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

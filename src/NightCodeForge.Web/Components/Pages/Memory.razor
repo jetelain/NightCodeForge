@@ -15,7 +15,7 @@
 
 <PageTitle>Agent Memory - NightCodeForge</PageTitle>
 
-<div class="memory-page-container" id="memory-page">
+<div class="memory-page-container @(WorkspaceState.ActiveWorkspace == null ? "is-empty-workspace" : "")" id="memory-page">
     @if (WorkspaceState.ActiveWorkspace == null)
     {
         <WorkspaceEmptyStateHero />
@@ -116,7 +116,7 @@
                     <div class="d-flex gap-1 mb-2">
                         <input type="text"
                                id="memory-new-file-name"
-                               class="form-control-dark"
+                               class="forge-input"
                                placeholder="new-topic.md"
                                @bind="_newFileName" />
                         <button type="button"
@@ -236,7 +236,7 @@
 
                     @if (_isEditing)
                     {
-                        <textarea id="memory-editor" class="form-control-dark font-mono w-100" rows="20" @bind="_editorContent" @bind:event="oninput"></textarea>
+                        <textarea id="memory-editor" class="forge-input font-mono w-100" rows="20" @bind="_editorContent" @bind:event="oninput"></textarea>
                         <div class="d-flex gap-2 mt-2">
                             <button type="button" id="memory-save-btn" class="forge-btn forge-btn-primary" disabled="@_isSaving" @onclick="SaveAsync">💾 Save</button>
                             <button type="button" id="memory-cancel-edit-btn" class="forge-btn forge-btn-secondary" @onclick="CancelEdit">Cancel</button>
@@ -248,7 +248,7 @@
                     }
                     else
                     {
-                        <div id="memory-rendered" class="markdown-body forge-markdown">@MarkdownHelper.ToMarkupString(_content, MarkdownLinkContext.ForMemory(activeWorkspace, _selectedScope, _selectedPath))</div>
+                        <div id="memory-rendered" class="forge-markdown">@MarkdownHelper.ToMarkupString(_content, MarkdownLinkContext.ForMemory(activeWorkspace, _selectedScope, _selectedPath))</div>
                     }
                 }
             </main>

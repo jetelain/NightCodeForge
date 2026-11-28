@@ -9,11 +9,11 @@
 <div class="diff-pane font-mono">
     <div class="diff-controls mb-2 d-flex justify-content-between align-items-center">
         <span class="text-secondary"><code>@File.Path</code></span>
-        <div class="btn-group">
-            <button class="btn btn-sm @(_isSideBySide ? "btn-primary" : "btn-secondary")" @onclick="() => _isSideBySide = true" id="btn-diff-side-by-side">
+        <div class="forge-btn-group">
+            <button class="forge-btn forge-btn-sm @(_isSideBySide ? "forge-btn-primary" : "forge-btn-secondary")" @onclick="() => _isSideBySide = true" id="btn-diff-side-by-side">
                 Side-by-Side
             </button>
-            <button class="btn btn-sm @(!_isSideBySide ? "btn-primary" : "btn-secondary")" @onclick="() => _isSideBySide = false" id="btn-diff-unified">
+            <button class="forge-btn forge-btn-sm @(!_isSideBySide ? "forge-btn-primary" : "forge-btn-secondary")" @onclick="() => _isSideBySide = false" id="btn-diff-unified">
                 Unified
             </button>
         </div>
@@ -70,7 +70,7 @@
                                             <div class="comment-bubble mb-2">
                                                 <div class="comment-meta d-flex justify-content-between align-items-center">
                                                     <strong>Reviewer Note</strong>
-                                                    <button class="btn-icon text-muted" title="Delete comment" @onclick="() => CommentState.RemoveComment(comment.Id)">✕</button>
+                                                    <button class="forge-btn-icon text-muted" title="Delete comment" @onclick="() => CommentState.RemoveComment(comment.Id)">✕</button>
                                                 </div>
                                                 <div class="comment-text">@comment.CommentText</div>
                                             </div>
@@ -79,12 +79,12 @@
                                         @if (_activeInputLine == lineNum)
                                         {
                                             <div class="comment-input-box mt-2">
-                                                <textarea class="form-control-dark font-sans" rows="2"
+                                                <textarea class="forge-input font-sans" rows="2"
                                                           placeholder="Type your review comment or instruction for the implementation agent..."
                                                           @bind="_newCommentText"></textarea>
                                                 <div class="d-flex justify-content-end gap-2 mt-2">
-                                                    <button class="btn btn-sm btn-secondary" @onclick="() => _activeInputLine = null">Cancel</button>
-                                                    <button class="btn btn-sm btn-primary" @onclick="() => SaveComment(lineNum, lineText)">
+                                                    <button class="forge-btn forge-btn-sm forge-btn-secondary" @onclick="() => _activeInputLine = null">Cancel</button>
+                                                    <button class="forge-btn forge-btn-sm forge-btn-primary" @onclick="() => SaveComment(lineNum, lineText)">
                                                         Save Comment
                                                     </button>
                                                 </div>
@@ -137,7 +137,7 @@
                                             <div class="comment-bubble mb-2">
                                                 <div class="comment-meta d-flex justify-content-between align-items-center">
                                                     <strong>Reviewer Note</strong>
-                                                    <button class="btn-icon text-muted" title="Delete comment" @onclick="() => CommentState.RemoveComment(comment.Id)">✕</button>
+                                                    <button class="forge-btn-icon text-muted" title="Delete comment" @onclick="() => CommentState.RemoveComment(comment.Id)">✕</button>
                                                 </div>
                                                 <div class="comment-text">@comment.CommentText</div>
                                             </div>
@@ -146,12 +146,12 @@
                                         @if (_activeInputLine == lineNum)
                                         {
                                             <div class="comment-input-box mt-2">
-                                                <textarea class="form-control-dark font-sans" rows="2"
+                                                <textarea class="forge-input font-sans" rows="2"
                                                           placeholder="Type your review comment or instruction for the implementation agent..."
                                                           @bind="_newCommentText"></textarea>
                                                 <div class="d-flex justify-content-end gap-2 mt-2">
-                                                    <button class="btn btn-sm btn-secondary" @onclick="() => _activeInputLine = null">Cancel</button>
-                                                    <button class="btn btn-sm btn-primary" @onclick="() => SaveComment(lineNum, line.Text)">
+                                                    <button class="forge-btn forge-btn-sm forge-btn-secondary" @onclick="() => _activeInputLine = null">Cancel</button>
+                                                    <button class="forge-btn forge-btn-sm forge-btn-primary" @onclick="() => SaveComment(lineNum, line.Text)">
                                                         Save Comment
                                                     </button>
                                                 </div>

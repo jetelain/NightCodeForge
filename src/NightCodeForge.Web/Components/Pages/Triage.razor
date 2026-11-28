@@ -58,7 +58,7 @@
                     <span>⚠️</span>
                     <span>@_errorMessage</span>
                 </div>
-                <button type="button" class="forge-btn forge-btn-outline btn-xs" @onclick="() => _errorMessage = null">Dismiss</button>
+                <button type="button" class="forge-btn forge-btn-outline forge-btn-xs" @onclick="() => _errorMessage = null">Dismiss</button>
             </div>
         }
 
@@ -79,7 +79,7 @@
                         <span class="text-crimson">*</span>
                     </label>
                     <input id="triage-report-title"
-                           class="form-control-dark"
+                           class="forge-input"
                            placeholder="e.g. NullReferenceException when parsing empty JSON payload"
                            @bind="_model.Title"
                            @bind:event="oninput"
@@ -92,7 +92,7 @@
                         <span class="text-crimson">*</span>
                     </label>
                     <input id="triage-base-branch"
-                           class="form-control-dark font-mono"
+                           class="forge-input font-mono"
                            placeholder="main"
                            @bind="_model.BaseBranch"
                            @bind:event="oninput"
@@ -105,7 +105,7 @@
                         <span class="form-hint text-muted">(Optional)</span>
                     </label>
                     <input id="triage-external-url"
-                           class="form-control-dark font-mono"
+                           class="forge-input font-mono"
                            placeholder="https://github.com/org/repo/issues/123"
                            @bind="_model.ExternalUrl"
                            disabled="@_isTriaging" />
@@ -117,7 +117,7 @@
                         <span class="text-crimson">*</span>
                     </label>
                     <textarea id="triage-description"
-                              class="form-control-dark font-sans"
+                              class="forge-input font-sans"
                               rows="6"
                               placeholder="Describe the bug, user actions, and observed behavior..."
                               @bind="_model.Description"
@@ -131,7 +131,7 @@
                         <span class="form-hint text-muted">(Optional)</span>
                     </label>
                     <textarea id="triage-stack-trace"
-                              class="form-control-dark font-mono text-sm"
+                              class="forge-input font-mono text-sm"
                               rows="4"
                               placeholder="Paste logs, stack traces, or compiler errors..."
                               @bind="_model.StackTrace"
@@ -187,7 +187,7 @@
                                    href="@WorkspaceState.GetPath($"inspector/{_activeTriageTaskId.Value}")"
                                    target="_blank"
                                    rel="noopener noreferrer"
-                                   class="forge-btn forge-btn-secondary btn-sm">
+                                   class="forge-btn forge-btn-secondary forge-btn-sm">
                                     🔎 Watch Live in Task Inspector (#@_activeTriageTaskId.Value) ➔
                                 </a>
                             </div>
@@ -209,11 +209,11 @@
                                 {
                                     <a id="triage-inspect-session-link"
                                        href="@WorkspaceState.GetPath($"inspector/{_lastTriageTaskId.Value}")"
-                                       class="forge-btn forge-btn-secondary btn-sm">
+                                       class="forge-btn forge-btn-secondary forge-btn-sm">
                                         🔎 Inspect Triage Session (#@_lastTriageTaskId.Value)
                                     </a>
                                 }
-                                <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-secondary btn-sm" id="go-to-backlog-link">
+                                <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-secondary forge-btn-sm" id="go-to-backlog-link">
                                     Go to Backlog ➔
                                 </a>
                             </div>
@@ -240,7 +240,7 @@
                             <div class="mt-3">
                                 <a id="triage-inspect-session-link"
                                    href="@WorkspaceState.GetPath($"inspector/{_lastTriageTaskId.Value}")"
-                                   class="forge-btn forge-btn-secondary btn-sm">
+                                   class="forge-btn forge-btn-secondary forge-btn-sm">
                                     🔎 Inspect Triage Session (#@_lastTriageTaskId.Value)
                                 </a>
                             </div>

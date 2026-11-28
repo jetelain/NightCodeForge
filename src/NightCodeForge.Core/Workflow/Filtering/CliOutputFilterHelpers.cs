@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Core.Workflow.Filtering;
 
@@ -167,6 +168,32 @@ public static partial class CliOutputFilterHelpers
     }
 
     /// <summary>
+    /// Formats a bounded binary-content replacement notice while preserving <paramref name="prefix"/>
+    /// and honoring <paramref name="maxInlineChars"/>.
+    /// </summary>
+    public static string FormatBinaryCommandOutput(string prefix, string notice, int maxInlineChars)
+    {
+        if (maxInlineChars <= 0)
+        {
+            return string.Empty;
+        }
+
+        var combined = $"{prefix}{notice}";
+        if (combined.Length <= maxInlineChars)
+        {
+            return combined;
+        }
+
+        var endIndex = maxInlineChars;
+        if (endIndex > 0 && char.IsHighSurrogate(combined[endIndex - 1]))
+        {
+            endIndex--;
+        }
+
+        return combined[..endIndex];
+    }
+
+    /// <summary>
     /// Applies smart CLI filtering when eligible and enforces <paramref name="maxInlineChars"/>.
     /// </summary>
     public static (string Output, bool WasSmartFiltered, bool WasTruncated) FormatCommandOutput(
@@ -181,6 +208,50 @@ public static partial class CliOutputFilterHelpers
         bool enableSmartFilter,
         int maxInlineChars = WorkflowDefaults.MaxToolInlineChars)
     {
+        var (output, wasSmartFiltered, wasTruncated, _) = FormatCommandOutputWithBinaryGuard(
+            registry,
+            originalCommand,
+            translatedCommand,
+            isSuccess,
+            prefix,
+            rawBody,
+            footer,
+            workspaceRoot,
+            enableSmartFilter,
+            virtualTmpPath: null,
+            maxInlineChars);
+
+        return (output, wasSmartFiltered, wasTruncated);
+    }
+
+    /// <summary>
+    /// Applies binary guardrails (both pre-filter and post-filter defense-in-depth), smart CLI filtering when eligible,
+    /// and <paramref name="maxInlineChars"/> capping, reporting any detected <see cref="BinaryDetectionReason"/>.
+    /// </summary>
+    public static (string Output, bool WasSmartFiltered, bool WasTruncated, BinaryDetectionReason BinaryReason) FormatCommandOutputWithBinaryGuard(
+        ICliOutputFilterRegistry? registry,
+        string originalCommand,
+        string? translatedCommand,
+        bool isSuccess,
+        string prefix,
+        string rawBody,
+        string footer,
+        string workspaceRoot,
+        bool enableSmartFilter,
+        string? virtualTmpPath = null,
+        int maxInlineChars = WorkflowDefaults.MaxToolInlineChars)
+    {
+        int inspectionWindow = maxInlineChars > 0 ? maxInlineChars : WorkflowDefaults.MaxToolInlineChars;
+        if (!string.IsNullOrEmpty(rawBody))
+        {
+            var binaryInspection = BinaryContentDetector.InspectTextWindow(rawBody, inspectionWindow);
+            if (binaryInspection.IsBinary)
+            {
+                var notice = BinaryContentDetector.FormatBinaryOutputNotice(rawBody.Length, binaryInspection.Reason, virtualTmpPath);
+                return (FormatBinaryCommandOutput(prefix, notice, maxInlineChars), WasSmartFiltered: false, WasTruncated: true, BinaryReason: binaryInspection.Reason);
+            }
+        }
+
         var filter = enableSmartFilter &&
             registry != null &&
             !rawBody.Contains(CliOutputFilterConstants.SimplifiedOutputHeader, StringComparison.Ordinal)
@@ -192,6 +263,16 @@ public static partial class CliOutputFilterHelpers
         {
             var trimmedRawForCompare = rawBody.TrimEnd();
             var filteredBody = filter.FilterOutput(rawBody, workspaceRoot, new CommandFilterOptions()).TrimEnd();
+
+            if (!string.IsNullOrEmpty(filteredBody))
+            {
+                var filteredBinaryInspection = BinaryContentDetector.InspectTextWindow(filteredBody, inspectionWindow);
+                if (filteredBinaryInspection.IsBinary)
+                {
+                    var notice = BinaryContentDetector.FormatBinaryOutputNotice(rawBody.Length, filteredBinaryInspection.Reason, virtualTmpPath);
+                    return (FormatBinaryCommandOutput(prefix, notice, maxInlineChars), WasSmartFiltered: false, WasTruncated: true, BinaryReason: filteredBinaryInspection.Reason);
+                }
+            }
 
             // Pass raw output through unchanged if the filter recognized no structured output.
             bool unchangedNonEmptyPassThrough = !string.IsNullOrWhiteSpace(trimmedRawForCompare) &&
@@ -218,11 +299,11 @@ public static partial class CliOutputFilterHelpers
 
                 if (candidate.Length <= maxInlineChars)
                 {
-                    return (candidate, WasSmartFiltered: true, WasTruncated: false);
+                    return (candidate, WasSmartFiltered: true, WasTruncated: false, BinaryReason: BinaryDetectionReason.None);
                 }
 
                 var truncatedFiltered = TruncateWithHeadAndFooter(prefix, filteredBody, footer, maxInlineChars);
-                return (truncatedFiltered, WasSmartFiltered: true, WasTruncated: true);
+                return (truncatedFiltered, WasSmartFiltered: true, WasTruncated: true, BinaryReason: BinaryDetectionReason.None);
             }
         }
 
@@ -230,11 +311,11 @@ public static partial class CliOutputFilterHelpers
         var rawCandidate = $"{prefix}{trimmedRaw}";
         if (rawCandidate.Length <= maxInlineChars)
         {
-            return (rawCandidate, WasSmartFiltered: false, WasTruncated: false);
+            return (rawCandidate, WasSmartFiltered: false, WasTruncated: false, BinaryReason: BinaryDetectionReason.None);
         }
 
         var truncatedRaw = TruncateWithHeadAndFooter(prefix, trimmedRaw, footer, maxInlineChars);
-        return (truncatedRaw, WasSmartFiltered: false, WasTruncated: true);
+        return (truncatedRaw, WasSmartFiltered: false, WasTruncated: true, BinaryReason: BinaryDetectionReason.None);
     }
 
     /// <summary>
@@ -251,9 +332,18 @@ public static partial class CliOutputFilterHelpers
     {
         ArgumentNullException.ThrowIfNull(registry);
 
-        if (string.IsNullOrWhiteSpace(rawOutput))
+        if (string.IsNullOrEmpty(rawOutput))
         {
             return rawOutput;
+        }
+
+        if (string.IsNullOrWhiteSpace(rawOutput))
+        {
+            int inspectionWindow = maxInlineChars > 0 ? maxInlineChars : WorkflowDefaults.MaxToolInlineChars;
+            if (!BinaryContentDetector.InspectTextWindow(rawOutput, inspectionWindow).IsBinary)
+            {
+                return rawOutput;
+            }
         }
 
         string exitPrefix = string.Empty;

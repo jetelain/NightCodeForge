@@ -17,7 +17,7 @@
                         Promote ForgeTask #@TargetTask.Id: @TargetTask.Title
                     </h3>
                 </div>
-                <button type="button" class="btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
+                <button type="button" class="forge-btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
             </div>
 
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 1.25rem;">
@@ -27,7 +27,7 @@
                     <label for="priority-select" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                         Priority
                     </label>
-                    <select id="priority-select" class="form-control-dark" @bind="_selectedPriority" disabled="@_isSubmitting">
+                    <select id="priority-select" class="forge-select" @bind="_selectedPriority" disabled="@_isSubmitting">
                         <option value="1">1 - Critical / Urgent (Highest)</option>
                         <option value="2">2 - High</option>
                         <option value="3">3 - Normal (Default)</option>
@@ -40,7 +40,7 @@
                     <label for="promotion-difficulty-select" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                         Difficulty
                     </label>
-                    <select id="promotion-difficulty-select" class="form-control-dark" @bind="_selectedDifficulty" disabled="@_isSubmitting">
+                    <select id="promotion-difficulty-select" class="forge-select" @bind="_selectedDifficulty" disabled="@_isSubmitting">
                         @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
                         {
                             <option value="@difficulty">@TaskDifficultyPresentationHelper.GetDisplayLabel(difficulty)</option>
@@ -52,7 +52,7 @@
                     <label for="merge-mode-select" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                         Merge Mode
                     </label>
-                    <select id="merge-mode-select" class="form-control-dark" @bind="_selectedMergeMode" disabled="@_isSubmitting">
+                    <select id="merge-mode-select" class="forge-select" @bind="_selectedMergeMode" disabled="@_isSubmitting">
                         <option value="@MergeMode.Automatic">Automatic (Auto-merge upon passing all deterministic gates)</option>
                         <option value="@MergeMode.ManualReviewRequired">ManualReviewRequired (Requires human diff review in Review Room)</option>
                         @if (_isPrDeliveryAvailable || _selectedMergeMode == MergeMode.ExternalPullRequest)
@@ -69,7 +69,7 @@
                     <label for="base-branch-input" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                         Base Branch (Target)
                     </label>
-                    <input id="base-branch-input" type="text" class="form-control-dark font-mono" @bind="_selectedBaseBranch" disabled="@_isSubmitting" placeholder="e.g. main or master" />
+                    <input id="base-branch-input" type="text" class="forge-input font-mono" @bind="_selectedBaseBranch" disabled="@_isSubmitting" placeholder="e.g. main or master" />
                     <small style="display: block; margin-top: 0.35rem; color: var(--text-muted); font-size: 0.8rem;">
                         Target branch to base work on and merge back into upon completion.
                     </small>

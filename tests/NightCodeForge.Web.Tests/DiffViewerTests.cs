@@ -80,7 +80,7 @@ public class DiffViewerTests : BunitContext
         Assert.Contains("Please make this configurable.", cut.Markup);
 
         // Click delete comment button
-        var deleteBtn = cut.Find(".btn-icon");
+        var deleteBtn = cut.Find(".forge-btn-icon");
         deleteBtn.Click();
 
         Assert.Equal(0, _commentState.CommentCount);

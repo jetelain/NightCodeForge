@@ -9,14 +9,14 @@
 @inject ToastService ToastService
 
 <div class="forge-card mt-3">
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+    <div class="hs-header">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                <span style="font-size: 1.25rem;">🔍</span>
-                <h3 style="font-weight: 600; font-size: 1.2rem; margin: 0;">Host SDK &amp; Toolchain Discovery</h3>
+            <div class="hs-title-row">
+                <span class="hs-header-icon">🔍</span>
+                <h3 class="hs-title">Host SDK &amp; Toolchain Discovery</h3>
                 <span class="forge-badge badge-indigo">Execution Sandboxing</span>
             </div>
-            <p style="margin: 0; font-size: 0.875rem; color: var(--text-secondary); max-width: 720px;">
+            <p class="hs-subtitle">
                 Probed SDK directories, environment variables, and command binaries discovered on the host system (WSL2 or Bare Host). These directories are mounted read-only into execution containers to enable instant toolchain availability without bloating container images.
             </p>
         </div>
@@ -34,34 +34,34 @@
 
     @if (_isProbing)
     {
-        <div style="padding: 2rem; text-align: center; color: var(--text-secondary);">
-            <div style="font-size: 1.5rem; margin-bottom: 0.5rem;">🔍</div>
+        <div class="hs-probing-state">
+            <div class="hs-probing-icon">🔍</div>
             <p>Probing host SDKs and toolchains...</p>
         </div>
     }
     else if (_details != null)
     {
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 1.5rem;">
+        <div class="hs-sections-grid">
             <!-- 1. Read-Only Mount Paths -->
-            <div style="background: var(--bg-surface-elevated, rgba(255,255,255,0.03)); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h4 style="font-size: 0.95rem; font-weight: 600; margin: 0; color: var(--text-primary);">
+            <div class="hs-section-panel">
+                <div class="hs-panel-header">
+                    <h4 class="hs-panel-title">
                         📁 Read-Only Mount Paths
                     </h4>
                     <span class="forge-badge badge-teal">@_details.MountPaths.Count paths</span>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 320px; overflow-y: auto;">
+                <div class="hs-list-scroll">
                     @if (_details.MountPaths.Count == 0)
                     {
-                        <span style="font-size: 0.85rem; color: var(--text-muted);">No SDK mount paths discovered.</span>
+                        <span class="hs-empty-note">No SDK mount paths discovered.</span>
                     }
                     else
                     {
                         @foreach (var path in _details.MountPaths)
                         {
-                            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem;">
-                                <span class="forge-badge badge-indigo" style="font-size: 0.7rem; padding: 0.1rem 0.4rem;">RO</span>
-                                <span class="font-mono" style="color: var(--text-secondary); word-break: break-all;">@path</span>
+                            <div class="hs-mount-row">
+                                <span class="forge-badge badge-indigo hs-ro-badge">RO</span>
+                                <span class="font-mono hs-path-text">@path</span>
                             </div>
                         }
                     }
@@ -69,25 +69,25 @@
             </div>
 
             <!-- 2. Discovered Tool Binaries -->
-            <div style="background: var(--bg-surface-elevated, rgba(255,255,255,0.03)); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h4 style="font-size: 0.95rem; font-weight: 600; margin: 0; color: var(--text-primary);">
+            <div class="hs-section-panel">
+                <div class="hs-panel-header">
+                    <h4 class="hs-panel-title">
                         ⚡ Discovered Command Binaries
                     </h4>
                     <span class="forge-badge badge-teal">@_details.CommandPaths.Count tools</span>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 320px; overflow-y: auto;">
+                <div class="hs-list-scroll">
                     @if (_details.CommandPaths.Count == 0)
                     {
-                        <span style="font-size: 0.85rem; color: var(--text-muted);">No CLI tool commands discovered.</span>
+                        <span class="hs-empty-note">No CLI tool commands discovered.</span>
                     }
                     else
                     {
                         @foreach (var (tool, path) in _details.CommandPaths)
                         {
-                            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.8rem;">
-                                <strong style="color: var(--accent-indigo); min-width: 80px;">@tool</strong>
-                                <span class="font-mono" style="color: var(--text-secondary); word-break: break-all; text-align: right;">@path</span>
+                            <div class="hs-cmd-row">
+                                <strong class="hs-cmd-name">@tool</strong>
+                                <span class="font-mono hs-cmd-path">@path</span>
                             </div>
                         }
                     }
@@ -95,25 +95,25 @@
             </div>
 
             <!-- 3. Environment Variables -->
-            <div style="background: var(--bg-surface-elevated, rgba(255,255,255,0.03)); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem; grid-column: 1 / -1;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                    <h4 style="font-size: 0.95rem; font-weight: 600; margin: 0; color: var(--text-primary);">
+            <div class="hs-section-panel-wide">
+                <div class="hs-panel-header">
+                    <h4 class="hs-panel-title">
                         🌐 Toolchain Environment Variables
                     </h4>
                     <span class="forge-badge badge-indigo">@_details.EnvironmentVariables.Count variables</span>
                 </div>
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.75rem;">
+                <div class="hs-env-grid">
                     @if (_details.EnvironmentVariables.Count == 0)
                     {
-                        <span style="font-size: 0.85rem; color: var(--text-muted);">No SDK environment variables detected.</span>
+                        <span class="hs-empty-note">No SDK environment variables detected.</span>
                     }
                     else
                     {
                         @foreach (var (key, val) in _details.EnvironmentVariables)
                         {
-                            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem;">
-                                <div style="font-weight: 600; font-size: 0.8rem; color: var(--text-primary); margin-bottom: 0.2rem;">@key</div>
-                                <div class="font-mono" style="font-size: 0.75rem; color: var(--text-secondary); word-break: break-all;">@val</div>
+                            <div class="hs-env-item">
+                                <div class="hs-env-key">@key</div>
+                                <div class="font-mono hs-env-val">@val</div>
                             </div>
                         }
                     }
@@ -121,37 +121,37 @@
             </div>
 
             <!-- 4. Stack Companion Tools Status & Auto-Installation -->
-            <div style="background: var(--bg-surface-elevated, rgba(255,255,255,0.03)); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem; grid-column: 1 / -1;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
+            <div class="hs-section-panel-wide">
+                <div class="hs-panel-header-wrap">
                     <div>
-                        <h4 style="font-size: 0.95rem; font-weight: 600; margin: 0; color: var(--text-primary);">
+                        <h4 class="hs-panel-title">
                             🧰 Stack Companion Tools (csnav, mdfetch, codecondenser)
                         </h4>
-                        <span style="font-size: 0.8rem; color: var(--text-secondary);">Dedicated CLI tools auto-mounted into container sandboxes and available for agent skills.</span>
+                        <span class="hs-companion-sub">Dedicated CLI tools auto-mounted into container sandboxes and available for agent skills.</span>
                     </div>
-                    <button type="button" class="forge-btn forge-btn-primary" style="font-size: 0.85rem; padding: 0.4rem 0.9rem;" @onclick="InstallCompanionToolsAsync" disabled="@_isInstallingTools">
+                    <button type="button" class="forge-btn forge-btn-primary hs-install-btn" @onclick="InstallCompanionToolsAsync" disabled="@_isInstallingTools">
                         @(_isInstallingTools ? "Installing Tools..." : "⚡ Auto-Install Missing Tools")
                     </button>
                 </div>
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem;">
+                <div class="hs-companion-grid">
                     @foreach (var tool in CompanionInstaller.KnownTools)
                     {
                         var isInstalled = _details.CommandPaths.ContainsKey(tool.ToolCommand);
                         var path = isInstalled ? _details.CommandPaths[tool.ToolCommand] : "Not found on PATH";
-                        <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.75rem 1rem;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-                                <strong style="font-size: 0.9rem; color: var(--text-primary);">@tool.ToolCommand</strong>
+                        <div class="hs-companion-card">
+                            <div class="hs-companion-top">
+                                <strong class="hs-companion-name">@tool.ToolCommand</strong>
                                 @if (isInstalled)
                                 {
-                                    <span class="forge-badge badge-teal" style="font-size: 0.75rem;">🟢 Installed</span>
+                                    <span class="forge-badge badge-teal hs-companion-badge">🟢 Installed</span>
                                 }
                                 else
                                 {
-                                    <span class="forge-badge badge-amber" style="font-size: 0.75rem;">🟡 Missing</span>
+                                    <span class="forge-badge badge-amber hs-companion-badge">🟡 Missing</span>
                                 }
                             </div>
-                            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.25rem;">Package: <code>@tool.PackageId</code></div>
-                            <div class="font-mono" style="font-size: 0.7rem; color: var(--text-secondary); word-break: break-all;">@path</div>
+                            <div class="hs-companion-pkg">Package: <code>@tool.PackageId</code></div>
+                            <div class="font-mono hs-companion-path">@path</div>
                         </div>
                     }
                 </div>

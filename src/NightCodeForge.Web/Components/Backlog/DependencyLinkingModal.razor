@@ -23,7 +23,7 @@
                         Manage Dependencies for ForgeTask #@TargetTask.Id
                     </h3>
                 </div>
-                <button type="button" class="btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
+                <button type="button" class="forge-btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
             </div>
 
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 1rem;">
@@ -41,7 +41,7 @@
 
                 <div class="search-filter-box">
                     <input type="text"
-                           class="form-control-dark"
+                           class="forge-input"
                            placeholder="Filter tasks by title or ID..."
                            @bind="_searchFilter"
                            @bind:event="oninput"

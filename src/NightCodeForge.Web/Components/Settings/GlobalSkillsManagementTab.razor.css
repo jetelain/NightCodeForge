@@ -1,0 +1,255 @@
+.gs-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 2rem;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+}
+
+.gs-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.gs-header-icon {
+    font-size: 1.75rem;
+}
+
+.gs-title {
+    font-weight: 700;
+    font-size: 1.35rem;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.gs-store-badge {
+    padding: 0.3rem 0.75rem;
+    font-size: 0.82rem;
+}
+
+.gs-subtitle {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+    max-width: 820px;
+}
+
+.gs-actions {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.gs-refresh-btn {
+    padding: 0.65rem 1.25rem;
+    font-size: 0.92rem;
+}
+
+.gs-add-btn {
+    padding: 0.65rem 1.4rem;
+    font-size: 0.92rem;
+    font-weight: 600;
+}
+
+.gs-loading-state {
+    padding: 3rem;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.gs-loading-icon {
+    font-size: 1.75rem;
+    margin-bottom: 0.5rem;
+}
+
+.gs-sections-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
+}
+
+.gs-subcard {
+    padding: 1.5rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+}
+
+.gs-subcard-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 0.75rem;
+}
+
+.gs-subcard-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.gs-stack-icon {
+    font-size: 1.25rem;
+}
+
+.gs-stack-title {
+    font-size: 1.1rem;
+    color: var(--text-primary);
+}
+
+.gs-empty-category {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    padding: 1rem 0;
+}
+
+.gs-skills-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+}
+
+.gs-skill-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.gs-skill-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.gs-skill-name {
+    font-size: 1rem;
+    color: var(--text-primary);
+    font-family: monospace;
+}
+
+.gs-skill-badge {
+    font-size: 0.75rem;
+}
+
+.gs-skill-desc {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    margin: 0 0 0.75rem 0;
+    line-height: 1.4;
+}
+
+.gs-skill-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 0.75rem;
+    margin-top: 0.5rem;
+}
+
+.gs-skill-path {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 180px;
+}
+
+.gs-skill-btn-group {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.gs-skill-action-btn {
+    font-size: 0.75rem;
+    padding: 0.25rem 0.6rem;
+}
+
+.gs-skill-delete-btn {
+    font-size: 0.75rem;
+    padding: 0.25rem 0.6rem;
+    color: var(--accent-crimson);
+}
+
+.gs-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--bg-backdrop-dark);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 1rem;
+}
+
+.gs-modal-card {
+    width: 100%;
+    max-width: 640px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 2rem;
+    box-shadow: var(--shadow-lg);
+}
+
+.gs-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1.5rem;
+}
+
+.gs-modal-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+.gs-modal-error {
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--accent-crimson);
+    color: var(--accent-crimson);
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-sm);
+    margin-bottom: 1rem;
+    font-size: 0.85rem;
+}
+
+.gs-modal-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.gs-full-input {
+    width: 100%;
+}
+
+.gs-instructions-textarea {
+    width: 100%;
+    height: 180px;
+    resize: vertical;
+}
+
+.gs-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+}

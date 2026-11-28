@@ -11,34 +11,34 @@
 @inject ILogger<GitHubSettingsTab> Logger
 @implements IDisposable
 
-<div class="forge-card mt-3" style="padding: 2rem;">
+<div class="forge-card mt-3 gh-card">
     <!-- Header -->
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1.5rem;">
+    <div class="gh-header">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                <span style="font-size: 1.75rem;">🐙</span>
-                <h3 style="font-weight: 700; font-size: 1.35rem; margin: 0; color: var(--text-primary);">
+            <div class="gh-title-row">
+                <span class="gh-icon">🐙</span>
+                <h3 class="gh-title">
                     GitHub App Integration
                 </h3>
                 @if (_connectionState.IsConnected)
                 {
-                    <span class="forge-badge badge-teal" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;">
+                    <span class="forge-badge badge-teal gh-status-badge">
                         🟢 Connected (@(_connectionState.AuthenticatedUser?.Login ?? "Authorized"))
                     </span>
                 }
                 else
                 {
-                    <span class="forge-badge badge-gray" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;">
+                    <span class="forge-badge badge-gray gh-status-badge">
                         ⚪ Disconnected
                     </span>
                 }
             </div>
-            <p style="margin: 0; font-size: 0.92rem; color: var(--text-secondary); line-height: 1.6; max-width: 820px;">
+            <p class="gh-subtitle">
                 Connect your GitHub account using the GitHub App Device Flow with fine-grained repository permissions. Credentials are stored securely in your operating system keyring (via KeySharp), never in SQLite.
             </p>
         </div>
-        <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-            <button type="button" class="forge-btn forge-btn-primary" style="padding: 0.65rem 1.4rem; font-size: 0.92rem; font-weight: 600;" @onclick="SaveSettingsAsync" disabled="@_isSaving">
+        <div class="gh-header-actions">
+            <button type="button" class="forge-btn forge-btn-primary gh-save-btn" @onclick="SaveSettingsAsync" disabled="@_isSaving">
                 @(_isSaving ? "Saving..." : "💾 Save GitHub Settings")
             </button>
         </div>
@@ -46,9 +46,9 @@
 
     @if (_isLoading)
     {
-        <div style="display: flex; justify-content: center; padding: 3rem;">
+        <div class="gh-loading">
             <span class="forge-spinner"></span>
-            <span style="margin-left: 1rem; color: var(--text-secondary);">Loading GitHub integration settings...</span>
+            <span class="gh-loading-text">Loading GitHub integration settings...</span>
         </div>
     }
     else
@@ -57,24 +57,24 @@
         var availableReposForOwner = UiService.GetRepositoriesForOwner(_accessibleRepositories, _settings.RepositoryOwner, _settings.RepositoryName);
 
         <!-- Section 1: Authentication & Device Flow -->
-        <div class="forge-subcard" style="margin-bottom: 2rem; padding: 1.75rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);">
-            <h4 style="margin: 0 0 1rem 0; font-size: 1.1rem; font-weight: 600; display: flex; align-items: center; gap: 0.5rem;">
+        <div class="forge-subcard gh-section-card">
+            <h4 class="gh-section-heading">
                 🔐 GitHub App Authentication (Device Flow)
             </h4>
 
             @if (_connectionState.IsConnected)
             {
-                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
-                    <div style="display: flex; align-items: center; gap: 1rem;">
+                <div class="gh-connected-row">
+                    <div class="gh-user-info">
                         @if (UiService.ShouldDisplayAvatar(_connectionState.AuthenticatedUser, SecurityOptions.Value))
                         {
-                            <img src="@_connectionState.AuthenticatedUser!.AvatarUrl" alt="Avatar" style="width: 48px; height: 48px; border-radius: 50%; border: 2px solid var(--accent-indigo);" />
+                            <img src="@_connectionState.AuthenticatedUser!.AvatarUrl" alt="Avatar" class="gh-avatar" />
                         }
                         <div>
-                            <div style="font-weight: 600; font-size: 1rem; color: var(--text-primary);">
+                            <div class="gh-user-name">
                                 @(_connectionState.AuthenticatedUser?.Name ?? _connectionState.AuthenticatedUser?.Login)
                             </div>
-                            <div style="font-size: 0.85rem; color: var(--text-secondary);">
+                            <div class="gh-user-handle">
                                 @("@" + _connectionState.AuthenticatedUser?.Login)
                                 @if (!string.IsNullOrWhiteSpace(_connectionState.AuthenticatedUser?.Email))
                                 {
@@ -84,11 +84,11 @@
                         </div>
                     </div>
 
-                    <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-                        <a href="@UiService.GetAppInstallationUrl(_settings.ClientId)" target="_blank" rel="noopener noreferrer" class="forge-btn forge-btn-outline" style="text-decoration: none; font-size: 0.88rem;">
+                    <div class="gh-connected-actions">
+                        <a href="@UiService.GetAppInstallationUrl(_settings.ClientId)" target="_blank" rel="noopener noreferrer" class="forge-btn forge-btn-outline gh-manage-link">
                             ⚙️ Manage App Connection ↗
                         </a>
-                        <button type="button" class="forge-btn forge-btn-outline" style="font-size: 0.88rem; color: var(--accent-crimson); border-color: rgba(239, 68, 68, 0.4);" @onclick="DisconnectGitHubAsync" disabled="@_isDisconnecting">
+                        <button type="button" class="forge-btn forge-btn-outline gh-disconnect-btn" @onclick="DisconnectGitHubAsync" disabled="@_isDisconnecting">
                             @(_isDisconnecting ? "Disconnecting..." : "Disconnect Account")
                         </button>
                     </div>
@@ -97,32 +97,32 @@
             else if (_isAuthenticating && _deviceCode != null)
             {
                 <!-- Interactive Device Flow In Progress -->
-                <div style="background: var(--bg-input); padding: 1.5rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-                    <div style="font-weight: 600; margin-bottom: 0.75rem; font-size: 1.05rem;">
+                <div class="gh-device-box">
+                    <div class="gh-device-title">
                         1. Authorize NightCodeForge on GitHub
                     </div>
-                    <p style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                    <p class="gh-device-desc">
                         Enter the following activation code on GitHub to authenticate this instance:
                     </p>
 
-                    <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap;">
-                        <div style="font-family: var(--font-mono); font-size: 1.6rem; font-weight: 700; letter-spacing: 0.15em; background: var(--bg-surface); padding: 0.5rem 1.2rem; border-radius: var(--radius-md); border: 2px dashed var(--accent-indigo); user-select: all;">
+                    <div class="gh-device-code-row">
+                        <div class="gh-device-code">
                             @_deviceCode.UserCode
                         </div>
-                        <button type="button" class="forge-btn forge-btn-outline" style="font-size: 0.9rem;" @onclick="CopyUserCodeAsync">
+                        <button type="button" class="forge-btn forge-btn-outline gh-device-btn" @onclick="CopyUserCodeAsync">
                             📋 Copy Code
                         </button>
-                        <a href="@_deviceCode.VerificationUri" target="_blank" rel="noopener noreferrer" class="forge-btn forge-btn-primary" style="font-size: 0.9rem; text-decoration: none;">
+                        <a href="@_deviceCode.VerificationUri" target="_blank" rel="noopener noreferrer" class="forge-btn forge-btn-primary gh-device-activate-link">
                             🔗 Open GitHub Device Activation ↗
                         </a>
                     </div>
 
-                    <div style="display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border-subtle); padding-top: 1rem; margin-top: 1rem;">
-                        <div style="display: flex; align-items: center; gap: 0.75rem; font-size: 0.9rem; color: var(--text-secondary);">
+                    <div class="gh-device-footer">
+                        <div class="gh-device-wait">
                             <span class="forge-spinner"></span>
                             <span>Waiting for GitHub authorization... (Expires in @_deviceCode.ExpiresIn s)</span>
                         </div>
-                        <button type="button" class="forge-btn forge-btn-ghost" style="font-size: 0.88rem;" @onclick="CancelDeviceFlow">
+                        <button type="button" class="forge-btn forge-btn-ghost gh-cancel-btn" @onclick="CancelDeviceFlow">
                             Cancel
                         </button>
                     </div>
@@ -130,13 +130,13 @@
             }
             else
             {
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                <div class="gh-unauth-row">
                     <div>
-                        <p style="margin: 0; font-size: 0.9rem; color: var(--text-secondary);">
+                        <p class="gh-unauth-text">
                             Authenticate with GitHub using the official NightCodeForge GitHub App. No personal access tokens required.
                         </p>
                     </div>
-                    <button type="button" class="forge-btn forge-btn-primary" style="font-size: 0.92rem; font-weight: 600;" @onclick="StartDeviceFlowAsync" disabled="@_isStartingAuth">
+                    <button type="button" class="forge-btn forge-btn-primary gh-connect-btn" @onclick="StartDeviceFlowAsync" disabled="@_isStartingAuth">
                         @(_isStartingAuth ? "Initiating..." : "🔑 Connect GitHub Account")
                     </button>
                 </div>
@@ -144,31 +144,31 @@
         </div>
 
         <!-- Section 2: Workspace Repository Binding -->
-        <div class="forge-subcard" style="margin-bottom: 2rem; padding: 1.75rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 1rem;">
-                <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-                    <h4 style="margin: 0; font-size: 1.1rem; font-weight: 600; display: flex; align-items: center; gap: 0.5rem;">
+        <div class="forge-subcard gh-section-card">
+            <div class="gh-repo-header">
+                <div class="gh-repo-title-group">
+                    <h4 class="gh-section-heading-inline">
                         📁 Target GitHub Repository
                     </h4>
                     @if (_connectionState.IsConnected)
                     {
-                        <button type="button" class="forge-btn forge-btn-outline" style="padding: 0.3rem 0.75rem; font-size: 0.8rem;" @onclick="RefreshRepositoriesAsync" disabled="@_isLoadingRepos">
+                        <button type="button" class="forge-btn forge-btn-outline gh-repo-refresh-btn" @onclick="RefreshRepositoriesAsync" disabled="@_isLoadingRepos">
                             @(_isLoadingRepos ? "Refreshing..." : "🔄 Refresh Repositories")
                         </button>
-                        <button type="button" class="forge-btn forge-btn-ghost" style="padding: 0.3rem 0.65rem; font-size: 0.8rem;" @onclick="ToggleCustomRepoEntry">
+                        <button type="button" class="forge-btn forge-btn-ghost gh-repo-manual-btn" @onclick="ToggleCustomRepoEntry">
                             @(_useCustomRepoEntry ? "Select from dropdowns" : "Enter manually")
                         </button>
                     }
                 </div>
-                <div class="form-check form-switch" style="display: flex; align-items: center; gap: 0.5rem;">
-                    <input class="form-check-input" type="checkbox" id="enableGitHub" @bind="_settings.Enabled" style="cursor: pointer;" />
-                    <label class="form-check-label" for="enableGitHub" style="font-weight: 600; font-size: 0.92rem; cursor: pointer;">
+                <div class="form-check form-switch gh-enable-switch">
+                    <input class="form-check-input gh-checkbox" type="checkbox" id="enableGitHub" @bind="_settings.Enabled" />
+                    <label class="form-check-label gh-enable-label" for="enableGitHub">
                         Enable GitHub Integration for this Workspace
                     </label>
                 </div>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-bottom: 1.25rem;">
+            <div class="gh-repo-grid">
                 <div>
                     <label class="forge-field-label" for="github-repo-owner">
                         Repository Owner (User or Organization)
@@ -185,7 +185,7 @@
                     }
                     else
                     {
-                        <input id="github-repo-owner" type="text" class="forge-input" placeholder="e.g. octocat" @bind="_settings.RepositoryOwner" style="width: 100%;" />
+                        <input id="github-repo-owner" type="text" class="forge-input gh-control-full" placeholder="e.g. octocat" @bind="_settings.RepositoryOwner" />
                     }
                 </div>
                 <div>
@@ -204,13 +204,13 @@
                     }
                     else
                     {
-                        <input id="github-repo-name" type="text" class="forge-input" placeholder="e.g. Hello-World" @bind="_settings.RepositoryName" style="width: 100%;" />
+                        <input id="github-repo-name" type="text" class="forge-input gh-control-full" placeholder="e.g. Hello-World" @bind="_settings.RepositoryName" />
                     }
                 </div>
             </div>
 
-            <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
-                <button type="button" class="forge-btn forge-btn-outline" style="font-size: 0.88rem;" @onclick="TestConnectionAsync" disabled="@(_isTestingRepo || !_connectionState.IsConnected || string.IsNullOrWhiteSpace(_settings.RepositoryOwner) || string.IsNullOrWhiteSpace(_settings.RepositoryName))">
+            <div class="gh-probe-row">
+                <button type="button" class="forge-btn forge-btn-outline gh-probe-btn" @onclick="TestConnectionAsync" disabled="@(_isTestingRepo || !_connectionState.IsConnected || string.IsNullOrWhiteSpace(_settings.RepositoryOwner) || string.IsNullOrWhiteSpace(_settings.RepositoryName))">
                     @(_isTestingRepo ? "Testing..." : "🔍 Test Repository Access")
                 </button>
 
@@ -218,13 +218,13 @@
                 {
                     @if (_testResult.Success)
                     {
-                        <span class="forge-badge badge-teal" style="font-size: 0.85rem; padding: 0.35rem 0.75rem;">
+                        <span class="forge-badge badge-teal gh-probe-badge">
                             ✓ Access verified: @(_testResult.Repository?.FullName) (Push: @(_testResult.HasPushAccess ? "Yes" : "No"), Admin: @(_testResult.HasAdminAccess ? "Yes" : "No"))
                         </span>
                     }
                     else
                     {
-                        <span class="forge-badge badge-crimson" style="font-size: 0.85rem; padding: 0.35rem 0.75rem;">
+                        <span class="forge-badge badge-crimson gh-probe-badge">
                             ✗ Probe failed: @_testResult.ErrorMessage
                         </span>
                     }
@@ -233,25 +233,25 @@
         </div>
 
         <!-- Section 3: Sub-Features & Automation Policies -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem; margin-bottom: 2rem;">
+        <div class="gh-features-grid">
             <!-- Sub-Feature A: Untrusted Issue Intake & Triage (Step 12.11C) -->
-            <div class="forge-subcard" style="padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
+            <div class="forge-subcard gh-feature-card">
+                <div class="gh-feature-header">
                     <div>
-                        <h4 style="margin: 0; font-size: 1.05rem; font-weight: 600;">📥 Untrusted Issue Intake &amp; Triage</h4>
-                        <span style="font-size: 0.82rem; color: var(--text-secondary);">Step 12.11C</span>
+                        <h4 class="gh-feature-title">📥 Untrusted Issue Intake &amp; Triage</h4>
+                        <span class="gh-feature-step">Step 12.11C</span>
                     </div>
-                    <input type="checkbox" class="form-check-input" @bind="_settings.IssueTriageEnabled" style="cursor: pointer;" />
+                    <input type="checkbox" class="form-check-input gh-checkbox" @bind="_settings.IssueTriageEnabled" />
                 </div>
 
-                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                <p class="gh-feature-desc">
                     Periodically polls repository issues, sanitizes untrusted input, and generates structured task proposals in the Backlog.
                 </p>
 
-                <div style="display: flex; flex-direction: column; gap: 0.85rem;">
+                <div class="gh-feature-fields">
                     <div>
                         <label class="forge-field-label" for="github-triage-scope">Triage Scope</label>
-                        <select id="github-triage-scope" class="forge-input" @bind="_settings.IssueTriageScope" style="width: 100%; font-size: 0.88rem;">
+                        <select id="github-triage-scope" class="forge-input gh-feature-control" @bind="_settings.IssueTriageScope">
                             <option value="@GitHubIssueTriageScope.AssignedToMeOrUnassigned">Assigned to Me or Unassigned (Default)</option>
                             <option value="@GitHubIssueTriageScope.AssignedToMeOnly">Assigned to Me Only</option>
                             <option value="@GitHubIssueTriageScope.AllOpenIssues">All Open Issues</option>
@@ -260,40 +260,40 @@
 
                     <div>
                         <label class="forge-field-label" for="github-filter-label">Issue Filter Label (Optional)</label>
-                        <input id="github-filter-label" type="text" class="forge-input" placeholder="e.g. triage" @bind="_settings.IssueFilterLabel" style="width: 100%; font-size: 0.88rem;" />
+                        <input id="github-filter-label" type="text" class="forge-input gh-feature-control" placeholder="e.g. triage" @bind="_settings.IssueFilterLabel" />
                     </div>
 
                     <div>
                         <label class="forge-field-label" for="github-polling-interval">Polling Interval (Minutes)</label>
-                        <input id="github-polling-interval" type="number" min="@GitHubSettingsUiService.MinPollingIntervalMinutes" max="@GitHubSettingsUiService.MaxPollingIntervalMinutes" class="forge-input" @bind="_settings.PollingIntervalMinutes" style="width: 100%; font-size: 0.88rem;" />
+                        <input id="github-polling-interval" type="number" min="@GitHubSettingsUiService.MinPollingIntervalMinutes" max="@GitHubSettingsUiService.MaxPollingIntervalMinutes" class="forge-input gh-feature-control" @bind="_settings.PollingIntervalMinutes" />
                     </div>
                 </div>
             </div>
 
             <!-- Sub-Feature B: PR Delivery (Step 12.11B) -->
-            <div class="forge-subcard" style="padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
+            <div class="forge-subcard gh-feature-card">
+                <div class="gh-feature-header">
                     <div>
-                        <h4 style="margin: 0; font-size: 1.05rem; font-weight: 600;">🚀 Outbound Pull Request Delivery</h4>
-                        <span style="font-size: 0.82rem; color: var(--text-secondary);">Step 12.11B</span>
+                        <h4 class="gh-feature-title">🚀 Outbound Pull Request Delivery</h4>
+                        <span class="gh-feature-step">Step 12.11B</span>
                     </div>
-                    <input type="checkbox" class="form-check-input" @bind="_settings.PullRequestDeliveryEnabled" style="cursor: pointer;" />
+                    <input type="checkbox" class="form-check-input gh-checkbox" @bind="_settings.PullRequestDeliveryEnabled" />
                 </div>
 
-                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                <p class="gh-feature-desc">
                     Delivers completed task branches as GitHub Pull Requests with linked issue references and status updates.
                 </p>
 
-                <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <div class="gh-feature-checks">
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="createDraft" @bind="_settings.CreateAsDraft" style="cursor: pointer;" />
-                        <label class="form-check-label" for="createDraft" style="font-size: 0.85rem; cursor: pointer;">
+                        <input type="checkbox" class="form-check-input gh-checkbox" id="createDraft" @bind="_settings.CreateAsDraft" />
+                        <label class="form-check-label gh-check-label" for="createDraft">
                             Open Pull Requests as Draft
                         </label>
                     </div>
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="closeOnMerge" @bind="_settings.CloseTaskOnPrMerge" style="cursor: pointer;" />
-                        <label class="form-check-label" for="closeOnMerge" style="font-size: 0.85rem; cursor: pointer;">
+                        <input type="checkbox" class="form-check-input gh-checkbox" id="closeOnMerge" @bind="_settings.CloseTaskOnPrMerge" />
+                        <label class="form-check-label gh-check-label" for="closeOnMerge">
                             Auto-close Task when Pull Request merges
                         </label>
                     </div>
@@ -301,41 +301,41 @@
             </div>
 
             <!-- Sub-Feature C: Task Mirroring & Multi-User Coordination (Step 12.11D) -->
-            <div class="forge-subcard" style="padding: 1.5rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
+            <div class="forge-subcard gh-feature-card">
+                <div class="gh-feature-header">
                     <div>
-                        <h4 style="margin: 0; font-size: 1.05rem; font-weight: 600;">🔄 Task Mirroring &amp; Multi-User</h4>
-                        <span style="font-size: 0.82rem; color: var(--text-secondary);">Step 12.11D</span>
+                        <h4 class="gh-feature-title">🔄 Task Mirroring &amp; Multi-User</h4>
+                        <span class="gh-feature-step">Step 12.11D</span>
                     </div>
-                    <input type="checkbox" class="form-check-input" @bind="_settings.TaskMirroringEnabled" style="cursor: pointer;" />
+                    <input type="checkbox" class="form-check-input gh-checkbox" @bind="_settings.TaskMirroringEnabled" />
                 </div>
 
-                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                <p class="gh-feature-desc">
                     Synchronizes task status with GitHub labels, claims issues on task start, and mirrors local tasks to GitHub issues.
                 </p>
 
-                <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <div class="gh-feature-checks">
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="mirrorLocalTasks" @bind="_settings.CreateGitHubIssuesForLocalTasks" style="cursor: pointer;" />
-                        <label class="form-check-label" for="mirrorLocalTasks" style="font-size: 0.85rem; cursor: pointer;">
+                        <input type="checkbox" class="form-check-input gh-checkbox" id="mirrorLocalTasks" @bind="_settings.CreateGitHubIssuesForLocalTasks" />
+                        <label class="form-check-label gh-check-label" for="mirrorLocalTasks">
                             Create GitHub Issues for local tasks
                         </label>
                     </div>
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="autoAssign" @bind="_settings.AutoAssignIssueOnStart" style="cursor: pointer;" />
-                        <label class="form-check-label" for="autoAssign" style="font-size: 0.85rem; cursor: pointer;">
+                        <input type="checkbox" class="form-check-input gh-checkbox" id="autoAssign" @bind="_settings.AutoAssignIssueOnStart" />
+                        <label class="form-check-label gh-check-label" for="autoAssign">
                             Auto-assign issue to me on task start
                         </label>
                     </div>
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="syncStatus" @bind="_settings.SyncStatusLabels" style="cursor: pointer;" />
-                        <label class="form-check-label" for="syncStatus" style="font-size: 0.85rem; cursor: pointer;">
+                        <input type="checkbox" class="form-check-input gh-checkbox" id="syncStatus" @bind="_settings.SyncStatusLabels" />
+                        <label class="form-check-label gh-check-label" for="syncStatus">
                             Synchronize task status labels
                         </label>
                     </div>
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="postMilestone" @bind="_settings.PostMilestoneComments" style="cursor: pointer;" />
-                        <label class="form-check-label" for="postMilestone" style="font-size: 0.85rem; cursor: pointer;">
+                        <input type="checkbox" class="form-check-input gh-checkbox" id="postMilestone" @bind="_settings.PostMilestoneComments" />
+                        <label class="form-check-label gh-check-label" for="postMilestone">
                             Post stage milestone comments on issue
                         </label>
                     </div>

@@ -3,28 +3,27 @@
 @using NightCodeForge.Core.Services
 @using NightCodeForge.Web.Services
 
-<div class="fleet-analysis-dashboard" style="display: flex; flex-direction: column; gap: 1.5rem;">
+<div class="fleet-analysis-dashboard">
     <!-- 1. Header & Description -->
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+    <div class="fleet-header">
         <div>
-            <h3 style="margin: 0; font-size: 1.35rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <h3 class="fleet-title">
                 <span>📊</span>
                 <span>Fleet Execution &amp; Friction Analysis</span>
-                <span class="forge-badge badge-indigo" data-testid="fleet-window-badge" style="font-size: 0.78rem;">
+                <span class="forge-badge badge-indigo fleet-window-badge" data-testid="fleet-window-badge">
                     @WindowBadgeText
                 </span>
             </h3>
-            <p style="margin: 0.25rem 0 0 0; font-size: 0.88rem; color: var(--text-secondary);">
+            <p class="fleet-subtitle">
                 Aggregated cross-session metrics, recurring friction patterns, and categorized recommendations across @Fleet.Count session(s).
             </p>
         </div>
-        <div style="display: flex; align-items: center; gap: 0.5rem;">
-            <label for="fleet-window-select" style="font-size: 0.82rem; color: var(--text-secondary); font-weight: 600;">
+        <div class="fleet-window-controls">
+            <label for="fleet-window-select" class="fleet-window-label">
                 Recent Window:
             </label>
             <select id="fleet-window-select"
-                    class="forge-input"
-                    style="min-height: 34px; padding: 0.25rem 0.65rem; font-size: 0.82rem; width: auto;"
+                    class="forge-input fleet-window-select"
                     value="@WindowSelectValue"
                     @onchange="HandleWindowLimitChanged">
                 @foreach (var preset in TranscriptAnalysisDefaults.WindowPresets)
@@ -37,7 +36,7 @@
     </div>
 
     <!-- 2. KPI Stat Cards Grid -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+    <div class="fleet-kpi-grid">
         <div class="kpi-card">
             <div class="kpi-icon">📜</div>
             <div class="kpi-content">
@@ -51,7 +50,7 @@
             <div class="kpi-icon">⚡</div>
             <div class="kpi-content">
                 <span class="kpi-label">Token Volume</span>
-                <strong class="kpi-value" style="color: var(--accent-indigo);">@TotalTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</strong>
+                <strong class="kpi-value kpi-value-indigo">@TotalTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</strong>
                 <span class="kpi-subtext">Total inference tokens</span>
             </div>
         </div>
@@ -60,7 +59,7 @@
             <div class="kpi-icon">⏱️</div>
             <div class="kpi-content">
                 <span class="kpi-label">Cumulative Duration</span>
-                <strong class="kpi-value" style="color: var(--accent-teal);">@TranscriptAnalysisService.FormatDuration(TotalDurationMs)</strong>
+                <strong class="kpi-value kpi-value-teal">@TranscriptAnalysisService.FormatDuration(TotalDurationMs)</strong>
                 <span class="kpi-subtext">Total model execution time</span>
             </div>
         </div>
@@ -80,7 +79,7 @@
                 <span class="kpi-label">Friction Rate</span>
                 <strong class="kpi-value @(FrictionSessionsCount > 0 ? "text-warning" : "text-muted")">
                     @FrictionSessionsCount / @Fleet.Count
-                    <small style="font-size: 0.8rem; font-weight: normal;">(@(Fleet.Count > 0 ? (FrictionSessionsCount * 100.0 / Fleet.Count).ToString("F0") : "0")%)</small>
+                    <small class="kpi-pct-small">(@(Fleet.Count > 0 ? (FrictionSessionsCount * 100.0 / Fleet.Count).ToString("F0") : "0")%)</small>
                 </strong>
                 <span class="kpi-subtext">Sessions with detected friction</span>
             </div>
@@ -88,28 +87,28 @@
     </div>
 
     <!-- 3. Categorized Fleet Insights: Friction Patterns & Split Recommendations -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem;">
+    <div class="fleet-insights-grid">
         <!-- Recurring Friction Patterns -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-            <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
-                <span style="font-size: 1.25rem;">⚠️</span>
-                <h4 style="margin: 0; font-weight: 700; color: #fca5a5; font-size: 1rem;">
+        <div class="card-surface p-4 fleet-panel-card">
+            <div class="fleet-panel-title-row">
+                <span class="fleet-panel-icon">⚠️</span>
+                <h4 class="fleet-panel-heading crimson">
                     Key Friction Patterns Across Fleet (@AllFriction.Count)
                 </h4>
             </div>
 
             @if (AllFriction.Count == 0)
             {
-                <div style="padding: 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.88rem;">
+                <div class="fleet-panel-empty">
                     🟢 No execution friction detected across any sessions.
                 </div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.65rem;">
+                <div class="fleet-rec-stack">
                     @foreach (var fp in AllFriction)
                     {
-                        <div style="display: flex; align-items: flex-start; gap: 0.5rem; background: rgba(239, 68, 68, 0.08); border-left: 3px solid #ef4444; border-radius: var(--radius-sm); padding: 0.65rem 0.85rem; font-size: 0.85rem; color: var(--text-primary); line-height: 1.5;">
+                        <div class="fleet-rec-item friction">
                             <span>⚠️</span>
                             <span>@fp</span>
                         </div>
@@ -119,38 +118,38 @@
         </div>
 
         <!-- User Codebase Recommendations -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-            <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
-                <span style="font-size: 1.25rem;">🏗️</span>
-                <h4 style="margin: 0; font-weight: 700; color: #93c5fd; font-size: 1rem;">
+        <div class="card-surface p-4 fleet-panel-card">
+            <div class="fleet-panel-title-row">
+                <span class="fleet-panel-icon">🏗️</span>
+                <h4 class="fleet-panel-heading blue">
                     User Codebase Recommendations (@UserCodebaseRecommendations.Count)
                 </h4>
             </div>
 
             @if (UserCodebaseRecommendations.Count == 0)
             {
-                <div style="padding: 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.88rem;">
+                <div class="fleet-panel-empty">
                     🟢 No repository codebase refactors or compiler error hotspots detected.
                 </div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.65rem;">
+                <div class="fleet-rec-stack">
                     @foreach (var item in UserCodebaseRecommendations)
                     {
-                        <div style="background: rgba(59, 130, 246, 0.08); border-left: 3px solid #3b82f6; border-radius: var(--radius-sm); padding: 0.65rem 0.85rem; font-size: 0.85rem; color: var(--text-primary); line-height: 1.5;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem;">
+                        <div class="fleet-rec-item codebase">
+                            <div class="fleet-rec-item-header">
                                 <strong>@item.Recommendation.Title</strong>
-                                <div style="display: flex; gap: 0.35rem; align-items: center;">
-                                    <span class="forge-badge badge-indigo" style="font-size: 0.7rem;">
+                                <div class="fleet-rec-badges">
+                                    <span class="forge-badge badge-indigo fleet-rec-badge">
                                         @TranscriptPresentationHelper.FormatCategoryBadge(item.Recommendation.Category)
                                     </span>
-                                    <span class="forge-badge" style="font-size: 0.7rem; background: rgba(59, 130, 246, 0.18); color: #bfdbfe;">
+                                    <span class="forge-badge fleet-rec-count-blue">
                                         @item.SessionCount session(s)
                                     </span>
                                 </div>
                             </div>
-                            <div style="color: var(--text-secondary); font-size: 0.82rem;">@item.Recommendation.ActionableDetail</div>
+                            <div class="fleet-rec-detail">@item.Recommendation.ActionableDetail</div>
                         </div>
                     }
                 </div>
@@ -158,38 +157,38 @@
         </div>
 
         <!-- NightCodeForge Harness & Prompt Recommendations -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-            <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
-                <span style="font-size: 1.25rem;">⚙️</span>
-                <h4 style="margin: 0; font-weight: 700; color: #fde047; font-size: 1rem;">
+        <div class="card-surface p-4 fleet-panel-card">
+            <div class="fleet-panel-title-row">
+                <span class="fleet-panel-icon">⚙️</span>
+                <h4 class="fleet-panel-heading yellow">
                     NightCodeForge Harness &amp; Prompt Recommendations (@NightCodeForgeRecommendations.Count)
                 </h4>
             </div>
 
             @if (NightCodeForgeRecommendations.Count == 0)
             {
-                <div style="padding: 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.88rem;">
+                <div class="fleet-panel-empty">
                     ✨ Workflows are operating smoothly. No tuning adjustments recommended.
                 </div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.65rem;">
+                <div class="fleet-rec-stack">
                     @foreach (var item in NightCodeForgeRecommendations)
                     {
-                        <div style="background: rgba(245, 158, 11, 0.08); border-left: 3px solid #f59e0b; border-radius: var(--radius-sm); padding: 0.65rem 0.85rem; font-size: 0.85rem; color: var(--text-primary); line-height: 1.5;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem;">
+                        <div class="fleet-rec-item harness">
+                            <div class="fleet-rec-item-header">
                                 <strong>@item.Recommendation.Title</strong>
-                                <div style="display: flex; gap: 0.35rem; align-items: center;">
-                                    <span class="forge-badge badge-amber" style="font-size: 0.7rem;">
+                                <div class="fleet-rec-badges">
+                                    <span class="forge-badge badge-amber fleet-rec-badge">
                                         @TranscriptPresentationHelper.FormatCategoryBadge(item.Recommendation.Category)
                                     </span>
-                                    <span class="forge-badge" style="font-size: 0.7rem; background: rgba(245, 158, 11, 0.18); color: #fde68a;">
+                                    <span class="forge-badge fleet-rec-count-amber">
                                         @item.SessionCount session(s)
                                     </span>
                                 </div>
                             </div>
-                            <div style="color: var(--text-secondary); font-size: 0.82rem;">@item.Recommendation.ActionableDetail</div>
+                            <div class="fleet-rec-detail">@item.Recommendation.ActionableDetail</div>
                         </div>
                     }
                 </div>
@@ -198,34 +197,34 @@
     </div>
 
     <!-- 3B. Deterministic Fleet Friction Breakdown Panels -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem;">
+    <div class="fleet-breakdown-grid">
         <!-- High-Friction Files -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.25rem;">
-            <h4 style="margin: 0 0 0.75rem 0; font-weight: 700; font-size: 0.95rem; color: var(--text-primary);">
+        <div class="card-surface p-4 fleet-breakdown-card">
+            <h4 class="fleet-breakdown-heading">
                 📁 High-Friction Files (@Aggregated.FileFriction.Count)
             </h4>
             @if (Aggregated.FileFriction.Count == 0)
             {
-                <div style="color: var(--text-muted); font-size: 0.82rem;">No file churn hotspots recorded.</div>
+                <div class="fleet-breakdown-empty">No file churn hotspots recorded.</div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.45rem;">
+                <div class="fleet-breakdown-list">
                     @foreach (var file in Aggregated.FileFriction.Take(10))
                     {
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.8rem; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.35rem;">
-                            <span style="font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="@file.FilePath">@file.FilePath</span>
-                            <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; flex-shrink: 0;">
-                                <span style="font-family: var(--font-mono); color: var(--text-secondary);">
+                        <div class="fleet-breakdown-row">
+                            <span class="fleet-mono-truncate" title="@file.FilePath">@file.FilePath</span>
+                            <div class="fleet-file-badges">
+                                <span class="fleet-mono-secondary">
                                     @file.ReadCount R / @file.EditCount E / @file.EditFailureCount fail
                                 </span>
                                 @if (file.EditedWithoutReadCount > 0)
                                 {
-                                    <span class="forge-badge badge-crimson" style="font-size: 0.68rem;">Edited Without Read (@file.EditedWithoutReadCount)</span>
+                                    <span class="forge-badge badge-crimson fleet-badge-xs">Edited Without Read (@file.EditedWithoutReadCount)</span>
                                 }
                                 @if (file.IsSplitCandidate)
                                 {
-                                    <span class="forge-badge badge-amber" style="font-size: 0.68rem;">Split Candidate</span>
+                                    <span class="forge-badge badge-amber fleet-badge-xs">Split Candidate</span>
                                 }
                             </div>
                         </div>
@@ -235,29 +234,29 @@
         </div>
 
         <!-- Tool Friction & Output Bloat -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.25rem;">
-            <h4 style="margin: 0 0 0.75rem 0; font-weight: 700; font-size: 0.95rem; color: var(--text-primary);">
+        <div class="card-surface p-4 fleet-breakdown-card">
+            <h4 class="fleet-breakdown-heading">
                 🧰 Tool Friction &amp; Output Bloat (@Aggregated.ToolFriction.Count)
             </h4>
             @if (Aggregated.ToolFriction.Count == 0)
             {
-                <div style="color: var(--text-muted); font-size: 0.82rem;">No tool calls recorded.</div>
+                <div class="fleet-breakdown-empty">No tool calls recorded.</div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.45rem;">
+                <div class="fleet-breakdown-list">
                     @foreach (var tool in Aggregated.ToolFriction.Take(10))
                     {
-                        <div style="font-size: 0.8rem; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.35rem;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
-                                <span style="font-family: var(--font-mono);">@tool.ToolName</span>
-                                <span style="flex-shrink: 0; font-family: var(--font-mono); color: var(--text-secondary);">
+                        <div class="fleet-breakdown-row-col">
+                            <div class="fleet-breakdown-subrow">
+                                <span class="font-mono">@tool.ToolName</span>
+                                <span class="fleet-mono-secondary-fixed">
                                     @tool.InvocationCount calls | @tool.FailureCount err (@tool.FailureRatePercent.ToString("F0", CultureInfo.InvariantCulture)%) | @tool.OversizedOutputCount bloat
                                 </span>
                             </div>
                             @if (!string.IsNullOrWhiteSpace(tool.SampleError))
                             {
-                                <div class="font-mono text-muted" style="font-size: 0.73rem; margin-top: 0.15rem; word-break: break-word;">@tool.SampleError</div>
+                                <div class="font-mono text-muted fleet-sample-err">@tool.SampleError</div>
                             }
                         </div>
                     }
@@ -266,22 +265,22 @@
         </div>
 
         <!-- Failing & Hanging Bash Commands -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.25rem;">
-            <h4 style="margin: 0 0 0.75rem 0; font-weight: 700; font-size: 0.95rem; color: var(--text-primary);">
+        <div class="card-surface p-4 fleet-breakdown-card">
+            <h4 class="fleet-breakdown-heading">
                 💻 Failing &amp; Hanging Bash Commands (@Aggregated.BashCommandFriction.Count)
             </h4>
             @if (Aggregated.BashCommandFriction.Count == 0)
             {
-                <div style="color: var(--text-muted); font-size: 0.82rem;">No failing or hanging bash commands recorded.</div>
+                <div class="fleet-breakdown-empty">No failing or hanging bash commands recorded.</div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.45rem;">
+                <div class="fleet-breakdown-list">
                     @foreach (var cmd in Aggregated.BashCommandFriction.Take(10))
                     {
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.8rem; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.35rem;">
-                            <span style="font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="@cmd.CommandPattern">@cmd.CommandPattern</span>
-                            <span style="flex-shrink: 0; font-family: var(--font-mono); color: #fca5a5;">
+                        <div class="fleet-breakdown-row">
+                            <span class="fleet-mono-truncate" title="@cmd.CommandPattern">@cmd.CommandPattern</span>
+                            <span class="fleet-mono-crimson-fixed">
                                 @cmd.ExecutionCount runs | @cmd.FailureCount fail / @cmd.HangOrTimeoutCount hang@(cmd.OversizedOutputCount > 0 ? $" / {cmd.OversizedOutputCount} bloat" : "")@(cmd.LastExitCode.HasValue && cmd.LastExitCode.Value != 0 ? $" (exit {cmd.LastExitCode.Value})" : "")
                             </span>
                         </div>
@@ -291,28 +290,28 @@
         </div>
 
         <!-- Top Compiler Errors -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.25rem;">
-            <h4 style="margin: 0 0 0.75rem 0; font-weight: 700; font-size: 0.95rem; color: var(--text-primary);">
+        <div class="card-surface p-4 fleet-breakdown-card">
+            <h4 class="fleet-breakdown-heading">
                 🧱 Top Compiler Errors (@Aggregated.CompilerErrorBreakdown.Count)
             </h4>
             @if (Aggregated.CompilerErrorBreakdown.Count == 0)
             {
-                <div style="color: var(--text-muted); font-size: 0.82rem;">No compiler diagnostics recorded.</div>
+                <div class="fleet-breakdown-empty">No compiler diagnostics recorded.</div>
             }
             else
             {
-                <div style="display: flex; flex-direction: column; gap: 0.45rem;">
+                <div class="fleet-breakdown-list">
                     @foreach (var err in Aggregated.CompilerErrorBreakdown.Take(10))
                     {
-                        <div style="font-size: 0.8rem; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.35rem;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
-                                <span style="font-family: var(--font-mono); font-weight: 700; color: #fca5a5;">@err.DiagnosticCode</span>
-                                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary);" title="@err.SampleMessage">@err.SampleMessage</span>
-                                <span style="flex-shrink: 0; font-family: var(--font-mono);">@err.Count×</span>
+                        <div class="fleet-breakdown-row-col">
+                            <div class="fleet-breakdown-subrow">
+                                <span class="fleet-err-code">@err.DiagnosticCode</span>
+                                <span class="fleet-err-msg" title="@err.SampleMessage">@err.SampleMessage</span>
+                                <span class="fleet-err-count">@err.Count×</span>
                             </div>
                             @if (!string.IsNullOrWhiteSpace(err.SampleFilePath))
                             {
-                                <div class="font-mono text-muted" style="font-size: 0.73rem; margin-top: 0.15rem;">@err.SampleFilePath</div>
+                                <div class="font-mono text-muted fleet-sample-err">@err.SampleFilePath</div>
                             }
                         </div>
                     }
@@ -321,25 +320,25 @@
         </div>
 
         <!-- Loops, Dead-End Searches & Latency Spikes -->
-        <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.25rem;">
-            <h4 style="margin: 0 0 0.75rem 0; font-weight: 700; font-size: 0.95rem; color: var(--text-primary);">
+        <div class="card-surface p-4 fleet-breakdown-card">
+            <h4 class="fleet-breakdown-heading">
                 🔁 Loops, Dead-End Searches &amp; Latency Spikes
             </h4>
-            <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; font-size: 0.8rem;">
-                <div>Tool Loops (&ge;3): <strong style="font-family: var(--font-mono);">@Aggregated.BehavioralSignals.RepeatedToolLoops.Count</strong></div>
-                <div>Dead-End Searches: <strong style="font-family: var(--font-mono);">@Aggregated.BehavioralSignals.DeadEndSearchCount</strong></div>
-                <div>Test Oscillations: <strong style="font-family: var(--font-mono);">@(Aggregated.BehavioralSignals.HasTestOscillation ? "Yes" : "0")</strong></div>
-                <div>Self-Reverts: <strong style="font-family: var(--font-mono);">@Aggregated.BehavioralSignals.SelfRevertCount</strong></div>
-                <div>Malformed Calls: <strong style="font-family: var(--font-mono);">@Aggregated.BehavioralSignals.MalformedOrTruncatedToolCount</strong></div>
-                <div>Slow Turns/Tools: <strong style="font-family: var(--font-mono);">@(Aggregated.BehavioralSignals.SlowToolExecutions.Count + Aggregated.BehavioralSignals.SlowLlmTurns.Count)</strong></div>
+            <div class="fleet-signals-grid">
+                <div>Tool Loops (&ge;3): <strong class="font-mono">@Aggregated.BehavioralSignals.RepeatedToolLoops.Count</strong></div>
+                <div>Dead-End Searches: <strong class="font-mono">@Aggregated.BehavioralSignals.DeadEndSearchCount</strong></div>
+                <div>Test Oscillations: <strong class="font-mono">@(Aggregated.BehavioralSignals.HasTestOscillation ? "Yes" : "0")</strong></div>
+                <div>Self-Reverts: <strong class="font-mono">@Aggregated.BehavioralSignals.SelfRevertCount</strong></div>
+                <div>Malformed Calls: <strong class="font-mono">@Aggregated.BehavioralSignals.MalformedOrTruncatedToolCount</strong></div>
+                <div>Slow Turns/Tools: <strong class="font-mono">@(Aggregated.BehavioralSignals.SlowToolExecutions.Count + Aggregated.BehavioralSignals.SlowLlmTurns.Count)</strong></div>
             </div>
             @if (Aggregated.BehavioralSignals.RepeatedToolLoops.Count > 0)
             {
-                <div style="margin-top: 0.65rem; display: flex; flex-direction: column; gap: 0.25rem;">
+                <div class="fleet-signals-list">
                     @foreach (var loop in Aggregated.BehavioralSignals.RepeatedToolLoops.Take(5))
                     {
-                        <div style="display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.76rem; font-family: var(--font-mono); color: var(--text-secondary);">
-                            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@loop.ToolName (@loop.NormalizedArgsSummary)</span>
+                        <div class="fleet-signal-line">
+                            <span class="fleet-signal-label-truncate">@loop.ToolName (@loop.NormalizedArgsSummary)</span>
                             <span>@(loop.RepeatCount)x</span>
                         </div>
                     }
@@ -347,10 +346,10 @@
             }
             @if (Aggregated.BehavioralSignals.SlowToolExecutions.Count > 0 || Aggregated.BehavioralSignals.SlowLlmTurns.Count > 0)
             {
-                <div style="margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.25rem;">
+                <div class="fleet-signals-slow-list">
                     @foreach (var slow in Aggregated.BehavioralSignals.SlowToolExecutions.Concat(Aggregated.BehavioralSignals.SlowLlmTurns).OrderByDescending(s => s.DurationSeconds).Take(5))
                     {
-                        <div style="display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.76rem; font-family: var(--font-mono); color: var(--text-secondary);">
+                        <div class="fleet-signal-line">
                             <span>[ @slow.StartOffset → @slow.EndOffset ] @slow.Label</span>
                             <span>@(slow.DurationSeconds)s</span>
                         </div>
@@ -361,44 +360,43 @@
     </div>
 
     <!-- 4. Fleet Comparison Matrix Table -->
-    <div class="card-surface p-4" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 1.5rem;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+    <div class="card-surface p-4 fleet-panel-card">
+        <div class="fleet-table-header">
             <div>
-                <h4 style="margin: 0; font-weight: 700; color: var(--text-primary); font-size: 1rem;">
+                <h4 class="fleet-table-title">
                     Fleet Sessions Comparison
                 </h4>
-                <p style="margin: 0.2rem 0 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+                <p class="fleet-table-desc">
                     Detailed breakdown of each transcript's execution metrics, error scorecard, and friction status.
                 </p>
             </div>
             <input type="text"
-                   class="forge-input"
-                   style="max-width: 250px; font-size: 0.82rem; padding: 0.35rem 0.75rem; min-height: 32px;"
+                   class="forge-input fleet-table-search"
                    placeholder="Search task, stage, model..."
                    @bind="_tableFilter"
                    @bind:event="oninput" />
         </div>
 
-        <div style="overflow-x: auto;">
-            <table class="forge-table" style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+        <div class="fleet-table-scroll">
+            <table class="forge-table fleet-table">
                 <thead>
-                    <tr style="border-bottom: 1px solid var(--border-subtle); text-align: left; color: var(--text-muted); font-size: 0.78rem; text-transform: uppercase;">
-                        <th style="padding: 0.75rem 0.5rem;">Task</th>
-                        <th style="padding: 0.75rem 0.5rem;">Stage</th>
-                        <th style="padding: 0.75rem 0.5rem;">Status</th>
-                        <th style="padding: 0.75rem 0.5rem;">Duration</th>
-                        <th style="padding: 0.75rem 0.5rem;">Tokens</th>
-                        <th style="padding: 0.75rem 0.5rem;">Tool Calls</th>
-                        <th style="padding: 0.75rem 0.5rem;">Errors</th>
-                        <th style="padding: 0.75rem 0.5rem;">Friction</th>
-                        <th style="padding: 0.75rem 0.5rem; text-align: right;">Action</th>
+                    <tr>
+                        <th>Task</th>
+                        <th>Stage</th>
+                        <th>Status</th>
+                        <th>Duration</th>
+                        <th>Tokens</th>
+                        <th>Tool Calls</th>
+                        <th>Errors</th>
+                        <th>Friction</th>
+                        <th class="fleet-th-right">Action</th>
                     </tr>
                 </thead>
                 <tbody>
                     @if (FilteredFleet.Count == 0)
                     {
                         <tr>
-                            <td colspan="9" style="padding: 2rem; text-align: center; color: var(--text-muted);">
+                            <td colspan="9" class="fleet-td-empty">
                                 No sessions match the search filter.
                             </td>
                         </tr>
@@ -415,51 +413,50 @@
                             var tokens = fm?.Tokens != null ? (fm.Tokens.Total > 0 ? fm.Tokens.Total : (fm.Tokens.Prompt + fm.Tokens.Completion)) : 0;
                             var errs = a.TotalErrors;
 
-                            <tr class="fleet-row" style="border-bottom: 1px solid rgba(45, 51, 69, 0.4); transition: background var(--transition-fast);">
-                                <td style="padding: 0.75rem 0.5rem; font-weight: 700; color: var(--text-primary); font-family: var(--font-mono);">
+                            <tr class="fleet-row">
+                                <td class="fleet-td-id">
                                     #@taskId
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem;">
-                                    <span class="forge-badge badge-indigo" style="font-size: 0.78rem;">@stage</span>
+                                <td>
+                                    <span class="forge-badge badge-indigo fleet-stage-badge">@stage</span>
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem;">
-                                    <span class="badge-status @status.ToLowerInvariant()" style="font-size: 0.75rem; padding: 0.2rem 0.5rem;">
+                                <td>
+                                    <span class="badge-status @status.ToLowerInvariant() fleet-status-badge">
                                         @status
                                     </span>
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem; font-family: var(--font-mono); color: var(--text-secondary);">
+                                <td class="fleet-td-muted-mono">
                                     @duration
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem; font-family: var(--font-mono); color: var(--text-secondary);">
+                                <td class="fleet-td-muted-mono">
                                     @tokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem; font-family: var(--font-mono);">
+                                <td class="fleet-td-mono">
                                     @(a.ToolUsage.Count > 0 ? a.ToolUsage.Values.Sum() : a.ToolTurns)
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem; font-family: var(--font-mono);">
+                                <td class="fleet-td-mono">
                                     @if (errs > 0)
                                     {
-                                        <span class="forge-badge badge-crimson" style="font-size: 0.75rem;">⚠️ @errs</span>
+                                        <span class="forge-badge badge-crimson fleet-table-badge-sm">⚠️ @errs</span>
                                     }
                                     else
                                     {
-                                        <span style="color: var(--text-muted);">0</span>
+                                        <span class="fleet-err-zero">0</span>
                                     }
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem;">
+                                <td>
                                     @if (a.HasFriction)
                                     {
-                                        <span class="forge-badge badge-amber" style="font-size: 0.75rem;">⚠️ Friction</span>
+                                        <span class="forge-badge badge-amber fleet-table-badge-sm">⚠️ Friction</span>
                                     }
                                     else
                                     {
-                                        <span class="forge-badge badge-teal" style="font-size: 0.75rem;">🟢 Clean</span>
+                                        <span class="forge-badge badge-teal fleet-table-badge-sm">🟢 Clean</span>
                                     }
                                 </td>
-                                <td style="padding: 0.75rem 0.5rem; text-align: right;">
+                                <td class="fleet-td-right">
                                     <button type="button"
-                                            class="forge-btn forge-btn-outline"
-                                            style="padding: 0.25rem 0.65rem; font-size: 0.78rem;"
+                                            class="forge-btn forge-btn-outline fleet-inspect-btn"
                                             @onclick="() => OnSelectTranscript.InvokeAsync(a.FileName)">
                                         Inspect 🔍
                                     </button>
@@ -472,60 +469,6 @@
         </div>
     </div>
 </div>
-
-<style>
-    .kpi-card {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        background: var(--bg-card);
-        border: 1px solid var(--border-subtle);
-        border-radius: var(--radius-lg);
-        padding: 1rem 1.25rem;
-        box-shadow: var(--shadow-sm);
-        transition: transform var(--transition-fast), border-color var(--transition-fast);
-    }
-    .kpi-card:hover {
-        transform: translateY(-2px);
-        border-color: var(--border-focus);
-    }
-    .kpi-card.kpi-danger {
-        border-color: rgba(239, 68, 68, 0.4);
-        background: rgba(239, 68, 68, 0.05);
-    }
-    .kpi-card.kpi-warning {
-        border-color: rgba(245, 158, 11, 0.4);
-        background: rgba(245, 158, 11, 0.05);
-    }
-    .kpi-icon {
-        font-size: 1.75rem;
-    }
-    .kpi-content {
-        display: flex;
-        flex-direction: column;
-    }
-    .kpi-label {
-        font-size: 0.78rem;
-        color: var(--text-muted);
-        text-transform: uppercase;
-        font-weight: 600;
-        letter-spacing: 0.03em;
-    }
-    .kpi-value {
-        font-size: 1.35rem;
-        font-weight: 800;
-        font-family: var(--font-mono);
-        line-height: 1.2;
-        margin: 0.15rem 0;
-    }
-    .kpi-subtext {
-        font-size: 0.72rem;
-        color: var(--text-muted);
-    }
-    .fleet-row:hover {
-        background: var(--bg-card-hover) !important;
-    }
-</style>
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<TranscriptAnalysis> Fleet { get; set; } = Array.Empty<TranscriptAnalysis>();

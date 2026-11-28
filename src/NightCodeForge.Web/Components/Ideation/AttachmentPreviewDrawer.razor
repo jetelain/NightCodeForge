@@ -43,21 +43,21 @@
                             {
                                 <button type="button"
                                         id="btn-drawer-cite-attachment"
-                                        class="forge-btn forge-btn-secondary btn-xs"
+                                        class="forge-btn forge-btn-secondary forge-btn-xs"
                                         @onclick="HandleCiteInChatAsync">
                                     💬 Cite in Chat
                                 </button>
                             }
                             <button type="button"
                                     id="btn-open-delete-attachment"
-                                    class="forge-btn forge-btn-danger btn-xs"
+                                    class="forge-btn forge-btn-danger forge-btn-xs"
                                     @onclick="OpenDeleteConfirmationAsync"
                                     disabled="@_isDeleting">
                                 🗑️ Delete
                             </button>
                             <button type="button"
                                     id="btn-close-attachment-preview"
-                                    class="btn-icon"
+                                    class="forge-btn-icon"
                                     @onclick="CloseAsync"
                                     aria-label="Close attachment preview">
                                 ✕
@@ -73,7 +73,7 @@
                         </h2>
                         <button type="button"
                                 id="btn-close-attachment-preview"
-                                class="btn-icon"
+                                class="forge-btn-icon"
                                 @onclick="CloseAsync"
                                 aria-label="Close attachment preview">
                             ✕
@@ -100,7 +100,7 @@
                                 <div style="margin-top: 0.75rem; display: flex; justify-content: flex-end;">
                                     <button type="button"
                                             id="btn-fallback-delete-attachment"
-                                            class="forge-btn forge-btn-danger btn-sm"
+                                            class="forge-btn forge-btn-danger forge-btn-sm"
                                             @onclick="() => _confirmingFallbackDelete = true"
                                             disabled="@_isDeleting">
                                         🗑️ Delete Attachment
@@ -123,14 +123,14 @@
                                     <div class="attachment-delete-confirm-actions">
                                         <button type="button"
                                                 id="btn-cancel-fallback-delete-attachment"
-                                                class="forge-btn forge-btn-secondary btn-sm"
+                                                class="forge-btn forge-btn-secondary forge-btn-sm"
                                                 @onclick="() => _confirmingFallbackDelete = false"
                                                 disabled="@_isDeleting">
                                             Cancel
                                         </button>
                                         <button type="button"
                                                 id="btn-confirm-fallback-delete-attachment"
-                                                class="forge-btn forge-btn-danger btn-sm"
+                                                class="forge-btn forge-btn-danger forge-btn-sm"
                                                 @onclick="ConfirmFallbackDeleteAsync"
                                                 disabled="@_isDeleting">
                                             @(_isDeleting ? "Deleting..." : "Confirm Delete")
@@ -192,14 +192,14 @@
                             <div class="attachment-delete-confirm-actions">
                                 <button type="button"
                                         id="btn-cancel-delete-attachment"
-                                        class="forge-btn forge-btn-secondary btn-sm"
+                                        class="forge-btn forge-btn-secondary forge-btn-sm"
                                         @onclick="CancelDeleteConfirmation"
                                         disabled="@_isDeleting">
                                     Cancel
                                 </button>
                                 <button type="button"
                                         id="btn-confirm-delete-attachment"
-                                        class="forge-btn forge-btn-danger btn-sm"
+                                        class="forge-btn forge-btn-danger forge-btn-sm"
                                         @onclick="ConfirmDeleteAsync"
                                         disabled="@_isDeleting">
                                     @(_isDeleting ? "Deleting..." : "Confirm Delete")

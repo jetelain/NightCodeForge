@@ -8,7 +8,7 @@
     <div class="forge-modal card-glass modal-lg">
         <div class="modal-header">
             <h3>📝 Request Changes for ForgeTask #@TaskId</h3>
-            <button class="btn-icon" @onclick="Close" id="btn-modal-close" title="Close">✕</button>
+            <button class="forge-btn-icon" @onclick="Close" id="btn-modal-close" title="Close">✕</button>
         </div>
 
         <div class="modal-body font-sans">
@@ -19,7 +19,7 @@
 
             <div class="form-group mb-3">
                 <label class="form-label mb-1">Overall Review Notes / Instructions</label>
-                <textarea class="form-control-dark font-sans" rows="3"
+                <textarea class="forge-input font-sans" rows="3"
                           id="review-general-notes"
                           placeholder="Summarize the core requirements or missing aspects..."
                           @bind="_generalNotes"></textarea>
@@ -31,7 +31,7 @@
                     <h5>Inline Code Comments (@CommentState.CommentCount)</h5>
                     @if (CommentState.CommentCount > 0)
                     {
-                        <button class="btn btn-sm btn-secondary" id="btn-clear-comments" @onclick="CommentState.Clear">Clear All</button>
+                        <button class="forge-btn forge-btn-sm forge-btn-secondary" id="btn-clear-comments" @onclick="CommentState.Clear">Clear All</button>
                     }
                 </div>
 
@@ -61,8 +61,8 @@
         </div>
 
         <div class="modal-footer d-flex justify-content-end gap-2 mt-3">
-            <button class="btn btn-secondary" @onclick="Close" id="btn-cancel-change-request">Cancel</button>
-            <button class="btn btn-warning" id="btn-submit-change-request" disabled="@_isSubmitting" @onclick="SubmitChangeRequestAsync">
+            <button class="forge-btn forge-btn-secondary" @onclick="Close" id="btn-cancel-change-request">Cancel</button>
+            <button class="forge-btn forge-btn-warning" id="btn-submit-change-request" disabled="@_isSubmitting" @onclick="SubmitChangeRequestAsync">
                 @if (_isSubmitting)
                 {
                     <span>Dispatching to llm-urgent...</span>

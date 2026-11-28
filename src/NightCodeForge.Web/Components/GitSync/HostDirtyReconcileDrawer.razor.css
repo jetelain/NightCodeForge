@@ -1,0 +1,24 @@
+.strategy-card {
+    background: var(--surface-tint-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    transition: all var(--transition-fast);
+}
+
+.strategy-card:hover {
+    background: var(--surface-tint-hover);
+    border-color: var(--border-accent);
+}
+
+.rescue-branch-card {
+    background: var(--tint-indigo-xs);
+    border: 1px dashed var(--border-indigo);
+    border-radius: var(--radius-md);
+}
+
+.priority-badge {
+    background: var(--tint-crimson-sm);
+    border-color: var(--border-crimson);
+    color: var(--text-crimson);
+    font-weight: 700;
+}

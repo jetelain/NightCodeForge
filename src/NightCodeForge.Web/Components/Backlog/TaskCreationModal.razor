@@ -16,7 +16,7 @@
                         Create New Task
                     </h3>
                 </div>
-                <button type="button" class="btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
+                <button type="button" class="forge-btn-icon" @onclick="Close" aria-label="Close dialog">✕</button>
             </div>
 
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 1.15rem;">
@@ -26,7 +26,7 @@
                     </label>
                     <input id="task-title-input"
                            type="text"
-                           class="form-control-dark"
+                           class="forge-input"
                            placeholder="e.g. Implement OAuth2 token refresh endpoint"
                            @bind="_title"
                            disabled="@_isSubmitting" />
@@ -37,7 +37,7 @@
                         Description / Requirements
                     </label>
                     <textarea id="task-desc-input"
-                              class="form-control-dark"
+                              class="forge-input"
                               rows="4"
                               placeholder="Detail requirements, edge cases, target classes or test expectations..."
                               @bind="_description"
@@ -49,7 +49,7 @@
                         Execution Workflow Pipeline
                     </label>
                     <select id="workflow-select"
-                            class="form-control-dark"
+                            class="forge-select"
                             @bind="_selectedWorkflowId"
                             disabled="@_isSubmitting">
                         @foreach (var w in _workflows)
@@ -69,7 +69,7 @@
                         <label for="task-priority-select" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                             Priority
                         </label>
-                        <select id="task-priority-select" class="form-control-dark" @bind="_selectedPriority" disabled="@_isSubmitting">
+                        <select id="task-priority-select" class="forge-select" @bind="_selectedPriority" disabled="@_isSubmitting">
                             <option value="1">1 - Critical / Urgent (Highest)</option>
                             <option value="2">2 - High</option>
                             <option value="3">3 - Normal (Default)</option>
@@ -82,7 +82,7 @@
                         <label for="task-difficulty-select" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                             Difficulty
                         </label>
-                        <select id="task-difficulty-select" class="form-control-dark" @bind="_selectedDifficulty" disabled="@_isSubmitting">
+                        <select id="task-difficulty-select" class="forge-select" @bind="_selectedDifficulty" disabled="@_isSubmitting">
                             @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
                             {
                                 <option value="@difficulty">@TaskDifficultyPresentationHelper.GetDisplayLabel(difficulty)</option>
@@ -94,7 +94,7 @@
                         <label for="task-mergemode-select" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
                             Merge Mode
                         </label>
-                        <select id="task-mergemode-select" class="form-control-dark" @bind="_selectedMergeMode" disabled="@_isSubmitting">
+                        <select id="task-mergemode-select" class="forge-select" @bind="_selectedMergeMode" disabled="@_isSubmitting">
                             <option value="@MergeMode.Automatic">Automatic</option>
                             <option value="@MergeMode.ManualReviewRequired">Manual Review Required</option>
                             @if (_isPrDeliveryAvailable)
@@ -111,7 +111,7 @@
                     </label>
                     <input id="task-basebranch-input"
                            type="text"
-                           class="form-control-dark"
+                           class="forge-input"
                            placeholder="main"
                            @bind="_baseBranch"
                            disabled="@_isSubmitting" />

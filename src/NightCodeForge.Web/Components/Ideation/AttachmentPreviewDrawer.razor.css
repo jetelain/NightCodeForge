@@ -1,0 +1,98 @@
+.attachment-preview-drawer {
+    width: 640px;
+    max-width: 92vw;
+}
+
+.attachment-delete-confirm-modal {
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--accent-crimson);
+    border-radius: var(--radius-md);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.attachment-delete-confirm-desc {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.attachment-delete-impact-title {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 0.35rem;
+}
+
+.attachment-impact-tasks {
+    margin: 0;
+    padding-left: 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.82rem;
+}
+
+.attachment-impact-tasks li {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.attachment-delete-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.attachment-target-missing-alert {
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--accent-crimson);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 1rem;
+    color: var(--text-crimson-soft);
+    font-size: 0.84rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.attachment-image-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.attachment-image-meta-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.attachment-preview-image {
+    max-width: 100%;
+    max-height: 420px;
+    object-fit: contain;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+}
+
+.attachment-markdown-preview {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1rem;
+    max-height: 460px;
+    overflow-y: auto;
+    font-size: 0.88rem;
+    line-height: 1.55;
+}
+
+.attachment-content-read-error {
+    margin-top: 0.25rem;
+}

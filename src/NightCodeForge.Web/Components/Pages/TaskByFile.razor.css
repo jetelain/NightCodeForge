@@ -1,0 +1,51 @@
+.task-by-file-state-card {
+    padding: 2.5rem 1.5rem;
+    text-align: center;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    margin-top: 1rem;
+}
+
+.task-by-file-loading {
+    color: var(--text-muted);
+}
+
+.task-by-file-spinner {
+    margin: 0 auto 1rem auto;
+    width: 14px;
+    height: 14px;
+}
+
+.task-by-file-loading-title {
+    color: var(--text-primary);
+    font-size: 1.1rem;
+    margin-bottom: 0.35rem;
+}
+
+.task-by-file-loading-desc {
+    font-size: 0.88rem;
+    margin: 0;
+}
+
+.task-by-file-empty-icon {
+    font-size: 2.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.task-by-file-not-found-title {
+    color: var(--text-primary);
+    font-size: 1.25rem;
+    margin-bottom: 0.5rem;
+}
+
+.task-by-file-not-found-desc {
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    max-width: 520px;
+    margin: 0 auto 1.5rem auto;
+}
+
+.task-by-file-backlog-link {
+    text-decoration: none;
+    padding: 0.45rem 1rem;
+}

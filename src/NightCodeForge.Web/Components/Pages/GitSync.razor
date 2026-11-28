@@ -35,10 +35,10 @@
                 </p>
             </div>
             <div class="d-flex align-items-center gap-2">
-                <button type="button" class="forge-btn forge-btn-secondary btn btn-secondary" id="btn-refresh-status" @onclick="RefreshDataAsync" disabled="@_isPulling">
+                <button type="button" class="forge-btn forge-btn-secondary forge-btn forge-btn-secondary" id="btn-refresh-status" @onclick="RefreshDataAsync" disabled="@_isPulling">
                     🔄 Refresh
                 </button>
-                <button type="button" class="forge-btn forge-btn-primary btn btn-primary" id="btn-pull-host" @onclick="PullFromHostAsync" disabled="@_isPulling">
+                <button type="button" class="forge-btn forge-btn-primary forge-btn forge-btn-primary" id="btn-pull-host" @onclick="PullFromHostAsync" disabled="@_isPulling">
                     @(_isPulling ? "Pulling from Host..." : "📥 Pull from Host")
                 </button>
             </div>
@@ -59,7 +59,7 @@
                             </p>
                         </div>
                     </div>
-                    <button type="button" class="forge-btn forge-btn-warning btn btn-warning" id="btn-open-reconcile-drawer" @onclick="OpenReconcileDrawer">
+                    <button type="button" class="forge-btn forge-btn-warning forge-btn forge-btn-warning" id="btn-open-reconcile-drawer" @onclick="OpenReconcileDrawer">
                         🛠️ Resolve &amp; Reconcile ➔
                     </button>
                 </div>
@@ -123,7 +123,7 @@
                         <span class="fs-4">🌳</span>
                         <h4 class="mb-0">Active Agent Worktrees (@_worktrees.Count)</h4>
                     </div>
-                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm btn btn-sm btn-secondary" id="btn-prune-worktrees"
+                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm forge-btn forge-btn-sm forge-btn-secondary" id="btn-prune-worktrees"
                             @onclick="PruneStaleWorktreesAsync" disabled="@_isPruning">
                         @(_isPruning ? "Pruning..." : "🧹 Prune Stale")
                     </button>

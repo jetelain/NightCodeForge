@@ -1,0 +1,125 @@
+.terminal-container {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: var(--shadow-sm);
+}
+
+.terminal-toolbar {
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.65rem 1rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.terminal-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.terminal-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.terminal-dot.red { background-color: var(--accent-crimson); }
+.terminal-dot.yellow { background-color: var(--accent-amber); }
+.terminal-dot.green { background-color: var(--accent-emerald); }
+
+.terminal-heading {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-left: 0.25rem;
+}
+
+.terminal-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.terminal-body {
+    background: var(--bg-terminal);
+    padding: 1rem;
+    height: 380px;
+    max-height: 480px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--text-slate-light);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.terminal-body.no-wrap {
+    overflow-x: auto;
+}
+
+.terminal-body.no-wrap ::deep .log-line {
+    white-space: pre;
+    word-break: normal;
+}
+
+.log-ts {
+    color: var(--text-muted);
+    flex-shrink: 0;
+}
+
+.log-stage {
+    color: var(--accent-sky);
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.log-level {
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.log-message {
+    color: var(--text-code);
+    flex: 1;
+}
+
+.log-information .log-level,
+.log-info .log-level { color: var(--accent-indigo-bright); }
+.log-warning .log-level { color: var(--text-yellow-soft); }
+.log-error .log-level { color: var(--text-crimson); }
+.log-debug .log-level { color: var(--text-secondary); }
+
+.terminal-empty {
+    margin: auto;
+    text-align: center;
+    color: var(--text-muted);
+    font-style: italic;
+    font-size: 0.85rem;
+}
+
+@media (max-width: 767.98px) {
+    .terminal-toolbar {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    .terminal-actions {
+        flex-wrap: wrap;
+        width: 100%;
+    }
+
+    .terminal-body {
+        height: 300px;
+    }
+}

@@ -14,7 +14,7 @@
 @inject IServiceProvider ServiceProvider
 @implements IAsyncDisposable
 
-<div id="@ChatPresentationHelper.StageConversationContainerId" class="stage-conversation-viewer card-surface" style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem; min-width: 0; position: relative;">
+<div id="@ChatPresentationHelper.StageConversationContainerId" class="stage-conversation-viewer card-surface">
     @if (Conversation == null && string.IsNullOrEmpty(LiveStreamingThinking) && string.IsNullOrEmpty(LiveStreamingMessage))
     {
         var pendingQuestions = Task?.Questions?.Where(q => q.Status == QuestionStatus.Pending).OrderBy(q => q.Id).ToList();
@@ -35,8 +35,8 @@
         }
         else
         {
-            <div style="text-align: center; color: var(--text-muted); padding: 2rem 0;">
-                <span style="font-size: 1.5rem; display: block; margin-bottom: 0.5rem;">💬</span>
+            <div class="scv-empty-state">
+                <span class="scv-empty-icon">💬</span>
                 <span>No stage conversation selected. Please choose a stage or run above.</span>
             </div>
         }
@@ -44,25 +44,25 @@
     else
     {
         <!-- Stage Header Metadata -->
-        <div style="border-bottom: 1px solid var(--border-subtle); padding-bottom: 1rem; margin-bottom: 1.25rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+        <div class="scv-header">
+            <div class="scv-header-flex">
                 <div>
-                    <div style="display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.25rem;">
-                        <h3 style="margin: 0; font-size: 1.15rem; color: var(--text-primary);">
+                    <div class="scv-title-row">
+                        <h3 class="scv-title">
                             @(Conversation != null ? StageConversationParser.FormatStageName(Conversation.StageId, WorkflowStages) : "Active Stage Execution")
                         </h3>
                         @if (Conversation != null)
                         {
-                            <span class="forge-badge badge-indigo" style="font-size: 0.72rem;">
+                            <span class="forge-badge badge-indigo scv-badge-sm">
                                 Run #@Conversation.AttemptIndex
                             </span>
-                            <span class="forge-badge @(Conversation.StageKind == WorkflowStageKind.Deterministic ? "badge-teal" : "badge-indigo")" style="font-size: 0.72rem;">
+                            <span class="forge-badge @(Conversation.StageKind == WorkflowStageKind.Deterministic ? "badge-teal" : "badge-indigo") scv-badge-sm">
                                 @TaskDifficultyPresentationHelper.FormatStageComputeLabel(Conversation.StageKind, Conversation.HarnessId)
                             </span>
                             @if (Task != null && Task.Difficulty > TaskDifficulty.Standard && Conversation.StageKind == WorkflowStageKind.Agentic)
                             {
-                                <span class="forge-badge escalation-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(Task.Difficulty)"
-                                      style="font-size: 0.72rem; @TaskDifficultyPresentationHelper.GetBadgeStyle(Task.Difficulty)">
+                                <span class="forge-badge escalation-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(Task.Difficulty) scv-badge-sm"
+                                      style="@TaskDifficultyPresentationHelper.GetBadgeStyle(Task.Difficulty)">
                                     @TaskDifficultyPresentationHelper.FormatEscalationBadge(Task.Difficulty, Conversation.HarnessId, Conversation.ModelName)
                                 </span>
                             }
@@ -70,23 +70,23 @@
                             {
                                 @if (IsStageWaitingForAnswer)
                                 {
-                                    <span class="forge-badge badge-amber" style="font-size: 0.72rem;">Waiting for Answer</span>
+                                    <span class="forge-badge badge-amber scv-badge-sm">Waiting for Answer</span>
                                 }
                                 else
                                 {
-                                    <span class="forge-badge badge-teal" style="font-size: 0.72rem;">Clarification Provided (Queued)</span>
+                                    <span class="forge-badge badge-teal scv-badge-sm">Clarification Provided (Queued)</span>
                                 }
                             }
                             else
                             {
-                                <span class="forge-badge @StageConversationParser.GetStatusClass(Conversation.Status)" style="font-size: 0.72rem;">
+                                <span class="forge-badge @StageConversationParser.GetStatusClass(Conversation.Status) scv-badge-sm">
                                     @Conversation.Status.ToString()
                                 </span>
                             }
                         }
                         @if (IsActiveStage && (Conversation == null || Conversation.Status == StageExecutionStatus.Running || !string.IsNullOrEmpty(LiveStreamingThinking) || !string.IsNullOrEmpty(LiveStreamingMessage) || !string.IsNullOrEmpty(LiveRunningToolName)))
                         {
-                            <span class="step-badge @(Conversation?.StageKind == WorkflowStageKind.Deterministic ? "badge-teal" : "badge-gpu")" style="font-size: 0.68rem;">
+                            <span class="step-badge @(Conversation?.StageKind == WorkflowStageKind.Deterministic ? "badge-teal" : "badge-gpu") scv-live-badge">
                                 LIVE STREAMING
                                 <span class="cursor-blink">▊</span>
                             </span>
@@ -95,7 +95,7 @@
 
                     @if (Conversation != null)
                     {
-                        <div style="font-size: 0.78rem; color: var(--text-secondary); display: flex; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                        <div class="scv-meta-row">
                             @if (!string.IsNullOrWhiteSpace(Conversation.ModelName))
                             {
                                 <span>🧠 Model: <strong>@Conversation.ModelName</strong></span>
@@ -120,9 +120,9 @@
 
                 @if (Conversation != null && !string.IsNullOrWhiteSpace(Conversation.Summary))
                 {
-                    <div class="stage-summary-box" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.6rem 0.85rem; font-size: 0.82rem; max-width: 480px; flex: 1 1 300px;">
-                        <span style="color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; font-weight: 600; display: block; margin-bottom: 0.25rem;">Summary</span>
-                        <div class="forge-markdown stage-summary-markdown" style="font-size: 0.82rem; line-height: 1.5;">
+                    <div class="stage-summary-box">
+                        <span class="scv-summary-label">Summary</span>
+                        <div class="forge-markdown stage-summary-markdown">
                             @MarkdownHelper.ToMarkupString(Conversation.Summary, StageLinkContext)
                         </div>
                     </div>
@@ -131,7 +131,7 @@
         </div>
 
         <!-- Turns Stream -->
-        <div class="conversation-turns-list chat-messages-container" style="display: flex; flex-direction: column; gap: 0.85rem; min-width: 0;">
+        <div class="conversation-turns-list chat-messages-container">
             @{
                 var turns = Conversation?.Turns?.OrderBy(t => t.TurnIndex).ToList() ?? new List<ConversationTurn>();
                 var (mergedResults, hiddenResults) = StageConversationParser.PairToolResults(turns);
@@ -139,7 +139,7 @@
 
             @if (!turns.Any() && !IsActiveStage && Conversation != null && string.IsNullOrEmpty(LiveStreamingThinking) && string.IsNullOrEmpty(LiveStreamingMessage))
             {
-                <div style="color: var(--text-muted); font-style: italic; font-size: 0.84rem;">
+                <div class="scv-no-turns">
                     No turns recorded for this stage run.
                 </div>
             }
@@ -150,7 +150,7 @@
                 {
                     continue;
                 }
-                <div class="turn-item" style="display: flex; flex-direction: column; gap: 0.5rem; min-width: 0;">
+                <div class="turn-item">
                     @switch (turn.Role)
                     {
                         case StageTurnRole.User:
@@ -167,7 +167,7 @@
                                         <span class="chat-author">@(turn.Role == StageTurnRole.System ? "System Directive" : visualMeta.IsInjectedVisual ? "Visual Inspection" : "User / Orchestrator")</span>
                                         @if (visualMeta.IsInjectedVisual || visualMeta.ImageRefs.Count > 0)
                                         {
-                                            <span class="forge-badge badge-teal visual-inspection-badge" style="font-size: 0.72rem; margin-left: 0.35rem;">@VisionConstants.VisionBadgeLabel Inspection</span>
+                                            <span class="forge-badge badge-teal visual-inspection-badge">@VisionConstants.VisionBadgeLabel Inspection</span>
                                         }
                                         <span class="chat-timestamp font-mono">
                                             @turn.Timestamp.ToLocalTime().ToString("HH:mm:ss")
@@ -175,10 +175,10 @@
                                     </div>
                                     @if (visualMeta.ImageRefs.Count > 0)
                                     {
-                                        <div class="visual-image-refs-strip" style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.4rem;">
+                                        <div class="visual-image-refs-strip">
                                             @foreach (var imgRef in visualMeta.ImageRefs)
                                             {
-                                                <span class="forge-chip font-mono visual-image-ref-chip" style="font-size: 0.76rem;">
+                                                <span class="forge-chip font-mono visual-image-ref-chip">
                                                     <span>🖼️ @(string.IsNullOrWhiteSpace(imgRef.SourcePath) ? imgRef.MediaType : imgRef.SourcePath)</span>
                                                     @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
                                                     {
@@ -188,7 +188,7 @@
                                             }
                                         </div>
                                     }
-                                    <div class="chat-content-wrap forge-markdown turn-content-markdown" style="font-size: 0.86rem; line-height: 1.55; max-height: 450px; overflow-y: auto; overflow-x: auto; max-width: 100%; min-width: 0; box-sizing: border-box;">
+                                    <div class="chat-content-wrap forge-markdown turn-content-markdown scv-user-markdown">
                                         @MarkdownHelper.ToMarkupString(turn.Content, StageLinkContext)
                                     </div>
                                 </div>
@@ -199,7 +199,7 @@
                             var thinkText = turn.ThinkingTrace ?? turn.Content;
                             <div class="chat-bubble assistant turn-thinking">
                                 <div class="chat-avatar">🧠</div>
-                                <div class="chat-bubble-body" style="width: 100%;">
+                                <div class="chat-bubble-body scv-full-width-body">
                                     <div class="chat-bubble-header">
                                         <span class="chat-author">Reasoning Deliberation</span>
                                         <span class="chat-timestamp font-mono">
@@ -209,7 +209,7 @@
                                     <details class="think-trace" open="true">
                                         <summary>
                                             <span>🧠 Reasoning Trace</span>
-                                            <span class="font-mono text-muted" style="margin-left: 0.4rem;">(@(thinkText?.Length ?? 0) chars)</span>
+                                            <span class="font-mono text-muted scv-chars-count">(@(thinkText?.Length ?? 0) chars)</span>
                                         </summary>
                                         <div class="think-content font-mono">@thinkText</div>
                                     </details>
@@ -247,7 +247,7 @@
                                 var isWaiting = StageConversationParser.IsWaitingForHumanAnswer(Conversation, Task, answer);
                                 <div class="chat-bubble assistant turn-ask-tool">
                                     <div class="chat-avatar">❓</div>
-                                    <div class="chat-bubble-body" style="width: 100%;">
+                                    <div class="chat-bubble-body scv-full-width-body">
                                         <AgentQuestionTurnCard Questions="@questions"
                                                                Answer="@answer"
                                                                MetadataJson="@metadataJson"
@@ -280,7 +280,7 @@
 
                                 <div class="chat-bubble assistant turn-tool">
                                     <div class="chat-avatar">⚙️</div>
-                                    <div class="chat-bubble-body" style="width: 100%;">
+                                    <div class="chat-bubble-body scv-full-width-body">
                                         <ToolCallCard ToolName="@turn.ToolName"
                                                       Arguments="@turn.ToolArguments"
                                                       Result="@liveResult"
@@ -301,7 +301,7 @@
                             var (actionType, desc, tokensSaved, details) = StageConversationParser.ParseOptimizationPayload(turn);
                             <div class="chat-bubble assistant turn-optimization">
                                 <div class="chat-avatar">⚡</div>
-                                <div class="chat-bubble-body" style="width: 100%;">
+                                <div class="chat-bubble-body scv-full-width-body">
                                     <OptimizationMarkerCard ActionType="@actionType"
                                                             Description="@desc"
                                                             TokensOrBytesSaved="@tokensSaved"
@@ -328,13 +328,13 @@
                                         <details class="think-trace">
                                             <summary>
                                                 <span>🧠 Reasoning Trace</span>
-                                                <span class="font-mono text-muted" style="margin-left: 0.4rem;">(@turn.ThinkingTrace.Length chars)</span>
+                                                <span class="font-mono text-muted scv-chars-count">(@turn.ThinkingTrace.Length chars)</span>
                                             </summary>
                                             <div class="think-content font-mono">@turn.ThinkingTrace</div>
                                         </details>
                                     }
 
-                                    <div class="chat-content-wrap forge-markdown turn-content-markdown" style="font-size: 0.88rem; line-height: 1.6; overflow-x: auto; max-width: 100%; min-width: 0; box-sizing: border-box;">
+                                    <div class="chat-content-wrap forge-markdown turn-content-markdown scv-assistant-markdown">
                                         @MarkdownHelper.ToMarkupString(turn.Content, StageLinkContext)
                                     </div>
                                 </div>
@@ -351,7 +351,7 @@
             {
                 <div class="chat-bubble assistant turn-tool">
                     <div class="chat-avatar">⚙️</div>
-                    <div class="chat-bubble-body" style="width: 100%;">
+                    <div class="chat-bubble-body scv-full-width-body">
                         <ToolCallCard ToolName="@LiveRunningToolName"
                                       Arguments="@LiveRunningToolArguments"
                                       Result="@LiveRunningToolOutput"
@@ -364,7 +364,7 @@
             {
                 <div class="chat-bubble assistant turn-live-thinking">
                     <div class="chat-avatar">🧠</div>
-                    <div class="chat-bubble-body" style="width: 100%;">
+                    <div class="chat-bubble-body scv-full-width-body">
                         <div class="chat-bubble-header">
                             <span class="chat-author">Reasoning Deliberation</span>
                             <span class="step-badge badge-gpu live-badge">
@@ -393,7 +393,7 @@
                             <span class="step-badge badge-gpu live-badge">LIVE STREAMING</span>
                             <span class="cursor-blink">▊</span>
                         </div>
-                        <div class="chat-content-wrap forge-markdown turn-content-markdown" style="font-size: 0.88rem; line-height: 1.6; overflow-x: auto; max-width: 100%; min-width: 0; box-sizing: border-box;">
+                        <div class="chat-content-wrap forge-markdown turn-content-markdown scv-assistant-markdown">
                             @MarkdownHelper.ToMarkupString(LiveStreamingMessage, StageLinkContext)
                         </div>
                     </div>

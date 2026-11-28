@@ -6,6 +6,7 @@ using System.Globalization;
 using NightCodeForge.Core.Workflow.Filtering;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Execution;
 
@@ -243,10 +244,31 @@ public sealed class SandboxBashToolModule : IAgentToolModule
             return new BashToolExecutionResult($"Error: Command execution failed: {ex.Message}", effectiveWorkDir, -1, ex.Message, TimeSpan.Zero, false);
         }
 
-        var rawOutput = string.IsNullOrWhiteSpace(res.StandardOutput) ? res.StandardError : res.StandardOutput;
-        if (!string.IsNullOrWhiteSpace(res.StandardError) && !string.IsNullOrWhiteSpace(res.StandardOutput))
+        var stdoutInspection = BinaryContentDetector.InspectTextWindow(res.StandardOutput, WorkflowDefaults.MaxToolInlineChars);
+        var stderrInspection = BinaryContentDetector.InspectTextWindow(res.StandardError, WorkflowDefaults.MaxToolInlineChars);
+        var sanitizedError = stderrInspection.IsBinary
+            ? BinaryContentDetector.FormatBinaryStderrNotice(res.StandardError.Length, stderrInspection.Reason)
+            : res.StandardError;
+
+        bool hasStdout = !string.IsNullOrWhiteSpace(res.StandardOutput) || stdoutInspection.IsBinary;
+        bool hasStderr = !string.IsNullOrWhiteSpace(res.StandardError) || stderrInspection.IsBinary;
+
+        string rawOutput;
+        if (hasStdout && hasStderr)
         {
             rawOutput = res.StandardOutput + "\n[STDERR]\n" + res.StandardError;
+        }
+        else if (hasStdout)
+        {
+            rawOutput = res.StandardOutput;
+        }
+        else if (hasStderr)
+        {
+            rawOutput = res.StandardError;
+        }
+        else
+        {
+            rawOutput = string.IsNullOrWhiteSpace(res.StandardOutput) ? res.StandardError : res.StandardOutput;
         }
 
         bool isTimeout = res.ExitCode == WorkflowDefaults.ProcessTimeoutExitCode ||
@@ -257,7 +279,45 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         {
             _logger.LogWarning("CanonicalTools.bash: Command timed out (detected exit code {ExitCode} or buffer): '{Command}'", WorkflowDefaults.ProcessTimeoutExitCode, command);
             var timeoutOutput = $"Exit Code: {WorkflowDefaults.ProcessTimeoutExitCode}\n[TIMEOUT]: Command execution timed out after {effectiveTimeout}s. Execution was aborted to prevent resource lockup. Check for hanging tests, infinite loops, or deadlocks.";
-            return new BashToolExecutionResult(timeoutOutput, effectiveWorkDir, WorkflowDefaults.ProcessTimeoutExitCode, res.StandardError, res.Duration, res.Truncated);
+            return new BashToolExecutionResult(timeoutOutput, effectiveWorkDir, WorkflowDefaults.ProcessTimeoutExitCode, sanitizedError, res.Duration, res.Truncated || stderrInspection.IsBinary);
+        }
+
+        var combinedInspection = BinaryContentDetector.InspectTextWindow(rawOutput, WorkflowDefaults.MaxToolInlineChars);
+        var effectiveBinaryInspection = stdoutInspection.IsBinary
+            ? stdoutInspection
+            : (stderrInspection.IsBinary ? stderrInspection : combinedInspection);
+
+        if (effectiveBinaryInspection.IsBinary)
+        {
+            _logger.LogWarning(
+                "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.",
+                command, res.ExitCode, rawOutput.Length, effectiveBinaryInspection.Reason);
+
+            var binaryTmpPath = TrySaveRawOutputToTmp(rawOutput);
+            var binaryPrefix = $"Exit Code: {res.ExitCode}\n";
+            var binaryNotice = BinaryContentDetector.FormatBinaryOutputNotice(rawOutput.Length, effectiveBinaryInspection.Reason, binaryTmpPath);
+            var binaryFinalOutput = CliOutputFilterHelpers.FormatBinaryCommandOutput(binaryPrefix, binaryNotice, WorkflowDefaults.MaxToolInlineChars);
+
+            var binaryAudit = new BashExecutionAuditEntry(
+                originalCommand,
+                res.ExitCode,
+                binaryTmpPath,
+                BinaryContentDetector.FormatBinaryAuditPlaceholder(rawOutput.Length, effectiveBinaryInspection.Reason, binaryTmpPath),
+                rawOutput.Length,
+                binaryFinalOutput.Length,
+                WasSmartFiltered: false,
+                WasTruncated: true);
+
+            _auditEntries.Enqueue((binaryAudit, binaryFinalOutput));
+            _onBashExecutionAudited?.Invoke(binaryAudit);
+
+            return new BashToolExecutionResult(
+                binaryFinalOutput,
+                effectiveWorkDir,
+                res.ExitCode,
+                sanitizedError,
+                res.Duration,
+                IsTruncated: true);
         }
 
         if (res.ExitCode != 0)
@@ -269,11 +329,23 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         var virtualTmpPath = TrySaveRawOutputToTmp(rawOutput);
         var formatted = FormatBashOutput(originalCommand, command, res.ExitCode, rawOutput, virtualTmpPath, disableFilter == true);
 
+        bool postFilterBinaryDetected = formatted.BinaryReason != BinaryDetectionReason.None;
+        if (postFilterBinaryDetected)
+        {
+            _logger.LogWarning(
+                "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.",
+                command, res.ExitCode, rawOutput.Length, formatted.BinaryReason);
+        }
+
+        var auditRawOutput = postFilterBinaryDetected
+            ? BinaryContentDetector.FormatBinaryAuditPlaceholder(rawOutput.Length, formatted.BinaryReason, virtualTmpPath)
+            : rawOutput;
+
         var audit = new BashExecutionAuditEntry(
             originalCommand,
             res.ExitCode,
             virtualTmpPath,
-            rawOutput,
+            auditRawOutput,
             rawOutput.Length,
             formatted.FinalOutput.Length,
             formatted.WasSmartFiltered,
@@ -288,10 +360,10 @@ public sealed class SandboxBashToolModule : IAgentToolModule
             res.ExitCode,
             res.StandardError,
             res.Duration,
-            res.Truncated || formatted.WasTruncated);
+            res.Truncated || formatted.WasTruncated || postFilterBinaryDetected);
     }
 
-    private (string FinalOutput, bool WasSmartFiltered, bool WasTruncated) FormatBashOutput(
+    private (string FinalOutput, bool WasSmartFiltered, bool WasTruncated, BinaryDetectionReason BinaryReason) FormatBashOutput(
         string originalCommand,
         string translatedCommand,
         int exitCode,
@@ -304,7 +376,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
             ? $"\n{CliOutputFilterConstants.FormatFullOutputFooter(virtualTmpPath, rawOutput.Length)}"
             : string.Empty;
 
-        return CliOutputFilterHelpers.FormatCommandOutput(
+        return CliOutputFilterHelpers.FormatCommandOutputWithBinaryGuard(
             _cliFilterRegistry,
             originalCommand,
             translatedCommand,
@@ -314,6 +386,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
             footer,
             _workspaceRoot,
             enableSmartFilter: _optimizationFlags.SmartCliOutputFiltering && !disableFilter,
+            virtualTmpPath,
             WorkflowDefaults.MaxToolInlineChars);
     }
 

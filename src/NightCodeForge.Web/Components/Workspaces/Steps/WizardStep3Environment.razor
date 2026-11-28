@@ -55,7 +55,7 @@
                 {
                     <div class="mode-field-subgroup" @onclick:stopPropagation>
                         <label class="mode-sublabel">Container Image</label>
-                        <input type="text" class="form-control-dark font-mono text-sm" @bind="Model.ContainerImage" />
+                        <input type="text" class="forge-input font-mono text-sm" @bind="Model.ContainerImage" />
                     </div>
                 }
             </div>
@@ -77,7 +77,7 @@
                 {
                     <div class="mode-field-subgroup" @onclick:stopPropagation>
                         <label class="mode-sublabel">Target Distribution</label>
-                        <input type="text" class="form-control-dark font-mono text-sm" @bind="Model.WslDistribution" placeholder="@_defaultWslDistro" />
+                        <input type="text" class="forge-input font-mono text-sm" @bind="Model.WslDistribution" placeholder="@_defaultWslDistro" />
                     </div>
                 }
             </div>
@@ -116,7 +116,7 @@
                    type="number" 
                    min="30" 
                    max="1800" 
-                   class="form-control-dark font-mono" 
+                   class="forge-input font-mono" 
                    @bind="Model.BuildTimeoutSeconds" />
             <span class="form-hint">Deterministic build timeout (30-1800s).</span>
         </div>
@@ -126,7 +126,7 @@
                    type="number" 
                    min="30" 
                    max="1800" 
-                   class="form-control-dark font-mono" 
+                   class="forge-input font-mono" 
                    @bind="Model.TestTimeoutSeconds" />
             <span class="form-hint">Test suite execution timeout (30-1800s).</span>
         </div>
@@ -155,7 +155,7 @@
                 <label class="form-label" for="dedicated-model-select">Dedicated Inference Model</label>
                 @if (_availableModels.Count > 0)
                 {
-                    <select id="dedicated-model-select" class="form-control-dark font-mono" @bind="Model.DedicatedModelName">
+                    <select id="dedicated-model-select" class="forge-select font-mono" @bind="Model.DedicatedModelName">
                         @foreach (var m in _availableModels)
                         {
                             <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
@@ -166,7 +166,7 @@
                 {
                     <input id="dedicated-model-select" 
                            type="text" 
-                           class="form-control-dark font-mono" 
+                           class="forge-input font-mono" 
                            placeholder="e.g. Qwen3.8-27B:latest" 
                            @bind="Model.DedicatedModelName" />
                 }

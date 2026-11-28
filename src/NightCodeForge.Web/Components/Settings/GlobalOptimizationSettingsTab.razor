@@ -6,18 +6,18 @@
 @inject ToastService ToastService
 
 <div class="forge-card mt-3">
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+    <div class="go-header">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                <span style="font-size: 1.25rem;">⚡</span>
-                <h3 style="font-weight: 600; font-size: 1.2rem; margin: 0;">Global Local LLM Optimizations</h3>
+            <div class="go-title-row">
+                <span class="go-header-icon">⚡</span>
+                <h3 class="go-title">Global Local LLM Optimizations</h3>
                 <span class="forge-badge badge-teal">Inherited Globally</span>
             </div>
-            <p style="margin: 0; font-size: 0.875rem; color: var(--text-secondary); max-width: 720px;">
+            <p class="go-subtitle">
                 Configure system-wide optimization flags and context compaction thresholds. These settings apply globally across all agent runs, pipeline stages, and ideation sessions unless explicitly overridden on an individual profile.
             </p>
         </div>
-        <div style="display: flex; gap: 0.75rem;">
+        <div class="go-actions">
             <button type="button" class="forge-btn forge-btn-outline" @onclick="ResetToDefaults" disabled="@_isSaving">
                 ↺ Reset to Defaults
             </button>
@@ -37,107 +37,107 @@
 
 
     <!-- Section 2: Deterministic & Grammar Optimizations -->
-    <div style="background: var(--bg-surface-elevated, rgba(255,255,255,0.03)); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem;">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.75rem;">
+    <div class="go-section-panel">
+        <div class="go-section-header">
             <div>
-                <h4 style="font-size: 1rem; font-weight: 600; margin: 0 0 0.25rem 0; color: var(--text-primary);">
+                <h4 class="go-section-title">
                     🛡️ Runtime Safety, Grammar &amp; Cache Alignment
                 </h4>
-                <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary);">
+                <p class="go-section-desc">
                     Deterministic compilation safeguards, structural decoding constraints, and KV cache hit optimization.
                 </p>
             </div>
             <span class="forge-badge badge-teal">Execution Engine</span>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem;">
+        <div class="go-flags-grid">
 
 
             <!-- Guided Grammar Decoding -->
-            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem; display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="go-flag-card">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <label style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary); cursor: pointer; display: flex; align-items: center; gap: 0.5rem;" for="chkGuidedGrammar">
-                            <input id="chkGuidedGrammar" type="checkbox" @bind="_flags.GuidedGrammarDecoding" style="width: 1.1rem; height: 1.1rem; cursor: pointer;" />
+                    <div class="go-flag-top">
+                        <label class="go-flag-label" for="chkGuidedGrammar">
+                            <input id="chkGuidedGrammar" type="checkbox" @bind="_flags.GuidedGrammarDecoding" class="go-flag-checkbox" />
                             Guided Grammar Decoding
                         </label>
                         <span class="forge-badge @(_flags.GuidedGrammarDecoding ? "badge-teal" : "badge-gray")">
                             @(_flags.GuidedGrammarDecoding ? "Active" : "Off")
                         </span>
                     </div>
-                    <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="go-flag-desc">
                         Enforces strict JSON schema / GBNF grammar constraints at the Ollama/vLLM sampler level to guarantee syntactic tool argument validity.
                     </p>
                 </div>
             </div>
 
             <!-- Deterministic Symbol Map -->
-            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem; display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="go-flag-card">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <label style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary); cursor: pointer; display: flex; align-items: center; gap: 0.5rem;" for="chkSymbolMap">
-                            <input id="chkSymbolMap" type="checkbox" @bind="_flags.DeterministicSymbolMap" style="width: 1.1rem; height: 1.1rem; cursor: pointer;" />
+                    <div class="go-flag-top">
+                        <label class="go-flag-label" for="chkSymbolMap">
+                            <input id="chkSymbolMap" type="checkbox" @bind="_flags.DeterministicSymbolMap" class="go-flag-checkbox" />
                             Deterministic Symbol Map
                         </label>
                         <span class="forge-badge @(_flags.DeterministicSymbolMap ? "badge-teal" : "badge-gray")">
                             @(_flags.DeterministicSymbolMap ? "Active" : "Off")
                         </span>
                     </div>
-                    <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="go-flag-desc">
                         Pre-indexes workspace classes, interfaces, and methods via Roslyn/ctags and deterministically injects matching symbols into prompts.
                     </p>
                 </div>
             </div>
 
             <!-- Smart CLI Output Filtering -->
-            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem; display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="go-flag-card">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <label style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary); cursor: pointer; display: flex; align-items: center; gap: 0.5rem;" for="chkSmartCliFiltering">
-                            <input id="chkSmartCliFiltering" type="checkbox" @bind="_flags.SmartCliOutputFiltering" style="width: 1.1rem; height: 1.1rem; cursor: pointer;" />
+                    <div class="go-flag-top">
+                        <label class="go-flag-label" for="chkSmartCliFiltering">
+                            <input id="chkSmartCliFiltering" type="checkbox" @bind="_flags.SmartCliOutputFiltering" class="go-flag-checkbox" />
                             Smart CLI Output Filtering
                         </label>
                         <span class="forge-badge @(_flags.SmartCliOutputFiltering ? "badge-teal" : "badge-gray")">
                             @(_flags.SmartCliOutputFiltering ? "Active" : "Off")
                         </span>
                     </div>
-                    <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="go-flag-desc">
                         Relativizes paths, prunes SDK/restore boilerplate, and suppresses noisy warnings on fatal errors while offloading full raw CLI logs to /tmp.
                     </p>
                 </div>
             </div>
 
             <!-- JIT Model Preload -->
-            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem; display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="go-flag-card">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <label style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary); cursor: pointer; display: flex; align-items: center; gap: 0.5rem;" for="chkJitPreload">
-                            <input id="chkJitPreload" type="checkbox" @bind="_flags.JitModelPreload" style="width: 1.1rem; height: 1.1rem; cursor: pointer;" />
+                    <div class="go-flag-top">
+                        <label class="go-flag-label" for="chkJitPreload">
+                            <input id="chkJitPreload" type="checkbox" @bind="_flags.JitModelPreload" class="go-flag-checkbox" />
                             JIT Model Preload
                         </label>
                         <span class="forge-badge @(_flags.JitModelPreload ? "badge-teal" : "badge-gray")">
                             @(_flags.JitModelPreload ? "Active" : "Off")
                         </span>
                     </div>
-                    <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="go-flag-desc">
                         Asynchronously pre-loads the next stage's model weights into VRAM during CPU-bound deterministic build and test gates to hide PCIe model swapping latency.
                     </p>
                 </div>
             </div>
 
             <!-- Synthetic Conversation Priming -->
-            <div style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem; display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="go-flag-card">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                        <label style="font-weight: 600; font-size: 0.9rem; color: var(--text-primary); cursor: pointer; display: flex; align-items: center; gap: 0.5rem;" for="chkSyntheticPriming">
-                            <input id="chkSyntheticPriming" type="checkbox" @bind="_flags.SyntheticConversationPriming" style="width: 1.1rem; height: 1.1rem; cursor: pointer;" />
+                    <div class="go-flag-top">
+                        <label class="go-flag-label" for="chkSyntheticPriming">
+                            <input id="chkSyntheticPriming" type="checkbox" @bind="_flags.SyntheticConversationPriming" class="go-flag-checkbox" />
                             Synthetic Conversation Priming
                         </label>
                         <span class="forge-badge @(_flags.SyntheticConversationPriming ? "badge-teal" : "badge-gray")">
                             @(_flags.SyntheticConversationPriming ? "Active" : "Off")
                         </span>
                     </div>
-                    <p style="margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="go-flag-desc">
                         Pre-seeds agent ChatHistory with synthetic bash tool call/result pairs from prior deterministic stages to eliminate redundant exploratory build/test tool calls.
                     </p>
                 </div>

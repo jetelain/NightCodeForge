@@ -132,79 +132,42 @@
         }
     }
 
-    private RenderFragment RenderTreeNode(ReviewFileTreeNode node) => builder =>
+    private RenderFragment RenderTreeNode(ReviewFileTreeNode node) => __builder =>
     {
         if (node.IsDirectory)
         {
-            builder.OpenElement(0, "div");
-            builder.AddAttribute(1, "class", "review-dir-node");
-
-            builder.OpenElement(2, "div");
-            builder.AddAttribute(3, "class", "review-dir-header");
-            builder.AddAttribute(4, "onclick", EventCallback.Factory.Create(this, () => ToggleDirectory(node)));
-
-            builder.OpenElement(5, "span");
-            builder.AddAttribute(6, "class", "review-dir-chevron");
-            builder.AddContent(7, node.IsExpanded ? "▼" : "▶");
-            builder.CloseElement();
-
-            builder.OpenElement(8, "span");
-            builder.AddAttribute(9, "class", "review-dir-icon");
-            builder.AddContent(10, "📁 ");
-            builder.CloseElement();
-
-            builder.OpenElement(11, "span");
-            builder.AddAttribute(12, "class", "review-dir-name");
-            builder.AddContent(13, node.Name);
-            builder.CloseElement();
-
-            if (node.TotalAdditions > 0 || node.TotalDeletions > 0)
-            {
-                builder.OpenElement(14, "span");
-                builder.AddAttribute(15, "class", "file-counts ms-auto text-muted small");
-                builder.AddContent(16, $"+{node.TotalAdditions} -{node.TotalDeletions}");
-                builder.CloseElement();
-            }
-
-            builder.CloseElement(); // review-dir-header
-
-            if (node.IsExpanded)
-            {
-                builder.OpenElement(17, "div");
-                builder.AddAttribute(18, "class", "review-dir-children");
-                foreach (var child in node.Children)
+            <div class="review-dir-node">
+                <div class="review-dir-header" @onclick="() => ToggleDirectory(node)">
+                    <span class="review-dir-chevron">@(node.IsExpanded ? "▼" : "▶")</span>
+                    <span class="review-dir-icon">📁 </span>
+                    <span class="review-dir-name">@node.Name</span>
+                    @if (node.TotalAdditions > 0 || node.TotalDeletions > 0)
+                    {
+                        <span class="file-counts ms-auto text-muted small">+@node.TotalAdditions -@node.TotalDeletions</span>
+                    }
+                </div>
+                @if (node.IsExpanded)
                 {
-                    builder.AddContent(19, RenderTreeNode(child));
+                    <div class="review-dir-children">
+                        @foreach (var child in node.Children)
+                        {
+                            @RenderTreeNode(child)
+                        }
+                    </div>
                 }
-                builder.CloseElement();
-            }
-
-            builder.CloseElement(); // review-dir-node
+            </div>
         }
         else
         {
             var isSelected = _activeFile?.Path == node.File?.Path;
-            builder.OpenElement(0, "div");
-            builder.AddAttribute(1, "class", $"review-file-node file-item {(isSelected ? "active" : "")}");
-            builder.AddAttribute(2, "onclick", EventCallback.Factory.Create(this, () => SelectFileAsync(node.File!)));
-
-            builder.OpenElement(3, "span");
-            builder.AddAttribute(4, "class", $"file-type badge-{node.File?.ChangeType.ToString().ToLowerInvariant()}");
-            builder.AddContent(5, node.File?.ChangeType.ToString()[0].ToString());
-            builder.CloseElement();
-
-            builder.OpenElement(6, "span");
-            builder.AddAttribute(7, "class", "review-file-name file-path");
-            builder.AddAttribute(8, "title", node.File?.Path);
-            builder.AddContent(9, node.Name);
-            builder.CloseElement();
-
-            builder.OpenElement(10, "span");
-            builder.AddAttribute(11, "class", "file-counts text-muted small");
-            builder.AddContent(12, $"+{node.File?.Additions} -{node.File?.Deletions}");
-            builder.CloseElement();
-
-            builder.CloseElement(); // review-file-node
+            var changeType = node.File?.ChangeType.ToString() ?? string.Empty;
+            var changeTypeClass = changeType.ToLowerInvariant();
+            var changeTypeInitial = changeType.Length > 0 ? changeType[0].ToString() : string.Empty;
+            <div class="review-file-node file-item @(isSelected ? "active" : "")" @onclick="() => SelectFileAsync(node.File!)">
+                <span class="file-type badge-@changeTypeClass">@changeTypeInitial</span>
+                <span class="review-file-name file-path" title="@node.File?.Path">@node.Name</span>
+                <span class="file-counts text-muted small">+@node.File?.Additions -@node.File?.Deletions</span>
+            </div>
         }
     };
 }

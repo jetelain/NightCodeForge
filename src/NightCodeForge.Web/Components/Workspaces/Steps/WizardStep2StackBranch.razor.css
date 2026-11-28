@@ -1,0 +1,82 @@
+.tech-stack-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.15rem;
+}
+
+.tech-stack-header {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+}
+
+.tech-stack-icon { font-size: 1.8rem; }
+
+.tech-stack-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.tech-stack-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.tech-stack-desc {
+    margin: 0.2rem 0 0 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.tech-specs-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.75rem;
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.tech-spec-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.spec-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.spec-value {
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.guidelines-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1rem 1.15rem;
+}
+
+.guidelines-card.guidelines-present {
+    border-color: var(--border-emerald);
+    background: var(--tint-emerald-xs);
+}
+
+.guidelines-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.guidelines-icon { font-size: 1.3rem; }
+.guidelines-title { font-size: 0.88rem; color: var(--text-primary); display: block; }
+.guidelines-desc { font-size: 0.8rem; color: var(--text-secondary); margin: 0.2rem 0 0 0; }

@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
@@ -14,6 +16,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 
@@ -269,6 +272,27 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
             return $"Error: File not found: '{path}'";
         }
 
+        var fileBytes = GetEffectiveFileLength(readPath);
+        if (BinaryContentDetector.IsKnownNonImageBinaryExtension(extension))
+        {
+            _logger.LogWarning(
+                "CanonicalTools.read: Blocked binary file read for '{Path}' ({FileBytes} bytes, known binary format '{Extension}').",
+                path, fileBytes, extension);
+            return BinaryContentDetector.FormatBinaryFileNotice(path, fileBytes, extension, BinaryDetectionReason.None);
+        }
+
+        var prefixInspection = await BinaryContentDetector.InspectFilePrefixAsync(
+            readPath,
+            BinaryContentDetector.DefaultRawByteSampleSize,
+            cancellationToken);
+        if (prefixInspection.IsBinary)
+        {
+            _logger.LogWarning(
+                "CanonicalTools.read: Blocked binary file read for '{Path}' ({FileBytes} bytes, signal: {Reason}).",
+                path, fileBytes, prefixInspection.Reason);
+            return BinaryContentDetector.FormatBinaryFileNotice(path, fileBytes, knownExtension: null, prefixInspection.Reason);
+        }
+
         var lines = await File.ReadAllLinesAsync(readPath, cancellationToken);
         int startLine = Math.Max(1, offset ?? 1);
         int startIndex = startLine - 1;
@@ -281,7 +305,76 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
         int count = limit.HasValue ? Math.Max(1, limit.Value) : lines.Length - startIndex;
         var selectedLines = lines.Skip(startIndex).Take(count).ToList();
 
+        var sliceInspection = InspectSelectedLinesForBinary(selectedLines, startLine, _maxReadFileBytes);
+        if (sliceInspection.IsBinary)
+        {
+            _logger.LogWarning(
+                "CanonicalTools.read: Blocked binary content in paginated read for '{Path}' at line {StartLine} ({FileBytes} bytes, signal: {Reason}).",
+                path, startLine, fileBytes, sliceInspection.Reason);
+            return BinaryContentDetector.FormatBinaryFileNotice(path, fileBytes, knownExtension: null, sliceInspection.Reason);
+        }
+
         return ReadOutputFormatter.FormatCapped(selectedLines, startLine, lines.Length, _maxReadFileBytes);
+    }
+
+    private static BinaryContentInspectionResult InspectSelectedLinesForBinary(
+        IReadOnlyList<string> selectedLines,
+        int startLine,
+        int maxBytes)
+    {
+        const int lineNumberPaddingWidth = 5;
+        const int linePrefixSeparatorLength = 3; // " | "
+        const int lineFeedByteCount = 1;
+
+        if (selectedLines.Count == 0)
+        {
+            return BinaryContentDetector.InspectText(string.Empty);
+        }
+
+        var sb = new StringBuilder();
+        var formattedByteBudget = 0;
+
+        for (int i = 0; i < selectedLines.Count; i++)
+        {
+            var line = selectedLines[i];
+            var lineNum = startLine + i;
+            var lineNumDigits = lineNum.ToString(CultureInfo.InvariantCulture).Length;
+            var linePrefixBytes = Math.Max(lineNumberPaddingWidth, lineNumDigits) + linePrefixSeparatorLength;
+            var lineFormattedBytes = linePrefixBytes + Encoding.UTF8.GetByteCount(line) + lineFeedByteCount;
+
+            if (formattedByteBudget + lineFormattedBytes > maxBytes)
+            {
+                if (i == 0)
+                {
+                    sb.Append(ReadOutputFormatter.TruncateStringToUtf8ByteCount(line, maxBytes));
+                }
+
+                break;
+            }
+
+            if (i > 0)
+            {
+                sb.Append('\n');
+            }
+
+            sb.Append(line);
+            formattedByteBudget += lineFormattedBytes;
+        }
+
+        return BinaryContentDetector.InspectTextWindow(sb.ToString(), maxBytes);
+    }
+
+    private static long GetEffectiveFileLength(string path)
+    {
+        var info = new FileInfo(path);
+        if (info.LinkTarget != null &&
+            info.ResolveLinkTarget(returnFinalTarget: true) is FileInfo targetInfo &&
+            targetInfo.Exists)
+        {
+            return targetInfo.Length;
+        }
+
+        return info.Length;
     }
 
     internal async Task<string?> TryResolveReadableImageHostPathAsync(string path, CancellationToken cancellationToken = default)

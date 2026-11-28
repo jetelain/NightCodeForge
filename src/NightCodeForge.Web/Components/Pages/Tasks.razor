@@ -14,70 +14,66 @@
 
 <PageTitle>All Tasks - NightCodeForge</PageTitle>
 
-<div class="tasks-page-container" style="display: flex; flex-direction: column; gap: 1.25rem;">
+<div class="tasks-page-container">
     <!-- Page Header -->
-    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-        <div style="display: flex; align-items: center; gap: 0.75rem;">
-            <span style="font-size: 1.75rem;">📜</span>
+    <div class="page-header tasks-page-header">
+        <div class="tasks-title-group">
+            <span class="tasks-title-icon">📜</span>
             <div>
-                <h1 style="margin: 0; font-size: 1.5rem; font-weight: 700; color: var(--text-primary);">All Tasks Archive</h1>
-                <p style="margin: 0.2rem 0 0 0; font-size: 0.88rem; color: var(--text-secondary);">
+                <h1 class="tasks-title">All Tasks Archive</h1>
+                <p class="tasks-subtitle">
                     Full historical task ledger with multi-column sorting, recency filters, and cross-workspace search.
                 </p>
             </div>
         </div>
 
         <!-- Header Actions & Workspace Scope Controls -->
-        <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-            <div class="view-mode-toggle card-glass" style="display: inline-flex; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); overflow: hidden;">
+        <div class="tasks-header-actions">
+            <div class="view-mode-toggle card-glass tasks-scope-toggle">
                 <button type="button"
                         id="toggle-scope-active"
                         class="view-toggle-btn @(!_showAllWorkspaces ? "active" : "")"
-                        style="padding: 0.35rem 0.75rem; font-size: 0.8rem; background: @(!_showAllWorkspaces ? "rgba(99, 102, 241, 0.2)" : "transparent"); border: none; color: var(--text-primary); cursor: pointer;"
                         @onclick="() => SetScope(allWorkspaces: false)">
                     📁 Active Workspace (@(WorkspaceState.ActiveWorkspace?.Name ?? "Selected"))
                 </button>
                 <button type="button"
                         id="toggle-scope-all"
                         class="view-toggle-btn @(_showAllWorkspaces ? "active" : "")"
-                        style="padding: 0.35rem 0.75rem; font-size: 0.8rem; background: @(_showAllWorkspaces ? "rgba(99, 102, 241, 0.2)" : "transparent"); border: none; color: var(--text-primary); cursor: pointer;"
                         @onclick="() => SetScope(allWorkspaces: true)">
                     🌐 All Workspaces
                 </button>
             </div>
 
-            <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-secondary" style="font-size: 0.82rem; padding: 0.4rem 0.8rem; text-decoration: none;">
+            <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-secondary tasks-header-link">
                 📊 Kanban &amp; DAG
             </a>
-            <a href="@WorkspaceState.GetPath("tasks/new")" class="forge-btn forge-btn-primary" style="font-size: 0.82rem; padding: 0.4rem 0.8rem; text-decoration: none;">
+            <a href="@WorkspaceState.GetPath("tasks/new")" class="forge-btn forge-btn-primary tasks-header-link">
                 ➕ New Task
             </a>
-            <button type="button" class="forge-btn forge-btn-outline" @onclick="ReloadTasksAsync" disabled="@_isLoading" style="font-size: 0.82rem; padding: 0.4rem 0.75rem;">
+            <button type="button" class="forge-btn forge-btn-outline tasks-refresh-btn" @onclick="ReloadTasksAsync" disabled="@_isLoading">
                 🔄 Refresh
             </button>
         </div>
     </div>
 
     <!-- Filter & Search Toolbar -->
-    <div class="card-surface" id="tasks-table-toolbar" style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem;">
-        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+    <div class="card-surface tasks-toolbar" id="tasks-table-toolbar">
+        <div class="tasks-filter-row">
             <!-- Text Search -->
-            <div style="flex: 1; min-width: 240px; position: relative;">
+            <div class="tasks-search-wrap">
                 <input type="text"
                        id="tasks-search-input"
-                       class="form-control-dark"
+                       class="forge-input tasks-search-input"
                        placeholder="Search by #ID, title, or description..."
-                       style="width: 100%; padding: 0.4rem 0.75rem; font-size: 0.85rem;"
                        @bind="_searchQuery"
                        @bind:event="oninput" />
             </div>
 
             <!-- Status Filter -->
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
-                <label for="filter-status-select" style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">Status:</label>
+            <div class="tasks-filter-group">
+                <label for="filter-status-select" class="tasks-filter-label">Status:</label>
                 <select id="filter-status-select"
-                        class="form-control-dark"
-                        style="padding: 0.35rem 0.6rem; font-size: 0.82rem;"
+                        class="forge-select tasks-filter-select"
                         value="@_statusFilter"
                         @onchange="HandleStatusChanged">
                     <option value="@TaskStatusFilter.All">All Statuses</option>
@@ -93,11 +89,10 @@
             </div>
 
             <!-- Priority Filter -->
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
-                <label for="filter-priority-select" style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">Priority:</label>
+            <div class="tasks-filter-group">
+                <label for="filter-priority-select" class="tasks-filter-label">Priority:</label>
                 <select id="filter-priority-select"
-                        class="form-control-dark"
-                        style="padding: 0.35rem 0.6rem; font-size: 0.82rem;"
+                        class="forge-select tasks-filter-select"
                         value="@(_priorityFilter?.ToString() ?? "0")"
                         @onchange="HandlePriorityChanged">
                     <option value="0">All Priorities</option>
@@ -110,11 +105,10 @@
             </div>
 
             <!-- Recency Filter -->
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
-                <label for="filter-recency-select" style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">Recency:</label>
+            <div class="tasks-filter-group">
+                <label for="filter-recency-select" class="tasks-filter-label">Recency:</label>
                 <select id="filter-recency-select"
-                        class="form-control-dark"
-                        style="padding: 0.35rem 0.6rem; font-size: 0.82rem;"
+                        class="forge-select tasks-filter-select"
                         value="@_recencyFilter"
                         @onchange="HandleRecencyChanged">
                     <option value="@TaskRecencyFilter.AllTime">All Time</option>
@@ -126,14 +120,14 @@
 
             @if (HasActiveFilters)
             {
-                <button type="button" class="forge-btn forge-btn-secondary btn-xs" id="btn-reset-filters" @onclick="ResetFilters" style="font-size: 0.78rem;">
+                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs tasks-reset-btn" id="btn-reset-filters" @onclick="ResetFilters">
                     ✕ Reset Filters
                 </button>
             }
         </div>
 
         <!-- Result Stats Pill -->
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-top: 0.5rem;">
+        <div class="tasks-stats-row">
             <span>
                 Showing <strong>@FilteredTasks.Count</strong> of <strong>@_rawTasks.Count</strong> task(s)
                 @if (!_showAllWorkspaces && WorkspaceState.ActiveWorkspace != null)
@@ -153,25 +147,25 @@
     </div>
 
     <!-- Tabular Tasks Table Surface -->
-    <div class="card-surface" id="tasks-table-surface" style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden;">
+    <div class="card-surface tasks-table-surface" id="tasks-table-surface">
         @if (_isLoading)
         {
-            <div style="padding: 3rem 1rem; text-align: center; color: var(--text-muted);">
-                <div class="spinner-border spinner-border-sm" role="status" style="margin-bottom: 0.5rem;"></div>
+            <div class="tasks-loading-box">
+                <div class="spinner-border spinner-border-sm tasks-loading-spinner" role="status"></div>
                 <div>Loading tasks archive...</div>
             </div>
         }
         else if (FilteredTasks.Count == 0)
         {
-            <div id="tasks-empty-state" style="padding: 3rem 1.5rem; text-align: center; color: var(--text-muted);">
-                <div style="font-size: 2.2rem; margin-bottom: 0.5rem;">📂</div>
-                <h3 style="font-size: 1.05rem; color: var(--text-primary); margin-bottom: 0.35rem;">No Tasks Found</h3>
-                <p style="font-size: 0.85rem; margin: 0 auto 1rem auto; max-width: 440px;">
+            <div id="tasks-empty-state" class="tasks-empty-box">
+                <div class="tasks-empty-icon">📂</div>
+                <h3 class="tasks-empty-title">No Tasks Found</h3>
+                <p class="tasks-empty-desc">
                     @(HasActiveFilters ? "No tasks match your selected filter criteria. Try adjusting your search query or reset filters." : "No tasks have been created in this scope yet.")
                 </p>
                 @if (HasActiveFilters)
                 {
-                    <button type="button" class="forge-btn forge-btn-secondary btn-sm" @onclick="ResetFilters">
+                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm" @onclick="ResetFilters">
                         ✕ Clear Filters
                     </button>
                 }
@@ -179,29 +173,29 @@
         }
         else
         {
-            <div style="overflow-x: auto;">
-                <table class="forge-table" id="all-tasks-table" style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem;">
+            <div class="tasks-table-scroll">
+                <table class="forge-table tasks-table" id="all-tasks-table">
                     <thead>
-                        <tr style="background: rgba(255, 255, 255, 0.02); border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary);">
-                            <th id="sort-col-id" style="padding: 0.65rem 0.85rem; width: 80px; cursor: pointer; user-select: none;" @onclick="() => ToggleSort(TaskSortColumn.Id)">
+                        <tr>
+                            <th id="sort-col-id" class="tasks-th-sort tasks-th-id" @onclick="() => ToggleSort(TaskSortColumn.Id)">
                                 #ID @SortIndicator(TaskSortColumn.Id)
                             </th>
-                            <th id="sort-col-priority" style="padding: 0.65rem 0.75rem; width: 75px; cursor: pointer; user-select: none;" @onclick="() => ToggleSort(TaskSortColumn.Priority)">
+                            <th id="sort-col-priority" class="tasks-th-sort tasks-th-priority" @onclick="() => ToggleSort(TaskSortColumn.Priority)">
                                 Priority @SortIndicator(TaskSortColumn.Priority)
                             </th>
-                            <th style="padding: 0.65rem 0.85rem;">Title</th>
-                            <th id="sort-col-status" style="padding: 0.65rem 0.75rem; width: 140px; cursor: pointer; user-select: none;" @onclick="() => ToggleSort(TaskSortColumn.Status)">
+                            <th class="tasks-th-title">Title</th>
+                            <th id="sort-col-status" class="tasks-th-sort tasks-th-status" @onclick="() => ToggleSort(TaskSortColumn.Status)">
                                 Status @SortIndicator(TaskSortColumn.Status)
                             </th>
-                            <th style="padding: 0.65rem 0.75rem; width: 150px;">Workspace</th>
-                            <th style="padding: 0.65rem 0.75rem; width: 160px;">Stage / Branch</th>
-                            <th id="sort-col-updated" style="padding: 0.65rem 0.75rem; width: 120px; cursor: pointer; user-select: none;" @onclick="() => ToggleSort(TaskSortColumn.UpdatedAt)">
+                            <th class="tasks-th-workspace">Workspace</th>
+                            <th class="tasks-th-stage">Stage / Branch</th>
+                            <th id="sort-col-updated" class="tasks-th-sort tasks-th-date" @onclick="() => ToggleSort(TaskSortColumn.UpdatedAt)">
                                 Updated @SortIndicator(TaskSortColumn.UpdatedAt)
                             </th>
-                            <th id="sort-col-created" style="padding: 0.65rem 0.75rem; width: 120px; cursor: pointer; user-select: none;" @onclick="() => ToggleSort(TaskSortColumn.CreatedAt)">
+                            <th id="sort-col-created" class="tasks-th-sort tasks-th-date" @onclick="() => ToggleSort(TaskSortColumn.CreatedAt)">
                                 Created @SortIndicator(TaskSortColumn.CreatedAt)
                             </th>
-                            <th style="padding: 0.65rem 0.85rem; width: 170px; text-align: right;">Actions</th>
+                            <th class="tasks-th-actions">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -210,73 +204,73 @@
                             var wsName = _workspacesById.TryGetValue(task.WorkspaceId, out var ws) ? ws.Name : "Workspace";
                             var isRecent = TaskRecencyAndRetentionHelper.IsRecentTerminal(task);
 
-                            <tr id="task-row-@task.Id" style="border-bottom: 1px solid var(--border-subtle); transition: background 0.15s ease;">
+                            <tr id="task-row-@task.Id" class="tasks-row">
                                 <!-- ID -->
-                                <td style="padding: 0.65rem 0.85rem; font-family: var(--font-mono); font-weight: 700; color: var(--text-muted);">
+                                <td class="tasks-td-id">
                                     #@task.Id
                                 </td>
 
                                 <!-- Priority -->
-                                <td style="padding: 0.65rem 0.75rem;">
-                                    <span class="forge-badge badge-priority-@task.Priority font-mono" style="font-size: 0.75rem;">
+                                <td class="tasks-td-std">
+                                    <span class="forge-badge badge-priority-@task.Priority font-mono tasks-badge-sm">
                                         P@(task.Priority)
                                     </span>
                                 </td>
 
                                 <!-- Title -->
-                                <td style="padding: 0.65rem 0.85rem;">
+                                <td class="tasks-td-title">
                                     <a href="@WorkspaceUrlHelper.BuildPath(task.WorkspaceId, $"tasks/{task.Id}")"
                                        id="task-title-link-@task.Id"
-                                       style="font-weight: 600; color: var(--text-primary); text-decoration: none; font-size: 0.88rem;">
+                                       class="tasks-title-link">
                                         @task.Title
                                     </a>
                                 </td>
 
                                 <!-- Status -->
-                                <td style="padding: 0.65rem 0.75rem;">
-                                    <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+                                <td class="tasks-td-std">
+                                    <div class="tasks-status-badges">
                                         @switch (task.Status)
                                         {
                                             case TaskOverallStatus.Closed:
-                                                <span class="forge-badge badge-emerald" style="font-size: 0.75rem;">✅ Closed</span>
+                                                <span class="forge-badge badge-emerald tasks-badge-sm">✅ Closed</span>
                                                 break;
                                             case TaskOverallStatus.Failed:
-                                                <span class="forge-badge badge-crimson" style="font-size: 0.75rem;">❌ Failed</span>
+                                                <span class="forge-badge badge-crimson tasks-badge-sm">❌ Failed</span>
                                                 break;
                                             case TaskOverallStatus.Ready:
-                                                <span class="forge-badge badge-teal" style="font-size: 0.75rem;">🔍 Ready</span>
+                                                <span class="forge-badge badge-teal tasks-badge-sm">🔍 Ready</span>
                                                 break;
                                             case TaskOverallStatus.Rejected:
-                                                <span class="forge-badge badge-crimson" style="font-size: 0.75rem;">🗑️ Rejected</span>
+                                                <span class="forge-badge badge-crimson tasks-badge-sm">🗑️ Rejected</span>
                                                 break;
                                             case TaskOverallStatus.Cancelled:
-                                                <span class="forge-badge badge-gray" style="font-size: 0.75rem;">Cancelled</span>
+                                                <span class="forge-badge badge-gray tasks-badge-sm">Cancelled</span>
                                                 break;
                                             case TaskOverallStatus.Suggested:
-                                                <span class="forge-badge badge-amber" style="font-size: 0.75rem;">💡 Suggested</span>
+                                                <span class="forge-badge badge-amber tasks-badge-sm">💡 Suggested</span>
                                                 break;
                                             case TaskOverallStatus.Triage:
-                                                <span class="forge-badge badge-indigo" style="font-size: 0.75rem;">🛡️ Triage</span>
+                                                <span class="forge-badge badge-indigo tasks-badge-sm">🛡️ Triage</span>
                                                 break;
                                             default:
                                                 if (task.IsWaitingForHuman)
                                                 {
-                                                    <span class="badge-waiting-human" style="font-size: 0.75rem;">💬 Human Input</span>
+                                                    <span class="badge-waiting-human tasks-badge-sm">💬 Human Input</span>
                                                 }
                                                 else if (BacklogStatusClassifier.IsInFlight(task, runningTaskIds: EffectiveRunningTaskIds, allTasks: _rawTasks))
                                                 {
-                                                    <span class="forge-badge badge-purple" style="font-size: 0.75rem;">⚡ In-Flight</span>
+                                                    <span class="forge-badge badge-purple tasks-badge-sm">⚡ In-Flight</span>
                                                 }
                                                 else
                                                 {
-                                                    <span class="forge-badge badge-indigo" style="font-size: 0.75rem;">📂 Open</span>
+                                                    <span class="forge-badge badge-indigo tasks-badge-sm">📂 Open</span>
                                                 }
                                                 break;
                                         }
 
                                         @if (isRecent)
                                         {
-                                            <span class="forge-badge badge-amber" id="task-table-recent-@task.Id" style="font-size: 0.7rem; padding: 1px 5px;" title="Failed or closed in the last 24 hours">
+                                            <span class="forge-badge badge-amber tasks-badge-recent" id="task-table-recent-@task.Id" title="Failed or closed in the last 24 hours">
                                                 @TaskRecencyAndRetentionHelper.RecentBadgeText
                                             </span>
                                         }
@@ -284,45 +278,44 @@
                                 </td>
 
                                 <!-- Workspace -->
-                                <td style="padding: 0.65rem 0.75rem;">
-                                    <span class="forge-badge badge-teal" style="font-size: 0.75rem;" title="Workspace: @wsName">
+                                <td class="tasks-td-std">
+                                    <span class="forge-badge badge-teal tasks-badge-sm" title="Workspace: @wsName">
                                         🏢 @wsName
                                     </span>
                                 </td>
 
                                 <!-- Stage / Branch -->
-                                <td style="padding: 0.65rem 0.75rem; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-secondary);">
+                                <td class="tasks-td-stage">
                                     @if (!string.IsNullOrWhiteSpace(task.CurrentStageId))
                                     {
-                                        <span class="forge-badge badge-purple font-mono" style="font-size: 0.72rem;">@task.CurrentStageId</span>
+                                        <span class="forge-badge badge-purple font-mono tasks-badge-stage">@task.CurrentStageId</span>
                                     }
                                     @if (!string.IsNullOrWhiteSpace(task.FeatureBranch))
                                     {
-                                        <div style="margin-top: 0.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px;" title="@task.FeatureBranch">
+                                        <div class="tasks-branch-line" title="@task.FeatureBranch">
                                             🌿 @task.FeatureBranch
                                         </div>
                                     }
                                 </td>
 
                                 <!-- Updated -->
-                                <td style="padding: 0.65rem 0.75rem; font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted);" title="@task.UpdatedAt.ToString("u")">
+                                <td class="tasks-td-date" title="@task.UpdatedAt.ToString("u")">
                                     🕒 @TaskRecencyAndRetentionHelper.FormatRelativeAge(task.UpdatedAt)
                                 </td>
 
                                 <!-- Created -->
-                                <td style="padding: 0.65rem 0.75rem; font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted);" title="@task.CreatedAt.ToString("u")">
+                                <td class="tasks-td-date" title="@task.CreatedAt.ToString("u")">
                                     📅 @TaskRecencyAndRetentionHelper.FormatRelativeAge(task.CreatedAt)
                                 </td>
 
                                 <!-- Actions -->
-                                <td style="padding: 0.65rem 0.85rem; text-align: right;">
-                                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                                <td class="tasks-td-actions">
+                                    <div class="tasks-actions-group">
                                         @if (task.Status == TaskOverallStatus.Ready)
                                         {
                                             <a href="@WorkspaceUrlHelper.BuildPath(task.WorkspaceId, $"review/{task.Id}")"
                                                id="task-btn-review-@task.Id"
-                                               class="forge-btn forge-btn-primary btn-xs"
-                                               style="font-size: 0.74rem; padding: 0.25rem 0.5rem; text-decoration: none;"
+                                               class="forge-btn forge-btn-primary forge-btn-xs tasks-action-btn"
                                                title="Review & Merge Code">
                                                 🔍 Review
                                             </a>
@@ -332,8 +325,7 @@
                                         {
                                             <a href="@WorkspaceUrlHelper.BuildPath(task.WorkspaceId, $"inspector/{task.Id}")"
                                                id="task-btn-inspector-@task.Id"
-                                               class="forge-btn forge-btn-secondary btn-xs"
-                                               style="font-size: 0.74rem; padding: 0.25rem 0.5rem; text-decoration: none;"
+                                               class="forge-btn forge-btn-secondary forge-btn-xs tasks-action-btn"
                                                title="Inspect Execution Steps & Transcript">
                                                 🔎 Inspector
                                             </a>
@@ -341,8 +333,7 @@
 
                                         <a href="@WorkspaceUrlHelper.BuildPath(task.WorkspaceId, $"tasks/{task.Id}")"
                                            id="task-btn-details-@task.Id"
-                                           class="forge-btn forge-btn-outline btn-xs"
-                                           style="font-size: 0.74rem; padding: 0.25rem 0.5rem; text-decoration: none;"
+                                           class="forge-btn forge-btn-outline forge-btn-xs tasks-action-btn"
                                            title="View Details">
                                             📋 Details
                                         </a>

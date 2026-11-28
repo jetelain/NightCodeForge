@@ -1,0 +1,16 @@
+.think-header {
+    padding: 0.45rem 0.75rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-purple);
+    cursor: pointer;
+    background: var(--tint-purple-xs);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    user-select: none;
+}
+
+.think-header:hover {
+    background: var(--tint-purple-sm);
+}

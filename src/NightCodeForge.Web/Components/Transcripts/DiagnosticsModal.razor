@@ -6,16 +6,16 @@
 <div class="forge-modal-backdrop" @onclick="HandleBackdropClick">
     <div class="forge-modal card-glass modal-lg" @onclick:stopPropagation="true">
         <div class="modal-header">
-            <div style="display: flex; align-items: center; gap: 0.65rem;">
-                <span style="font-size: 1.5rem;">🧠</span>
+            <div class="dm-title-group">
+                <span class="dm-header-icon">🧠</span>
                 <div>
-                    <h3 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--text-primary);">
+                    <h3 class="dm-title">
                         AI Diagnostics: @Transcript.Metadata.FileName
                     </h3>
                     <small class="text-muted">Task #@Transcript.Metadata.TaskId — Stage: @Transcript.Metadata.StageId</small>
                 </div>
             </div>
-            <button type="button" class="btn-icon" style="background: transparent; border: none; font-size: 1.25rem; color: var(--text-secondary); cursor: pointer;" @onclick="Close">
+            <button type="button" class="forge-btn-icon dm-close-btn" @onclick="Close">
                 ✕
             </button>
         </div>
@@ -24,38 +24,38 @@
             @if (_report == null && !_isDiagnosing)
             {
                 <div class="diagnostics-choice p-4 text-center">
-                    <h4 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary);">
+                    <h4 class="dm-choice-title">
                         Select Diagnostic Execution Engine
                     </h4>
-                    <p class="text-secondary mb-4" style="font-size: 0.92rem; max-width: 520px; margin: 0 auto 1.75rem auto;">
+                    <p class="text-secondary mb-4 dm-choice-subtitle">
                         Choose how the session transcript evaluation should be routed and analyzed.
                     </p>
 
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; text-align: left;">
+                    <div class="dm-options-grid">
                         <!-- Option A: Cloud Diagnostics -->
                         <div class="diagnostic-option-card card-surface p-4" @onclick='() => RunDiagnosticsAsync("Cloud")'>
-                            <span style="font-size: 2.25rem; margin-bottom: 0.75rem; display: block;">☁️</span>
-                            <h4 style="font-weight: 700; font-size: 1.1rem; color: var(--text-primary); margin-bottom: 0.35rem;">
+                            <span class="dm-option-icon">☁️</span>
+                            <h4 class="dm-option-title">
                                 Cloud Diagnostics
                             </h4>
-                            <p class="text-muted" style="font-size: 0.85rem; line-height: 1.5; flex: 1;">
+                            <p class="text-muted dm-option-desc">
                                 Fast, zero local VRAM consumption via OllamaRouter cloud overflow or direct API.
                             </p>
-                            <button type="button" class="forge-btn forge-btn-primary" style="margin-top: 1rem; width: 100%;">
+                            <button type="button" class="forge-btn forge-btn-primary dm-option-btn">
                                 Run via Cloud ➔
                             </button>
                         </div>
 
                         <!-- Option B: Local Diagnostics -->
                         <div class="diagnostic-option-card card-surface p-4" @onclick='() => RunDiagnosticsAsync("Local")'>
-                            <span style="font-size: 2.25rem; margin-bottom: 0.75rem; display: block;">🔒</span>
-                            <h4 style="font-weight: 700; font-size: 1.1rem; color: var(--text-primary); margin-bottom: 0.35rem;">
+                            <span class="dm-option-icon">🔒</span>
+                            <h4 class="dm-option-title">
                                 Local Diagnostics (Host GPU &amp; LAN)
                             </h4>
-                            <p class="text-muted" style="font-size: 0.85rem; line-height: 1.5; flex: 1;">
+                            <p class="text-muted dm-option-desc">
                                 100% offline and private across on-premise Host GPU &amp; LAN Server with zero data egress.
                             </p>
-                            <button type="button" class="forge-btn forge-btn-outline" style="margin-top: 1rem; width: 100%; border-color: var(--accent-teal); color: #5eead4;">
+                            <button type="button" class="forge-btn forge-btn-outline dm-option-local-btn">
                                 Run Locally ➔
                             </button>
                         </div>
@@ -64,12 +64,12 @@
             }
             else if (_isDiagnosing)
             {
-                <div class="p-5 text-center" style="padding: 3.5rem 1rem;">
+                <div class="p-5 text-center dm-diagnosing-box">
                     <div class="spinner-pulse mb-3"></div>
-                    <h4 style="font-size: 1.2rem; font-weight: 700; margin-top: 1.5rem; margin-bottom: 0.5rem; color: var(--text-primary);">
+                    <h4 class="dm-diagnosing-title">
                         Analyzing Agent Transcript &amp; Cognitive Deliberation...
                     </h4>
-                    <p class="text-muted" style="font-size: 0.88rem; max-width: 480px; margin: 0 auto;">
+                    <p class="text-muted dm-diagnosing-desc">
                         Evaluating tool call patterns, prompt instructions, and compiler feedback using @(_selectedMode ?? "AI") diagnostics engine.
                     </p>
                 </div>
@@ -78,15 +78,15 @@
             {
                 <div class="diagnostic-report">
                     <!-- Root Cause Box -->
-                    <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: var(--radius-md); padding: 1.25rem; margin-bottom: 1.5rem;">
-                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.65rem; flex-wrap: wrap; gap: 0.5rem;">
-                            <div style="display: flex; align-items: center; gap: 0.5rem;">
-                                <span style="font-size: 1.25rem;">⚠️</span>
-                                <strong style="color: #fde68a; font-size: 1rem;">Root Cause Identified:</strong>
+                    <div class="dm-root-cause-box">
+                        <div class="dm-root-cause-header">
+                            <div class="dm-root-cause-title-group">
+                                <span class="dm-warn-icon">⚠️</span>
+                                <strong class="dm-root-cause-heading">Root Cause Identified:</strong>
                             </div>
                             <span class="forge-badge badge-amber">@_report.FailureCategory</span>
                         </div>
-                        <div class="diagnostic-markdown" style="margin: 0; color: var(--text-primary); font-size: 0.95rem; line-height: 1.6;">
+                        <div class="forge-markdown dm-root-cause-md">
                             @MarkdownHelper.ToMarkupString(_report.RootCause, DiagnosticsLinkContext)
                         </div>
                     </div>
@@ -94,12 +94,12 @@
                     @if (!string.IsNullOrWhiteSpace(_report.FullMarkdownReport) && _report.FullMarkdownReport != _report.RootCause)
                     {
                         <!-- Detailed LLM Analysis Section -->
-                        <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.25rem; margin-bottom: 1.5rem;">
-                            <h4 style="font-size: 1rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.5rem;">
+                        <div class="dm-analysis-box">
+                            <h4 class="dm-section-heading">
                                 <span>📋</span>
                                 <span>Detailed AI Diagnostic Analysis:</span>
                             </h4>
-                            <div class="diagnostic-markdown" style="color: var(--text-primary); font-size: 0.92rem; line-height: 1.6;">
+                            <div class="forge-markdown dm-analysis-md">
                                 @MarkdownHelper.ToMarkupString(_report.FullMarkdownReport, DiagnosticsLinkContext)
                             </div>
                         </div>
@@ -108,16 +108,16 @@
                     <!-- Prompt & Skill Critique -->
                     @if (_report.CritiquePoints.Count > 0)
                     {
-                        <div style="margin-bottom: 1.5rem;">
-                            <h4 style="font-size: 1rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.5rem;">
+                        <div class="dm-critique-section">
+                            <h4 class="dm-section-heading">
                                 <span>🔍</span>
                                 <span>Prompt &amp; Skill Critique:</span>
                             </h4>
-                            <ul style="padding-left: 1.25rem; margin: 0; color: var(--text-secondary); font-size: 0.9rem; line-height: 1.6;">
+                            <ul class="dm-critique-list">
                                 @foreach (var point in _report.CritiquePoints)
                                 {
-                                    <li style="margin-bottom: 0.45rem;">
-                                        <div class="diagnostic-markdown-inline">
+                                    <li class="dm-critique-item">
+                                        <div class="forge-markdown-inline">
                                             @MarkdownHelper.ToMarkupString(point, DiagnosticsLinkContext)
                                         </div>
                                     </li>
@@ -128,34 +128,33 @@
 
                     <!-- Recommended Actions -->
                     <div>
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
-                            <h4 style="font-size: 1rem; font-weight: 700; color: var(--text-primary); margin: 0; display: flex; align-items: center; gap: 0.5rem;">
+                        <div class="dm-actions-header">
+                            <h4 class="dm-section-heading-tight">
                                 <span>⚡</span>
                                 <span>One-Click Remediation Actions:</span>
                             </h4>
                             <span class="forge-badge badge-teal">@_report.SuggestedActions.Count Actions Available</span>
                         </div>
 
-                        <div class="remediation-list" style="display: flex; flex-direction: column; gap: 0.75rem;">
+                        <div class="remediation-list">
                             @foreach (var action in _report.SuggestedActions)
                             {
                                 var isApplied = _appliedActions.Contains(action.Title);
-                                <div class="remediation-card d-flex justify-content-between align-items-center" style="display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
+                                <div class="remediation-card d-flex justify-content-between align-items-center dm-remediation-card">
                                     <div>
-                                        <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                                            <strong style="color: var(--text-primary); font-size: 0.95rem;">@action.Title</strong>
+                                        <div class="dm-action-title-row">
+                                            <strong class="dm-action-title">@action.Title</strong>
                                             @if (!string.IsNullOrWhiteSpace(action.TargetKey))
                                             {
-                                                <span class="forge-badge badge-indigo" style="font-size: 0.7rem;">@action.TargetKey</span>
+                                                <span class="forge-badge badge-indigo dm-action-target-badge">@action.TargetKey</span>
                                             }
                                         </div>
-                                        <div class="diagnostic-markdown-inline text-muted mb-0" style="font-size: 0.85rem; margin: 0;">
+                                        <div class="forge-markdown-inline text-muted mb-0 dm-action-desc">
                                             @MarkdownHelper.ToMarkupString(action.Description, DiagnosticsLinkContext)
                                         </div>
                                     </div>
                                     <button type="button" 
-                                            class="forge-btn @(isApplied ? "forge-btn-secondary" : "forge-btn-primary")" 
-                                            style="padding: 0.45rem 1rem; font-size: 0.85rem; white-space: nowrap;"
+                                            class="forge-btn @(isApplied ? "forge-btn-secondary" : "forge-btn-primary") dm-apply-btn" 
                                             disabled="@(isApplied || _isApplying)"
                                             @onclick="() => ApplyActionAsync(action)">
                                         @(isApplied ? "✓ Applied" : "Apply Action")

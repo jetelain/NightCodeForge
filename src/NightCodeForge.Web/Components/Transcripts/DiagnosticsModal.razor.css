@@ -1,0 +1,263 @@
+.diagnostic-option-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem 1.5rem;
+    cursor: pointer;
+    transition: all var(--transition-normal);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
+}
+
+.diagnostic-option-card:hover {
+    border-color: var(--accent-indigo);
+    background: var(--bg-card-hover);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-glow-indigo);
+}
+
+.remediation-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.15rem 1.25rem;
+    transition: all var(--transition-fast);
+}
+
+.remediation-card:hover {
+    border-color: var(--accent-teal);
+    background: var(--tint-teal-xs);
+}
+
+.dm-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.dm-header-icon {
+    font-size: 1.5rem;
+}
+
+.dm-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.dm-close-btn {
+    background: transparent;
+    border: none;
+    font-size: 1.25rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.dm-choice-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    margin-bottom: 0.5rem;
+    color: var(--text-primary);
+}
+
+.dm-choice-subtitle {
+    font-size: 0.92rem;
+    max-width: 520px;
+    margin: 0 auto 1.75rem auto;
+}
+
+.dm-options-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem;
+    text-align: left;
+}
+
+.dm-option-icon {
+    font-size: 2.25rem;
+    margin-bottom: 0.75rem;
+    display: block;
+}
+
+.dm-option-title {
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--text-primary);
+    margin-bottom: 0.35rem;
+}
+
+.dm-option-desc {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    flex: 1;
+}
+
+.dm-option-btn {
+    margin-top: 1rem;
+    width: 100%;
+}
+
+.dm-option-local-btn {
+    margin-top: 1rem;
+    width: 100%;
+    border-color: var(--accent-teal);
+    color: var(--text-teal);
+}
+
+.dm-diagnosing-box {
+    padding: 3.5rem 1rem;
+}
+
+.dm-diagnosing-title {
+    font-size: 1.2rem;
+    font-weight: 700;
+    margin-top: 1.5rem;
+    margin-bottom: 0.5rem;
+    color: var(--text-primary);
+}
+
+.dm-diagnosing-desc {
+    font-size: 0.88rem;
+    max-width: 480px;
+    margin: 0 auto;
+}
+
+.dm-root-cause-box {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+}
+
+.dm-root-cause-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.65rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.dm-root-cause-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dm-warn-icon {
+    font-size: 1.25rem;
+}
+
+.dm-root-cause-heading {
+    color: var(--text-amber-soft);
+    font-size: 1rem;
+}
+
+.dm-root-cause-md {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    line-height: 1.6;
+}
+
+.dm-analysis-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+}
+
+.dm-section-heading {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dm-section-heading-tight {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dm-analysis-md {
+    color: var(--text-primary);
+    font-size: 0.92rem;
+    line-height: 1.6;
+}
+
+.dm-critique-section {
+    margin-bottom: 1.5rem;
+}
+
+.dm-critique-list {
+    padding-left: 1.25rem;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    line-height: 1.6;
+}
+
+.dm-critique-item {
+    margin-bottom: 0.45rem;
+}
+
+.dm-actions-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.75rem;
+}
+
+.remediation-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.dm-remediation-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+}
+
+.dm-action-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.dm-action-title {
+    color: var(--text-primary);
+    font-size: 0.95rem;
+}
+
+.dm-action-target-badge {
+    font-size: 0.7rem;
+}
+
+.dm-action-desc {
+    font-size: 0.85rem;
+    margin: 0;
+}
+
+.dm-apply-btn {
+    padding: 0.45rem 1rem;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}

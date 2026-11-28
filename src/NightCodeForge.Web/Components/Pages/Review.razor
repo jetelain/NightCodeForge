@@ -36,7 +36,7 @@
             <div style="font-size: 2.5rem; margin-bottom: 0.75rem;">🔍</div>
             <h3>No Tasks Awaiting Review</h3>
             <p class="text-secondary mb-3">Tasks in <code>Ready</code> status will appear here for maintainer code review and merge gate resolution.</p>
-            <a href="@WorkspaceState.GetPath("backlog")" class="btn btn-secondary">Go to Backlog</a>
+            <a href="@WorkspaceState.GetPath("backlog")" class="forge-btn forge-btn-secondary">Go to Backlog</a>
         </div>
     }
     else
@@ -49,7 +49,7 @@
                 <div class="d-flex gap-2">
                     @foreach (var review in _pendingReviews)
                     {
-                        <button class="btn btn-sm @(review.TaskId == _snapshot.TaskId ? "btn-primary" : "btn-secondary")"
+                        <button class="forge-btn forge-btn-sm @(review.TaskId == _snapshot.TaskId ? "forge-btn-primary" : "forge-btn-secondary")"
                                 @onclick="() => SwitchTask(review.TaskId)">
                             #@review.TaskId: @Truncate(review.Title, 25)
                         </button>
@@ -70,7 +70,7 @@
                         </div>
                     </div>
                 </div>
-                <a href="@WorkspaceState.GetPath($"inspector/{_snapshot.TaskId}")" class="btn btn-sm btn-primary" style="white-space: nowrap;">
+                <a href="@WorkspaceState.GetPath($"inspector/{_snapshot.TaskId}")" class="forge-btn forge-btn-sm forge-btn-primary" style="white-space: nowrap;">
                     🔍 View in Inspector
                 </a>
             </div>
@@ -107,10 +107,10 @@
                     </div>
                 </div>
                 <div class="review-actions d-flex align-items-center gap-2">
-                    <a href="@WorkspaceState.GetPath($"inspector/{_snapshot.TaskId}")" class="btn btn-secondary btn-sm" id="btn-header-inspector" title="Open Task Inspector">
+                    <a href="@WorkspaceState.GetPath($"inspector/{_snapshot.TaskId}")" class="forge-btn forge-btn-secondary forge-btn-sm" id="btn-header-inspector" title="Open Task Inspector">
                         🔍 Task Inspector
                     </a>
-                    <a href="@WorkspaceState.GetPath($"tasks/{_snapshot.TaskId}")" class="btn btn-secondary btn-sm" id="btn-header-task-details" title="Open Task Details">
+                    <a href="@WorkspaceState.GetPath($"tasks/{_snapshot.TaskId}")" class="forge-btn forge-btn-secondary forge-btn-sm" id="btn-header-task-details" title="Open Task Details">
                         📄 Task Details
                     </a>
                     @if (!string.IsNullOrWhiteSpace(_snapshot.PullRequestUrl))
@@ -118,7 +118,7 @@
                         <a href="@_snapshot.PullRequestUrl"
                            target="_blank"
                            rel="noopener noreferrer"
-                           class="btn btn-secondary btn-sm"
+                           class="forge-btn forge-btn-secondary forge-btn-sm"
                            id="btn-open-github-pr">
                             🐙 @GitHubPullRequestUiHelper.GetOpenPullRequestLabel(_snapshot.PullRequestNumber)
                         </a>
@@ -135,7 +135,7 @@
                     {
                         @if (_isPrDeliveryAvailable)
                         {
-                            <button class="btn btn-secondary"
+                            <button class="forge-btn forge-btn-secondary"
                                     id="btn-create-or-sync-pr"
                                     @onclick="CreateOrSyncPullRequestAsync"
                                     disabled="@_isPrActionBusy">
@@ -152,17 +152,17 @@
                         }
                         @if (_snapshot.PullRequestNumber.HasValue)
                         {
-                            <button class="btn btn-primary"
+                            <button class="forge-btn forge-btn-primary"
                                     id="btn-close-merged-pr"
                                     @onclick="CloseExternallyMergedPullRequestAsync"
                                     disabled="@_isPrActionBusy">
                                 ✅ Close Merged PR
                             </button>
                         }
-                        <button class="btn btn-warning-outline" id="btn-request-changes" @onclick="OpenChangeRequestModal" disabled="@_isPrActionBusy">
+                        <button class="forge-btn forge-btn-outline-warning" id="btn-request-changes" @onclick="OpenChangeRequestModal" disabled="@_isPrActionBusy">
                             📝 Request Changes @(CommentState.CommentCount > 0 ? $"({CommentState.CommentCount})" : "")
                         </button>
-                        <button class="btn btn-success" id="btn-approve-merge" @onclick="OpenApproveModal" disabled="@_isPrActionBusy">
+                        <button class="forge-btn forge-btn-success" id="btn-approve-merge" @onclick="OpenApproveModal" disabled="@_isPrActionBusy">
                             🚀 @(_snapshot.PullRequestNumber.HasValue ? "Approve & Merge Locally" : "Approve & Merge")
                         </button>
                     }

@@ -129,7 +129,7 @@
             </div>
             <div class="stat-chip @(_statusFilter == TaskOverallStatus.Rejected ? "active" : "")" @onclick="() => FilterByStatus(TaskOverallStatus.Rejected)">
                 <span class="stat-chip-label">🗑️ Rejected</span>
-                <span class="stat-chip-val text-red">@RetainedTasks.Count(t => t.Status == TaskOverallStatus.Rejected)</span>
+                <span class="stat-chip-val text-crimson">@RetainedTasks.Count(t => t.Status == TaskOverallStatus.Rejected)</span>
             </div>
 
             <a href="@WorkspaceState.GetPath("tasks")"
@@ -146,7 +146,7 @@
             <div class="search-input-wrap">
                 <span class="search-icon">🔍</span>
                 <input type="text"
-                       class="form-control-dark backlog-search-input"
+                       class="forge-input backlog-search-input"
                        placeholder="Filter tasks by title, description, or #ID..."
                        @bind="_searchQuery"
                        @bind:event="oninput" />
@@ -194,7 +194,7 @@
             </div>
 
             <div class="toolbar-right-filters">
-                <select class="form-control-dark toolbar-filter-select"
+                <select class="forge-select toolbar-filter-select"
                         value="@(_statusFilter?.ToString() ?? "ALL")"
                         @onchange="OnStatusFilterSelectChanged">
                     <option value="ALL">All Statuses</option>

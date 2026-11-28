@@ -1,0 +1,73 @@
+.tool-strip-container {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1rem 1.25rem;
+    margin-bottom: 1.5rem;
+    box-shadow: var(--shadow-sm);
+}
+
+.tool-strip-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.75rem;
+}
+
+.tool-strip-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.tool-pills-list {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+}
+
+.tool-call-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.75rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    font-size: 0.8rem;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    white-space: nowrap;
+    transition: all var(--transition-fast);
+}
+
+.tool-call-pill.running {
+    background: var(--tint-indigo-sm);
+    border-color: var(--accent-indigo);
+    color: var(--text-indigo-soft);
+    box-shadow: var(--shadow-glow-indigo);
+    animation: pulse-indigo 1.5s infinite;
+}
+
+.tool-call-pill.completed {
+    border-color: var(--border-emerald);
+    color: var(--text-emerald-pale);
+}
+
+.tool-call-pill.failed {
+    border-color: var(--border-crimson);
+    color: var(--text-crimson-soft);
+}
+
+.tool-pill-duration {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    background: var(--bg-input);
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-sm);
+}

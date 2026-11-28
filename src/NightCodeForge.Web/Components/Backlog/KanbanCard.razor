@@ -205,7 +205,7 @@
         @if (Task.Status == TaskOverallStatus.Suggested)
         {
             <button type="button"
-                    class="forge-btn forge-btn-primary btn-xs promote-btn"
+                    class="forge-btn forge-btn-primary forge-btn-xs promote-btn"
                     @onclick="HandlePromote"
                     @onclick:stopPropagation="true">
                 🚀 Triage
@@ -214,7 +214,7 @@
         @if (Task.Status != TaskOverallStatus.Closed && Task.Status != TaskOverallStatus.Rejected)
         {
             <button type="button"
-                    class="forge-btn forge-btn-danger btn-xs reject-btn"
+                    class="forge-btn forge-btn-danger forge-btn-xs reject-btn"
                     @onclick="HandleReject"
                     @onclick:stopPropagation="true"
                     title="Reject Task">
@@ -222,14 +222,14 @@
             </button>
         }
         <button type="button"
-                class="forge-btn forge-btn-secondary btn-xs"
+                class="forge-btn forge-btn-secondary forge-btn-xs"
                 @onclick="HandleLinkDependencies"
                 @onclick:stopPropagation="true"
                 title="Manage Dependencies">
             🔗 @(prerequisiteItems.Count > 0 ? $"{prerequisiteItems.Count} Prereqs" : "Link")
         </button>
         <button type="button"
-                class="forge-btn forge-btn-secondary btn-xs"
+                class="forge-btn forge-btn-secondary forge-btn-xs"
                 @onclick="HandleClick"
                 @onclick:stopPropagation="true">
             Details

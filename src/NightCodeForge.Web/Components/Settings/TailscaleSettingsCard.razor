@@ -9,55 +9,53 @@
 @inject ToastService ToastService
 @inject IJSRuntime JSRuntime
 
-<div class="forge-card mt-3" style="padding: 2rem;">
+<div class="forge-card mt-3 ts-card">
     <!-- Header -->
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1.5rem;">
+    <div class="ts-header">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                <span style="font-size: 1.75rem;">🔒</span>
-                <h3 style="font-weight: 700; font-size: 1.35rem; margin: 0; color: var(--text-primary);">
+            <div class="ts-title-row">
+                <span class="ts-icon">🔒</span>
+                <h3 class="ts-title">
                     Remote &amp; Tailscale Access
                 </h3>
                 @switch (_snapshot?.State ?? TailscaleDaemonState.Inactive)
                 {
                     case TailscaleDaemonState.Active:
-                        <span class="forge-badge badge-teal" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;" data-testid="tailscale-status-active">
+                        <span class="forge-badge badge-teal ts-status-badge" data-testid="tailscale-status-active">
                             🟢 Active
                         </span>
                         break;
                     case TailscaleDaemonState.Applying:
-                        <span class="forge-badge badge-amber" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;" data-testid="tailscale-status-applying">
+                        <span class="forge-badge badge-amber ts-status-badge" data-testid="tailscale-status-applying">
                             🟡 Draining / Applying
                         </span>
                         break;
                     case TailscaleDaemonState.DaemonOfflineOrUnauthenticated:
-                        <span class="forge-badge badge-rose" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;" data-testid="tailscale-status-offline">
+                        <span class="forge-badge badge-rose ts-status-badge" data-testid="tailscale-status-offline">
                             🔴 Tailscale Daemon Offline / Unauthenticated
                         </span>
                         break;
                     case TailscaleDaemonState.Inactive:
                     default:
-                        <span class="forge-badge badge-gray" style="padding: 0.3rem 0.75rem; font-size: 0.82rem;" data-testid="tailscale-status-inactive">
+                        <span class="forge-badge badge-gray ts-status-badge" data-testid="tailscale-status-inactive">
                             ⚪ Inactive
                         </span>
                         break;
                 }
             </div>
-            <p style="margin: 0; font-size: 0.92rem; color: var(--text-secondary); line-height: 1.6; max-width: 820px;">
+            <p class="ts-subtitle">
                 Publish NightCodeForge securely across your private Tailnet using Tailscale Serve, with HTTPS MagicDNS routing and mobile PWA onboarding.
             </p>
         </div>
-        <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+        <div class="ts-header-actions">
             <button type="button" 
-                    class="forge-btn forge-btn-outline" 
-                    style="padding: 0.65rem 1.25rem; font-size: 0.92rem;" 
+                    class="forge-btn forge-btn-outline ts-refresh-btn" 
                     @onclick="RefreshStatusAsync" 
                     disabled="@_isSaving">
                 ↻ Refresh Status
             </button>
             <button type="button" 
-                    class="forge-btn forge-btn-primary" 
-                    style="padding: 0.65rem 1.4rem; font-size: 0.92rem; font-weight: 600;" 
+                    class="forge-btn forge-btn-primary ts-save-btn" 
                     @onclick="SaveAndApplyAsync" 
                     disabled="@_isSaving"
                     data-testid="tailscale-save-btn">
@@ -68,64 +66,62 @@
 
     @if (!string.IsNullOrWhiteSpace(_errorMessage))
     {
-        <div class="mb-4" style="padding: 1rem 1.25rem; border-radius: var(--radius-md); background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: var(--accent-rose); font-size: 0.9rem; display: flex; align-items: center; gap: 0.75rem;" data-testid="tailscale-error-alert">
-            <span style="font-size: 1.25rem;">⚠️</span>
-            <div style="flex: 1;">@_errorMessage</div>
-            <button type="button" class="forge-btn-ghost" style="color: var(--accent-rose); padding: 0.2rem 0.5rem;" @onclick="() => _errorMessage = null">✕</button>
+        <div class="mb-4 ts-alert-error" data-testid="tailscale-error-alert">
+            <span class="ts-alert-icon">⚠️</span>
+            <div class="ts-alert-body">@_errorMessage</div>
+            <button type="button" class="forge-btn-ghost ts-alert-close" @onclick="() => _errorMessage = null">✕</button>
         </div>
     }
     else if (!string.IsNullOrWhiteSpace(_snapshot?.LastErrorMessage))
     {
-        <div class="mb-4" style="padding: 1rem 1.25rem; border-radius: var(--radius-md); background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--accent-amber); font-size: 0.9rem; display: flex; align-items: center; gap: 0.75rem;" data-testid="tailscale-daemon-error-alert">
-            <span style="font-size: 1.25rem;">⚠️</span>
-            <div style="flex: 1;">@_snapshot.LastErrorMessage</div>
+        <div class="mb-4 ts-alert-warn" data-testid="tailscale-daemon-error-alert">
+            <span class="ts-alert-icon">⚠️</span>
+            <div class="ts-alert-body">@_snapshot.LastErrorMessage</div>
         </div>
     }
 
     <!-- Live Status & Mobile Onboarding Card -->
-    <div class="forge-subcard" style="padding: 1.75rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); margin-bottom: 2rem; box-shadow: var(--shadow-sm);">
-        <h4 style="font-size: 1.05rem; font-weight: 700; margin: 0 0 1.25rem 0; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+    <div class="forge-subcard ts-subcard ts-subcard-mb">
+        <h4 class="ts-subcard-title">
             📱 Mobile Onboarding &amp; Live Mesh Status
         </h4>
 
         @if (_snapshot?.State == TailscaleDaemonState.Active && !string.IsNullOrWhiteSpace(_snapshot.MagicDnsUrl))
         {
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 2rem; align-items: center; margin-bottom: 1.75rem; padding-bottom: 1.75rem; border-bottom: 1px solid var(--border-subtle);">
+            <div class="ts-onboarding-grid">
                 <div>
-                    <label class="forge-field-label" style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: block; margin-bottom: 0.4rem;">
+                    <label class="forge-field-label ts-field-label">
                         Resolved HTTPS MagicDNS URL
                     </label>
-                    <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                    <div class="ts-url-row">
                         <a href="@_snapshot.MagicDnsUrl" 
                            target="_blank" 
                            rel="noopener noreferrer" 
-                           class="font-mono" 
-                           style="font-size: 1.05rem; font-weight: 600; color: var(--accent-indigo); text-decoration: underline; word-break: break-all;"
+                           class="font-mono ts-magicdns-link" 
                            data-testid="tailscale-magicdns-url">
                             @_snapshot.MagicDnsUrl
                         </a>
                         <button type="button" 
-                                class="forge-btn forge-btn-outline" 
-                                style="padding: 0.35rem 0.85rem; font-size: 0.85rem;" 
+                                class="forge-btn forge-btn-outline ts-copy-btn" 
                                 @onclick="CopyMagicDnsUrlAsync"
                                 data-testid="tailscale-copy-url-btn">
                             📋 Copy Link
                         </button>
                     </div>
-                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0.75rem 0 0 0; line-height: 1.5;">
+                    <p class="ts-onboarding-desc">
                         Scan the QR code with your mobile camera or barcode scanner while connected to your tailnet to open NightCodeForge on your phone or tablet and install it as a standalone PWA.
                     </p>
                 </div>
 
                 @if (!string.IsNullOrWhiteSpace(_qrSvg))
                 {
-                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                        <div class="qr-code-box" style="background: #ffffff; padding: 1rem; border-radius: var(--radius-md); box-shadow: var(--shadow-sm); border: 1px solid var(--border-subtle); display: inline-flex; align-items: center; justify-content: center;" data-testid="tailscale-qr-code">
-                            <div style="width: 160px; height: 160px;">
+                    <div class="ts-qr-col">
+                        <div class="qr-code-box" data-testid="tailscale-qr-code">
+                            <div class="ts-qr-svg-wrap">
                                 @((MarkupString)_qrSvg)
                             </div>
                         </div>
-                        <span style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.5rem;">
+                        <span class="ts-qr-caption">
                             ISO/IEC 18004 Standard QR
                         </span>
                     </div>
@@ -134,42 +130,42 @@
         }
         else
         {
-            <div style="padding: 1rem 1.25rem; border-radius: var(--radius-md); background: var(--bg-card); border: 1px dashed var(--border-subtle); margin-bottom: 1.75rem; color: var(--text-secondary); font-size: 0.88rem;">
+            <div class="ts-inactive-notice">
                 ℹ️ Remote URL and onboarding QR code will appear here once Remote Access is enabled and active.
             </div>
         }
 
         <!-- Daemon Telemetry Grid -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
-            <div style="background: var(--bg-card); padding: 1rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-                <div style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em; margin-bottom: 0.25rem;">
+        <div class="ts-telemetry-grid">
+            <div class="ts-telemetry-card">
+                <div class="ts-telemetry-label">
                     Tailscale CLI Version
                 </div>
-                <div class="font-mono" style="font-size: 0.95rem; font-weight: 600; color: var(--text-primary);" data-testid="telemetry-cli-version">
+                <div class="font-mono ts-telemetry-value" data-testid="telemetry-cli-version">
                     @(_snapshot?.CliVersion ?? "Not detected")
                 </div>
             </div>
-            <div style="background: var(--bg-card); padding: 1rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-                <div style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em; margin-bottom: 0.25rem;">
+            <div class="ts-telemetry-card">
+                <div class="ts-telemetry-label">
                     Tailnet Domain
                 </div>
-                <div class="font-mono" style="font-size: 0.95rem; font-weight: 600; color: var(--text-primary);" data-testid="telemetry-tailnet-domain">
+                <div class="font-mono ts-telemetry-value" data-testid="telemetry-tailnet-domain">
                     @(_snapshot?.TailnetDomain ?? "Not connected")
                 </div>
             </div>
-            <div style="background: var(--bg-card); padding: 1rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-                <div style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em; margin-bottom: 0.25rem;">
+            <div class="ts-telemetry-card">
+                <div class="ts-telemetry-label">
                     Node WireGuard IP
                 </div>
-                <div class="font-mono" style="font-size: 0.95rem; font-weight: 600; color: var(--text-primary);" data-testid="telemetry-wireguard-ip">
+                <div class="font-mono ts-telemetry-value" data-testid="telemetry-wireguard-ip">
                     @(_snapshot?.TailscaleIpv4 ?? "Not available")
                 </div>
             </div>
-            <div style="background: var(--bg-card); padding: 1rem; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-                <div style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em; margin-bottom: 0.25rem;">
+            <div class="ts-telemetry-card">
+                <div class="ts-telemetry-label">
                     Loopback Target
                 </div>
-                <div class="font-mono" style="font-size: 0.95rem; font-weight: 600; color: var(--text-primary);" data-testid="telemetry-loopback-target">
+                <div class="font-mono ts-telemetry-value" data-testid="telemetry-loopback-target">
                     @(_snapshot?.LoopbackTarget ?? "Detecting...")
                 </div>
             </div>
@@ -177,91 +173,90 @@
     </div>
 
     <!-- Settings Configuration Form -->
-    <div class="forge-subcard" style="padding: 1.75rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);">
-        <h4 style="font-size: 1.05rem; font-weight: 700; margin: 0 0 1.25rem 0; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+    <div class="forge-subcard ts-subcard">
+        <h4 class="ts-subcard-title">
             ⚙️ Exposition Configuration
         </h4>
 
         <!-- Master Toggle -->
-        <div style="margin-bottom: 1.5rem; padding: 1rem 1.25rem; border-radius: var(--radius-md); background: var(--bg-card); border: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
+        <div class="ts-toggle-box">
             <div>
-                <label for="auto-serve-toggle" style="font-weight: 600; font-size: 0.92rem; color: var(--text-primary); display: block; margin-bottom: 0.25rem; cursor: pointer;">
+                <label for="auto-serve-toggle" class="ts-toggle-label">
                     Enable Tailscale Serve Remote Access (AutoServe)
                 </label>
-                <span style="font-size: 0.82rem; color: var(--text-secondary); display: block;">
+                <span class="ts-toggle-hint">
                     When enabled, NightCodeForge registers and proxies traffic over Tailscale Serve automatically.
                 </span>
             </div>
             <input id="auto-serve-toggle" 
                    type="checkbox" 
-                   style="width: 1.25rem; height: 1.25rem; cursor: pointer;" 
+                   class="ts-checkbox-lg" 
                    @bind="_editableOptions.AutoServe" 
                    data-testid="tailscale-autoserve-toggle" />
         </div>
 
         <!-- Mode Switcher -->
-        <div style="margin-bottom: 1.5rem;">
-            <label class="forge-field-label" style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: block; margin-bottom: 0.5rem;">
+        <div class="ts-mode-section">
+            <label class="forge-field-label ts-mode-label">
                 Exposition Mode
             </label>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
+            <div class="ts-modes-grid">
                 <!-- Dedicated Service Mode -->
-                <div style="border: 2px solid @(_isServiceMode ? "var(--accent-indigo)" : "var(--border-subtle)"); background: @(_isServiceMode ? "rgba(99, 102, 241, 0.05)" : "var(--bg-card)"); border-radius: var(--radius-md); padding: 1.2rem; cursor: pointer; transition: all 0.15s ease;"
+                <div class="ts-mode-card @(_isServiceMode ? "active" : "")"
                      @onclick="SelectServiceMode"
                      data-testid="tailscale-mode-service">
-                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
+                    <div class="ts-mode-header">
                         <input type="radio" 
                                name="expositionMode" 
                                id="mode-service" 
                                checked="@_isServiceMode" 
                                @onchange="SelectServiceMode" />
-                        <label for="mode-service" style="font-weight: 700; font-size: 0.95rem; color: var(--text-primary); cursor: pointer; margin: 0;">
+                        <label for="mode-service" class="ts-mode-name">
                             🌟 Dedicated Tailscale Service (@TailscaleOptions.DefaultServiceName)
                         </label>
-                        <span class="forge-badge badge-teal" style="font-size: 0.72rem; padding: 0.15rem 0.45rem;">Recommended</span>
+                        <span class="forge-badge badge-teal ts-recommended-badge">Recommended</span>
                     </div>
-                    <p style="margin: 0.5rem 0 0 1.5rem; font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45;">
+                    <p class="ts-mode-desc">
                         Publishes NightCodeForge under an isolated MagicDNS subdomain (<code class="font-mono">https://ncf.&lt;tailnet&gt;.ts.net</code>). Avoids port conflicts with other local services.
                     </p>
                 </div>
 
                 <!-- Device Node Mode -->
-                <div style="border: 2px solid @(!_isServiceMode ? "var(--accent-indigo)" : "var(--border-subtle)"); background: @(!_isServiceMode ? "rgba(99, 102, 241, 0.05)" : "var(--bg-card)"); border-radius: var(--radius-md); padding: 1.2rem; cursor: pointer; transition: all 0.15s ease;"
+                <div class="ts-mode-card @(!_isServiceMode ? "active" : "")"
                      @onclick="SelectDeviceMode"
                      data-testid="tailscale-mode-device">
-                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
+                    <div class="ts-mode-header">
                         <input type="radio" 
                                name="expositionMode" 
                                id="mode-device" 
                                checked="@(!_isServiceMode)" 
                                @onchange="SelectDeviceMode" />
-                        <label for="mode-device" style="font-weight: 700; font-size: 0.95rem; color: var(--text-primary); cursor: pointer; margin: 0;">
+                        <label for="mode-device" class="ts-mode-name">
                             💻 Device Node Mode
                         </label>
                     </div>
-                    <p style="margin: 0.5rem 0 0 1.5rem; font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45;">
+                    <p class="ts-mode-desc">
                         Publishes directly under this machine's host MagicDNS name (<code class="font-mono">https://&lt;node-name&gt;.&lt;tailnet&gt;.ts.net</code>).
                     </p>
                 </div>
             </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; margin-bottom: 1.5rem;">
+        <div class="ts-inputs-grid">
             <!-- Service Name (Service Mode only) -->
             @if (_isServiceMode)
             {
                 <div>
-                    <label class="forge-field-label" style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: block; margin-bottom: 0.4rem;">
+                    <label class="forge-field-label ts-field-label">
                         Tailscale Service Name
                     </label>
                     <input type="text" 
-                           class="forge-input font-mono" 
-                           style="width: 100%; font-size: 0.88rem;" 
+                           class="forge-input font-mono ts-input-sm" 
                            @bind="_editableOptions.ServiceName" 
                            @bind:event="oninput" 
                            placeholder="@TailscaleOptions.DefaultServiceName"
                            data-testid="tailscale-service-name-input" />
-                    <span style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.35rem; display: block;">
+                    <span class="ts-input-hint">
                         Service name identifier on your tailnet (default: <code class="font-mono">@TailscaleOptions.DefaultServiceName</code>).
                     </span>
                 </div>
@@ -269,33 +264,31 @@
 
             <!-- Listen Port -->
             <div>
-                <label class="forge-field-label" style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: block; margin-bottom: 0.4rem;">
+                <label class="forge-field-label ts-field-label">
                     Tailscale Listen Port
                 </label>
                 <input type="number" 
-                       class="forge-input font-mono" 
-                       style="width: 100%; font-size: 0.88rem;" 
+                       class="forge-input font-mono ts-input-sm" 
                        @bind="_editableOptions.ListenPort" 
                        min="@TailscaleOptions.MinListenPort" 
                        max="@TailscaleOptions.MaxListenPort"
                        data-testid="tailscale-listen-port-input" />
-                <span style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.35rem; display: block;">
+                <span class="ts-input-hint">
                     Public port exposed on the Tailscale mesh (standard HTTPS: @TailscaleOptions.DefaultListenPort).
                 </span>
             </div>
 
             <!-- Loopback Target (Read-only) -->
             <div>
-                <label class="forge-field-label" style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: block; margin-bottom: 0.4rem;">
+                <label class="forge-field-label ts-field-label">
                     Local Loopback Target (Kestrel)
                 </label>
                 <input type="text" 
-                       class="forge-input font-mono" 
-                       style="width: 100%; font-size: 0.88rem;" 
+                       class="forge-input font-mono ts-input-sm" 
                        value="@(_snapshot?.LoopbackTarget ?? "Detecting...")" 
                        disabled 
                        readonly />
-                <span style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.35rem; display: block;">
+                <span class="ts-input-hint">
                     Auto-detected local Kestrel HTTP/HTTPS endpoint proxied by Tailscale Serve.
                 </span>
             </div>
@@ -304,48 +297,48 @@
         @if (_isServiceMode)
         {
             <!-- Auto-Advertise Toggle -->
-            <div style="padding: 0.85rem 1rem; border-radius: var(--radius-md); background: var(--bg-card); border: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.5rem;">
+            <div class="ts-toggle-box-sm">
                 <div>
-                    <label for="advertise-toggle" style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary); display: block; margin-bottom: 0.15rem; cursor: pointer;">
+                    <label for="advertise-toggle" class="ts-toggle-label-sm">
                         Advertise Service Route (<code class="font-mono">tailscale serve advertise</code>)
                     </label>
-                    <span style="font-size: 0.78rem; color: var(--text-secondary); display: block;">
+                    <span class="ts-toggle-hint-sm">
                         Automatically advertise service route across the tailnet when served.
                     </span>
                 </div>
                 <input id="advertise-toggle" 
                        type="checkbox" 
-                       style="width: 1.15rem; height: 1.15rem; cursor: pointer;" 
+                       class="ts-checkbox-md" 
                        @bind="_editableOptions.Advertise" 
                        data-testid="tailscale-advertise-toggle" />
             </div>
         }
 
         <!-- First-Time Setup & Prerequisites Notice -->
-        <div style="padding: 1.15rem 1.35rem; border-radius: var(--radius-md); background: rgba(99, 102, 241, 0.06); border: 1px solid rgba(99, 102, 241, 0.25); color: var(--text-primary); font-size: 0.86rem; line-height: 1.55;"
+        <div class="ts-setup-notice"
              data-testid="tailscale-setup-notice">
-            <div style="font-weight: 700; font-size: 0.92rem; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem;">
+            <div class="ts-setup-title">
                 <span>📌</span>
                 <span>Required First-Time Tailscale Setup Actions</span>
             </div>
-            <ol style="margin: 0; padding-left: 1.35rem; display: flex; flex-direction: column; gap: 0.45rem; color: var(--text-secondary);">
+            <ol class="ts-setup-list">
                 <li>
-                    <strong style="color: var(--text-primary);">Allow Incoming Connections (Tailscale Tray Icon):</strong>
-                    Open the Tailscale icon in your system tray / menu bar on this host and ensure <strong style="color: var(--text-primary);">Allow incoming connections</strong> is enabled so devices on your tailnet can reach this machine.
+                    <strong class="ts-setup-strong">Allow Incoming Connections (Tailscale Tray Icon):</strong>
+                    Open the Tailscale icon in your system tray / menu bar on this host and ensure <strong class="ts-setup-strong">Allow incoming connections</strong> is enabled so devices on your tailnet can reach this machine.
                 </li>
                 <li>
-                    <strong style="color: var(--text-primary);">Enable the Service in the Tailscale Admin Console (First-Time Service Setup):</strong>
+                    <strong class="ts-setup-strong">Enable the Service in the Tailscale Admin Console (First-Time Service Setup):</strong>
                     When using Dedicated Tailscale Service mode (e.g. <code class="font-mono">@(_isServiceMode && !string.IsNullOrWhiteSpace(_editableOptions.ServiceName) ? _editableOptions.ServiceName.Trim() : TailscaleOptions.DefaultServiceName)</code>) for the first time, you must create and approve the service in the
                     <a href="@TailscaleOptions.AdminConsoleServicesUrl"
                        target="_blank"
                        rel="noopener noreferrer"
-                       style="color: var(--accent-indigo); font-weight: 600; text-decoration: underline;"
+                       class="ts-setup-link"
                        data-testid="tailscale-admin-services-link">Tailscale Admin Console (Services)</a>
                     — see the
                     <a href="@TailscaleOptions.TailscaleServicesDocsUrl"
                        target="_blank"
                        rel="noopener noreferrer"
-                       style="color: var(--accent-indigo); font-weight: 600; text-decoration: underline;"
+                       class="ts-setup-link"
                        data-testid="tailscale-services-docs-link">Tailscale Services documentation</a>.
                 </li>
             </ol>

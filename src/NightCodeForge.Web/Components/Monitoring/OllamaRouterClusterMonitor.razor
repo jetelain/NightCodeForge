@@ -4,26 +4,26 @@
 @inject ILlmGatewayService GatewayService
 @inject ToastService ToastService
 
-<div id="ollamarouter-cluster-monitor" class="forge-card" style="margin-bottom: 1.5rem; padding: 1.5rem;">
+<div id="ollamarouter-cluster-monitor" class="forge-card or-cluster-card">
     <!-- Header -->
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+    <div class="or-header">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.25rem; flex-wrap: wrap;">
-                <span style="font-size: 1.5rem;">🦙</span>
-                <h3 style="font-weight: 700; font-size: 1.2rem; margin: 0; color: var(--text-primary);">
+            <div class="or-title-row">
+                <span class="or-header-icon">🦙</span>
+                <h3 class="or-title">
                     @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "OpenAI Compatible Endpoint Monitor" : "OllamaRouter Cluster &amp; VRAM Monitor")
                 </h3>
                 @if (_status != null)
                 {
-                    <span class="forge-badge @(_status.IsConnected ? "badge-teal" : "badge-gray")" style="padding: 0.25rem 0.65rem; font-size: 0.8rem;">
+                    <span class="forge-badge @(_status.IsConnected ? "badge-teal" : "badge-gray") or-status-badge">
                         @(_status.IsConnected ? "🟢 Gateway Connected" : "🔴 Gateway Offline")
                     </span>
-                    <span class="forge-badge @(_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "badge-teal" : (_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "badge-indigo" : "badge-teal"))" style="padding: 0.25rem 0.65rem; font-size: 0.8rem;">
+                    <span class="forge-badge @(_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "badge-teal" : (_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "badge-indigo" : "badge-teal")) or-status-badge">
                         @(_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "OpenAI Compatible Active" : (_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "Fleet Routing Active" : "Standalone Ollama Active"))
                     </span>
                 }
             </div>
-            <p style="margin: 0; font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5;">
+            <p class="or-subtitle">
                 @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible
                     ? "Remote OpenAI-compatible completions endpoint status, connectivity, and model inference metrics."
                     : (_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter
@@ -31,19 +31,19 @@
                         : "Direct standalone host inference, local resident GPU models (/api/ps), and instant memory release."))
             </p>
         </div>
-        <div style="display: flex; gap: 0.65rem; align-items: center; flex-wrap: wrap;">
+        <div class="or-header-actions">
             @if (_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter)
             {
-                <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline" style="padding: 0.5rem 1rem; font-size: 0.85rem; text-decoration: none;">
+                <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline or-link-btn">
                     🖥️ Open OllamaRouter App
                 </a>
             }
-            <button type="button" class="forge-btn forge-btn-outline" style="padding: 0.5rem 1rem; font-size: 0.85rem;" @onclick="RefreshAsync" disabled="@_isLoading">
+            <button type="button" class="forge-btn forge-btn-outline or-refresh-btn" @onclick="RefreshAsync" disabled="@_isLoading">
                 @(_isLoading ? "Refreshing..." : "🔄 Refresh")
             </button>
             @if (_status?.ProviderType != NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible)
             {
-                <button id="reclaim-vram-btn" type="button" class="forge-btn forge-btn-primary" style="padding: 0.5rem 1.15rem; font-size: 0.85rem; font-weight: 600;" @onclick="ReclaimVramAsync" disabled="@_isReclaiming">
+                <button id="reclaim-vram-btn" type="button" class="forge-btn forge-btn-primary or-reclaim-btn" @onclick="ReclaimVramAsync" disabled="@_isReclaiming">
                     @(_isReclaiming ? "Reclaiming VRAM..." : "🧹 Reclaim GPU VRAM")
                 </button>
             }
@@ -51,34 +51,34 @@
     </div>
 
     <!-- Target Routing Endpoints & Latencies -->
-    <div style="margin-bottom: 1.5rem;">
-        <label style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.75rem;">
+    <div class="or-targets-section">
+        <label class="or-section-label">
             @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "Remote Inference Endpoint & Status" : (_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "Cluster Fleet Nodes & Hardware Latencies" : "Host Inference Backend & Latency"))
         </label>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 1rem;">
+        <div class="or-targets-grid">
             @if (_status?.FleetTargets != null && _status.FleetTargets.Count > 0)
             {
                 @foreach (var target in _status.FleetTargets)
                 {
-                    <div class="forge-subcard" style="padding: 1rem 1.25rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-                            <strong style="font-size: 0.95rem; color: var(--text-primary); font-weight: 700;">@target.Name</strong>
-                            <div style="display: flex; align-items: center; gap: 0.4rem;">
+                    <div class="forge-subcard or-target-card">
+                        <div class="or-target-top">
+                            <strong class="or-target-name">@target.Name</strong>
+                            <div class="or-target-badges">
                                 @if (target.LatencyMs.HasValue)
                                 {
-                                    <span class="font-mono" style="font-size: 0.78rem; color: var(--accent-teal); font-weight: 600;">
+                                    <span class="font-mono or-target-latency">
                                         @target.LatencyMs.Value ms
                                     </span>
                                 }
-                                <span class="forge-badge @OperationsTelemetryUiService.GetTargetBackendBadgeClass(target.State)" style="padding: 0.2rem 0.55rem; font-size: 0.75rem;">
+                                <span class="forge-badge @OperationsTelemetryUiService.GetTargetBackendBadgeClass(target.State) or-target-state-badge">
                                     @target.State
                                 </span>
                             </div>
                         </div>
-                        <div style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.4; margin-bottom: 0.25rem;">
+                        <div class="or-target-hw">
                             @if (!string.IsNullOrWhiteSpace(target.Hardware?.HardwareHint))
                             {
-                                <span class="forge-badge badge-indigo" style="font-size: 0.7rem; margin-right: 0.25rem;">@target.Hardware.HardwareHint</span>
+                                <span class="forge-badge badge-indigo or-hw-badge">@target.Hardware.HardwareHint</span>
                             }
                             <span>@(target.Hardware?.GpuVendor ?? "Host")</span>
                             @if (target.Hardware?.MaxVramMB.HasValue == true)
@@ -86,7 +86,7 @@
                                 <span> • @(target.Hardware.MaxVramMB.Value / 1024) GB</span>
                             }
                         </div>
-                        <div style="font-size: 0.75rem; color: var(--text-muted); display: flex; justify-content: space-between;">
+                        <div class="or-target-exec">
                             <span>Active: @(target.Execution?.ActiveModel ?? "Idle")</span>
                             <span>@(target.Execution?.ContextAllocation ?? "Dynamic")</span>
                         </div>
@@ -95,7 +95,7 @@
             }
             else
             {
-                <div style="padding: 1.5rem; text-align: center; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); grid-column: 1 / -1; font-size: 0.9rem;">
+                <div class="or-targets-empty">
                     @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "Checking remote endpoint..." : "Checking cluster targets...")
                 </div>
             }
@@ -105,31 +105,31 @@
     @if (_status?.ProviderType != NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible)
     {
         <!-- Resident GPU Models Table -->
-        <div style="margin-bottom: 1.25rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
-                <label style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin: 0;">
+        <div class="or-resident-section">
+            <div class="or-resident-header">
+                <label class="or-resident-label">
                     Resident GPU Models In Memory (/api/ps)
                 </label>
-                <span class="forge-badge badge-indigo" style="font-size: 0.78rem; padding: 0.2rem 0.6rem;">
+                <span class="forge-badge badge-indigo or-resident-badge">
                     @(_residentModels.Count == 1 ? "1 model resident in VRAM" : $"{_residentModels.Count} models resident in VRAM")
                 </span>
             </div>
 
-            <div style="border-radius: var(--radius-md); border: 1px solid var(--border-subtle); overflow: hidden; background: var(--bg-surface);">
-                <table class="font-mono" style="width: 100%; border-collapse: collapse; font-size: 0.88rem;">
+            <div class="or-table-wrap">
+                <table class="font-mono or-table">
                     <thead>
-                        <tr style="border-bottom: 1px solid var(--border-subtle); background: var(--bg-input);">
-                            <th style="padding: 0.75rem 1rem; text-align: left; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Model</th>
-                            <th style="padding: 0.75rem 1rem; text-align: left; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">VRAM Footprint &amp; Allocation</th>
-                            <th style="padding: 0.75rem 1rem; text-align: left; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Total Size</th>
-                            <th style="padding: 0.75rem 1rem; text-align: left; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">Expires In / At</th>
+                        <tr class="or-thead-row">
+                            <th class="or-th">Model</th>
+                            <th class="or-th">VRAM Footprint &amp; Allocation</th>
+                            <th class="or-th">Total Size</th>
+                            <th class="or-th">Expires In / At</th>
                         </tr>
                     </thead>
                     <tbody>
                         @if (_residentModels.Count == 0)
                         {
                             <tr>
-                                <td colspan="4" style="padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: 0.9rem;">
+                                <td colspan="4" class="or-empty-cell">
                                     @(_status?.IsConnected == true ? "No models currently resident in GPU VRAM." : "Gateway unreachable at " + (_status?.BaseUrl ?? "configured endpoint"))
                                 </td>
                             </tr>
@@ -138,20 +138,20 @@
                         {
                             @foreach (var rm in _residentModels)
                             {
-                                <tr style="border-bottom: 1px solid var(--border-subtle);">
-                                    <td style="padding: 0.85rem 1rem; color: var(--text-primary); font-weight: 600;">@rm.Name</td>
-                                    <td style="padding: 0.85rem 1rem;">
-                                        <div style="display: flex; align-items: center; gap: 0.75rem;">
-                                            <div style="flex: 1; max-width: 140px; height: 7px; background: var(--border-subtle); border-radius: 4px; overflow: hidden;">
-                                                <div style="width: @(rm.VramPercentage)%; height: 100%; background: var(--accent-teal); border-radius: 4px;"></div>
+                                <tr class="or-row">
+                                    <td class="or-td-name">@rm.Name</td>
+                                    <td class="or-td">
+                                        <div class="or-vram-bar-wrap">
+                                            <div class="or-vram-track">
+                                                <div class="or-vram-fill" style="width: @(rm.VramPercentage)%;"></div>
                                             </div>
-                                            <span style="color: var(--accent-teal); font-weight: 700; font-size: 0.82rem;">
+                                            <span class="or-vram-text">
                                                 @rm.SizeVramFormatted (@rm.VramPercentageFormatted)
                                             </span>
                                         </div>
                                     </td>
-                                    <td style="padding: 0.85rem 1rem; color: var(--text-secondary);">@rm.SizeTotalFormatted</td>
-                                    <td style="padding: 0.85rem 1rem; color: var(--text-muted);">@rm.ExpiresAtFormatted</td>
+                                    <td class="or-td-secondary">@rm.SizeTotalFormatted</td>
+                                    <td class="or-td-muted">@rm.ExpiresAtFormatted</td>
                                 </tr>
                             }
                         }

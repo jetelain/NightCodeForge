@@ -1,12 +1,16 @@
+using System.Text;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 using Xunit;
@@ -365,5 +369,145 @@ public sealed class WorkspaceFileToolModuleTests : IDisposable
         await File.WriteAllTextAsync(csFile, "    {\n        DoWork();\n    }\n    {\n        DoWork();\n    }\n");
         var multiFuzzy = await module.EditAsync("Service.cs", "{\n    DoWork();\n}", "{\n    DoOther();\n}");
         Assert.Contains("fuzzy indentation match found 2 matching blocks", multiFuzzy);
+    }
+
+    [Fact]
+    public async Task ReadAsync_EnforcesBinaryGuardPrecedence_MissingDll_KnownExtensions_ExtensionlessAndOffloadedCaptures()
+    {
+        var logger = new RecordingLogger();
+        var module = new WorkspaceFileToolModule(
+            new CanonicalToolScope(_workspaceRoot, WorkspaceId: 1, TaskId: 42, SupportsVision: false, ActiveModelId: "text-only"),
+            _pathResolver,
+            _editorConfigService,
+            _editorConfigFileApplier,
+            logger);
+
+        // 1. Non-vision image rejection still takes precedence over missing-file or binary checks
+        await Assert.ThrowsAsync<ModelVisionNotSupportedException>(() => module.ReadAsync("missing-ui.png"));
+
+        // 2. Missing binary-named file reports File not found (NOT binary file notice)
+        var missingDll = await module.ReadAsync("missing.dll");
+        Assert.Equal("Error: File not found: 'missing.dll'", missingDll);
+
+        // 3. Known binary extension (.coverage, .dll, .pdf, .docx, .zip) blocked with structured notice & warning log
+        await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "output.coverage"), "COV_BYTES_PAYLOAD"u8.ToArray());
+        var covResult = await module.ReadAsync("output.coverage");
+        Assert.Contains(BinaryContentDetector.BinaryFileNoticePrefix, covResult);
+        Assert.Contains("known binary format '.coverage'", covResult);
+        Assert.DoesNotContain("COV_BYTES_PAYLOAD", covResult);
+
+        await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "report.pdf"), "%PDF-1.7\0binary"u8.ToArray());
+        var pdfResult = await module.ReadAsync("report.pdf");
+        Assert.Contains(BinaryContentDetector.BinaryFileNoticePrefix, pdfResult);
+        Assert.Contains("known binary format '.pdf'", pdfResult);
+
+        // 4. Extensionless binary file blocked via bounded byte prefix inspection
+        await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "native-bin"), [0x7F, (byte)'E', (byte)'L', (byte)'F', 0x00, 0x01, 0x02]);
+        var elfResult = await module.ReadAsync("native-bin");
+        Assert.Contains(BinaryContentDetector.BinaryFileNoticePrefix, elfResult);
+        Assert.Contains("NUL bytes detected", elfResult);
+
+        // 5. Offloaded .txt capture with UTF-8 EF BF BD (U+FFFD) sequences and zero NUL bytes blocked
+        var offloadBytes = new List<byte>();
+        for (int i = 0; i < 40; i++)
+        {
+            offloadBytes.AddRange([0xEF, 0xBF, 0xBD]);
+        }
+        offloadBytes.AddRange("OFFLOAD_SECRET_TOKEN"u8.ToArray());
+        await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "bash-offload.txt"), offloadBytes.ToArray());
+
+        var offloadResult = await module.ReadAsync("bash-offload.txt");
+        Assert.Contains(BinaryContentDetector.BinaryFileNoticePrefix, offloadResult);
+        Assert.Contains("high UTF-8 replacement character density", offloadResult);
+        Assert.DoesNotContain("OFFLOAD_SECRET_TOKEN", offloadResult);
+
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Blocked binary file read", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("OFFLOAD_SECRET_TOKEN", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("COV_BYTES_PAYLOAD", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReadAsync_MixedTextAndBinaryFile_AllowsCleanHeader_AndBlocksBinarySliceWhenPagedPast8Kb()
+    {
+        var logger = new RecordingLogger();
+        var module = new WorkspaceFileToolModule(
+            new CanonicalToolScope(_workspaceRoot, WorkspaceId: 1, TaskId: 42),
+            _pathResolver,
+            _editorConfigService,
+            _editorConfigFileApplier,
+            logger);
+
+        // Create > 8 KB of clean text lines (beyond DefaultRawByteSampleSize) followed by binary replacement-heavy lines
+        var lines = new List<string>();
+        for (int i = 1; i <= 150; i++)
+        {
+            lines.Add($"Clean header line {i:D3}: " + new string('x', 60));
+        }
+
+        lines.Add("BINARY_TAIL_MARKER " + new string('\uFFFD', 120));
+        await File.WriteAllLinesAsync(Path.Combine(_workspaceRoot, "mixed-capture.txt"), lines);
+
+        // Reading leading clean lines succeeds normally
+        var headPage = await module.ReadAsync("mixed-capture.txt", offset: 1, limit: 10);
+        Assert.Contains("Clean header line 001", headPage);
+        Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, headPage);
+
+        // Paging directly into the binary section past the 8 KB clean header is blocked by paginated defense-in-depth
+        var tailPage = await module.ReadAsync("mixed-capture.txt", offset: 151, limit: 10);
+        Assert.Contains(BinaryContentDetector.BinaryFileNoticePrefix, tailPage);
+        Assert.DoesNotContain("BINARY_TAIL_MARKER", tailPage);
+        Assert.DoesNotContain(logger.Entries, e => e.Message.Contains("BINARY_TAIL_MARKER", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ReadAsync_ZeroFalsePositives_OnEmpty_Svg_Utf8Boundary_AndUtf16BomFiles()
+    {
+        var module = CreateModule();
+
+        // 1. 0-byte extensionless file
+        await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "empty-file"), []);
+        var emptyRes = await module.ReadAsync("empty-file");
+        Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, emptyRes);
+
+        // 2. .svg text-based image format
+        var svgContent = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>";
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "icon.svg"), svgContent);
+        var svgRes = await module.ReadAsync("icon.svg");
+        Assert.Contains("<svg", svgRes);
+        Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, svgRes);
+
+        // 3. Valid UTF-8 file > 8 KB with multi-byte emoji split across byte 8192
+        var utf8Prefix = new byte[BinaryContentDetector.DefaultRawByteSampleSize - 1];
+        Array.Fill(utf8Prefix, (byte)'a');
+        var utf8Tail = Encoding.UTF8.GetBytes("🚀\nSecond line ok");
+        await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "multibyte-boundary.txt"), [.. utf8Prefix, .. utf8Tail]);
+        var boundaryRes = await module.ReadAsync("multibyte-boundary.txt", offset: 2, limit: 1);
+        Assert.Contains("Second line ok", boundaryRes);
+        Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, boundaryRes);
+
+        // 4. UTF-16LE BOM text file > 8 KB
+        var utf16Body = string.Join("\n", Enumerable.Range(1, 200).Select(i => $"Line {i} café 日本語"));
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "utf16.txt"), utf16Body, Encoding.Unicode);
+        var utf16Res = await module.ReadAsync("utf16.txt", offset: 1, limit: 5);
+        Assert.Contains("Line 1 café 日本語", utf16Res);
+        Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, utf16Res);
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, formatter(state, exception)));
+        }
     }
 }

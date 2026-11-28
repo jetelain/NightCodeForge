@@ -79,7 +79,7 @@
             @if (_deferredTaskCount > 0)
             {
                 <button type="button"
-                        class="forge-btn forge-btn-warning btn-sm"
+                        class="forge-btn forge-btn-warning forge-btn-sm"
                         id="nav-btn-retry-deferred"
                         disabled="@_isTogglingPause"
                         title="Retry dispatching @_deferredTaskCount deferred task(s)"
@@ -90,7 +90,7 @@
             }
 
             <button type="button"
-                    class="forge-btn forge-btn-secondary btn-sm"
+                    class="forge-btn forge-btn-secondary forge-btn-sm"
                     id="nav-btn-pause-operations"
                     disabled="@_isTogglingPause"
                     title="@(GatewayService.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "Pause background agent execution & operations" : "Pause background operations & unload GPU VRAM for gaming or dedicated workloads")"
@@ -102,7 +102,7 @@
         else
         {
             <button type="button"
-                    class="forge-btn forge-btn-warning btn-sm btn-pulse-amber"
+                    class="forge-btn forge-btn-warning forge-btn-sm forge-btn-pulse-amber"
                     id="nav-btn-resume-operations"
                     disabled="@_isTogglingPause"
                     title="@(GatewayService.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "Operations paused. Click to resume operations." : "Operations paused. Host GPU VRAM is free. Click to resume operations.")"
@@ -124,7 +124,7 @@
         }
 
         <!-- Global + New Task Button -->
-        <NavLink href="@WorkspaceState.GetNavHref("tasks/new")" class="forge-btn forge-btn-primary btn-sm" id="nav-btn-new-task" style="text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.75rem; font-size: 0.82rem;" title="Create a new task">
+        <NavLink href="@WorkspaceState.GetNavHref("tasks/new")" class="forge-btn forge-btn-primary forge-btn-sm" id="nav-btn-new-task" style="text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.75rem; font-size: 0.82rem;" title="Create a new task">
             <span>➕</span>
             <span>New Task</span>
         </NavLink>

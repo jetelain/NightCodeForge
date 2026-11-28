@@ -1,0 +1,498 @@
+.fleet-analysis-dashboard {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.fleet-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.fleet-title {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.fleet-window-badge {
+    font-size: 0.78rem;
+}
+
+.fleet-subtitle {
+    margin: 0.25rem 0 0 0;
+    font-size: 0.88rem;
+    color: var(--text-secondary);
+}
+
+.fleet-window-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.fleet-window-label {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.fleet-window-select {
+    min-height: 34px;
+    padding: 0.25rem 0.65rem;
+    font-size: 0.82rem;
+    width: auto;
+}
+
+.fleet-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem;
+}
+
+.kpi-card {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1rem 1.25rem;
+    box-shadow: var(--shadow-sm);
+    transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.kpi-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-focus);
+}
+
+.kpi-card.kpi-danger {
+    border-color: var(--border-crimson);
+    background: var(--tint-crimson-xs);
+}
+
+.kpi-card.kpi-warning {
+    border-color: var(--border-amber);
+    background: var(--tint-amber-xs);
+}
+
+.kpi-icon {
+    font-size: 1.75rem;
+}
+
+.kpi-content {
+    display: flex;
+    flex-direction: column;
+}
+
+.kpi-label {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+}
+
+.kpi-value {
+    font-size: 1.35rem;
+    font-weight: 800;
+    font-family: var(--font-mono);
+    line-height: 1.2;
+    margin: 0.15rem 0;
+}
+
+.kpi-value-indigo {
+    color: var(--accent-indigo);
+}
+
+.kpi-value-teal {
+    color: var(--accent-teal);
+}
+
+.kpi-pct-small {
+    font-size: 0.8rem;
+    font-weight: normal;
+}
+
+.kpi-subtext {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.fleet-insights-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1.5rem;
+}
+
+.fleet-breakdown-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1.5rem;
+}
+
+.fleet-panel-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.5rem;
+}
+
+.fleet-breakdown-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.25rem;
+}
+
+.fleet-panel-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.fleet-panel-icon {
+    font-size: 1.25rem;
+}
+
+.fleet-panel-heading {
+    margin: 0;
+    font-weight: 700;
+    font-size: 1rem;
+}
+
+.fleet-panel-heading.crimson { color: var(--text-crimson-soft); }
+.fleet-panel-heading.blue { color: var(--text-blue-soft); }
+.fleet-panel-heading.yellow { color: var(--text-yellow-soft); }
+
+.fleet-panel-empty {
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+}
+
+.fleet-rec-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.fleet-rec-item {
+    border-radius: var(--radius-sm);
+    padding: 0.65rem 0.85rem;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    line-height: 1.5;
+}
+
+.fleet-rec-item.friction {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    background: var(--tint-crimson-xs);
+    border-left: 3px solid var(--accent-crimson);
+}
+
+.fleet-rec-item.codebase {
+    background: var(--tint-blue-xs);
+    border-left: 3px solid var(--accent-blue);
+}
+
+.fleet-rec-item.harness {
+    background: var(--tint-amber-xs);
+    border-left: 3px solid var(--accent-amber);
+}
+
+.fleet-rec-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.25rem;
+}
+
+.fleet-rec-badges {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+}
+
+.fleet-rec-badge {
+    font-size: 0.7rem;
+}
+
+.fleet-rec-count-blue {
+    font-size: 0.7rem;
+    background: var(--tint-blue-md);
+    color: var(--text-blue-soft);
+}
+
+.fleet-rec-count-amber {
+    font-size: 0.7rem;
+    background: var(--tint-amber-md);
+    color: var(--text-amber-soft);
+}
+
+.fleet-rec-detail {
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.fleet-breakdown-heading {
+    margin: 0 0 0.75rem 0;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+
+.fleet-breakdown-empty {
+    color: var(--text-muted);
+    font-size: 0.82rem;
+}
+
+.fleet-breakdown-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.fleet-breakdown-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+    border-bottom: 1px solid var(--surface-row-divider);
+    padding-bottom: 0.35rem;
+}
+
+.fleet-breakdown-row-col {
+    font-size: 0.8rem;
+    border-bottom: 1px solid var(--surface-row-divider);
+    padding-bottom: 0.35rem;
+}
+
+.fleet-breakdown-subrow {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.fleet-mono-truncate {
+    font-family: var(--font-mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fleet-file-badges {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+
+.fleet-mono-secondary {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+}
+
+.fleet-mono-secondary-fixed {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+}
+
+.fleet-mono-crimson-fixed {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    color: var(--text-crimson-soft);
+}
+
+.fleet-badge-xs {
+    font-size: 0.68rem;
+}
+
+.fleet-sample-err {
+    font-size: 0.73rem;
+    margin-top: 0.15rem;
+    word-break: break-word;
+}
+
+.fleet-err-code {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--text-crimson-soft);
+}
+
+.fleet-err-msg {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+}
+
+.fleet-err-count {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+}
+
+.fleet-signals-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    font-size: 0.8rem;
+}
+
+.fleet-signals-list {
+    margin-top: 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.fleet-signals-slow-list {
+    margin-top: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.fleet-signal-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.76rem;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+}
+
+.fleet-signal-label-truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fleet-table-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.fleet-table-title {
+    margin: 0;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-size: 1rem;
+}
+
+.fleet-table-desc {
+    margin: 0.2rem 0 0 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.fleet-table-search {
+    max-width: 250px;
+    font-size: 0.82rem;
+    padding: 0.35rem 0.75rem;
+    min-height: 32px;
+}
+
+.fleet-table-scroll {
+    overflow-x: auto;
+}
+
+.fleet-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+.fleet-table thead tr {
+    border-bottom: 1px solid var(--border-subtle);
+    text-align: left;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    text-transform: uppercase;
+}
+
+.fleet-table th,
+.fleet-table td {
+    padding: 0.75rem 0.5rem;
+}
+
+.fleet-th-right,
+.fleet-td-right {
+    text-align: right;
+}
+
+.fleet-td-empty {
+    padding: 2rem;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.fleet-row {
+    border-bottom: 1px solid var(--border-subtle);
+    transition: background var(--transition-fast);
+}
+
+.fleet-row:hover {
+    background: var(--bg-card-hover);
+}
+
+.fleet-td-id {
+    font-weight: 700;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+}
+
+.fleet-stage-badge {
+    font-size: 0.78rem;
+}
+
+.fleet-status-badge {
+    font-size: 0.75rem;
+    padding: 0.2rem 0.5rem;
+}
+
+.fleet-td-muted-mono {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+}
+
+.fleet-td-mono {
+    font-family: var(--font-mono);
+}
+
+.fleet-err-zero {
+    color: var(--text-muted);
+}
+
+.fleet-table-badge-sm {
+    font-size: 0.75rem;
+}
+
+.fleet-inspect-btn {
+    padding: 0.25rem 0.65rem;
+    font-size: 0.78rem;
+}
