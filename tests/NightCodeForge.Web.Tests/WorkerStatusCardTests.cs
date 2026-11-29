@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Workflow;
 using NightCodeForge.Web.Components.Monitoring;
 using NightCodeForge.Web.Services;
 using Xunit;
@@ -28,7 +29,10 @@ public class WorkerStatusCardTests : BunitContext
     {
         var cut = Render<WorkerStatusCard>();
 
-        Assert.Contains("● IDLE", cut.Find(".worker-status-pill").TextContent);
+        var statusPill = cut.Find(".worker-status-pill");
+        Assert.Equal("DIV", statusPill.TagName);
+        Assert.Empty(cut.FindAll("#worker-status-running-link"));
+        Assert.Contains("● IDLE", statusPill.TextContent);
         Assert.Contains("No active task running", cut.Markup);
         Assert.Contains("Engine Standby", cut.Markup);
     }
@@ -53,7 +57,10 @@ public class WorkerStatusCardTests : BunitContext
 
         var cut = Render<WorkerStatusCard>();
 
-        Assert.Contains("RUNNING", cut.Find(".worker-status-pill").TextContent);
+        var statusPill = cut.Find("#worker-status-running-link");
+        Assert.Equal("A", statusPill.TagName);
+        Assert.Equal("/inspector/42", statusPill.GetAttribute("href"));
+        Assert.Contains("RUNNING", statusPill.TextContent);
         Assert.Contains("#42", cut.Markup);
         Assert.Contains("Implement SignalR Telemetry Hub", cut.Markup);
         Assert.Contains("feature/task-42-telemetry", cut.Markup);
@@ -141,5 +148,127 @@ public class WorkerStatusCardTests : BunitContext
         Assert.Contains("● Resident", cut.Markup);
         Assert.Contains("qwen2.5-coder:32b", cut.Markup);
         Assert.Contains("Server-Rack-1", cut.Markup);
+    }
+
+    [Fact]
+    public void WorkerStatusCard_WhenRunningWithActiveWorkspace_LinksRunningBadgeToWorkspaceInspector()
+    {
+        _workspaceState.SetActiveWorkspace(new Workspace { Id = 7, Name = "Scoped Repo" });
+        _workerState.UpdateStatus(new WorkerStatusSnapshot(
+            WorkerExecutionStatus.Running,
+            42,
+            "Implement Feature",
+            "ImplementationStage",
+            "Agentic",
+            "Fast Local GPU",
+            0,
+            "feature/task-42",
+            "Crucible",
+            "qwen2.5-coder:32b",
+            DateTime.UtcNow.AddMinutes(-1)));
+
+        var cut = Render<WorkerStatusCard>();
+
+        var runningLink = cut.Find("#worker-status-running-link");
+        Assert.Equal("A", runningLink.TagName);
+        Assert.Equal("/w/7/inspector/42", runningLink.GetAttribute("href"));
+    }
+
+    [Fact]
+    public void WorkerStatusCard_WhenRunningWithoutActiveTaskId_FallsBackToActiveTasksList()
+    {
+        _workspaceState.SetActiveWorkspace(new Workspace { Id = 7, Name = "Scoped Repo" });
+        _workerState.UpdateStatus(new WorkerStatusSnapshot(
+            WorkerExecutionStatus.Running,
+            null,
+            null,
+            null,
+            "Agentic",
+            "Fast Local GPU",
+            0,
+            ActiveTasks: new[]
+            {
+                new ActiveTaskSummary(55, "Fallback Active Task", "ImplementationStage", 1, "default", DateTime.UtcNow)
+            }));
+
+        var cut = Render<WorkerStatusCard>();
+
+        var runningLink = cut.Find("#worker-status-running-link");
+        Assert.Equal("A", runningLink.TagName);
+        Assert.Equal("/w/7/inspector/55", runningLink.GetAttribute("href"));
+    }
+
+    [Fact]
+    public void WorkerStatusCard_WhenRunningWithNoValidTaskIds_FallsBackToInspectorRoot()
+    {
+        _workerState.UpdateStatus(new WorkerStatusSnapshot(
+            WorkerExecutionStatus.Running,
+            null,
+            null,
+            null,
+            "Agentic",
+            "Fast Local GPU",
+            0,
+            ActiveTasks: Array.Empty<ActiveTaskSummary>()));
+
+        var cut = Render<WorkerStatusCard>();
+        var runningLink = cut.Find("#worker-status-running-link");
+        Assert.Equal("A", runningLink.TagName);
+        Assert.Equal("/inspector", runningLink.GetAttribute("href"));
+
+        _workspaceState.SetActiveWorkspace(new Workspace { Id = 7, Name = "Scoped Repo" });
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("/w/7/inspector", cut.Find("#worker-status-running-link").GetAttribute("href"));
+        });
+    }
+
+    [Theory]
+    [InlineData(WorkerExecutionStatus.WaitingForHuman)]
+    [InlineData(WorkerExecutionStatus.Blocked)]
+    public void WorkerStatusCard_WhenWaitingForHumanOrBlocked_DoesNotRenderRunningLink(WorkerExecutionStatus status)
+    {
+        _workerState.UpdateStatus(new WorkerStatusSnapshot(
+            status,
+            42,
+            "Paused Task",
+            "TaskReview",
+            "Agentic",
+            "Local GPU",
+            status == WorkerExecutionStatus.WaitingForHuman ? 1 : 0));
+
+        var cut = Render<WorkerStatusCard>();
+
+        var statusPill = cut.Find(".worker-status-pill");
+        Assert.Equal("DIV", statusPill.TagName);
+        Assert.Empty(cut.FindAll("#worker-status-running-link"));
+    }
+
+    [Fact]
+    public void WorkerStateService_GetRunningInspectorUrl_PrioritizesActiveTaskIdThenActiveTasksAndRespectsWorkspace()
+    {
+        var withBoth = new WorkerStatusSnapshot(
+            WorkerExecutionStatus.Running,
+            42,
+            "Primary",
+            "Impl",
+            "Agentic",
+            "GPU",
+            0,
+            ActiveTasks: new[]
+            {
+                new ActiveTaskSummary(10, "Secondary", "Impl", 1, "default", DateTime.UtcNow)
+            });
+
+        Assert.Equal("/inspector/42", WorkerStateService.GetRunningInspectorUrl(withBoth));
+        Assert.Equal("/w/5/inspector/42", WorkerStateService.GetRunningInspectorUrl(withBoth, 5));
+
+        var withOnlyList = withBoth with { ActiveTaskId = 0 };
+        Assert.Equal("/inspector/10", WorkerStateService.GetRunningInspectorUrl(withOnlyList));
+        Assert.Equal("/w/5/inspector/10", WorkerStateService.GetRunningInspectorUrl(withOnlyList, 5));
+
+        var withNone = withBoth with { ActiveTaskId = null, ActiveTasks = Array.Empty<ActiveTaskSummary>() };
+        Assert.Equal("/inspector", WorkerStateService.GetRunningInspectorUrl(withNone));
+        Assert.Equal("/w/5/inspector", WorkerStateService.GetRunningInspectorUrl(withNone, 5));
     }
 }
