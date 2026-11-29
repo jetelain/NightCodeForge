@@ -181,4 +181,47 @@ public sealed class BenchmarkProvenanceProviderTests
         Assert.Equal("11.0.100", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetHost]);
         Assert.False(provenance.DetectedToolVersions.ContainsKey(BenchmarkProvenanceProvider.ToolKeyDotNetContainer));
     }
+
+    [Fact]
+    public async Task CaptureAsync_ResolvesNonNullDefaultOptimizationFlags_WhenNullProvided_AndClonesExplicitFlags()
+    {
+        var processRunner = new Mock<IProcessRunner>();
+        processRunner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "missing"));
+
+        var provider = new BenchmarkProvenanceProvider(
+            processRunner.Object,
+            Mock.Of<IContainerEnvironmentFactory>(),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
+            isWindowsOverride: false,
+            NullLogger<BenchmarkProvenanceProvider>.Instance);
+
+        var defaultProvenance = await provider.CaptureAsync(
+            LlmProviderType.Ollama,
+            "http://localhost:11434",
+            enableStackSkills: true,
+            optimizationFlags: null,
+            ExecutionMode.BareHost);
+
+        Assert.NotNull(defaultProvenance.OptimizationFlags);
+        Assert.True(defaultProvenance.OptimizationFlags!.GuidedGrammarDecoding);
+        Assert.True(defaultProvenance.OptimizationFlags.DeterministicSymbolMap);
+        Assert.True(defaultProvenance.OptimizationFlags.SmartCliOutputFiltering);
+        Assert.True(defaultProvenance.OptimizationFlags.JitModelPreload);
+        Assert.True(defaultProvenance.OptimizationFlags.SyntheticConversationPriming);
+
+        var customFlags = new LocalOptimizationFlags { GuidedGrammarDecoding = false, JitModelPreload = false };
+        var customProvenance = await provider.CaptureAsync(
+            LlmProviderType.Ollama,
+            "http://localhost:11434",
+            enableStackSkills: false,
+            optimizationFlags: customFlags,
+            ExecutionMode.BareHost);
+
+        Assert.NotNull(customProvenance.OptimizationFlags);
+        Assert.NotSame(customFlags, customProvenance.OptimizationFlags);
+        Assert.False(customProvenance.OptimizationFlags!.GuidedGrammarDecoding);
+        Assert.False(customProvenance.OptimizationFlags.JitModelPreload);
+        Assert.True(customProvenance.OptimizationFlags.DeterministicSymbolMap);
+    }
 }

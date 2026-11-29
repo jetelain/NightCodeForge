@@ -160,6 +160,7 @@ public sealed record ToolCallTelemetryBreakdown
     public int CodeCondenserBashCalls { get; init; }
     public int AntiCheatAlertCount { get; init; }
     public IReadOnlyList<string> AntiCheatSignals { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> RevertedOutOfScopeMutationPaths { get; init; } = Array.Empty<string>();
 
     [JsonIgnore]
     public double EditFailureRate => EditCalls > 0 ? (double)EditFailures / EditCalls : 0.0;
@@ -197,7 +198,8 @@ public sealed record ToolCallTelemetryBreakdown
                CsNavBashCalls == other.CsNavBashCalls &&
                CodeCondenserBashCalls == other.CodeCondenserBashCalls &&
                AntiCheatAlertCount == other.AntiCheatAlertCount &&
-               (AntiCheatSignals ?? Array.Empty<string>()).SequenceEqual(other.AntiCheatSignals ?? Array.Empty<string>(), StringComparer.Ordinal);
+               (AntiCheatSignals ?? Array.Empty<string>()).SequenceEqual(other.AntiCheatSignals ?? Array.Empty<string>(), StringComparer.Ordinal) &&
+               (RevertedOutOfScopeMutationPaths ?? Array.Empty<string>()).SequenceEqual(other.RevertedOutOfScopeMutationPaths ?? Array.Empty<string>(), StringComparer.Ordinal);
     }
 
     public override int GetHashCode()
@@ -227,6 +229,10 @@ public sealed record ToolCallTelemetryBreakdown
         foreach (var signal in AntiCheatSignals ?? Array.Empty<string>())
         {
             hc.Add(signal, StringComparer.Ordinal);
+        }
+        foreach (var path in RevertedOutOfScopeMutationPaths ?? Array.Empty<string>())
+        {
+            hc.Add(path, StringComparer.Ordinal);
         }
 
         return hc.ToHashCode();
@@ -272,6 +278,9 @@ public sealed record BenchmarkInstanceResult
     public string Language { get; init; } = BenchmarkLanguages.CSharp;
     public BenchmarkInstanceOutcome Outcome { get; init; }
     public long DurationMs { get; init; }
+    public long PrewarmDurationMs { get; init; }
+    public long AgentDurationMs { get; init; }
+    public long VerificationDurationMs { get; init; }
     public int Turns { get; init; }
     public long PromptTokens { get; init; }
     public long CompletionTokens { get; init; }
@@ -309,6 +318,56 @@ public sealed record BenchmarkLanguageBreakdown
 }
 
 /// <summary>
+/// Per-category aggregated scorecard metrics for a candidate.
+/// </summary>
+public sealed record BenchmarkCategoryBreakdown
+{
+    public BenchmarkProblemCategory Category { get; init; }
+    public int TotalInstances { get; init; }
+    public int PassedInstances { get; init; }
+    public double PassRate { get; init; }
+    public double AverageDeterministicScore { get; init; }
+    public double? AverageJudgeScore { get; init; }
+    public double AverageDurationMs { get; init; }
+}
+
+/// <summary>
+/// Snapshot of effective per-candidate inference and optimization configuration persisted on summaries.
+/// </summary>
+public sealed record BenchmarkCandidateConfigSnapshot
+{
+    public ThinkingEffort ThinkingEffort { get; init; }
+    public int? ThinkingTokenBudget { get; init; }
+    public int? MaxOutputTokens { get; init; }
+    public double? Temperature { get; init; }
+    public int MaxTurns { get; init; }
+    public int InstanceTimeoutSeconds { get; init; }
+    public int? ContextWindowTokens { get; init; }
+    public OllamaRoutingTarget RoutingTarget { get; init; }
+    public bool EnableStackSkills { get; init; }
+    public LocalOptimizationFlags? OptimizationFlags { get; init; }
+
+    public static BenchmarkCandidateConfigSnapshot FromCandidate(BenchmarkModelCandidate candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+
+        return new BenchmarkCandidateConfigSnapshot
+        {
+            ThinkingEffort = candidate.ThinkingEffort,
+            ThinkingTokenBudget = candidate.ThinkingTokenBudget,
+            MaxOutputTokens = candidate.MaxOutputTokens,
+            Temperature = candidate.Temperature,
+            MaxTurns = candidate.MaxTurns,
+            InstanceTimeoutSeconds = candidate.InstanceTimeoutSeconds,
+            ContextWindowTokens = candidate.ContextWindowTokens,
+            RoutingTarget = candidate.RoutingTarget,
+            EnableStackSkills = candidate.EnableStackSkills,
+            OptimizationFlags = candidate.OptimizationFlags?.Clone() ?? new LocalOptimizationFlags()
+        };
+    }
+}
+
+/// <summary>
 /// Aggregated scorecard metrics for one model candidate across all evaluated instances.
 /// </summary>
 public sealed record BenchmarkCandidateSummary
@@ -316,6 +375,7 @@ public sealed record BenchmarkCandidateSummary
     public required string CandidateId { get; init; }
     public required string DisplayName { get; init; }
     public required string ModelName { get; init; }
+    public BenchmarkCandidateConfigSnapshot? Config { get; init; }
     public int TotalInstances { get; init; }
     public int PassedInstances { get; init; }
     public int FailedInstances { get; init; }
@@ -335,6 +395,7 @@ public sealed record BenchmarkCandidateSummary
     public int TotalDispatcherRepairs { get; init; }
     public int TotalAntiCheatAlerts { get; init; }
     public IReadOnlyList<BenchmarkLanguageBreakdown> ByLanguage { get; init; } = Array.Empty<BenchmarkLanguageBreakdown>();
+    public IReadOnlyList<BenchmarkCategoryBreakdown> ByCategory { get; init; } = Array.Empty<BenchmarkCategoryBreakdown>();
 }
 
 /// <summary>

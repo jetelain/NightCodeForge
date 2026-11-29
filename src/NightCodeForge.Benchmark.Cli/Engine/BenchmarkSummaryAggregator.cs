@@ -3,8 +3,8 @@ using NightCodeForge.Benchmark.Cli.Models;
 namespace NightCodeForge.Benchmark.Cli.Engine;
 
 /// <summary>
-/// Aggregates per-instance benchmark telemetry and outcomes into candidate-level scorecards
-/// and language breakdowns.
+/// Aggregates per-instance benchmark telemetry and outcomes into candidate-level scorecards,
+/// language breakdowns, and category breakdowns.
 /// </summary>
 public static class BenchmarkSummaryAggregator
 {
@@ -28,7 +28,7 @@ public static class BenchmarkSummaryAggregator
                 .Where(r => string.Equals(r.CandidateId, candidate.CandidateId, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            summaries.Add(AggregateCandidate(candidate, candidateResults));
+            summaries.Add(AggregateCandidate(candidate, candidateResults, includeConfigSnapshot: true));
         }
 
         // Include any candidates present in resumed results that were not in the current request list
@@ -42,7 +42,7 @@ public static class BenchmarkSummaryAggregator
                 DisplayName = first.ModelName,
                 ModelName = first.ModelName
             };
-            summaries.Add(AggregateCandidate(syntheticCandidate, extraGroup.ToList()));
+            summaries.Add(AggregateCandidate(syntheticCandidate, extraGroup.ToList(), includeConfigSnapshot: false));
         }
 
         return new BenchmarkRunReport
@@ -57,10 +57,20 @@ public static class BenchmarkSummaryAggregator
 
     public static BenchmarkCandidateSummary AggregateCandidate(
         BenchmarkModelCandidate candidate,
-        IReadOnlyList<BenchmarkInstanceResult> results)
+        IReadOnlyList<BenchmarkInstanceResult> results) =>
+        AggregateCandidate(candidate, results, includeConfigSnapshot: true);
+
+    internal static BenchmarkCandidateSummary AggregateCandidate(
+        BenchmarkModelCandidate candidate,
+        IReadOnlyList<BenchmarkInstanceResult> results,
+        bool includeConfigSnapshot)
     {
         ArgumentNullException.ThrowIfNull(candidate);
         ArgumentNullException.ThrowIfNull(results);
+
+        var configSnapshot = includeConfigSnapshot
+            ? BenchmarkCandidateConfigSnapshot.FromCandidate(candidate)
+            : null;
 
         if (results.Count == 0)
         {
@@ -68,7 +78,8 @@ public static class BenchmarkSummaryAggregator
             {
                 CandidateId = candidate.CandidateId,
                 DisplayName = candidate.EffectiveDisplayName,
-                ModelName = candidate.ModelName
+                ModelName = candidate.ModelName,
+                Config = configSnapshot
             };
         }
 
@@ -108,6 +119,27 @@ public static class BenchmarkSummaryAggregator
             })
             .ToList();
 
+        var byCategory = results
+            .GroupBy(r => r.Category)
+            .OrderBy(g => (int)g.Key)
+            .Select(g =>
+            {
+                var groupList = g.ToList();
+                var groupJudge = groupList.Where(r => r.JudgeScore.HasValue).ToList();
+                int groupPassed = groupList.Count(r => r.Outcome == BenchmarkInstanceOutcome.Passed);
+                return new BenchmarkCategoryBreakdown
+                {
+                    Category = g.Key,
+                    TotalInstances = groupList.Count,
+                    PassedInstances = groupPassed,
+                    PassRate = (double)groupPassed / groupList.Count,
+                    AverageDeterministicScore = groupList.Average(r => r.DeterministicScore),
+                    AverageJudgeScore = groupJudge.Count > 0 ? groupJudge.Average(r => r.JudgeScore!.Value) : null,
+                    AverageDurationMs = groupList.Average(r => r.DurationMs)
+                };
+            })
+            .ToList();
+
         var tokenCounts = results
             .Select(ResolveEffectiveTokens)
             .Where(t => t > 0)
@@ -121,6 +153,7 @@ public static class BenchmarkSummaryAggregator
             CandidateId = candidate.CandidateId,
             DisplayName = candidate.EffectiveDisplayName,
             ModelName = candidate.ModelName,
+            Config = configSnapshot,
             TotalInstances = total,
             PassedInstances = passed,
             FailedInstances = failed,
@@ -139,7 +172,8 @@ public static class BenchmarkSummaryAggregator
             TotalCodeCondenserBashCalls = results.Sum(r => r.Telemetry.CodeCondenserBashCalls),
             TotalDispatcherRepairs = results.Sum(r => r.Telemetry.DispatcherRepairs),
             TotalAntiCheatAlerts = results.Sum(r => r.Telemetry.AntiCheatAlertCount),
-            ByLanguage = byLanguage
+            ByLanguage = byLanguage,
+            ByCategory = byCategory
         };
     }
 

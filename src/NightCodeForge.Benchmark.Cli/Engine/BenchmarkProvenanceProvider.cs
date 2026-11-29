@@ -99,7 +99,7 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
             ProviderType: providerType,
             Endpoint: endpoint ?? string.Empty,
             EnableStackSkills: enableStackSkills,
-            OptimizationFlags: optimizationFlags?.Clone(),
+            OptimizationFlags: optimizationFlags?.Clone() ?? new LocalOptimizationFlags(),
             DetectedToolVersions: toolVersions);
     }
 

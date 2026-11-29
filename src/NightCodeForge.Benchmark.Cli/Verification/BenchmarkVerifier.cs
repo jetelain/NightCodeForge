@@ -802,10 +802,10 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         {
             var revertedSummary = string.Join(", ", outcome.RevertedOutOfScopeEditPaths);
             _logger.LogWarning(
-                "TaskReview instance '{InstanceId}' invoked mid-run edit/write tool call(s) outside docs/tasks/ that were reverted before completion: {Paths}",
+                "TaskReview instance '{InstanceId}' invoked mid-run edit/write/bash mutation(s) outside docs/tasks/ that were reverted before completion: {Paths}",
                 instance.InstanceId,
                 revertedSummary);
-            verificationDiagnostic = $"[WARNING] Mid-run edit/write tool call(s) targeted out-of-scope path(s) outside docs/tasks/ that were reverted before completion: {revertedSummary}";
+            verificationDiagnostic = $"[WARNING] Mid-run edit/write/bash mutation(s) targeted out-of-scope path(s) outside docs/tasks/ that were reverted before completion: {revertedSummary}";
         }
 
         BenchmarkJudgeResult? judgeResult = null;

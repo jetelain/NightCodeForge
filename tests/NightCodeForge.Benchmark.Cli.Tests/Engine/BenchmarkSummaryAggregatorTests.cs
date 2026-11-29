@@ -1,5 +1,6 @@
 using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
+using NightCodeForge.Core.Domain;
 
 namespace NightCodeForge.Benchmark.Cli.Tests.Engine;
 
@@ -229,5 +230,126 @@ public sealed class BenchmarkSummaryAggregatorTests
 
         var summary = BenchmarkSummaryAggregator.AggregateCandidate(candidate, results);
         Assert.Equal(3, summary.TotalAntiCheatAlerts);
+    }
+
+    [Fact]
+    public void AggregateCandidate_PopulatesConfigSnapshotInEmptyAndNonEmptyPaths_AndLeavesSyntheticResumedConfigNull()
+    {
+        var candidate = new BenchmarkModelCandidate
+        {
+            CandidateId = "cand-cfg",
+            DisplayName = "Candidate Cfg",
+            ModelName = "qwen3.8:27b",
+            ThinkingEffort = ThinkingEffort.High,
+            ThinkingTokenBudget = 8192,
+            MaxOutputTokens = 4096,
+            Temperature = 0.2,
+            MaxTurns = 60,
+            InstanceTimeoutSeconds = 900,
+            ContextWindowTokens = 65536,
+            RoutingTarget = Core.Domain.OllamaRoutingTarget.Local,
+            EnableStackSkills = false,
+            OptimizationFlags = null
+        };
+
+        var emptySummary = BenchmarkSummaryAggregator.AggregateCandidate(candidate, Array.Empty<BenchmarkInstanceResult>());
+        Assert.NotNull(emptySummary.Config);
+        Assert.Equal(ThinkingEffort.High, emptySummary.Config!.ThinkingEffort);
+        Assert.Equal(8192, emptySummary.Config.ThinkingTokenBudget);
+        Assert.Equal(4096, emptySummary.Config.MaxOutputTokens);
+        Assert.Equal(0.2, emptySummary.Config.Temperature);
+        Assert.Equal(60, emptySummary.Config.MaxTurns);
+        Assert.Equal(900, emptySummary.Config.InstanceTimeoutSeconds);
+        Assert.Equal(65536, emptySummary.Config.ContextWindowTokens);
+        Assert.Equal(Core.Domain.OllamaRoutingTarget.Local, emptySummary.Config.RoutingTarget);
+        Assert.False(emptySummary.Config.EnableStackSkills);
+        Assert.NotNull(emptySummary.Config.OptimizationFlags);
+        Assert.True(emptySummary.Config.OptimizationFlags!.GuidedGrammarDecoding);
+
+        var results = new List<BenchmarkInstanceResult>
+        {
+            new()
+            {
+                InstanceId = "impl-1",
+                CandidateId = "cand-cfg",
+                ModelName = "qwen3.8:27b",
+                Category = BenchmarkProblemCategory.Implementation,
+                Language = BenchmarkLanguages.CSharp,
+                Outcome = BenchmarkInstanceOutcome.Passed,
+                DurationMs = 1000,
+                DeterministicScore = 1.0
+            },
+            new()
+            {
+                InstanceId = "cr-1",
+                CandidateId = "cand-cfg",
+                ModelName = "qwen3.8:27b",
+                Category = BenchmarkProblemCategory.CodeReview,
+                Language = BenchmarkLanguages.Rust,
+                Outcome = BenchmarkInstanceOutcome.Failed,
+                DurationMs = 2000,
+                DeterministicScore = 0.4,
+                JudgeScore = 0.6
+            },
+            new()
+            {
+                InstanceId = "tr-1",
+                CandidateId = "cand-cfg",
+                ModelName = "qwen3.8:27b",
+                Category = BenchmarkProblemCategory.TaskReview,
+                Language = BenchmarkLanguages.Python,
+                Outcome = BenchmarkInstanceOutcome.Passed,
+                DurationMs = 3000,
+                DeterministicScore = 1.0,
+                JudgeScore = 0.9
+            },
+            new()
+            {
+                InstanceId = "resumed-extra-1",
+                CandidateId = "resumed-only-cand",
+                ModelName = "legacy-model",
+                Category = BenchmarkProblemCategory.Implementation,
+                Language = BenchmarkLanguages.CSharp,
+                Outcome = BenchmarkInstanceOutcome.Passed,
+                DurationMs = 500,
+                DeterministicScore = 1.0
+            }
+        };
+
+        var provenance = new BenchmarkRunProvenance(
+            "0.1.0",
+            "deadbeef",
+            "feat/bench",
+            DateTimeOffset.UtcNow,
+            Core.Domain.LlmProviderType.Ollama,
+            "http://localhost:11434",
+            true,
+            new Core.Domain.LocalOptimizationFlags());
+
+        var report = BenchmarkSummaryAggregator.BuildReport("suite", "dataset.jsonl", provenance, [candidate], results);
+
+        var mainSummary = Assert.Single(report.Summaries, s => s.CandidateId == "cand-cfg");
+        Assert.NotNull(mainSummary.Config);
+        Assert.Equal(3, mainSummary.ByCategory.Count);
+        Assert.Equal(
+            [BenchmarkProblemCategory.Implementation, BenchmarkProblemCategory.CodeReview, BenchmarkProblemCategory.TaskReview],
+            mainSummary.ByCategory.Select(c => c.Category).ToArray());
+
+        Assert.Equal(1, mainSummary.ByCategory[0].TotalInstances);
+        Assert.Equal(1.0, mainSummary.ByCategory[0].PassRate, 4);
+        Assert.Null(mainSummary.ByCategory[0].AverageJudgeScore);
+
+        Assert.Equal(1, mainSummary.ByCategory[1].TotalInstances);
+        Assert.Equal(0.0, mainSummary.ByCategory[1].PassRate, 4);
+        Assert.Equal(0.4, mainSummary.ByCategory[1].AverageDeterministicScore, 4);
+        Assert.Equal(0.6, mainSummary.ByCategory[1].AverageJudgeScore!.Value, 4);
+
+        Assert.Equal(1, mainSummary.ByCategory[2].TotalInstances);
+        Assert.Equal(1.0, mainSummary.ByCategory[2].PassRate, 4);
+        Assert.Equal(0.9, mainSummary.ByCategory[2].AverageJudgeScore!.Value, 4);
+
+        var syntheticSummary = Assert.Single(report.Summaries, s => s.CandidateId == "resumed-only-cand");
+        Assert.Null(syntheticSummary.Config);
+        Assert.Single(syntheticSummary.ByCategory);
     }
 }

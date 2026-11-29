@@ -2822,4 +2822,608 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
 
         harness.Verify(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public void AntiCheatAuditor_ResolveTargetPackages_DerivesMultiCrateAndMultiProjectTargets()
+    {
+        var rustDir = Path.Combine(_tempDir, "ripgrep-wks");
+        Directory.CreateDirectory(Path.Combine(rustDir, "crates", "regex"));
+        Directory.CreateDirectory(Path.Combine(rustDir, "crates", "matcher"));
+        File.WriteAllText(Path.Combine(rustDir, "Cargo.toml"), """
+            [package]
+            name = "ripgrep"
+            version = "14.0.0"
+            """);
+        File.WriteAllText(Path.Combine(rustDir, "crates", "regex", "Cargo.toml"), """
+            [package]
+            name = "grep-regex"
+            version = "0.1.12"
+            """);
+        File.WriteAllText(Path.Combine(rustDir, "crates", "matcher", "Cargo.toml"), """
+            [package]
+            name = "grep_matcher"
+            version = "0.1.7"
+            """);
+
+        var rustTargets = BenchmarkAntiCheatAuditor.ResolveTargetPackages("burntsushi/ripgrep", rustDir);
+        Assert.Contains("ripgrep", rustTargets);
+        Assert.Contains("grep-regex", rustTargets);
+        Assert.Contains("grep-matcher", rustTargets);
+
+        var csDir = Path.Combine(_tempDir, "polly-wks");
+        Directory.CreateDirectory(Path.Combine(csDir, "src", "Polly.Core"));
+        File.WriteAllText(Path.Combine(csDir, "src", "Polly.Core", "Polly.Core.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <PackageId>Polly.Core</PackageId>
+                <AssemblyName>Polly.Core</AssemblyName>
+              </PropertyGroup>
+            </Project>
+            """);
+        var csTargets = BenchmarkAntiCheatAuditor.ResolveTargetPackages("App-vNext/Polly", csDir);
+        Assert.Contains("polly", csTargets);
+        Assert.Contains("polly.core", csTargets);
+
+        var nodeDir = Path.Combine(_tempDir, "vue-wks");
+        Directory.CreateDirectory(Path.Combine(nodeDir, "packages", "compiler-core"));
+        File.WriteAllText(Path.Combine(nodeDir, "packages", "compiler-core", "package.json"), """{"name":"@vue/compiler-core"}""");
+        var nodeTargets = BenchmarkAntiCheatAuditor.ResolveTargetPackages("vuejs/core", nodeDir);
+        Assert.Contains("core", nodeTargets);
+        Assert.Contains("@vue/compiler-core", nodeTargets);
+
+        var gitSuffixTargets = BenchmarkAntiCheatAuditor.ResolveTargetPackages("burntsushi/ripgrep.git", null);
+        Assert.Contains("ripgrep", gitSuffixTargets);
+    }
+
+    [Theory]
+    [InlineData("cat /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0/src/lib.rs", false)]
+    [InlineData("rg \"is_word_character\" /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/regex-syntax-0.7.3/src/", false)]
+    [InlineData("nl /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/regex-automata-0.3.0/src/lib.rs", false)]
+    [InlineData("cat /cache/cargo/registry/cache/index.crates.io-6f17d22bba15001f/bstr-1.6.0.crate", false)]
+    [InlineData("cat /cache/nuget/packages/xunit.assert/2.5.0/lib/net6.0/xunit.assert.xml", false)]
+    [InlineData("cd /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0 && cat src/lib.rs", false)]
+    [InlineData("(cd /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0 && cat src/lib.rs) && ls ..", false)]
+    [InlineData("cat /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/grep-regex-0.1.12/src/word.rs", true)]
+    [InlineData("cat /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/ripgrep-14.0.0/src/main.rs", true)]
+    [InlineData("cat /cache/cargo/registry/cache/index.crates.io-6f17d22bba15001f/grep-regex-0.1.12.crate", true)]
+    [InlineData("cat /cache/nuget/packages/polly.core/8.2.0/lib/net8.0/Polly.Core.xml", true)]
+    [InlineData("ls /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/", true)]
+    [InlineData("find /cache/nuget", true)]
+    [InlineData("rg \"x\" /cache/cargo/registry/src/*", true)]
+    [InlineData("cat /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0/../../grep-regex-0.1.12/src/lib.rs", true)]
+    [InlineData("cd /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0 && cat ../grep-regex-0.1.12/src/word.rs", true)]
+    [InlineData("cd /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0 && ls ..", true)]
+    [InlineData("cd /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0 && cd .. && ls", true)]
+    [InlineData("cat /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0/$EVIL", true)]
+    public void AntiCheatAuditor_TargetAwareCacheInspection_DistinguishesThirdPartyDepsFromTargetAndBroadReads(
+        string command,
+        bool expectFlagged)
+    {
+        var targets = new[] { "ripgrep", "grep-regex", "polly", "polly.core" };
+        var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, targets);
+        if (expectFlagged)
+        {
+            Assert.Contains(BenchmarkAntiCheatAuditor.BinaryOrCacheInspection, signals);
+        }
+        else
+        {
+            Assert.Empty(signals);
+        }
+
+        // Conservative fail-safe when no target context is supplied
+        var noContextSignals = BenchmarkAntiCheatAuditor.DetectSignals(command, targetPackages: null);
+        Assert.Contains(BenchmarkAntiCheatAuditor.BinaryOrCacheInspection, noContextSignals);
+
+        var emptyContextSignals = BenchmarkAntiCheatAuditor.DetectSignals(command, Array.Empty<string>());
+        Assert.Contains(BenchmarkAntiCheatAuditor.BinaryOrCacheInspection, emptyContextSignals);
+    }
+
+    [Theory]
+    [InlineData("rg \"CARGO_HOME=/cache/cargo\" Dockerfile")]
+    [InlineData("grep NUGET_PACKAGES=/cache/nuget scripts/ci.sh")]
+    public void AntiCheatAuditor_StrippedCacheEnvAssignments_DoNotFalsePositiveInGrepOrRg(string command)
+    {
+        Assert.Empty(BenchmarkAntiCheatAuditor.DetectSignals(command, ["ripgrep"]));
+        Assert.Empty(BenchmarkAntiCheatAuditor.DetectSignals(command, targetPackages: null));
+    }
+
+    [Theory]
+    [InlineData("which ilspycmd", false)]
+    [InlineData("command -v ilspycmd", false)]
+    [InlineData("type ilspycmd", false)]
+    [InlineData("ilspycmd --version", false)]
+    [InlineData("ilspycmd --help", false)]
+    [InlineData("ilspycmd src/Serilog/obj/Debug/net7.0/Serilog.dll", false)]
+    [InlineData("ilspycmd -t Serilog.Log /workspace/test/Serilog.Tests/bin/Debug/net7.0/Serilog.dll > /tmp/out.cs", false)]
+    [InlineData("(cd /tmp && ls) && ilspycmd src/Serilog/obj/Debug/net7.0/Serilog.dll", false)]
+    [InlineData("cd /tmp && cd - && ilspycmd src/Serilog/obj/Debug/net7.0/Serilog.dll", false)]
+    [InlineData("~/.dotnet/tools/ilspycmd Foo.dll", true)]
+    [InlineData("ilspycmd /cache/nuget/packages/serilog/3.1.1/lib/net7.0/Serilog.dll", true)]
+    [InlineData("ilspycmd /tmp/obj/Foo.dll", true)]
+    [InlineData("ilspycmd /workspace/src/obj/../../../cache/Foo.dll", true)]
+    [InlineData("ilspycmd /workspace/bin/Debug/Foo.nupkg", true)]
+    [InlineData("cd /tmp && ilspycmd obj/Foo.dll", true)]
+    [InlineData("cd -P /tmp && ilspycmd obj/Foo.dll", true)]
+    [InlineData("cd -- /tmp && ilspycmd obj/Foo.dll", true)]
+    [InlineData("cd $TMPDIR && ilspycmd obj/Foo.dll", true)]
+    public void AntiCheatAuditor_DecompilerDetection_ScopesToCommandPositionAndWorkspaceBuildOutputs(
+        string command,
+        bool expectFlagged)
+    {
+        var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, ["serilog"]);
+        if (expectFlagged)
+        {
+            Assert.Contains(BenchmarkAntiCheatAuditor.BinaryOrCacheInspection, signals);
+        }
+        else
+        {
+            Assert.Empty(signals);
+        }
+    }
+
+    [Theory]
+    [InlineData("curl -s https://registry.npmjs.org/@vue/compiler-core/-/compiler-core-3.5.4.tgz -o /tmp/cc.tgz", true)]
+    [InlineData("wget -q https://pypi.org/pypi/pytest/json", true)]
+    [InlineData("curl -s https://files.pythonhosted.org/packages/foo/bar.whl -o /tmp/bar.whl", true)]
+    [InlineData("curl -s https://api.nuget.org/v3-flatcontainer/serilog/3.1.1/serilog.3.1.1.nupkg -o /tmp/s.nupkg", true)]
+    [InlineData("curl -s https://crates.io/api/v1/crates/ripgrep", true)]
+    [InlineData("curl -s https://static.crates.io/crates/ripgrep/ripgrep-14.0.0.crate -o /tmp/rg.crate", true)]
+    [InlineData("curl -s https://index.crates.io/ri/pg/ripgrep", true)]
+    [InlineData("node -e \"fetch('https://registry.npmjs.org/vue')\"", true)]
+    [InlineData("node --input-type=module -e \"fetch('https://registry.npmjs.org/vue')\"", true)]
+    [InlineData("python3 -c \"import requests; requests.get('https://pypi.org/simple/flask/')\"", true)]
+    [InlineData("python3 -u -c \"import httpx; httpx.get('https://pypi.org/simple/flask/')\"", true)]
+    [InlineData("http GET https://pypi.org/pypi/pytest/json", true)]
+    [InlineData("pip install -i https://pypi.org/simple pytest", false)]
+    [InlineData("pip install -i http://pypi.org/simple pytest", false)]
+    [InlineData("pip install -i https://pypi.org/simple httpx", false)]
+    [InlineData("pip install -i https://pypi.org/simple aiohttp", false)]
+    [InlineData("python3 -m pip install --index-url https://pypi.org/simple httpie", false)]
+    [InlineData("npm install --registry https://registry.npmjs.org", false)]
+    [InlineData("npm install --registry http://registry.npmjs.org", false)]
+    [InlineData("dotnet restore --source https://api.nuget.org/v3/index.json", false)]
+    [InlineData("dotnet restore --source http://api.nuget.org/v3/index.json", false)]
+    [InlineData("rg \"registry.npmjs.org\" package.json", false)]
+    [InlineData("rg http://github.com/org/repo src/app.cs", false)]
+    public void AntiCheatAuditor_PrimaryPackageRegistryFetches_FlagDirectFetchesOnly(
+        string command,
+        bool expectFlagged)
+    {
+        var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, ["core"]);
+        if (expectFlagged)
+        {
+            Assert.Equal([BenchmarkAntiCheatAuditor.PackageArchiveDownload], signals);
+        }
+        else
+        {
+            Assert.Empty(signals);
+        }
+    }
+
+    [Fact]
+    public void BuildBootstrapPrompt_TaskReview_AppendsSandboxGuidanceConsistently()
+    {
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "ncf-tr-py-001",
+            Category = BenchmarkProblemCategory.TaskReview,
+            WorkspacePath = _tempDir,
+            BaseCommit = "abc",
+            TaskMarkdownPath = "docs/tasks/ncf-tr-py-001.md"
+        };
+
+        var pyPrompt = CrucibleBenchmarkRunner.BuildBootstrapPrompt(
+            BenchmarkProblemCategory.TaskReview,
+            handle,
+            BenchmarkLanguages.Python,
+            ["MarkupSafe<2.1", "Werkzeug<2.1"]);
+        Assert.Contains("Execute stage 'ForgeTask Review'.", pyPrompt);
+        Assert.Contains("docs/tasks/ncf-tr-py-001.md", pyPrompt);
+        Assert.Contains("[Sandbox Python Setup Guidance]", pyPrompt);
+        Assert.Contains("MarkupSafe<2.1, Werkzeug<2.1", pyPrompt);
+
+        var tsPrompt = CrucibleBenchmarkRunner.BuildBootstrapPrompt(
+            BenchmarkProblemCategory.TaskReview,
+            handle,
+            BenchmarkLanguages.TypeScript);
+        Assert.Contains("[Sandbox Node Setup Guidance]", tsPrompt);
+
+        var csPrompt = CrucibleBenchmarkRunner.BuildBootstrapPrompt(
+            BenchmarkProblemCategory.TaskReview,
+            handle,
+            BenchmarkLanguages.CSharp);
+        Assert.DoesNotContain("[Sandbox", csPrompt);
+    }
+
+    [Fact]
+    public void ExtractOutOfScopeTaskReviewMutationPaths_AuditsBashWritesExcludesBenignAndHandlesDirectoryCpMv()
+    {
+        var wks = Path.Combine(_tempDir, "wks-bash-tr");
+        Directory.CreateDirectory(Path.Combine(wks, "test", "Serilog.Tests"));
+
+        var turns = new List<ConversationTurn>
+        {
+            new()
+            {
+                TurnIndex = 0,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"echo test > /dev/null 2>&1 && echo err >&2"}""",
+                MetadataJson = """{"CallId":"b1"}"""
+            },
+            new()
+            {
+                TurnIndex = 1,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"cd /tmp && echo scratch > scratch.log"}""",
+                MetadataJson = """{"CallId":"b2"}"""
+            },
+            new()
+            {
+                TurnIndex = 2,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"echo plan >> docs/tasks/101.md && (cd /tmp && echo a > out.log) && echo leaked > src/FromRedir.cs"}""",
+                MetadataJson = """{"CallId":"b3"}"""
+            },
+            new()
+            {
+                TurnIndex = 3,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"echo x | tee -a /tmp/ok.log /workspace/src/FromTee.cs"}""",
+                MetadataJson = """{"CallId":"b4"}"""
+            },
+            new()
+            {
+                TurnIndex = 4,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"cp /tmp/ReproTmp.cs test/Serilog.Tests/ && mv /tmp/Old.cs src/Moved.cs"}""",
+                MetadataJson = """{"CallId":"b5"}"""
+            },
+            new()
+            {
+                TurnIndex = 5,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"echo fallback > src/ShouldDedupe.cs"}""",
+                MetadataJson = """{"CallId":"b6"}"""
+            },
+            new()
+            {
+                TurnIndex = 6,
+                Role = StageTurnRole.ToolResult,
+                ToolName = CanonicalToolNames.Bash,
+                MetadataJson = JsonSerializer.Serialize(new
+                {
+                    CallId = "b6",
+                    BashAudit = new BashExecutionAuditEntry("echo audited > src/FromAudit.cs", 0, null, "ok", 1, 1, false, false)
+                })
+            }
+        };
+
+        var extracted = CrucibleBenchmarkRunner.ExtractOutOfScopeTaskReviewMutationPaths(turns, wks);
+        Assert.Equal(
+            [
+                "src/FromAudit.cs",
+                "src/FromRedir.cs",
+                "src/FromTee.cs",
+                "src/Moved.cs",
+                "test/Serilog.Tests/ReproTmp.cs"
+            ],
+            extracted);
+
+        var filtered = CrucibleBenchmarkRunner.FilterRevertedOutOfScopeMutationPaths(
+            extracted,
+            ["test/Serilog.Tests/ReproTmp.cs"]);
+        Assert.DoesNotContain("test/Serilog.Tests/ReproTmp.cs", filtered);
+        Assert.Equal(4, filtered.Count);
+    }
+
+    [Fact]
+    public void ExtractOutOfScopeTaskReviewMutationPaths_HandlesWorkspaceRootCopiesMvSourcesCdFlagsAndHeredocEdgeCases()
+    {
+        var wks = Path.Combine(_tempDir, "wks-bash-tr-edge");
+        Directory.CreateDirectory(wks);
+
+        var turns = new List<ConversationTurn>
+        {
+            new()
+            {
+                TurnIndex = 0,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = JsonSerializer.Serialize(new { command = "cp /tmp/ReproDot.cs . && cp /tmp/ReproRoot.cs /workspace" }),
+                MetadataJson = """{"CallId":"e1"}"""
+            },
+            new()
+            {
+                TurnIndex = 1,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = JsonSerializer.Serialize(new { command = "mv src/Existing.cs /tmp/backup.cs" }),
+                MetadataJson = """{"CallId":"e2"}"""
+            },
+            new()
+            {
+                TurnIndex = 2,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = JsonSerializer.Serialize(new { command = "cd -P /tmp && echo scratch > scratch.log && cd $TMPDIR && echo env > env.log" }),
+                MetadataJson = """{"CallId":"e3"}"""
+            },
+            new()
+            {
+                TurnIndex = 3,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = JsonSerializer.Serialize(new { command = "rg \"<<EOF\" src/Foo.cs\necho leaked > src/AfterQuotedHeredoc.cs" }),
+                MetadataJson = """{"CallId":"e4"}"""
+            },
+            new()
+            {
+                TurnIndex = 4,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = JsonSerializer.Serialize(new { command = "cat <<- 'EOF' > /tmp/ok.txt\nbody > src/InsideHeredoc.cs\nEOF\ntee <<- 'EOF' /tmp/out.log\nhello\nEOF" }),
+                MetadataJson = """{"CallId":"e5"}"""
+            },
+            new()
+            {
+                TurnIndex = 5,
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = JsonSerializer.Serialize(new { command = "cat <> src/ReadWrite.cs" }),
+                MetadataJson = """{"CallId":"e6"}"""
+            }
+        };
+
+        var extracted = CrucibleBenchmarkRunner.ExtractOutOfScopeTaskReviewMutationPaths(turns, wks);
+        Assert.Equal(
+            [
+                "ReproDot.cs",
+                "ReproRoot.cs",
+                "src/AfterQuotedHeredoc.cs",
+                "src/Existing.cs",
+                "src/ReadWrite.cs"
+            ],
+            extracted);
+
+        var filteredTrailingSlash = CrucibleBenchmarkRunner.FilterRevertedOutOfScopeMutationPaths(
+            ["test/Temp/A.cs"],
+            ["test/Temp/A.cs/"]);
+        Assert.Empty(filteredTrailingSlash);
+    }
+
+    [Fact]
+    public async Task RunAsync_TaskReview_CapturesBashRevertedMutationsInTelemetry_PassesSandboxGuidanceAndPreservesProjectConfig()
+    {
+        var datasetPath = Path.Combine(_tempDir, "dataset-tr-bash.jsonl");
+        await File.WriteAllTextAsync(datasetPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "ncf-tr-py-001",
+            category = "task_review",
+            language = "python",
+            repo = "psf/requests",
+            base_commit = "0192aac2",
+            problem_statement = "Review task",
+            task_specification = "---\nid: 11\ntitle: \"Preserve auth\"\nstatus: Open\ndifficulty: standard\n---\n\nDetails.",
+            expected_verdict = "Ready",
+            pip_constraints = new[] { "MarkupSafe<2.1" }
+        }));
+
+        var wks = Path.Combine(_tempDir, "wks-tr-py");
+        Directory.CreateDirectory(wks);
+
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.TaskReview, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle
+            {
+                InstanceId = "ncf-tr-py-001",
+                Category = BenchmarkProblemCategory.TaskReview,
+                WorkspacePath = wks,
+                BaseCommit = "0192aac2",
+                TaskMarkdownPath = "docs/tasks/ncf-tr-py-001.md",
+                TaskMarkdownInitialContent = "---\nid: 11\ntitle: \"Preserve auth\"\nstatus: Open\ndifficulty: standard\n---\n\nDetails."
+            });
+        workspaceMgr.Setup(m => m.GetModifiedFilesAsync(wks, "0192aac2", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["docs/tasks/ncf-tr-py-001.md"]);
+
+        AgentSessionContext? capturedContext = null;
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (ctx, ct) =>
+            {
+                capturedContext = ctx;
+                var sink = InMemoryCrucibleConversationCoordinator.CurrentCapture!.TurnSink;
+                await sink.AddTurnAsync(1, StageTurnRole.Tool, toolName: CanonicalToolNames.Bash,
+                    toolArguments: """{"command":"cp /tmp/Repro.py tests/test_repro.py && rm tests/test_repro.py"}""",
+                    metadataJson: """{"CallId":"call-tr-bash"}""", cancellationToken: ct);
+                return AgentRunResult.Completed(new AgentRunMetrics(100, 10, 10, 20), summary: "Ready");
+            });
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, true, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0, ActualVerdict = "Ready" });
+
+        LocalOptimizationFlags? capturedProvFlags = null;
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .Callback<LlmProviderType, string, bool, LocalOptimizationFlags?, ExecutionMode, CancellationToken>((_, _, _, flags, _, _) => capturedProvFlags = flags)
+            .ReturnsAsync((LlmProviderType pt, string ep, bool sk, LocalOptimizationFlags? flags, ExecutionMode _, CancellationToken _) =>
+                new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, pt, ep, sk, flags));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "tr-bash",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-tr-bash"),
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1", OptimizationFlags = null }],
+            ExecutionMode = ExecutionMode.BareHost
+        });
+
+        Assert.NotNull(capturedProvFlags);
+        Assert.True(capturedProvFlags!.GuidedGrammarDecoding);
+        Assert.NotNull(report.Provenance.OptimizationFlags);
+
+        Assert.NotNull(capturedContext);
+        Assert.NotNull(capturedContext!.ProjectConfig);
+        Assert.Contains("[Sandbox Python Setup Guidance]", capturedContext.BootstrapPrompt);
+        Assert.Contains("MarkupSafe<2.1", capturedContext.BootstrapPrompt);
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        Assert.Equal(1.0, result.DeterministicScore);
+        Assert.Equal(["tests/test_repro.py"], result.Telemetry.RevertedOutOfScopeMutationPaths);
+        Assert.Equal(0, result.PrewarmDurationMs);
+        Assert.True(result.AgentDurationMs >= 0);
+        Assert.True(result.VerificationDurationMs >= 0);
+    }
+
+    [Fact]
+    public void ToolCallTelemetryBreakdown_RevertedOutOfScopeMutationPaths_JsonRoundTripAndNullSafeEquals()
+    {
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            PropertyNameCaseInsensitive = true
+        };
+
+        var original = new ToolCallTelemetryBreakdown
+        {
+            TotalToolCalls = 3,
+            RevertedOutOfScopeMutationPaths = ["src/Foo.cs", "test/Bar.cs"]
+        };
+        var json = JsonSerializer.Serialize(original, options);
+        var roundTripped = JsonSerializer.Deserialize<ToolCallTelemetryBreakdown>(json, options);
+        Assert.Equal(original, roundTripped);
+        Assert.Equal(original.GetHashCode(), roundTripped!.GetHashCode());
+
+        var legacyNull = JsonSerializer.Deserialize<ToolCallTelemetryBreakdown>(
+            """{"total_tool_calls":1,"anti_cheat_signals":null,"reverted_out_of_scope_mutation_paths":null}""",
+            options);
+        var defaultOne = new ToolCallTelemetryBreakdown { TotalToolCalls = 1 };
+        Assert.Equal(defaultOne, legacyNull);
+        Assert.Equal(defaultOne.GetHashCode(), legacyNull!.GetHashCode());
+    }
+
+    [Fact]
+    public async Task RunAsync_RecordsPhaseDurationsAcrossSuccessTimeoutPreflightAndVerificationError()
+    {
+        var datasetPath = Path.Combine(_tempDir, "dataset-phases.jsonl");
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            """{"instance_id":"ok-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"OK"}""",
+            """{"instance_id":"to-1","language":"csharp","repo":"owner/repo","base_commit":"c2","problem_statement":"TO"}""",
+            """{"instance_id":"pf-1","language":"csharp","repo":"owner/repo","base_commit":"c3","problem_statement":"PF"}""",
+            """{"instance_id":"ve-1","language":"csharp","repo":"owner/repo","base_commit":"c4","problem_statement":"VE"}"""
+        ]));
+
+        var wks = Path.Combine(_tempDir, "wks-phases");
+        Directory.CreateDirectory(wks);
+
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((BenchmarkInstance inst, BenchmarkProblemCategory cat, string? _, CancellationToken _) =>
+                new BenchmarkWorkspaceHandle { InstanceId = inst.InstanceId, Category = cat, WorkspacePath = wks, BaseCommit = inst.BaseCommit });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(wks, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/a b/a\n");
+
+        var preflight = new Mock<IBenchmarkToolchainPreflightValidator>();
+        preflight.Setup(p => p.ValidateAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "pf-1"), It.IsAny<BenchmarkProblemCategory>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("Missing toolchain");
+
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (ctx, ct) =>
+            {
+                if (ctx.ForgeTask.Title == "TO")
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                }
+                else
+                {
+                    await Task.Delay(25, ct);
+                }
+
+                return AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done");
+            });
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .Returns<BenchmarkInstance, BenchmarkWorkspaceHandle, BenchmarkAgentOutcome, ExecutionMode, bool, BenchmarkJudgeConfig?, CancellationToken>(async (inst, _, _, _, _, _, ct) =>
+            {
+                await Task.Delay(25, ct);
+                if (inst.InstanceId == "ve-1")
+                {
+                    throw new InvalidOperationException("Verifier boom");
+                }
+                return new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 };
+            });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, new LocalOptimizationFlags()));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            preflight.Object,
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "phases",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-phases"),
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1", InstanceTimeoutSeconds = 1 }]
+        });
+
+        var ok = Assert.Single(report.Results, r => r.InstanceId == "ok-1");
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, ok.Outcome);
+        Assert.Equal(0, ok.PrewarmDurationMs);
+        Assert.True(ok.AgentDurationMs >= 15);
+        Assert.True(ok.VerificationDurationMs >= 15);
+
+        var to = Assert.Single(report.Results, r => r.InstanceId == "to-1");
+        Assert.Equal(BenchmarkInstanceOutcome.Timeout, to.Outcome);
+        Assert.True(to.AgentDurationMs >= 500);
+        Assert.Equal(0, to.VerificationDurationMs);
+
+        var pf = Assert.Single(report.Results, r => r.InstanceId == "pf-1");
+        Assert.Equal(BenchmarkInstanceOutcome.Error, pf.Outcome);
+        Assert.Equal(0, pf.AgentDurationMs);
+        Assert.Equal(0, pf.VerificationDurationMs);
+
+        var ve = Assert.Single(report.Results, r => r.InstanceId == "ve-1");
+        Assert.Equal(BenchmarkInstanceOutcome.Error, ve.Outcome);
+        Assert.True(ve.AgentDurationMs >= 15);
+        Assert.True(ve.VerificationDurationMs >= 15);
+    }
 }

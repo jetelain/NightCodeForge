@@ -3302,6 +3302,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.Equal(1.0, revertedResult.DeterministicScore);
         Assert.NotNull(revertedResult.VerificationLog);
         Assert.Contains("[WARNING]", revertedResult.VerificationLog);
+        Assert.Contains("edit/write/bash", revertedResult.VerificationLog);
         Assert.Contains("src/Serilog/Formatting/Json/JsonFormatter.cs", revertedResult.VerificationLog);
     }
 

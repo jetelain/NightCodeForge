@@ -4,11 +4,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NightCodeForge.Benchmark.Cli.Cli;
 using NightCodeForge.Benchmark.Cli.Models;
+using NightCodeForge.Core.Domain;
 
 namespace NightCodeForge.Benchmark.Cli.Reporting;
 
 /// <summary>
-/// Formats single-run leaderboards (including per-language breakdowns) and cross-version
+/// Formats single-run leaderboards (including per-language and per-category breakdowns) and cross-version
 /// comparative regression reports in Markdown, ASCII, and JSON formats.
 /// </summary>
 public static class BenchmarkReportFormatter
@@ -33,6 +34,13 @@ public static class BenchmarkReportFormatter
         BenchmarkLanguages.JavaScript,
         BenchmarkLanguages.Python,
         BenchmarkLanguages.Rust
+    ];
+
+    private static readonly BenchmarkProblemCategory[] PreferredCategoryOrder =
+    [
+        BenchmarkProblemCategory.Implementation,
+        BenchmarkProblemCategory.CodeReview,
+        BenchmarkProblemCategory.TaskReview
     ];
 
     private static readonly JsonSerializerOptions JsonOutputOptions = new()
@@ -71,6 +79,31 @@ public static class BenchmarkReportFormatter
         "Avg Duration"
     ];
 
+    private static readonly IReadOnlyList<string> CategoryHeaders =
+    [
+        "Category",
+        "Model",
+        "Passed / Total",
+        "Pass@1 / Accuracy %",
+        "Det. Score",
+        "Judge Score",
+        "Avg Duration"
+    ];
+
+    private static readonly IReadOnlyList<string> CandidateConfigHeaders =
+    [
+        "Model",
+        "Thinking",
+        "Context",
+        "Max Output",
+        "Temp",
+        "Max Turns",
+        "Timeout",
+        "Routing",
+        "Stack Skills",
+        "Optimizations"
+    ];
+
     private static readonly IReadOnlyList<string> ComparisonLeaderboardHeaders =
     [
         "Model",
@@ -103,6 +136,34 @@ public static class BenchmarkReportFormatter
         "Status"
     ];
 
+    private static readonly IReadOnlyList<string> ComparisonCategoryHeaders =
+    [
+        "Category",
+        "Model",
+        "Run (Branch @ Commit / Version)",
+        "Passed / Total",
+        "Pass@1 / Accuracy %",
+        "Det. Score",
+        "Judge Score",
+        "Avg Duration",
+        "Status"
+    ];
+
+    private static readonly IReadOnlyList<string> ComparisonCandidateConfigHeaders =
+    [
+        "Model",
+        "Run (Branch @ Commit / Version)",
+        "Thinking",
+        "Context",
+        "Max Output",
+        "Temp",
+        "Max Turns",
+        "Timeout",
+        "Routing",
+        "Stack Skills",
+        "Optimizations"
+    ];
+
     public static string FormatSingleRun(BenchmarkRunReport report, ReportOutputFormat format)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -113,6 +174,10 @@ public static class BenchmarkReportFormatter
             orderedSummaries
                 .SelectMany(s => s.ByLanguage ?? Array.Empty<BenchmarkLanguageBreakdown>())
                 .Select(l => l.Language));
+        var categories = CollectOrderedCategories(
+            orderedSummaries
+                .SelectMany(s => s.ByCategory ?? Array.Empty<BenchmarkCategoryBreakdown>())
+                .Select(c => c.Category));
 
         if (format == ReportOutputFormat.Json)
         {
@@ -133,6 +198,20 @@ public static class BenchmarkReportFormatter
                             display_name = s.DisplayName,
                             model_name = s.ModelName,
                             breakdown = FindLanguageBreakdown(s, lang)
+                        })
+                        .Where(x => x.breakdown != null)
+                        .ToList()
+                }).ToList(),
+                categories = categories.Select(cat => new
+                {
+                    category = cat,
+                    models = orderedSummaries
+                        .Select(s => new
+                        {
+                            candidate_id = s.CandidateId,
+                            display_name = s.DisplayName,
+                            model_name = s.ModelName,
+                            breakdown = FindCategoryBreakdown(s, cat)
                         })
                         .Where(x => x.breakdown != null)
                         .ToList()
@@ -245,6 +324,63 @@ public static class BenchmarkReportFormatter
             RenderTable(sb, LanguageHeaders, langRows, format);
         }
 
+        if (categories.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine(format == ReportOutputFormat.Markdown
+                ? "## Breakdown by Category"
+                : "Breakdown by Category");
+            if (format == ReportOutputFormat.Markdown)
+            {
+                sb.AppendLine();
+            }
+
+            var catRows = new List<IReadOnlyList<string>>();
+            foreach (var category in categories)
+            {
+                foreach (var summary in orderedSummaries)
+                {
+                    var b = FindCategoryBreakdown(summary, category);
+                    if (b == null)
+                    {
+                        continue;
+                    }
+
+                    catRows.Add(
+                    [
+                        category.ToString(),
+                        FormatCandidateLabel(summary),
+                        $"{b.PassedInstances}/{b.TotalInstances}",
+                        FormatPercent(b.PassRate),
+                        FormatDecimal(b.AverageDeterministicScore, "F2"),
+                        FormatNullableScore(b.AverageJudgeScore),
+                        FormatDurationMs(b.AverageDurationMs)
+                    ]);
+                }
+            }
+
+            RenderTable(sb, CategoryHeaders, catRows, format);
+        }
+
+        var configuredSummaries = orderedSummaries.Where(s => s.Config != null).ToList();
+        if (configuredSummaries.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine(format == ReportOutputFormat.Markdown
+                ? "## Candidate Configuration"
+                : "Candidate Configuration");
+            if (format == ReportOutputFormat.Markdown)
+            {
+                sb.AppendLine();
+            }
+
+            var configRows = configuredSummaries
+                .Select(s => BuildCandidateConfigRow(FormatCandidateLabel(s), s.Config!))
+                .ToList();
+
+            RenderTable(sb, CandidateConfigHeaders, configRows, format);
+        }
+
         return sb.ToString().TrimEnd();
     }
 
@@ -288,6 +424,12 @@ public static class BenchmarkReportFormatter
                 .SelectMany(s => s.ByLanguage ?? Array.Empty<BenchmarkLanguageBreakdown>())
                 .Select(l => l.Language));
         var languageComparisons = BuildLanguageComparisonEntries(normalizedRuns, normalizedBaseline, languages);
+        var categories = CollectOrderedCategories(
+            normalizedRuns
+                .SelectMany(r => r.Report.Summaries ?? Array.Empty<BenchmarkCandidateSummary>())
+                .SelectMany(s => s.ByCategory ?? Array.Empty<BenchmarkCategoryBreakdown>())
+                .Select(c => c.Category));
+        var categoryComparisons = BuildCategoryComparisonEntries(normalizedRuns, normalizedBaseline, categories);
 
         if (format == ReportOutputFormat.Json)
         {
@@ -344,6 +486,19 @@ public static class BenchmarkReportFormatter
                     breakdown = lc.Breakdown,
                     pass_rate_delta = lc.BaselineBreakdown != null && !lc.IsBaseline
                         ? lc.Breakdown.PassRate - lc.BaselineBreakdown.PassRate
+                        : (double?)null
+                }).ToList(),
+                category_comparisons = categoryComparisons.Select(cc => new
+                {
+                    category = cc.Category,
+                    model = cc.ModelLabel,
+                    run_tag = cc.Run.DisplayTag,
+                    is_baseline = cc.IsBaseline,
+                    status = cc.Status,
+                    is_regression = cc.IsRegression,
+                    breakdown = cc.Breakdown,
+                    pass_rate_delta = cc.BaselineBreakdown != null && !cc.IsBaseline
+                        ? cc.Breakdown.PassRate - cc.BaselineBreakdown.PassRate
                         : (double?)null
                 }).ToList()
             };
@@ -481,6 +636,57 @@ public static class BenchmarkReportFormatter
             RenderTable(sb, ComparisonLanguageHeaders, langRows, format);
         }
 
+        if (categoryComparisons.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine(format == ReportOutputFormat.Markdown
+                ? "## Category Breakdown Comparison"
+                : "Category Breakdown Comparison");
+            if (format == ReportOutputFormat.Markdown)
+            {
+                sb.AppendLine();
+            }
+
+            var catRows = categoryComparisons.Select(cc =>
+            {
+                var b = cc.Breakdown;
+                var bl = cc.IsBaseline ? null : cc.BaselineBreakdown;
+                return (IReadOnlyList<string>)
+                [
+                    cc.Category.ToString(),
+                    cc.ModelLabel,
+                    cc.Run.DisplayTag,
+                    $"{b.PassedInstances}/{b.TotalInstances}",
+                    FormatPercentWithDelta(b.PassRate, bl?.PassRate),
+                    FormatDecimalWithDelta(b.AverageDeterministicScore, bl?.AverageDeterministicScore, "F2"),
+                    FormatScoreWithDelta(b.AverageJudgeScore, bl?.AverageJudgeScore),
+                    FormatDurationWithDelta(b.AverageDurationMs, bl?.AverageDurationMs),
+                    cc.Status
+                ];
+            }).ToList();
+
+            RenderTable(sb, ComparisonCategoryHeaders, catRows, format);
+        }
+
+        var configuredComparisons = comparisons.Where(c => c.Summary.Config != null).ToList();
+        if (configuredComparisons.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine(format == ReportOutputFormat.Markdown
+                ? "## Candidate Configuration"
+                : "Candidate Configuration");
+            if (format == ReportOutputFormat.Markdown)
+            {
+                sb.AppendLine();
+            }
+
+            var configRows = configuredComparisons
+                .Select(c => BuildComparisonCandidateConfigRow(c.ModelLabel, c.Run.DisplayTag, c.Summary.Config!))
+                .ToList();
+
+            RenderTable(sb, ComparisonCandidateConfigHeaders, configRows, format);
+        }
+
         return sb.ToString().TrimEnd();
     }
 
@@ -499,6 +705,16 @@ public static class BenchmarkReportFormatter
         LoadedBenchmarkRun Run,
         BenchmarkLanguageBreakdown Breakdown,
         BenchmarkLanguageBreakdown? BaselineBreakdown,
+        bool IsBaseline,
+        bool IsRegression,
+        string Status);
+
+    private sealed record CategoryComparisonEntry(
+        BenchmarkProblemCategory Category,
+        string ModelLabel,
+        LoadedBenchmarkRun Run,
+        BenchmarkCategoryBreakdown Breakdown,
+        BenchmarkCategoryBreakdown? BaselineBreakdown,
         bool IsBaseline,
         bool IsRegression,
         string Status);
@@ -562,13 +778,65 @@ public static class BenchmarkReportFormatter
                     }
 
                     bool isBaseline = ReferenceEquals(run, baseline);
-                    var (isRegression, status) = EvaluateLanguageStatus(currentLang, baselineLang, isBaseline);
+                    var (isRegression, status) = EvaluateBreakdownStatus(
+                        currentLang.PassRate,
+                        currentLang.AverageDeterministicScore,
+                        baselineLang?.PassRate,
+                        baselineLang?.AverageDeterministicScore,
+                        isBaseline);
                     entries.Add(new LanguageComparisonEntry(
                         lang,
                         FormatCandidateLabel(summary),
                         run,
                         currentLang,
                         baselineLang,
+                        isBaseline,
+                        isRegression,
+                        status));
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    private static List<CategoryComparisonEntry> BuildCategoryComparisonEntries(
+        IReadOnlyList<LoadedBenchmarkRun> runs,
+        LoadedBenchmarkRun baseline,
+        IReadOnlyList<BenchmarkProblemCategory> categories)
+    {
+        var modelKeys = CollectOrderedModelKeys(runs, baseline);
+        var entries = new List<CategoryComparisonEntry>();
+
+        foreach (var category in categories)
+        {
+            foreach (var identity in modelKeys)
+            {
+                var baselineSummary = FindMatchingSummary(baseline.Report.Summaries ?? Array.Empty<BenchmarkCandidateSummary>(), identity);
+                var baselineCat = baselineSummary != null ? FindCategoryBreakdown(baselineSummary, category) : null;
+
+                foreach (var run in runs)
+                {
+                    var summary = FindMatchingSummary(run.Report.Summaries ?? Array.Empty<BenchmarkCandidateSummary>(), identity);
+                    var currentCat = summary != null ? FindCategoryBreakdown(summary, category) : null;
+                    if (summary == null || currentCat == null)
+                    {
+                        continue;
+                    }
+
+                    bool isBaseline = ReferenceEquals(run, baseline);
+                    var (isRegression, status) = EvaluateBreakdownStatus(
+                        currentCat.PassRate,
+                        currentCat.AverageDeterministicScore,
+                        baselineCat?.PassRate,
+                        baselineCat?.AverageDeterministicScore,
+                        isBaseline);
+                    entries.Add(new CategoryComparisonEntry(
+                        category,
+                        FormatCandidateLabel(summary),
+                        run,
+                        currentCat,
+                        baselineCat,
                         isBaseline,
                         isRegression,
                         status));
@@ -619,6 +887,12 @@ public static class BenchmarkReportFormatter
         (summary.ByLanguage ?? Array.Empty<BenchmarkLanguageBreakdown>())
             .FirstOrDefault(b => string.Equals(BenchmarkLanguages.Normalize(b.Language), normalizedLanguage, StringComparison.OrdinalIgnoreCase));
 
+    private static BenchmarkCategoryBreakdown? FindCategoryBreakdown(
+        BenchmarkCandidateSummary summary,
+        BenchmarkProblemCategory category) =>
+        (summary.ByCategory ?? Array.Empty<BenchmarkCategoryBreakdown>())
+            .FirstOrDefault(b => b.Category == category);
+
     private static (bool IsRegression, string Status) EvaluateStatus(
         BenchmarkCandidateSummary current,
         BenchmarkCandidateSummary? baseline,
@@ -653,9 +927,11 @@ public static class BenchmarkReportFormatter
         return (false, StatusUnchanged);
     }
 
-    private static (bool IsRegression, string Status) EvaluateLanguageStatus(
-        BenchmarkLanguageBreakdown current,
-        BenchmarkLanguageBreakdown? baseline,
+    private static (bool IsRegression, string Status) EvaluateBreakdownStatus(
+        double currentPassRate,
+        double currentDetScore,
+        double? baselinePassRate,
+        double? baselineDetScore,
         bool isBaseline)
     {
         if (isBaseline)
@@ -663,13 +939,13 @@ public static class BenchmarkReportFormatter
             return (false, StatusBaseline);
         }
 
-        if (baseline == null)
+        if (!baselinePassRate.HasValue || !baselineDetScore.HasValue)
         {
             return (false, StatusNew);
         }
 
-        var passDelta = current.PassRate - baseline.PassRate;
-        var detDelta = current.AverageDeterministicScore - baseline.AverageDeterministicScore;
+        var passDelta = currentPassRate - baselinePassRate.Value;
+        var detDelta = currentDetScore - baselineDetScore.Value;
 
         if (passDelta < -PassRateRegressionEpsilon ||
             (Math.Abs(passDelta) <= PassRateRegressionEpsilon && detDelta < -PassRateRegressionEpsilon))
@@ -709,6 +985,78 @@ public static class BenchmarkReportFormatter
             })
             .ThenBy(lang => lang, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static IReadOnlyList<BenchmarkProblemCategory> CollectOrderedCategories(IEnumerable<BenchmarkProblemCategory> categories)
+    {
+        var unique = categories.Distinct().ToList();
+        return unique
+            .OrderBy(cat =>
+            {
+                int idx = Array.IndexOf(PreferredCategoryOrder, cat);
+                return idx >= 0 ? idx : PreferredCategoryOrder.Length;
+            })
+            .ThenBy(cat => (int)cat)
+            .ToList();
+    }
+
+    private static IReadOnlyList<string> BuildCandidateConfigRow(string modelLabel, BenchmarkCandidateConfigSnapshot cfg) =>
+    [
+        modelLabel,
+        FormatThinking(cfg),
+        cfg.ContextWindowTokens.HasValue ? cfg.ContextWindowTokens.Value.ToString("N0", CultureInfo.InvariantCulture) : "-",
+        cfg.MaxOutputTokens.HasValue ? cfg.MaxOutputTokens.Value.ToString("N0", CultureInfo.InvariantCulture) : "-",
+        cfg.Temperature.HasValue ? cfg.Temperature.Value.ToString("F2", CultureInfo.InvariantCulture) : "-",
+        cfg.MaxTurns.ToString(CultureInfo.InvariantCulture),
+        $"{cfg.InstanceTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}s",
+        cfg.RoutingTarget.ToString(),
+        cfg.EnableStackSkills ? "On" : "Off",
+        FormatOptimizationFlags(cfg.OptimizationFlags)
+    ];
+
+    private static IReadOnlyList<string> BuildComparisonCandidateConfigRow(
+        string modelLabel,
+        string runTag,
+        BenchmarkCandidateConfigSnapshot cfg) =>
+    [
+        modelLabel,
+        runTag,
+        FormatThinking(cfg),
+        cfg.ContextWindowTokens.HasValue ? cfg.ContextWindowTokens.Value.ToString("N0", CultureInfo.InvariantCulture) : "-",
+        cfg.MaxOutputTokens.HasValue ? cfg.MaxOutputTokens.Value.ToString("N0", CultureInfo.InvariantCulture) : "-",
+        cfg.Temperature.HasValue ? cfg.Temperature.Value.ToString("F2", CultureInfo.InvariantCulture) : "-",
+        cfg.MaxTurns.ToString(CultureInfo.InvariantCulture),
+        $"{cfg.InstanceTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}s",
+        cfg.RoutingTarget.ToString(),
+        cfg.EnableStackSkills ? "On" : "Off",
+        FormatOptimizationFlags(cfg.OptimizationFlags)
+    ];
+
+    private static string FormatThinking(BenchmarkCandidateConfigSnapshot cfg) =>
+        cfg.ThinkingTokenBudget.HasValue
+            ? $"{cfg.ThinkingEffort} ({cfg.ThinkingTokenBudget.Value.ToString("N0", CultureInfo.InvariantCulture)} tok)"
+            : cfg.ThinkingEffort.ToString();
+
+    private static string FormatOptimizationFlags(LocalOptimizationFlags? flags)
+    {
+        if (flags == null)
+        {
+            return "-";
+        }
+
+        var enabled = new List<string>(5);
+        if (flags.GuidedGrammarDecoding) enabled.Add("grammar");
+        if (flags.DeterministicSymbolMap) enabled.Add("symbols");
+        if (flags.SmartCliOutputFiltering) enabled.Add("cli_filter");
+        if (flags.JitModelPreload) enabled.Add("jit_preload");
+        if (flags.SyntheticConversationPriming) enabled.Add("priming");
+
+        return enabled.Count switch
+        {
+            5 => "all (5/5)",
+            0 => "none (0/5)",
+            _ => $"{enabled.Count}/5 ({string.Join(", ", enabled)})"
+        };
     }
 
     private static string FormatCandidateLabel(BenchmarkCandidateSummary s) =>

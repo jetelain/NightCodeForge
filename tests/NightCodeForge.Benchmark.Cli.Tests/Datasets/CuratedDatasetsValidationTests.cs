@@ -82,8 +82,11 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Equal(TestResultFormat.JUnitXml, axiosSmoke.TestResultFormat);
         Assert.Contains("mocha-junit-reporter", axiosSmoke.CustomTestCommand);
 
-        var pytestSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pytest-dev__pytest-10356");
+        Assert.DoesNotContain(smoke.Entries, e => e.InstanceId == "pytest-dev__pytest-10356");
+        var pytestSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pytest-dev__pytest-10081");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, pytestSmoke.CustomContainerImage);
+        Assert.Contains("testing/test_unittest.py", pytestSmoke.CustomTestCommand);
+        Assert.Contains(full.Entries, e => e.InstanceId == "pytest-dev__pytest-10356");
 
         var flaskSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pallets__flask-5014");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, flaskSmoke.CustomContainerImage);
@@ -254,6 +257,11 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.True(approveCount >= 3);
         Assert.True(minorFixCount >= 5);
         Assert.True(requestChangesCount >= 6);
+
+        var crRust1 = Assert.Single(crDataset, i => i.InstanceId == "ncf-cr-rust-001");
+        Assert.Equal("MinorFix", crRust1.ExpectedVerdict);
+        Assert.Contains("r2574", crRust1.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("line-terminator", crRust1.TaskSpecification, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

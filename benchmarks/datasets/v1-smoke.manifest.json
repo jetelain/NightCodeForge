@@ -151,14 +151,14 @@
       "custom_test_command": "MOCHA_FILE=/workspace/.ncf-bench-results/junit.xml npm run test:mocha -- --reporter mocha-junit-reporter"
     },
     {
-      "instance_id": "pytest-dev__pytest-10356",
+      "instance_id": "pytest-dev__pytest-10081",
       "source": "swebench-verified",
       "category": "Implementation",
       "language": "python",
       "repo": "pytest-dev/pytest",
       "custom_container_image": "ncf-bench-python-3.11:v1",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "pytest testing/test_mark.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "pytest testing/test_unittest.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "pallets__flask-5014",

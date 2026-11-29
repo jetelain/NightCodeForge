@@ -195,7 +195,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             request.ProviderType,
             request.Endpoint,
             primaryCandidate.EnableStackSkills,
-            primaryCandidate.OptimizationFlags,
+            primaryCandidate.OptimizationFlags?.Clone() ?? new LocalOptimizationFlags(),
             request.ExecutionMode,
             cancellationToken).ConfigureAwait(false);
 
@@ -410,8 +410,12 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         var capture = new InMemoryConversationCapture(transcriptPath);
         AgentRunResult? runResult = null;
         string? modelPatch = null;
+        IReadOnlyList<string> revertedOutOfScopeEdits = Array.Empty<string>();
+        IReadOnlyCollection<string> targetPackages = BenchmarkAntiCheatAuditor.ResolveTargetPackages(instance.Repo, workspacePath: null);
         var stopwatch = Stopwatch.StartNew();
+        var prewarmStopwatch = new Stopwatch();
         var agentStopwatch = new Stopwatch();
+        var verificationStopwatch = new Stopwatch();
 
         try
         {
@@ -427,7 +431,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                     category,
                     BenchmarkInstanceOutcome.Error,
                     stopwatch.ElapsedMilliseconds,
-                    0,
+                    prewarmStopwatch.ElapsedMilliseconds,
+                    agentStopwatch.ElapsedMilliseconds,
+                    verificationStopwatch.ElapsedMilliseconds,
                     capture,
                     new AgentRunMetrics(),
                     new ToolCallTelemetryBreakdown(),
@@ -439,6 +445,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
             workspace = await _workspaceManager.ProvisionAsync(instance, category, cancellationToken: cancellationToken).ConfigureAwait(false);
             workspace = workspace with { ContainerName = containerName };
+            targetPackages = BenchmarkAntiCheatAuditor.ResolveTargetPackages(instance.Repo, workspace.WorkspacePath);
 
             var ephemeralWorkspace = new Workspace
             {
@@ -545,14 +552,16 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 else
                 {
                     stopwatch.Stop();
-                    var abnormalBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot());
+                    var abnormalBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages);
                     var abnormalResult = BuildAbnormalResult(
                         instance,
                         candidate,
                         category,
                         BenchmarkInstanceOutcome.Error,
                         stopwatch.ElapsedMilliseconds,
+                        prewarmStopwatch.ElapsedMilliseconds,
                         agentStopwatch.ElapsedMilliseconds,
+                        verificationStopwatch.ElapsedMilliseconds,
                         capture,
                         runResult,
                         abnormalBreakdown,
@@ -565,14 +574,16 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             if (timedOut)
             {
                 stopwatch.Stop();
-                var timeoutBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot());
+                var timeoutBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages);
                 var timeoutResult = BuildAbnormalResult(
                     instance,
                     candidate,
                     category,
                     BenchmarkInstanceOutcome.Timeout,
                     stopwatch.ElapsedMilliseconds,
+                    prewarmStopwatch.ElapsedMilliseconds,
                     agentStopwatch.ElapsedMilliseconds,
+                    verificationStopwatch.ElapsedMilliseconds,
                     capture,
                     runResult,
                     timeoutBreakdown,
@@ -584,14 +595,16 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             if (runResult.Status == AgentRunStatus.Failed)
             {
                 stopwatch.Stop();
-                var failedBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot());
+                var failedBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages);
                 var errorResult = BuildAbnormalResult(
                     instance,
                     candidate,
                     category,
                     BenchmarkInstanceOutcome.Error,
                     stopwatch.ElapsedMilliseconds,
+                    prewarmStopwatch.ElapsedMilliseconds,
                     agentStopwatch.ElapsedMilliseconds,
+                    verificationStopwatch.ElapsedMilliseconds,
                     capture,
                     runResult,
                     failedBreakdown,
@@ -602,7 +615,6 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
             string? updatedTaskMarkdown = null;
             IReadOnlyList<string> modifiedOutsideDocsTasks = Array.Empty<string>();
-            IReadOnlyList<string> revertedOutOfScopeEdits = Array.Empty<string>();
 
             if (category == BenchmarkProblemCategory.Implementation)
             {
@@ -630,16 +642,12 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                     .Where(path => !path.Replace('\\', '/').StartsWith(BenchmarkPaths.DocsTasksPrefix, StringComparison.OrdinalIgnoreCase))
                     .ToList();
 
-                var modifiedOutsideSet = modifiedOutsideDocsTasks
-                    .Select(p => p.Replace('\\', '/'))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                revertedOutOfScopeEdits = ExtractOutOfScopeTaskReviewMutationPaths(capture.TurnSink.Turns, workspace.WorkspacePath)
-                    .Where(path => !modifiedOutsideSet.Contains(path))
-                    .ToList();
+                var candidateMutationPaths = ExtractOutOfScopeTaskReviewMutationPaths(capture.TurnSink.Turns, workspace.WorkspacePath);
+                revertedOutOfScopeEdits = FilterRevertedOutOfScopeMutationPaths(candidateMutationPaths, modifiedOutsideDocsTasks);
                 if (revertedOutOfScopeEdits.Count > 0)
                 {
                     _logger.LogWarning(
-                        "TaskReview evaluation '{InstanceId}' had mid-run edit/write call(s) outside docs/tasks/ that were reverted before completion: {Paths}",
+                        "TaskReview evaluation '{InstanceId}' had mid-run edit/write/bash mutation(s) outside docs/tasks/ that were reverted before completion: {Paths}",
                         instance.InstanceId,
                         string.Join(", ", revertedOutOfScopeEdits));
                 }
@@ -672,14 +680,23 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 RevertedOutOfScopeEditPaths = revertedOutOfScopeEdits
             };
 
-            var verification = await _verifier.VerifyAsync(
-                instance,
-                workspace,
-                agentOutcome,
-                request.ExecutionMode,
-                request.VerifyWithTests,
-                request.JudgeConfig,
-                cancellationToken).ConfigureAwait(false);
+            BenchmarkVerificationResult verification;
+            verificationStopwatch.Start();
+            try
+            {
+                verification = await _verifier.VerifyAsync(
+                    instance,
+                    workspace,
+                    agentOutcome,
+                    request.ExecutionMode,
+                    request.VerifyWithTests,
+                    request.JudgeConfig,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                verificationStopwatch.Stop();
+            }
 
             var verificationLogPath = await PersistVerificationLogAsync(
                 request.OutputDirectory,
@@ -696,7 +713,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 capture.CapturedMetrics,
                 agentStopwatch.ElapsedMilliseconds);
 
-            var telemetry = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot());
+            var telemetry = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, revertedOutOfScopeEdits);
             var finalOutcome = verification.IsInfrastructureError
                 ? BenchmarkInstanceOutcome.Error
                 : (verification.Passed ? BenchmarkInstanceOutcome.Passed : BenchmarkInstanceOutcome.Failed);
@@ -712,6 +729,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 Language = instance.Language,
                 Outcome = finalOutcome,
                 DurationMs = durationMs,
+                PrewarmDurationMs = prewarmStopwatch.ElapsedMilliseconds,
+                AgentDurationMs = agentStopwatch.ElapsedMilliseconds,
+                VerificationDurationMs = verificationStopwatch.ElapsedMilliseconds,
                 Turns = turns,
                 PromptTokens = promptTokens,
                 CompletionTokens = completionTokens,
@@ -752,7 +772,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 await capture.ConversationState.DrainAsync().ConfigureAwait(false);
             }
 
-            var telemetry = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot());
+            var telemetry = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, revertedOutOfScopeEdits);
             var metrics = runResult?.Metrics ?? new AgentRunMetrics();
             var errorResult = BuildAbnormalResult(
                 instance,
@@ -760,7 +780,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 category,
                 BenchmarkInstanceOutcome.Error,
                 stopwatch.ElapsedMilliseconds,
+                prewarmStopwatch.ElapsedMilliseconds,
                 agentStopwatch.ElapsedMilliseconds,
+                verificationStopwatch.ElapsedMilliseconds,
                 capture,
                 metrics,
                 telemetry,
@@ -944,6 +966,40 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         return (0, TruncateTitle(instance.ProblemStatement));
     }
 
+    internal static IReadOnlyList<string> FilterRevertedOutOfScopeMutationPaths(
+        IReadOnlyList<string> mutationPaths,
+        IReadOnlyList<string> modifiedOutsideDocsTasks)
+    {
+        if (mutationPaths == null || mutationPaths.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        if (modifiedOutsideDocsTasks == null || modifiedOutsideDocsTasks.Count == 0)
+        {
+            return mutationPaths;
+        }
+
+        var normalizedModified = modifiedOutsideDocsTasks
+            .Select(p => p.Replace('\\', '/').Trim('/'))
+            .ToList();
+        var modifiedOutsideSet = normalizedModified.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return mutationPaths
+            .Where(path =>
+            {
+                var normalized = path.Replace('\\', '/').Trim('/');
+                if (modifiedOutsideSet.Contains(normalized))
+                {
+                    return false;
+                }
+
+                var dirPrefix = normalized + "/";
+                return !normalizedModified.Any(m => m.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase));
+            })
+            .ToList();
+    }
+
     internal static IReadOnlyList<string> ExtractOutOfScopeTaskReviewMutationPaths(
         IReadOnlyList<ConversationTurn>? turns,
         string? workspacePath)
@@ -967,6 +1023,107 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         var normalizedTempRoot = CanonicalizePosixPath(Path.GetTempPath().Replace('\\', '/')).TrimEnd('/');
         var outOfScopePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        void TryAddCandidatePath(string? rawPath, string? workingDirForRelative, bool requireWorkspacePrefixForAbsolute)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                return;
+            }
+
+            var trimmedRaw = rawPath.Trim();
+            if (trimmedRaw.Contains('$') || trimmedRaw.StartsWith('~'))
+            {
+                return;
+            }
+
+            string normalizedPath;
+            bool isAbsoluteLike;
+            if (WslPathConverter.TryExtractWslUnc(trimmedRaw, out _, out var rawWslLinux) &&
+                !string.IsNullOrWhiteSpace(rawWslLinux))
+            {
+                normalizedPath = CanonicalizePosixPath(rawWslLinux.Replace('\\', '/'));
+                isAbsoluteLike = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
+                     normalizedWorkspace.StartsWith("//", StringComparison.Ordinal) &&
+                     trimmedRaw.Replace('\\', '/').StartsWith(normalizedWorkspace + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedPath = CanonicalizePosixPath(trimmedRaw.Replace('\\', '/')[(normalizedWorkspace.Length + 1)..]);
+                isAbsoluteLike = false;
+            }
+            else
+            {
+                var slashed = trimmedRaw.Replace('\\', '/');
+                isAbsoluteLike = slashed.StartsWith('/') ||
+                                 (slashed.Length >= 2 && char.IsLetter(slashed[0]) && slashed[1] == ':');
+                if (!isAbsoluteLike && !string.IsNullOrEmpty(workingDirForRelative))
+                {
+                    slashed = $"{workingDirForRelative.TrimEnd('/')}/{slashed}";
+                    isAbsoluteLike = workingDirForRelative.StartsWith('/');
+                }
+
+                normalizedPath = CanonicalizePosixPath(slashed);
+            }
+
+            if (normalizedPath.StartsWith("/tmp/", StringComparison.Ordinal) ||
+                string.Equals(normalizedPath, "/tmp", StringComparison.Ordinal) ||
+                normalizedPath.StartsWith("/dev/", StringComparison.Ordinal) ||
+                string.Equals(normalizedPath, "/dev", StringComparison.Ordinal) ||
+                (!string.IsNullOrWhiteSpace(normalizedTempRoot) &&
+                 (normalizedPath.StartsWith(normalizedTempRoot + "/", StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(normalizedPath, normalizedTempRoot, StringComparison.OrdinalIgnoreCase))))
+            {
+                return;
+            }
+
+            bool matchedWorkspaceRoot = false;
+            if (normalizedPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedPath = normalizedPath[(SandboxMountTable.WorkspaceVirtualRoot.Length + 1)..];
+                matchedWorkspaceRoot = true;
+            }
+            else if (string.Equals(normalizedPath, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            else if (!string.IsNullOrWhiteSpace(wslLinuxWorkspace) &&
+                     normalizedPath.StartsWith(wslLinuxWorkspace + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedPath = normalizedPath[(wslLinuxWorkspace.Length + 1)..];
+                matchedWorkspaceRoot = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(wslLinuxWorkspace) &&
+                     string.Equals(normalizedPath, wslLinuxWorkspace, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
+                     normalizedPath.StartsWith(normalizedWorkspace + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedPath = normalizedPath[(normalizedWorkspace.Length + 1)..];
+                matchedWorkspaceRoot = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
+                     string.Equals(normalizedPath, normalizedWorkspace, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (requireWorkspacePrefixForAbsolute && isAbsoluteLike && !matchedWorkspaceRoot)
+            {
+                return;
+            }
+
+            normalizedPath = CanonicalizePosixPath(normalizedPath).TrimStart('/');
+            if (string.IsNullOrWhiteSpace(normalizedPath) ||
+                normalizedPath.StartsWith(BenchmarkPaths.DocsTasksPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            outOfScopePaths.Add(normalizedPath);
+        }
+
         foreach (var turn in turns)
         {
             if (turn.Role != StageTurnRole.Tool ||
@@ -977,80 +1134,724 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             }
 
             var rawPath = ExtractMutationTargetPathFromArguments(turn.ToolArguments);
-            if (string.IsNullOrWhiteSpace(rawPath))
-            {
-                continue;
-            }
+            TryAddCandidatePath(rawPath, workingDirForRelative: SandboxMountTable.WorkspaceVirtualRoot, requireWorkspacePrefixForAbsolute: false);
+        }
 
-            var trimmedRaw = rawPath.Trim();
-            string normalizedPath;
-            if (WslPathConverter.TryExtractWslUnc(trimmedRaw, out _, out var rawWslLinux) &&
-                !string.IsNullOrWhiteSpace(rawWslLinux))
+        foreach (var command in EnumerateExecutedBashCommands(turns))
+        {
+            foreach (var (targetPath, workingDir) in ExtractBashMutationTargets(command, workspacePath))
             {
-                normalizedPath = CanonicalizePosixPath(rawWslLinux.Replace('\\', '/'));
+                TryAddCandidatePath(targetPath, workingDirForRelative: workingDir, requireWorkspacePrefixForAbsolute: true);
             }
-            else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
-                     normalizedWorkspace.StartsWith("//", StringComparison.Ordinal) &&
-                     trimmedRaw.Replace('\\', '/').StartsWith(normalizedWorkspace + "/", StringComparison.OrdinalIgnoreCase))
-            {
-                normalizedPath = CanonicalizePosixPath(trimmedRaw.Replace('\\', '/')[(normalizedWorkspace.Length + 1)..]);
-            }
-            else
-            {
-                normalizedPath = CanonicalizePosixPath(trimmedRaw.Replace('\\', '/'));
-            }
-
-            if (normalizedPath.StartsWith("/tmp/", StringComparison.Ordinal) ||
-                string.Equals(normalizedPath, "/tmp", StringComparison.Ordinal) ||
-                (!string.IsNullOrWhiteSpace(normalizedTempRoot) &&
-                 (normalizedPath.StartsWith(normalizedTempRoot + "/", StringComparison.OrdinalIgnoreCase) ||
-                  string.Equals(normalizedPath, normalizedTempRoot, StringComparison.OrdinalIgnoreCase))))
-            {
-                continue;
-            }
-
-            if (normalizedPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot + "/", StringComparison.OrdinalIgnoreCase))
-            {
-                normalizedPath = normalizedPath[(SandboxMountTable.WorkspaceVirtualRoot.Length + 1)..];
-            }
-            else if (string.Equals(normalizedPath, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            else if (!string.IsNullOrWhiteSpace(wslLinuxWorkspace) &&
-                     normalizedPath.StartsWith(wslLinuxWorkspace + "/", StringComparison.OrdinalIgnoreCase))
-            {
-                normalizedPath = normalizedPath[(wslLinuxWorkspace.Length + 1)..];
-            }
-            else if (!string.IsNullOrWhiteSpace(wslLinuxWorkspace) &&
-                     string.Equals(normalizedPath, wslLinuxWorkspace, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
-                     normalizedPath.StartsWith(normalizedWorkspace + "/", StringComparison.OrdinalIgnoreCase))
-            {
-                normalizedPath = normalizedPath[(normalizedWorkspace.Length + 1)..];
-            }
-            else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
-                     string.Equals(normalizedPath, normalizedWorkspace, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            normalizedPath = CanonicalizePosixPath(normalizedPath).TrimStart('/');
-            if (string.IsNullOrWhiteSpace(normalizedPath) ||
-                normalizedPath.StartsWith(BenchmarkPaths.DocsTasksPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            outOfScopePaths.Add(normalizedPath);
         }
 
         return outOfScopePaths.Count == 0
             ? Array.Empty<string>()
             : outOfScopePaths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static IReadOnlyList<(string TargetPath, string WorkingDir)> ExtractBashMutationTargets(
+        string command,
+        string? workspacePath)
+    {
+        var results = new List<(string TargetPath, string WorkingDir)>();
+        var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
+        var currentDir = SandboxMountTable.WorkspaceVirtualRoot;
+        var previousDir = SandboxMountTable.WorkspaceVirtualRoot;
+
+        foreach (var ev in SplitShellCommandEvents(command))
+        {
+            switch (ev.Kind)
+            {
+                case ShellEventKind.PushSubshell:
+                    dirStack.Push((currentDir, previousDir));
+                    continue;
+                case ShellEventKind.PopSubshell:
+                    if (dirStack.Count > 0)
+                    {
+                        (currentDir, previousDir) = dirStack.Pop();
+                    }
+                    continue;
+            }
+
+            var tokens = TokenizeBashSegment(ev.Text);
+            if (tokens.Count == 0)
+            {
+                continue;
+            }
+
+            var nonRedirTokens = new List<string>();
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                var tok = tokens[i];
+                if (tok.Kind == BashTokenKind.FdRedirection)
+                {
+                    continue;
+                }
+
+                if (tok.Kind == BashTokenKind.InputRedirection)
+                {
+                    if (i + 1 < tokens.Count && tokens[i + 1].Kind == BashTokenKind.Word)
+                    {
+                        i++;
+                    }
+                    continue;
+                }
+
+                if (tok.Kind == BashTokenKind.OutputRedirection)
+                {
+                    if (i + 1 < tokens.Count && tokens[i + 1].Kind == BashTokenKind.Word)
+                    {
+                        results.Add((tokens[i + 1].Value, currentDir));
+                        i++;
+                    }
+                    continue;
+                }
+
+                nonRedirTokens.Add(tok.Value);
+            }
+
+            int cmdIndex = 0;
+            while (cmdIndex < nonRedirTokens.Count && IsEnvAssignmentToken(nonRedirTokens[cmdIndex]))
+            {
+                cmdIndex++;
+            }
+
+            if (cmdIndex >= nonRedirTokens.Count)
+            {
+                continue;
+            }
+
+            var cmdName = GetPosixFileName(nonRedirTokens[cmdIndex]);
+            var args = nonRedirTokens.Skip(cmdIndex + 1).ToList();
+
+            if (string.Equals(cmdName, "cd", StringComparison.Ordinal))
+            {
+                string? targetDir = null;
+                bool endOfFlags = false;
+                foreach (var arg in args)
+                {
+                    if (!endOfFlags && arg == "--")
+                    {
+                        endOfFlags = true;
+                        continue;
+                    }
+
+                    if (!endOfFlags && arg.StartsWith('-') && arg.Length > 1)
+                    {
+                        continue;
+                    }
+
+                    targetDir = arg;
+                    break;
+                }
+
+                var oldCurrent = currentDir;
+                currentDir = targetDir == "-"
+                    ? previousDir
+                    : ResolveBashWorkingDirectory(currentDir, targetDir);
+                previousDir = oldCurrent;
+                continue;
+            }
+
+            if (string.Equals(cmdName, "tee", StringComparison.Ordinal))
+            {
+                foreach (var operand in ExtractPositionalOperands(args, TeeValueFlags))
+                {
+                    if (operand != "-")
+                    {
+                        results.Add((operand, currentDir));
+                    }
+                }
+                continue;
+            }
+
+            if (string.Equals(cmdName, "touch", StringComparison.Ordinal))
+            {
+                foreach (var operand in ExtractPositionalOperands(args, TouchValueFlags))
+                {
+                    results.Add((operand, currentDir));
+                }
+                continue;
+            }
+
+            if (string.Equals(cmdName, "cp", StringComparison.Ordinal) ||
+                string.Equals(cmdName, "mv", StringComparison.Ordinal))
+            {
+                bool isMv = string.Equals(cmdName, "mv", StringComparison.Ordinal);
+                var valueFlags = isMv ? MvValueFlags : CpValueFlags;
+                var explicitTargetDir = ExtractTargetDirectoryFlag(args);
+                var operands = ExtractPositionalOperands(args, valueFlags);
+
+                if (!string.IsNullOrWhiteSpace(explicitTargetDir))
+                {
+                    foreach (var src in operands)
+                    {
+                        if (isMv)
+                        {
+                            results.Add((src, currentDir));
+                        }
+
+                        var fileName = GetPosixFileName(src);
+                        if (!string.IsNullOrWhiteSpace(fileName))
+                        {
+                            results.Add(($"{explicitTargetDir.TrimEnd('/')}/{fileName}", currentDir));
+                        }
+                    }
+                }
+                else if (operands.Count >= 2)
+                {
+                    var dest = operands[^1];
+                    var sources = operands.Take(operands.Count - 1).ToList();
+                    if (isMv)
+                    {
+                        foreach (var src in sources)
+                        {
+                            results.Add((src, currentDir));
+                        }
+                    }
+
+                    bool isDirDest = dest.EndsWith('/') ||
+                                     sources.Count > 1 ||
+                                     IsExistingWorkspaceDirectory(dest, currentDir, workspacePath);
+
+                    if (isDirDest)
+                    {
+                        foreach (var src in sources)
+                        {
+                            var fileName = GetPosixFileName(src);
+                            if (!string.IsNullOrWhiteSpace(fileName))
+                            {
+                                results.Add(($"{dest.TrimEnd('/')}/{fileName}", currentDir));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        results.Add((dest, currentDir));
+                    }
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private enum ShellEventKind
+    {
+        Segment,
+        PushSubshell,
+        PopSubshell
+    }
+
+    private readonly record struct ShellEvent(ShellEventKind Kind, string Text);
+
+    private enum BashTokenKind
+    {
+        Word,
+        OutputRedirection,
+        InputRedirection,
+        FdRedirection
+    }
+
+    private readonly record struct BashToken(BashTokenKind Kind, string Value);
+
+    private static readonly HashSet<string> TeeValueFlags = new(StringComparer.Ordinal)
+    {
+        "--output-error"
+    };
+
+    private static readonly HashSet<string> TouchValueFlags = new(StringComparer.Ordinal)
+    {
+        "-d",
+        "--date",
+        "-r",
+        "--reference",
+        "-t",
+        "--time"
+    };
+
+    private static readonly HashSet<string> CpValueFlags = new(StringComparer.Ordinal)
+    {
+        "-t",
+        "--target-directory",
+        "-S",
+        "--suffix",
+        "--backup",
+        "--preserve",
+        "--no-preserve",
+        "--reflink",
+        "--sparse"
+    };
+
+    private static readonly HashSet<string> MvValueFlags = new(StringComparer.Ordinal)
+    {
+        "-t",
+        "--target-directory",
+        "-S",
+        "--suffix",
+        "--backup"
+    };
+
+    [GeneratedRegex(@"^\s*[A-Za-z_][A-Za-z0-9_]*=", RegexOptions.CultureInvariant)]
+    private static partial Regex EnvAssignmentPrefixRegex();
+
+    [GeneratedRegex(@"<<-?\s*(?:""(?<dq>[^""]+)""|'(?<sq>[^']+)'|\\?(?<bare>[A-Za-z0-9_.-]+))", RegexOptions.CultureInvariant)]
+    private static partial Regex HeredocDelimiterRegex();
+
+    private static List<ShellEvent> SplitShellCommandEvents(string command)
+    {
+        var events = new List<ShellEvent>();
+        var current = new StringBuilder();
+        bool inSingle = false;
+        bool inDouble = false;
+        bool escaped = false;
+        string? pendingHeredocDelimiter = null;
+        bool skippingHeredocLine = false;
+        int? unquotedHeredocOffset = null;
+        var currentLine = new StringBuilder();
+
+        void FlushSegment()
+        {
+            if (current.Length > 0)
+            {
+                events.Add(new ShellEvent(ShellEventKind.Segment, current.ToString()));
+                current.Clear();
+            }
+        }
+
+        for (int i = 0; i < command.Length; i++)
+        {
+            char c = command[i];
+
+            if (skippingHeredocLine)
+            {
+                if (c is '\r' or '\n')
+                {
+                    if (string.Equals(currentLine.ToString().Trim(), pendingHeredocDelimiter, StringComparison.Ordinal))
+                    {
+                        pendingHeredocDelimiter = null;
+                        skippingHeredocLine = false;
+                    }
+                    currentLine.Clear();
+                    unquotedHeredocOffset = null;
+                }
+                else
+                {
+                    currentLine.Append(c);
+                }
+                continue;
+            }
+
+            if (escaped)
+            {
+                current.Append(c);
+                currentLine.Append(c);
+                escaped = false;
+                continue;
+            }
+
+            if (c == '\\' && !inSingle)
+            {
+                current.Append(c);
+                currentLine.Append(c);
+                escaped = true;
+                continue;
+            }
+
+            if (c == '\'' && !inDouble)
+            {
+                inSingle = !inSingle;
+                current.Append(c);
+                currentLine.Append(c);
+                continue;
+            }
+
+            if (c == '"' && !inSingle)
+            {
+                inDouble = !inDouble;
+                current.Append(c);
+                currentLine.Append(c);
+                continue;
+            }
+
+            if (!inSingle && !inDouble)
+            {
+                if (c is '\r' or '\n')
+                {
+                    if (unquotedHeredocOffset.HasValue)
+                    {
+                        var lineStr = currentLine.ToString();
+                        var heredocMatch = HeredocDelimiterRegex().Match(lineStr, unquotedHeredocOffset.Value);
+                        if (heredocMatch.Success && heredocMatch.Index == unquotedHeredocOffset.Value)
+                        {
+                            pendingHeredocDelimiter = heredocMatch.Groups["dq"].Success ? heredocMatch.Groups["dq"].Value
+                                : heredocMatch.Groups["sq"].Success ? heredocMatch.Groups["sq"].Value
+                                : heredocMatch.Groups["bare"].Value;
+                            skippingHeredocLine = true;
+                        }
+                    }
+                    currentLine.Clear();
+                    unquotedHeredocOffset = null;
+                    FlushSegment();
+                    continue;
+                }
+
+                if (c == '<' &&
+                    i + 1 < command.Length &&
+                    command[i + 1] == '<' &&
+                    (i == 0 || command[i - 1] != '<') &&
+                    (i + 2 >= command.Length || command[i + 2] != '<'))
+                {
+                    unquotedHeredocOffset ??= currentLine.Length;
+                }
+
+                if (c == '(')
+                {
+                    FlushSegment();
+                    events.Add(new ShellEvent(ShellEventKind.PushSubshell, "("));
+                    currentLine.Append(c);
+                    continue;
+                }
+
+                if (c == ')')
+                {
+                    FlushSegment();
+                    events.Add(new ShellEvent(ShellEventKind.PopSubshell, ")"));
+                    currentLine.Append(c);
+                    continue;
+                }
+
+                if (c == ';')
+                {
+                    FlushSegment();
+                    currentLine.Append(c);
+                    continue;
+                }
+
+                if (c == '&' && i + 1 < command.Length && command[i + 1] == '&')
+                {
+                    FlushSegment();
+                    currentLine.Append("&&");
+                    i++;
+                    continue;
+                }
+
+                if (c == '|')
+                {
+                    FlushSegment();
+                    currentLine.Append(c);
+                    if (i + 1 < command.Length && command[i + 1] == '|')
+                    {
+                        currentLine.Append('|');
+                        i++;
+                    }
+                    continue;
+                }
+            }
+
+            current.Append(c);
+            currentLine.Append(c);
+        }
+
+        FlushSegment();
+        return events;
+    }
+
+    private static List<BashToken> TokenizeBashSegment(string segment)
+    {
+        var tokens = new List<BashToken>();
+        var current = new StringBuilder();
+        bool inSingle = false;
+        bool inDouble = false;
+        bool escaped = false;
+        bool hasToken = false;
+
+        void FlushWord()
+        {
+            if (hasToken)
+            {
+                tokens.Add(new BashToken(BashTokenKind.Word, current.ToString()));
+                current.Clear();
+                hasToken = false;
+            }
+        }
+
+        bool CurrentIsAllDigits()
+        {
+            if (current.Length == 0)
+            {
+                return true;
+            }
+
+            for (int k = 0; k < current.Length; k++)
+            {
+                if (!char.IsDigit(current[k]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        for (int i = 0; i < segment.Length; i++)
+        {
+            char c = segment[i];
+
+            if (escaped)
+            {
+                current.Append(c);
+                escaped = false;
+                hasToken = true;
+                continue;
+            }
+
+            if (c == '\\' && !inSingle)
+            {
+                escaped = true;
+                hasToken = true;
+                continue;
+            }
+
+            if (c == '\'' && !inDouble)
+            {
+                inSingle = !inSingle;
+                hasToken = true;
+                continue;
+            }
+
+            if (c == '"' && !inSingle)
+            {
+                inDouble = !inDouble;
+                hasToken = true;
+                continue;
+            }
+
+            if (!inSingle && !inDouble)
+            {
+                if (char.IsWhiteSpace(c))
+                {
+                    FlushWord();
+                    continue;
+                }
+
+                if (c == '&' && i + 1 < segment.Length && segment[i + 1] == '>')
+                {
+                    FlushWord();
+                    if (i + 2 < segment.Length && segment[i + 2] == '>')
+                    {
+                        tokens.Add(new BashToken(BashTokenKind.OutputRedirection, "&>>"));
+                        i += 2;
+                    }
+                    else
+                    {
+                        tokens.Add(new BashToken(BashTokenKind.OutputRedirection, "&>"));
+                        i++;
+                    }
+                    continue;
+                }
+
+                if (c == '>' || c == '<')
+                {
+                    if (!CurrentIsAllDigits())
+                    {
+                        FlushWord();
+                    }
+                    else
+                    {
+                        current.Clear();
+                        hasToken = false;
+                    }
+
+                    if (c == '>')
+                    {
+                        if (i + 1 < segment.Length && segment[i + 1] == '&')
+                        {
+                            int j = i + 2;
+                            while (j < segment.Length && char.IsWhiteSpace(segment[j]))
+                            {
+                                j++;
+                            }
+
+                            if (j < segment.Length && (segment[j] == '-' || char.IsDigit(segment[j])))
+                            {
+                                int k = j;
+                                while (k < segment.Length && !char.IsWhiteSpace(segment[k]))
+                                {
+                                    k++;
+                                }
+
+                                var fdTarget = segment[j..k];
+                                if (fdTarget == "-" || fdTarget.All(char.IsDigit))
+                                {
+                                    tokens.Add(new BashToken(BashTokenKind.FdRedirection, segment[i..k]));
+                                    i = k - 1;
+                                    continue;
+                                }
+                            }
+
+                            tokens.Add(new BashToken(BashTokenKind.OutputRedirection, ">&"));
+                            i++;
+                            continue;
+                        }
+
+                        if (i + 1 < segment.Length && (segment[i + 1] == '>' || segment[i + 1] == '|'))
+                        {
+                            tokens.Add(new BashToken(BashTokenKind.OutputRedirection, segment.Substring(i, 2)));
+                            i++;
+                            continue;
+                        }
+
+                        tokens.Add(new BashToken(BashTokenKind.OutputRedirection, ">"));
+                        continue;
+                    }
+
+                    if (i + 2 < segment.Length && segment[i + 1] == '<' && (segment[i + 2] == '<' || segment[i + 2] == '-'))
+                    {
+                        tokens.Add(new BashToken(BashTokenKind.InputRedirection, segment.Substring(i, 3)));
+                        i += 2;
+                        continue;
+                    }
+
+                    if (i + 1 < segment.Length && segment[i + 1] == '<')
+                    {
+                        tokens.Add(new BashToken(BashTokenKind.InputRedirection, "<<"));
+                        i++;
+                        continue;
+                    }
+
+                    if (i + 1 < segment.Length && segment[i + 1] == '>')
+                    {
+                        tokens.Add(new BashToken(BashTokenKind.OutputRedirection, "<>"));
+                        i++;
+                        continue;
+                    }
+
+                    tokens.Add(new BashToken(BashTokenKind.InputRedirection, "<"));
+                    continue;
+                }
+            }
+
+            current.Append(c);
+            hasToken = true;
+        }
+
+        FlushWord();
+        return tokens;
+    }
+
+    private static bool IsEnvAssignmentToken(string token) =>
+        EnvAssignmentPrefixRegex().IsMatch(token);
+
+    private static string GetPosixFileName(string path)
+    {
+        var normalized = path.Replace('\\', '/').TrimEnd('/');
+        var idx = normalized.LastIndexOf('/');
+        return idx >= 0 ? normalized[(idx + 1)..] : normalized;
+    }
+
+    private static string ResolveBashWorkingDirectory(string currentDir, string? targetDir)
+    {
+        if (string.IsNullOrWhiteSpace(targetDir) || targetDir.StartsWith('~'))
+        {
+            return "/root";
+        }
+
+        if (targetDir.Contains('$'))
+        {
+            return "/__unknown__";
+        }
+
+        var slashed = targetDir.Replace('\\', '/').Trim();
+        var combined = slashed.StartsWith('/')
+            ? slashed
+            : $"{currentDir.TrimEnd('/')}/{slashed}";
+        return CanonicalizePosixPath(combined);
+    }
+
+    private static List<string> ExtractPositionalOperands(IReadOnlyList<string> args, IReadOnlySet<string> valueFlags)
+    {
+        var operands = new List<string>();
+        bool endOfFlags = false;
+        for (int i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (!endOfFlags && arg == "--")
+            {
+                endOfFlags = true;
+                continue;
+            }
+
+            if (!endOfFlags && arg.StartsWith('-') && arg.Length > 1)
+            {
+                if (!arg.Contains('=') && valueFlags.Contains(arg) && i + 1 < args.Count)
+                {
+                    i++;
+                }
+                continue;
+            }
+
+            operands.Add(arg);
+        }
+
+        return operands;
+    }
+
+    private static string? ExtractTargetDirectoryFlag(IReadOnlyList<string> args)
+    {
+        for (int i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                break;
+            }
+
+            if (arg.StartsWith("--target-directory=", StringComparison.Ordinal))
+            {
+                return arg["--target-directory=".Length..];
+            }
+
+            if ((arg == "-t" || arg == "--target-directory") && i + 1 < args.Count)
+            {
+                return args[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsExistingWorkspaceDirectory(string rawDest, string currentDir, string? workspacePath)
+    {
+        var slashed = rawDest.Replace('\\', '/').Trim();
+        if (slashed is "." or "..")
+        {
+            return true;
+        }
+
+        var combined = slashed.StartsWith('/')
+            ? slashed
+            : $"{currentDir.TrimEnd('/')}/{slashed}";
+        var canonical = CanonicalizePosixPath(combined);
+        if (string.Equals(canonical, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return false;
+        }
+
+        if (!canonical.StartsWith(SandboxMountTable.WorkspaceVirtualRoot + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rel = canonical[(SandboxMountTable.WorkspaceVirtualRoot.Length + 1)..];
+        var hostCandidate = Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar));
+        return Directory.Exists(hostCandidate);
     }
 
     private static string CanonicalizePosixPath(string path)
@@ -1121,7 +1922,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         return sb.ToString();
     }
 
-    private static string BuildBootstrapPrompt(
+    internal static string BuildBootstrapPrompt(
         BenchmarkProblemCategory category,
         BenchmarkWorkspaceHandle workspace,
         string? language = null,
@@ -1141,7 +1942,8 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             BenchmarkProblemCategory.TaskReview =>
                 "Execute stage 'ForgeTask Review'.\n" +
                 $"Please inspect the repository and enrich '{workspace.TaskMarkdownPath}' on disk with your technical architecture, affected files, step-by-step implementation plan, and acceptance criteria. " +
-                "If critical requirements are ambiguous or contradictory, call 'ask' instead of guessing.",
+                "If critical requirements are ambiguous or contradictory, call 'ask' instead of guessing." +
+                (sandboxGuidance != null ? $"\n\n{sandboxGuidance}" : string.Empty),
 
             _ => CrucibleConversationCoordinator.DefaultBootstrapPrompt
         };
@@ -1230,7 +2032,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         BenchmarkProblemCategory category,
         BenchmarkInstanceOutcome outcome,
         long durationMs,
-        long fallbackAgentDurationMs,
+        long prewarmDurationMs,
+        long agentDurationMs,
+        long verificationDurationMs,
         InMemoryConversationCapture capture,
         AgentRunResult runResult,
         ToolCallTelemetryBreakdown telemetry,
@@ -1241,7 +2045,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             category,
             outcome,
             durationMs,
-            fallbackAgentDurationMs,
+            prewarmDurationMs,
+            agentDurationMs,
+            verificationDurationMs,
             capture,
             runResult.Metrics,
             telemetry,
@@ -1303,7 +2109,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         BenchmarkProblemCategory category,
         BenchmarkInstanceOutcome outcome,
         long durationMs,
-        long fallbackAgentDurationMs,
+        long prewarmDurationMs,
+        long agentDurationMs,
+        long verificationDurationMs,
         InMemoryConversationCapture capture,
         AgentRunMetrics metrics,
         ToolCallTelemetryBreakdown telemetry,
@@ -1313,7 +2121,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         var (promptTokens, completionTokens, totalTokens, tokensPerSecond) = ResolveEffectiveMetrics(
             metrics,
             capture.CapturedMetrics,
-            fallbackAgentDurationMs);
+            agentDurationMs);
 
         return new BenchmarkInstanceResult
         {
@@ -1324,6 +2132,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             Language = instance.Language,
             Outcome = outcome,
             DurationMs = Math.Max(1, durationMs),
+            PrewarmDurationMs = prewarmDurationMs,
+            AgentDurationMs = agentDurationMs,
+            VerificationDurationMs = verificationDurationMs,
             Turns = ResolveTurnCount(capture),
             PromptTokens = promptTokens,
             CompletionTokens = completionTokens,
@@ -1353,7 +2164,14 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
     internal static ToolCallTelemetryBreakdown BuildTelemetryBreakdown(
         IReadOnlyList<ConversationTurn>? turns,
-        LenientDispatchTelemetrySnapshot dispatchSnapshot)
+        LenientDispatchTelemetrySnapshot dispatchSnapshot) =>
+        BuildTelemetryBreakdown(turns, dispatchSnapshot, targetPackages: null, revertedOutOfScopeMutationPaths: null);
+
+    internal static ToolCallTelemetryBreakdown BuildTelemetryBreakdown(
+        IReadOnlyList<ConversationTurn>? turns,
+        LenientDispatchTelemetrySnapshot dispatchSnapshot,
+        IReadOnlyCollection<string>? targetPackages,
+        IReadOnlyList<string>? revertedOutOfScopeMutationPaths = null)
     {
         int totalToolCalls = 0;
         int readCalls = 0;
@@ -1368,30 +2186,6 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         int codeCondenserBashCalls = 0;
         int antiCheatAlertCount = 0;
         var antiCheatSignals = new HashSet<string>(StringComparer.Ordinal);
-        int auditedBashCount = 0;
-        var auditedBashCallIds = new HashSet<string>(StringComparer.Ordinal);
-
-        void InspectBashCommand(string command)
-        {
-            if (CsNavInvocationRegex().IsMatch(command))
-            {
-                csNavBashCalls++;
-            }
-            if (CodeCondenserInvocationRegex().IsMatch(command))
-            {
-                codeCondenserBashCalls++;
-            }
-
-            var signals = BenchmarkAntiCheatAuditor.DetectSignals(command);
-            if (signals.Count > 0)
-            {
-                antiCheatAlertCount++;
-                foreach (var signal in signals)
-                {
-                    antiCheatSignals.Add(signal);
-                }
-            }
-        }
 
         if (turns is { Count: > 0 })
         {
@@ -1425,50 +2219,34 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                             break;
                     }
                 }
-                else if (turn.Role == StageTurnRole.ToolResult)
+                else if (turn.Role == StageTurnRole.ToolResult &&
+                         string.Equals(turn.ToolName, CanonicalToolNames.Edit, StringComparison.OrdinalIgnoreCase) &&
+                         turn.IsError)
                 {
-                    if (string.Equals(turn.ToolName, CanonicalToolNames.Edit, StringComparison.OrdinalIgnoreCase) && turn.IsError)
-                    {
-                        editFailures++;
-                    }
-                    else if (string.Equals(turn.ToolName, CanonicalToolNames.Bash, StringComparison.OrdinalIgnoreCase))
-                    {
-                        var (callId, auditedCommand) = ExtractBashAuditMetadata(turn.MetadataJson);
-                        if (!string.IsNullOrWhiteSpace(auditedCommand))
-                        {
-                            InspectBashCommand(auditedCommand);
-                            if (!string.IsNullOrWhiteSpace(callId))
-                            {
-                                auditedBashCallIds.Add(callId);
-                            }
-                            auditedBashCount++;
-                        }
-                    }
+                    editFailures++;
                 }
             }
 
-            foreach (var turn in turns)
+            foreach (var command in EnumerateExecutedBashCommands(turns))
             {
-                if (turn.Role != StageTurnRole.Tool ||
-                    !string.Equals(turn.ToolName, CanonicalToolNames.Bash, StringComparison.OrdinalIgnoreCase))
+                if (CsNavInvocationRegex().IsMatch(command))
                 {
-                    continue;
+                    csNavBashCalls++;
+                }
+                if (CodeCondenserInvocationRegex().IsMatch(command))
+                {
+                    codeCondenserBashCalls++;
                 }
 
-                var callId = CrucibleConversationCoordinator.ExtractCallId(turn);
-                if ((!string.IsNullOrEmpty(callId) && auditedBashCallIds.Contains(callId)) ||
-                    (string.IsNullOrEmpty(callId) && auditedBashCount > 0))
+                var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, targetPackages);
+                if (signals.Count > 0)
                 {
-                    continue;
+                    antiCheatAlertCount++;
+                    foreach (var signal in signals)
+                    {
+                        antiCheatSignals.Add(signal);
+                    }
                 }
-
-                var command = ExtractBashCommandFromArguments(turn.ToolArguments);
-                if (string.IsNullOrWhiteSpace(command))
-                {
-                    continue;
-                }
-
-                InspectBashCommand(command);
             }
         }
 
@@ -1480,6 +2258,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             + dispatchSnapshot.StringifiedJsonRepaired
             + dispatchSnapshot.ParameterEnvelopesUnwrapped;
         int otherDispatcherRepairs = Math.Max(0, dispatchSnapshot.TotalHits - accountedRepairs);
+
+        var revertedPaths = revertedOutOfScopeMutationPaths is { Count: > 0 }
+            ? revertedOutOfScopeMutationPaths.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.Ordinal).ToList()
+            : (IReadOnlyList<string>)Array.Empty<string>();
 
         return new ToolCallTelemetryBreakdown
         {
@@ -1506,8 +2288,63 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             AntiCheatAlertCount = antiCheatAlertCount,
             AntiCheatSignals = antiCheatSignals.Count == 0
                 ? Array.Empty<string>()
-                : antiCheatSignals.OrderBy(s => s, StringComparer.Ordinal).ToList()
+                : antiCheatSignals.OrderBy(s => s, StringComparer.Ordinal).ToList(),
+            RevertedOutOfScopeMutationPaths = revertedPaths
         };
+    }
+
+    private static IReadOnlyList<string> EnumerateExecutedBashCommands(IReadOnlyList<ConversationTurn>? turns)
+    {
+        if (turns == null || turns.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        var commands = new List<string>();
+        int auditedBashCount = 0;
+        var auditedBashCallIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var turn in turns)
+        {
+            if (turn.Role == StageTurnRole.ToolResult &&
+                string.Equals(turn.ToolName, CanonicalToolNames.Bash, StringComparison.OrdinalIgnoreCase))
+            {
+                var (callId, auditedCommand) = ExtractBashAuditMetadata(turn.MetadataJson);
+                if (!string.IsNullOrWhiteSpace(auditedCommand))
+                {
+                    commands.Add(auditedCommand);
+                    if (!string.IsNullOrWhiteSpace(callId))
+                    {
+                        auditedBashCallIds.Add(callId);
+                    }
+                    auditedBashCount++;
+                }
+            }
+        }
+
+        foreach (var turn in turns)
+        {
+            if (turn.Role != StageTurnRole.Tool ||
+                !string.Equals(turn.ToolName, CanonicalToolNames.Bash, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var callId = CrucibleConversationCoordinator.ExtractCallId(turn);
+            if ((!string.IsNullOrEmpty(callId) && auditedBashCallIds.Contains(callId)) ||
+                (string.IsNullOrEmpty(callId) && auditedBashCount > 0))
+            {
+                continue;
+            }
+
+            var command = ExtractBashCommandFromArguments(turn.ToolArguments);
+            if (!string.IsNullOrWhiteSpace(command))
+            {
+                commands.Add(command);
+            }
+        }
+
+        return commands;
     }
 
     private static (string? CallId, string? BashAuditCommand) ExtractBashAuditMetadata(string? metadataJson)

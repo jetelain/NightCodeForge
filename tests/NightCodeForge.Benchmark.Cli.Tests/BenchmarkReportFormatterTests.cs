@@ -366,6 +366,223 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(ReportOutputFormat.Markdown)]
+    [InlineData(ReportOutputFormat.Ascii)]
+    [InlineData(ReportOutputFormat.Json)]
+    public void FormatSingleRun_IncludesCategoryBreakdownsAndCandidateConfig_WhenPresent(ReportOutputFormat format)
+    {
+        var summary = BuildSummary("qwen", "Qwen 3.8", 0.67, 2, 3, 1.0, 0.85, 10000, 8.0, 4000, 40.0, 0.05, 3, 1, 0) with
+        {
+            Config = new BenchmarkCandidateConfigSnapshot
+            {
+                ThinkingEffort = ThinkingEffort.High,
+                ThinkingTokenBudget = 8192,
+                MaxOutputTokens = 4096,
+                Temperature = 0.25,
+                MaxTurns = 80,
+                InstanceTimeoutSeconds = 1800,
+                ContextWindowTokens = 65536,
+                RoutingTarget = OllamaRoutingTarget.Local,
+                EnableStackSkills = true,
+                OptimizationFlags = new LocalOptimizationFlags { JitModelPreload = false }
+            },
+            ByCategory =
+            [
+                new BenchmarkCategoryBreakdown
+                {
+                    Category = BenchmarkProblemCategory.Implementation,
+                    TotalInstances = 1,
+                    PassedInstances = 1,
+                    PassRate = 1.0,
+                    AverageDeterministicScore = 1.0,
+                    AverageDurationMs = 12000
+                },
+                new BenchmarkCategoryBreakdown
+                {
+                    Category = BenchmarkProblemCategory.CodeReview,
+                    TotalInstances = 1,
+                    PassedInstances = 1,
+                    PassRate = 1.0,
+                    AverageDeterministicScore = 1.0,
+                    AverageJudgeScore = 0.90,
+                    AverageDurationMs = 8000
+                },
+                new BenchmarkCategoryBreakdown
+                {
+                    Category = BenchmarkProblemCategory.TaskReview,
+                    TotalInstances = 1,
+                    PassedInstances = 0,
+                    PassRate = 0.0,
+                    AverageDeterministicScore = 0.20,
+                    AverageJudgeScore = 0.50,
+                    AverageDurationMs = 10000
+                }
+            ]
+        };
+
+        var report = BuildSampleReport("feat/bench", "1234567", "0.1.0", [summary]);
+        var formatted = BenchmarkReportFormatter.FormatSingleRun(report, format);
+
+        if (format != ReportOutputFormat.Json)
+        {
+            Assert.Contains("Breakdown by Category", formatted);
+            Assert.Contains("Implementation", formatted);
+            Assert.Contains("CodeReview", formatted);
+            Assert.Contains("TaskReview", formatted);
+            Assert.Contains("Candidate Configuration", formatted);
+            Assert.Contains("High (8,192 tok)", formatted);
+            Assert.Contains("65,536", formatted);
+            Assert.Contains("1800s", formatted);
+            Assert.Contains("4/5 (grammar, symbols, cli_filter, priming)", formatted);
+        }
+        else
+        {
+            using var doc = JsonDocument.Parse(formatted);
+            var cats = doc.RootElement.GetProperty("categories");
+            Assert.Equal(3, cats.GetArrayLength());
+            Assert.Equal("implementation", cats[0].GetProperty("category").GetString());
+            Assert.Equal("code_review", cats[1].GetProperty("category").GetString());
+            Assert.Equal("task_review", cats[2].GetProperty("category").GetString());
+
+            var cfg = doc.RootElement.GetProperty("summaries")[0].GetProperty("config");
+            Assert.Equal("high", cfg.GetProperty("thinking_effort").GetString());
+            Assert.Equal(8192, cfg.GetProperty("thinking_token_budget").GetInt32());
+            Assert.Equal(1800, cfg.GetProperty("instance_timeout_seconds").GetInt32());
+            Assert.False(cfg.GetProperty("optimization_flags").GetProperty("jit_model_preload").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task FormatSingleRunAndComparison_LegacyReportsWithoutCategoryOrConfig_OmitOptionalSectionsSafely()
+    {
+        var legacyDir = Path.Combine(_tempDir, "legacy");
+        Directory.CreateDirectory(legacyDir);
+        const string legacyJson = """
+            {
+              "suite_name": "legacy-suite",
+              "dataset_path": "legacy.jsonl",
+              "provenance": {
+                "ncf_version": "0.1.0",
+                "git_commit": "1111111",
+                "git_branch": "main",
+                "run_timestamp_utc": "2026-11-20T00:00:00Z",
+                "provider_type": "ollama",
+                "endpoint": "http://localhost:11434",
+                "enable_stack_skills": true,
+                "optimization_flags": null
+              },
+              "summaries": [
+                {
+                  "candidate_id": "qwen",
+                  "display_name": "Qwen",
+                  "model_name": "qwen3:8b",
+                  "total_instances": 1,
+                  "passed_instances": 1,
+                  "failed_instances": 0,
+                  "error_instances": 0,
+                  "timeout_instances": 0,
+                  "pass_rate": 1.0,
+                  "patch_or_verdict_rate": 1.0,
+                  "average_deterministic_score": 1.0,
+                  "average_duration_ms": 1000,
+                  "average_turns": 2.0,
+                  "average_tokens": 500,
+                  "average_tokens_per_second": 20.0,
+                  "edit_failure_rate": 0.0,
+                  "total_cs_nav_bash_calls": 0,
+                  "total_code_condenser_bash_calls": 0,
+                  "total_dispatcher_repairs": 0,
+                  "total_anti_cheat_alerts": 0,
+                  "by_language": []
+                }
+              ],
+              "results": []
+            }
+            """;
+        await File.WriteAllTextAsync(Path.Combine(legacyDir, BenchmarkPaths.ResultsFileName), legacyJson);
+
+        var loaded = await BenchmarkReportLoader.LoadAsync(legacyDir);
+        Assert.Null(loaded.Report.Summaries[0].Config);
+        Assert.Empty(loaded.Report.Summaries[0].ByCategory);
+
+        var singleMd = BenchmarkReportFormatter.FormatSingleRun(loaded.Report, ReportOutputFormat.Markdown);
+        Assert.DoesNotContain("Breakdown by Category", singleMd);
+        Assert.DoesNotContain("Candidate Configuration", singleMd);
+
+        var compMd = BenchmarkReportFormatter.FormatComparison([loaded], loaded, ReportOutputFormat.Markdown);
+        Assert.DoesNotContain("Category Breakdown Comparison", compMd);
+        Assert.DoesNotContain("Candidate Configuration", compMd);
+    }
+
+    [Fact]
+    public void FormatComparison_IncludesCategoryBreakdownComparisonAndRegressionStatusAcrossFormats()
+    {
+        var baseSummary = BuildSummary("qwen", "Qwen", 0.5, 1, 2, 1.0, 0.8, 10000, 5, 1000, 20, 0, 1, 0, 0) with
+        {
+            Config = new BenchmarkCandidateConfigSnapshot
+            {
+                ThinkingEffort = ThinkingEffort.Medium,
+                MaxTurns = 100,
+                InstanceTimeoutSeconds = 600,
+                RoutingTarget = OllamaRoutingTarget.Auto,
+                EnableStackSkills = true,
+                OptimizationFlags = new LocalOptimizationFlags()
+            },
+            ByCategory =
+            [
+                new BenchmarkCategoryBreakdown { Category = BenchmarkProblemCategory.Implementation, TotalInstances = 1, PassedInstances = 1, PassRate = 1.0, AverageDeterministicScore = 1.0, AverageDurationMs = 10000 },
+                new BenchmarkCategoryBreakdown { Category = BenchmarkProblemCategory.CodeReview, TotalInstances = 1, PassedInstances = 0, PassRate = 0.0, AverageDeterministicScore = 0.5, AverageDurationMs = 8000 }
+            ]
+        };
+
+        var candSummary = BuildSummary("qwen", "Qwen", 0.5, 1, 2, 1.0, 0.8, 10000, 5, 1000, 20, 0, 1, 0, 0) with
+        {
+            Config = new BenchmarkCandidateConfigSnapshot
+            {
+                ThinkingEffort = ThinkingEffort.High,
+                MaxTurns = 100,
+                InstanceTimeoutSeconds = 1800,
+                RoutingTarget = OllamaRoutingTarget.Local,
+                EnableStackSkills = true,
+                OptimizationFlags = new LocalOptimizationFlags()
+            },
+            ByCategory =
+            [
+                new BenchmarkCategoryBreakdown { Category = BenchmarkProblemCategory.Implementation, TotalInstances = 1, PassedInstances = 0, PassRate = 0.0, AverageDeterministicScore = 0.0, AverageDurationMs = 12000 },
+                new BenchmarkCategoryBreakdown { Category = BenchmarkProblemCategory.CodeReview, TotalInstances = 1, PassedInstances = 1, PassRate = 1.0, AverageDeterministicScore = 1.0, AverageDurationMs = 7000 }
+            ]
+        };
+
+        var baseRun = new LoadedBenchmarkRun(Path.Combine(_tempDir, "b"), Path.Combine(_tempDir, "b", BenchmarkPaths.ResultsFileName), BuildSampleReport("main", "1111111", "0.1.0", [baseSummary]), "main @ 1111111 (v0.1.0)");
+        var candRun = new LoadedBenchmarkRun(Path.Combine(_tempDir, "c"), Path.Combine(_tempDir, "c", BenchmarkPaths.ResultsFileName), BuildSampleReport("feat", "2222222", "0.1.1", [candSummary]), "feat @ 2222222 (v0.1.1)");
+
+        var markdown = BenchmarkReportFormatter.FormatComparison([baseRun, candRun], baseRun, ReportOutputFormat.Markdown);
+        Assert.Contains("## Category Breakdown Comparison", markdown);
+        Assert.Contains("## Candidate Configuration", markdown);
+        Assert.Contains("REGRESSION", markdown);
+        Assert.Contains("IMPROVED", markdown);
+
+        var ascii = BenchmarkReportFormatter.FormatComparison([baseRun, candRun], baseRun, ReportOutputFormat.Ascii);
+        Assert.Contains("Category Breakdown Comparison", ascii);
+        Assert.Contains("Candidate Configuration", ascii);
+
+        var json = BenchmarkReportFormatter.FormatComparison([baseRun, candRun], baseRun, ReportOutputFormat.Json);
+        using var doc = JsonDocument.Parse(json);
+        var comps = doc.RootElement.GetProperty("comparisons");
+        var firstCompCfg = comps[0].GetProperty("summary").GetProperty("config");
+        Assert.Equal("medium", firstCompCfg.GetProperty("thinking_effort").GetString());
+        Assert.Equal(600, firstCompCfg.GetProperty("instance_timeout_seconds").GetInt32());
+
+        var catComps = doc.RootElement.GetProperty("category_comparisons");
+        Assert.Equal(4, catComps.GetArrayLength());
+        var implReg = catComps.EnumerateArray().First(e =>
+            e.GetProperty("category").GetString() == "implementation" && !e.GetProperty("is_baseline").GetBoolean());
+        Assert.True(implReg.GetProperty("is_regression").GetBoolean());
+        Assert.Equal("REGRESSION", implReg.GetProperty("status").GetString());
+        Assert.Equal(-1.0, implReg.GetProperty("pass_rate_delta").GetDouble(), 4);
+    }
+
     private string WriteReportDir(string folderName, BenchmarkRunReport report)
     {
         var dir = Path.Combine(_tempDir, folderName);
