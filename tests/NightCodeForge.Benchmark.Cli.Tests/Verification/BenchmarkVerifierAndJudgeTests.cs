@@ -780,6 +780,44 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
     }
 
     [Fact]
+    public void DefaultBenchmarkJudgeClientFactory_ResolveOpenAiApiKey_WithEndpoint_ResolvesOpenRouterKeyWithoutLeakingToOpenAi()
+    {
+        const string openRouterEndpoint = "https://openrouter.ai/api/v1";
+        const string openAiEndpoint = "https://api.openai.com/v1";
+
+        string? OnlyOpenRouterAndOpenAi(string name) => name switch
+        {
+            BenchmarkCliConstants.OpenRouterApiKeyEnvVar => " sk-or-judge ",
+            BenchmarkCliConstants.OpenAiApiKeyEnvVar => " sk-openai-judge ",
+            _ => null
+        };
+
+        Assert.Equal("sk-or-judge", DefaultBenchmarkJudgeClientFactory.ResolveOpenAiApiKey(null, openRouterEndpoint, OnlyOpenRouterAndOpenAi));
+        Assert.Equal("sk-openai-judge", DefaultBenchmarkJudgeClientFactory.ResolveOpenAiApiKey(null, openAiEndpoint, OnlyOpenRouterAndOpenAi));
+
+        Assert.Equal("sk-bench-judge", DefaultBenchmarkJudgeClientFactory.ResolveOpenAiApiKey(
+            explicitKey: null,
+            openRouterEndpoint,
+            name => name switch
+            {
+                BenchmarkCliConstants.BenchmarkApiKeyEnvVar => " sk-bench-judge ",
+                BenchmarkCliConstants.OpenRouterApiKeyEnvVar => "sk-or-judge",
+                BenchmarkCliConstants.OpenAiApiKeyEnvVar => "sk-openai-judge",
+                _ => null
+            }));
+
+        Assert.Equal(KnownDefaultModels.LocalAuthBypassKey, DefaultBenchmarkJudgeClientFactory.ResolveOpenAiApiKey(
+            explicitKey: null,
+            openAiEndpoint,
+            name => name == BenchmarkCliConstants.OpenRouterApiKeyEnvVar ? "sk-or-only" : null));
+
+        Assert.Equal("sk-explicit", DefaultBenchmarkJudgeClientFactory.ResolveOpenAiApiKey(
+            explicitKey: " sk-explicit ",
+            openRouterEndpoint,
+            _ => "sk-ignored"));
+    }
+
+    [Fact]
     public async Task VerifyAsync_Implementation_DiscoversCustomCommandNestedTrxAndRootJunit_IgnoringBuildDirs()
     {
         var workspaceDir = Path.Combine(_tempDir, "wks-custom-scan");

@@ -1,0 +1,94 @@
+{
+  "candidates": [
+    {
+      "candidateId": "particle-1-free",
+      "displayName": "Particle-1 (free)",
+      "modelName": "particle-ai/particle-1:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "nemotron-3-ultra-550b-free",
+      "displayName": "Nemotron 3 Ultra 550B (free)",
+      "modelName": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "ernie-5.5-flash-free",
+      "displayName": "ERNIE 5.5 Flash Preview (free)",
+      "modelName": "baidu/ernie-5.5-flash-preview:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "nemotron-3.5-super-vl-free",
+      "displayName": "Nemotron 3.5 Super VL 120B (free)",
+      "modelName": "nvidia/nemotron-3.5-super-vl:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "flint-v1.0-free",
+      "displayName": "Recursive Flint v1.0 (free)",
+      "modelName": "recursive/flint-v1.0:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "gemma-4-31b-free",
+      "displayName": "Gemma 4 31B IT (free)",
+      "modelName": "google/gemma-4-31b-it:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "gemma-4-26b-a4b-free",
+      "displayName": "Gemma 4 26B A4B IT (free)",
+      "modelName": "google/gemma-4-26b-a4b-it:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "nemotron-3.5-lightning-free",
+      "displayName": "Nemotron 3.5 Lightning 30B (free)",
+      "modelName": "nvidia/nemotron-3.5-lightning:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "nemotron-3-nano-omni-free",
+      "displayName": "Nemotron 3 Nano Omni 30B (free)",
+      "modelName": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 16384,
+      "enableStackSkills": true
+    },
+    {
+      "candidateId": "lfm-3-1.7b-free",
+      "displayName": "Liquid LFM3 1.7B (free)",
+      "modelName": "liquid/lfm-3-1.7b:free",
+      "thinkingEffort": "medium",
+      "contextWindowTokens": 131072,
+      "maxOutputTokens": 8192,
+      "enableStackSkills": true
+    }
+  ]
+}

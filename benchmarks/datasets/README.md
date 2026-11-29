@@ -204,3 +204,35 @@ ncf-bench report \
   --baseline benchmark-results/v1-cr-baseline \
   --format markdown
 ```
+
+## Running Benchmarks with OpenRouter (Free Models)
+
+Pass `--provider openrouter` (which defaults `--endpoint` to `https://openrouter.ai/api/v1`) and set `OPENROUTER_API_KEY` (or `NCF_BENCHMARK_API_KEY` / `OPENAI_API_KEY`) before launching a run.
+
+A curated manifest of current `:free` tool-calling models is maintained at `benchmarks/candidates/openrouter-free.candidates.json`.
+
+```powershell
+# Set your API key once in the current PowerShell session
+$env:OPENROUTER_API_KEY = "sk-or-v1-..."
+
+# 1-instance smoke check against a single free model
+.\benchmarks\run-benchmark.ps1 `
+  -Provider openrouter `
+  -Models "particle-ai/particle-1:free" `
+  -Limit 1 `
+  -CleanContainers
+
+# Multi-candidate sweep across curated OpenRouter :free models
+.\benchmarks\run-benchmark.ps1 `
+  -Provider openrouter `
+  -Config .\benchmarks\candidates\openrouter-free.candidates.json `
+  -Suite v1-smoke `
+  -Concurrency 1 `
+  -CleanContainers
+```
+
+Free-tier caveats:
+- Keep `-Concurrency 1` (OpenRouter free endpoints enforce ~20 RPM and 50–1,000 RPD rate limits depending on account credit balance; `ncf-bench` automatically retries HTTP `429` with `Retry-After` backoff).
+- Use `-Resume <out-dir>` (or `--resume <out-dir>`) to continue interrupted or rate-limited sweeps without re-running already-completed `(candidate, instance)` pairs.
+- Free `:free` models may be rotated or retired by upstream providers; inspect `https://openrouter.ai/api/v1/models` if a model ID returns HTTP 404.
+

@@ -127,10 +127,45 @@ public sealed class BenchmarkCliArgumentParserTests
     [InlineData("ollamarouter", LlmProviderType.OllamaRouter)]
     [InlineData("ollama", LlmProviderType.Ollama)]
     [InlineData("openai", LlmProviderType.OpenAiCompatible)]
+    [InlineData("openrouter", LlmProviderType.OpenAiCompatible)]
     public void TryParseProvider_ValidAliases_ReturnsExpectedProvider(string raw, LlmProviderType expected)
     {
         Assert.True(BenchmarkCliArgumentParser.TryParseProvider(raw, out var actual));
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void ParseRunOptions_OpenRouterProvider_PopulatesDefaultEndpointHint()
+    {
+        var args = new[]
+        {
+            "--dataset", "tasks.json",
+            "--models", "particle-ai/particle-1:free",
+            "--provider", "openrouter",
+            "--judge-model", "google/gemma-4-31b-it:free",
+            "--judge-provider", "openrouter"
+        };
+
+        var options = BenchmarkCliArgumentParser.ParseRunOptions(args, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(options);
+        Assert.Equal(LlmProviderType.OpenAiCompatible, options.Provider);
+        Assert.Equal(BenchmarkCliConstants.DefaultOpenRouterEndpoint, options.ProviderDefaultEndpoint);
+        Assert.Equal(LlmProviderType.OpenAiCompatible, options.JudgeProvider);
+        Assert.Equal(BenchmarkCliConstants.DefaultOpenRouterEndpoint, options.JudgeProviderDefaultEndpoint);
+    }
+
+    [Fact]
+    public void ParseRunOptions_InvalidProvider_ListsOpenRouterInErrorMessage()
+    {
+        var options = BenchmarkCliArgumentParser.ParseRunOptions(
+            ["--dataset", "d.jsonl", "--models", "m", "--provider", "bad"],
+            out var error);
+
+        Assert.Null(options);
+        Assert.NotNull(error);
+        Assert.Contains("openrouter", error, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

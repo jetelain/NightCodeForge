@@ -65,16 +65,20 @@ public static class BenchmarkCliConstants
     public const string OptionNoWslWorkspaces = "--no-wsl-workspaces";
 
     public const string BenchmarkApiKeyEnvVar = "NCF_BENCHMARK_API_KEY";
+    public const string OpenRouterApiKeyEnvVar = "OPENROUTER_API_KEY";
     public const string OpenAiApiKeyEnvVar = ApiKeySecretConstants.OpenAiApiKeyEnvironmentVariable;
 
     public const string DefaultOllamaEndpoint = "http://localhost:11434";
     public const string DefaultOpenAiEndpoint = "https://api.openai.com/v1";
+    public const string DefaultOpenRouterEndpoint = "https://openrouter.ai/api/v1";
+    public const string OpenRouterHost = "openrouter.ai";
     public const string DefaultResultsDirectoryName = "benchmark-results";
 
     public const string ProviderOllama = "ollama";
     public const string ProviderOllamaRouter = "ollama-router";
     public const string ProviderOpenAi = "openai";
     public const string ProviderOpenAiCompatible = "openai-compatible";
+    public const string ProviderOpenRouter = "openrouter";
 
     public const string CategoryImplementation = "implementation";
     public const string CategoryCodeReview = "code-review";

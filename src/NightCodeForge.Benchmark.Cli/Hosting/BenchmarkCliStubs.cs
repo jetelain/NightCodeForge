@@ -245,7 +245,7 @@ public sealed class NoOpTaskMarkdownSyncService : ITaskMarkdownSyncService
 
 /// <summary>
 /// Environment-variable-backed <see cref="IApiKeySecretStore"/> for headless standalone CLI execution
-/// (reads <c>NCF_BENCHMARK_API_KEY</c> then <c>OPENAI_API_KEY</c> without accessing OS keyrings).
+/// (reads <c>NCF_BENCHMARK_API_KEY</c>, then <c>OPENROUTER_API_KEY</c> for OpenRouter endpoints, then <c>OPENAI_API_KEY</c> without accessing OS keyrings).
 /// </summary>
 public sealed class EnvironmentBenchmarkApiKeySecretStore : IApiKeySecretStore
 {
@@ -282,14 +282,7 @@ public sealed class EnvironmentBenchmarkApiKeySecretStore : IApiKeySecretStore
             return _explicitOpenAiApiKey;
         }
 
-        var benchmarkKey = _getEnvironmentVariable(Cli.BenchmarkCliConstants.BenchmarkApiKeyEnvVar);
-        if (!string.IsNullOrWhiteSpace(benchmarkKey))
-        {
-            return benchmarkKey.Trim();
-        }
-
-        var openAiKey = _getEnvironmentVariable(ApiKeySecretConstants.OpenAiApiKeyEnvironmentVariable);
-        return string.IsNullOrWhiteSpace(openAiKey) ? null : openAiKey.Trim();
+        return Commands.RunBenchmarkCommand.ResolveApiKeyFromEnvironment(endpoint, _getEnvironmentVariable);
     }
 
     public bool HasOpenAiApiKey(string? endpoint) => !string.IsNullOrWhiteSpace(ResolveEffectiveOpenAiApiKey(endpoint));

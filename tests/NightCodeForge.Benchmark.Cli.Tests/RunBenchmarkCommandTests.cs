@@ -180,6 +180,238 @@ public sealed class RunBenchmarkCommandTests : IDisposable
     }
 
     [Fact]
+    public void ResolveApiKeyFromEnvironment_WithOpenRouterEndpoint_UsesOpenRouterKeyWithoutLeakingToOpenAi()
+    {
+        string? Lookup(string name) => name switch
+        {
+            BenchmarkCliConstants.OpenRouterApiKeyEnvVar => " or-key ",
+            BenchmarkCliConstants.OpenAiApiKeyEnvVar => "openai-key",
+            _ => null
+        };
+
+        Assert.Equal("or-key", RunBenchmarkCommand.ResolveApiKeyFromEnvironment("https://openrouter.ai/api/v1", Lookup));
+        Assert.Equal("openai-key", RunBenchmarkCommand.ResolveApiKeyFromEnvironment("https://api.openai.com/v1", Lookup));
+
+        Assert.Equal("bench-key", RunBenchmarkCommand.ResolveApiKeyFromEnvironment(
+            "https://openrouter.ai/api/v1",
+            name => name switch
+            {
+                BenchmarkCliConstants.BenchmarkApiKeyEnvVar => " bench-key ",
+                BenchmarkCliConstants.OpenRouterApiKeyEnvVar => "or-key",
+                BenchmarkCliConstants.OpenAiApiKeyEnvVar => "openai-key",
+                _ => null
+            }));
+    }
+
+    [Theory]
+    [InlineData("https://openrouter.ai/api/v1", true)]
+    [InlineData("https://api.openrouter.ai/v1", true)]
+    [InlineData("ftp://openrouter.ai/api/v1", false)]
+    [InlineData("file://openrouter.ai/api/v1", false)]
+    [InlineData("https://evilopenrouter.ai/api/v1", false)]
+    [InlineData("https://openrouter.ai.evil.com/api/v1", false)]
+    [InlineData("https://api.openai.com/v1", false)]
+    [InlineData("http://localhost:11434", false)]
+    [InlineData("", false)]
+    public void IsOpenRouterEndpoint_DetectsOpenRouterHosts(string endpoint, bool expected)
+    {
+        Assert.Equal(expected, RunBenchmarkCommand.IsOpenRouterEndpoint(endpoint));
+    }
+
+    [Fact]
+    public void ResolveEndpoint_RespectsExplicitThenProviderDefaultThenFallback()
+    {
+        Assert.Equal(
+            "https://custom.example/v1",
+            RunBenchmarkCommand.ResolveEndpoint(LlmProviderType.OpenAiCompatible, "https://custom.example/v1", BenchmarkCliConstants.DefaultOpenRouterEndpoint));
+
+        Assert.Equal(
+            BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            RunBenchmarkCommand.ResolveEndpoint(LlmProviderType.OpenAiCompatible, null, BenchmarkCliConstants.DefaultOpenRouterEndpoint));
+
+        Assert.Equal(
+            BenchmarkCliConstants.DefaultOpenAiEndpoint,
+            RunBenchmarkCommand.ResolveEndpoint(LlmProviderType.OpenAiCompatible, null, null));
+    }
+
+    [Fact]
+    public void ResolveJudgeEndpoint_HandlesMixedOpenRouterAndOpenAiProviders()
+    {
+        var openRouterMainWithOpenAiJudge = new RunCommandOptions
+        {
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            JudgeProvider = LlmProviderType.OpenAiCompatible,
+            JudgeProviderDefaultEndpoint = null
+        };
+        Assert.Equal(
+            BenchmarkCliConstants.DefaultOpenAiEndpoint,
+            RunBenchmarkCommand.ResolveJudgeEndpoint(openRouterMainWithOpenAiJudge, BenchmarkCliConstants.DefaultOpenRouterEndpoint));
+
+        var openAiMainWithOpenRouterJudge = new RunCommandOptions
+        {
+            Provider = LlmProviderType.OpenAiCompatible,
+            JudgeProvider = LlmProviderType.OpenAiCompatible,
+            JudgeProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint
+        };
+        Assert.Equal(
+            BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            RunBenchmarkCommand.ResolveJudgeEndpoint(openAiMainWithOpenRouterJudge, BenchmarkCliConstants.DefaultOpenAiEndpoint));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithOpenRouterJudgeProvider_PassesOpenRouterEndpointAndApiKey()
+    {
+        var outDir = Path.Combine(_tempDir, "judge-out");
+        var datasetPath = Path.Combine(_tempDir, "review.jsonl");
+
+        BenchmarkRunRequest? capturedRequest = null;
+        var runnerMock = new Mock<ICrucibleBenchmarkRunner>();
+        runnerMock
+            .Setup(r => r.RunAsync(It.IsAny<BenchmarkRunRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<BenchmarkRunRequest, CancellationToken>((req, _) => capturedRequest = req)
+            .ReturnsAsync((BenchmarkRunRequest req, CancellationToken _) => new BenchmarkRunReport
+            {
+                SuiteName = req.SuiteName,
+                DatasetPath = req.DatasetPath,
+                Provenance = new BenchmarkRunProvenance(
+                    NcfVersion: "0.1.0",
+                    GitCommit: "1234567",
+                    GitBranch: "main",
+                    RunTimestampUtc: DateTimeOffset.UtcNow,
+                    ProviderType: req.ProviderType,
+                    Endpoint: req.Endpoint,
+                    EnableStackSkills: true,
+                    OptimizationFlags: null),
+                Summaries = Array.Empty<BenchmarkCandidateSummary>(),
+                Results = Array.Empty<BenchmarkInstanceResult>()
+            });
+
+        var options = new RunCommandOptions
+        {
+            DatasetPath = datasetPath,
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            JudgeModel = "google/gemma-4-31b-it:free",
+            JudgeProvider = LlmProviderType.OpenAiCompatible,
+            JudgeProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            OutputDirectory = outDir
+        };
+        var candidates = new[]
+        {
+            new BenchmarkModelCandidate
+            {
+                CandidateId = "particle-1-free",
+                DisplayName = "Particle-1",
+                ModelName = "particle-ai/particle-1:free"
+            }
+        };
+
+        var command = new RunBenchmarkCommand(
+            runnerMock.Object,
+            name => name switch
+            {
+                BenchmarkCliConstants.OpenRouterApiKeyEnvVar => " or-judge-key ",
+                BenchmarkCliConstants.OpenAiApiKeyEnvVar => "openai-key",
+                _ => null
+            });
+        var exitCode = await command.ExecuteAsync(options, candidates, _ => { }, CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.NotNull(capturedRequest);
+        Assert.Equal(BenchmarkCliConstants.DefaultOpenRouterEndpoint, capturedRequest.Endpoint);
+        Assert.NotNull(capturedRequest.JudgeConfig);
+        Assert.Equal(LlmProviderType.OpenAiCompatible, capturedRequest.JudgeConfig.ProviderType);
+        Assert.Equal(BenchmarkCliConstants.DefaultOpenRouterEndpoint, capturedRequest.JudgeConfig.Endpoint);
+        Assert.Equal("or-judge-key", capturedRequest.JudgeConfig.ApiKey);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithNonOpenAiJudgeOrMixedProviders_ResolvesJudgeApiKeyWithoutLeaking()
+    {
+        var outDir = Path.Combine(_tempDir, "mixed-judge-out");
+        var datasetPath = Path.Combine(_tempDir, "review.jsonl");
+
+        BenchmarkRunRequest? capturedRequest = null;
+        var runnerMock = new Mock<ICrucibleBenchmarkRunner>();
+        runnerMock
+            .Setup(r => r.RunAsync(It.IsAny<BenchmarkRunRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<BenchmarkRunRequest, CancellationToken>((req, _) => capturedRequest = req)
+            .ReturnsAsync((BenchmarkRunRequest req, CancellationToken _) => new BenchmarkRunReport
+            {
+                SuiteName = req.SuiteName,
+                DatasetPath = req.DatasetPath,
+                Provenance = new BenchmarkRunProvenance(
+                    NcfVersion: "0.1.0",
+                    GitCommit: "1234567",
+                    GitBranch: "main",
+                    RunTimestampUtc: DateTimeOffset.UtcNow,
+                    ProviderType: req.ProviderType,
+                    Endpoint: req.Endpoint,
+                    EnableStackSkills: true,
+                    OptimizationFlags: null),
+                Summaries = Array.Empty<BenchmarkCandidateSummary>(),
+                Results = Array.Empty<BenchmarkInstanceResult>()
+            });
+
+        string? LookupEnv(string name) => name switch
+        {
+            BenchmarkCliConstants.OpenRouterApiKeyEnvVar => "or-key",
+            BenchmarkCliConstants.OpenAiApiKeyEnvVar => "openai-key",
+            _ => null
+        };
+
+        var candidates = new[]
+        {
+            new BenchmarkModelCandidate
+            {
+                CandidateId = "particle-1-free",
+                DisplayName = "Particle-1",
+                ModelName = "particle-ai/particle-1:free"
+            }
+        };
+
+        // 1. Ollama judge does not receive OpenRouter/OpenAI API keys
+        var ollamaJudgeOptions = new RunCommandOptions
+        {
+            DatasetPath = datasetPath,
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            JudgeModel = "qwen3:8b",
+            JudgeProvider = LlmProviderType.Ollama,
+            OutputDirectory = Path.Combine(outDir, "ollama-judge")
+        };
+
+        var command = new RunBenchmarkCommand(
+            runnerMock.Object,
+            name => name == BenchmarkCliConstants.BenchmarkApiKeyEnvVar ? "bench-key" : LookupEnv(name));
+        Assert.Equal(0, await command.ExecuteAsync(ollamaJudgeOptions, candidates, _ => { }, CancellationToken.None));
+        Assert.NotNull(capturedRequest?.JudgeConfig);
+        Assert.Equal(LlmProviderType.Ollama, capturedRequest.JudgeConfig.ProviderType);
+        Assert.Equal(BenchmarkCliConstants.DefaultOllamaEndpoint, capturedRequest.JudgeConfig.Endpoint);
+        Assert.Null(capturedRequest.JudgeConfig.ApiKey);
+
+        // 2. OpenRouter main run with OpenAI judge resolves OpenAI endpoint and OPENAI_API_KEY (not OPENROUTER_API_KEY)
+        var openAiJudgeOptions = new RunCommandOptions
+        {
+            DatasetPath = datasetPath,
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            JudgeModel = "gpt-4o",
+            JudgeProvider = LlmProviderType.OpenAiCompatible,
+            JudgeProviderDefaultEndpoint = null,
+            OutputDirectory = Path.Combine(outDir, "openai-judge")
+        };
+
+        var mixedCommand = new RunBenchmarkCommand(runnerMock.Object, LookupEnv);
+        Assert.Equal(0, await mixedCommand.ExecuteAsync(openAiJudgeOptions, candidates, _ => { }, CancellationToken.None));
+        Assert.NotNull(capturedRequest?.JudgeConfig);
+        Assert.Equal(LlmProviderType.OpenAiCompatible, capturedRequest.JudgeConfig.ProviderType);
+        Assert.Equal(BenchmarkCliConstants.DefaultOpenAiEndpoint, capturedRequest.JudgeConfig.Endpoint);
+        Assert.Equal("openai-key", capturedRequest.JudgeConfig.ApiKey);
+    }
+
+    [Fact]
     public async Task CrucibleRunner_WithResumeFromDir_SkipsAlreadyCompletedPairsAndWritesSummary()
     {
         var resumeDir = Path.Combine(_tempDir, "resume-dir");

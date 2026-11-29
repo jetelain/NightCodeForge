@@ -128,9 +128,9 @@ public static class Program
             return PrintUsageError(stdout, stderr, parseError!);
         }
 
+        var endpoint = RunBenchmarkCommand.ResolveEndpoint(options.Provider, options.Endpoint, options.ProviderDefaultEndpoint);
+        var apiKey = ValidateAndResolveRunApiKey(options, endpoint, Environment.GetEnvironmentVariable);
         var candidates = BenchmarkCandidateConfigLoader.LoadCandidates(options);
-        var endpoint = RunBenchmarkCommand.ResolveEndpoint(options.Provider, options.Endpoint);
-        var apiKey = RunBenchmarkCommand.ResolveApiKeyFromEnvironment();
 
         bool useWslWorkspaces = options.UseWslExt4Workspaces ??
             (OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(options.WorkspacesDirectory));
@@ -153,6 +153,44 @@ public static class Program
         var command = new RunBenchmarkCommand(runner);
 
         return await command.ExecuteAsync(options, candidates, stdout.WriteLine, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static string? ValidateAndResolveRunApiKey(
+        RunCommandOptions options,
+        string mainEndpoint,
+        Func<string, string?> getEnvironmentVariable)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
+
+        string? apiKey = options.Provider == LlmProviderType.OpenAiCompatible
+            ? RunBenchmarkCommand.ResolveApiKeyFromEnvironment(mainEndpoint, getEnvironmentVariable)
+            : null;
+        if (options.Provider == LlmProviderType.OpenAiCompatible &&
+            RunBenchmarkCommand.IsOpenRouterEndpoint(mainEndpoint) &&
+            string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new BenchmarkException(
+                $"An API key is required for OpenRouter endpoint '{mainEndpoint}'. " +
+                $"Set '{BenchmarkCliConstants.OpenRouterApiKeyEnvVar}', '{BenchmarkCliConstants.BenchmarkApiKeyEnvVar}', or '{BenchmarkCliConstants.OpenAiApiKeyEnvVar}'.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.JudgeModel))
+        {
+            var judgeProvider = options.JudgeProvider ?? options.Provider;
+            var judgeEndpoint = RunBenchmarkCommand.ResolveJudgeEndpoint(options, mainEndpoint);
+            var judgeApiKey = RunBenchmarkCommand.ResolveApiKeyFromEnvironment(judgeEndpoint, getEnvironmentVariable);
+            if (judgeProvider == LlmProviderType.OpenAiCompatible &&
+                RunBenchmarkCommand.IsOpenRouterEndpoint(judgeEndpoint) &&
+                string.IsNullOrWhiteSpace(judgeApiKey))
+            {
+                throw new BenchmarkException(
+                    $"An API key is required for OpenRouter judge endpoint '{judgeEndpoint}'. " +
+                    $"Set '{BenchmarkCliConstants.OpenRouterApiKeyEnvVar}', '{BenchmarkCliConstants.BenchmarkApiKeyEnvVar}', or '{BenchmarkCliConstants.OpenAiApiKeyEnvVar}'.");
+            }
+        }
+
+        return apiKey;
     }
 
     private static async Task<int> ExecuteReportCommandAsync(
@@ -303,8 +341,8 @@ RUN OPTIONS:
   --models <m1,m2>              Comma-separated model names to evaluate
   --config <candidates.json>    JSON manifest of candidate model configurations
   --suite <name>                Optional suite name (default: dataset file stem)
-  --provider <type>             ollama | ollama-router | openai (default: ollama)
-  --endpoint <url>              Inference endpoint URL
+  --provider <type>             ollama | ollama-router | openai | openrouter (default: ollama)
+  --endpoint <url>              Inference endpoint URL (default for openrouter: https://openrouter.ai/api/v1)
   --category <name>             implementation | code-review | task-review
   --filter <id1,id2>            Comma-separated instance IDs to include
   --limit <N>                   Maximum number of dataset instances to run
@@ -318,9 +356,14 @@ RUN OPTIONS:
                                 Store ephemeral workspaces on WSL2 native ext4 on Windows (default: --wsl-workspaces)
   --resume <resultsDir>         Skip (candidate, instance) pairs already completed in results.json
   --judge-model <model>         Optional LLM-as-judge model for review categories
-  --judge-provider <type>       Judge provider override (ollama | ollama-router | openai)
+  --judge-provider <type>       Judge provider override (ollama | ollama-router | openai | openrouter)
   --judge-endpoint <url>        Judge endpoint URL override
   --out <dir>                   Output directory for results.json, summary.md, transcripts/, predictions.jsonl
+
+ENVIRONMENT:
+  NCF_BENCHMARK_API_KEY         Highest-precedence API key for OpenAI-compatible & OpenRouter runs
+  OPENROUTER_API_KEY            API key used automatically when targeting OpenRouter endpoints
+  OPENAI_API_KEY                Fallback API key for OpenAI-compatible & OpenRouter endpoints
 
 REPORT OPTIONS:
   <resultsDir...>               One or more benchmark result directories (containing results.json)

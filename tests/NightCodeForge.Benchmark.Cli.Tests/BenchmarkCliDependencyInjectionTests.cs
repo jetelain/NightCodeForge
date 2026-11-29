@@ -27,6 +27,7 @@ public sealed class BenchmarkCliDependencyInjectionTests
     [InlineData(LlmProviderType.Ollama, "http://localhost:11434")]
     [InlineData(LlmProviderType.OllamaRouter, "http://localhost:11435")]
     [InlineData(LlmProviderType.OpenAiCompatible, "https://api.openai.com/v1")]
+    [InlineData(LlmProviderType.OpenAiCompatible, "https://openrouter.ai/api/v1")]
     public void AddNightCodeForgeBenchmarkCliServices_ResolvesRunnerAndHarnessesWithoutDatabaseOrSignalR(
         LlmProviderType providerType,
         string endpoint)
@@ -36,7 +37,7 @@ public sealed class BenchmarkCliDependencyInjectionTests
             ProviderType: providerType,
             Endpoint: endpoint,
             ApiKey: providerType == LlmProviderType.OpenAiCompatible ? "test-key" : null,
-            AllowedOpenAiModels: ["gpt-4o", "deepseek-chat"],
+            AllowedOpenAiModels: ["gpt-4o", "deepseek-chat", "particle-ai/particle-1:free"],
             BenchmarkRootDirectory: null));
 
         // Verify zero EF Core / AppDbContext registrations exist
@@ -176,6 +177,17 @@ public sealed class BenchmarkCliDependencyInjectionTests
         Assert.Equal("openai-key", storeWithOpenAiEnv.ResolveEffectiveOpenAiApiKey("https://api.openai.com/v1"));
         Assert.Equal("ollama-key", storeWithOpenAiEnv.ResolveEffectiveOllamaWebSearchApiKey());
         Assert.True(storeWithOpenAiEnv.HasOllamaWebSearchApiKey());
+
+        var storeWithOpenRouterEnv = new EnvironmentBenchmarkApiKeySecretStore(
+            null,
+            name => name switch
+            {
+                BenchmarkCliConstants.OpenRouterApiKeyEnvVar => " openrouter-key ",
+                ApiKeySecretConstants.OpenAiApiKeyEnvironmentVariable => "openai-key",
+                _ => null
+            });
+        Assert.Equal("openrouter-key", storeWithOpenRouterEnv.ResolveEffectiveOpenAiApiKey("https://openrouter.ai/api/v1"));
+        Assert.Equal("openai-key", storeWithOpenRouterEnv.ResolveEffectiveOpenAiApiKey("https://api.openai.com/v1"));
     }
 
     [Fact]

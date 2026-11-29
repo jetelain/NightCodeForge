@@ -90,10 +90,11 @@ public static class BenchmarkCliArgumentParser
                 if (error != null) return null;
                 if (!TryParseProvider(providerVal!, out var parsedProvider))
                 {
-                    error = $"Invalid value '{providerVal}' for '{BenchmarkCliConstants.OptionProvider}'. Expected one of: {BenchmarkCliConstants.ProviderOllama}, {BenchmarkCliConstants.ProviderOllamaRouter}, {BenchmarkCliConstants.ProviderOpenAi}.";
+                    error = $"Invalid value '{providerVal}' for '{BenchmarkCliConstants.OptionProvider}'. Expected one of: {BenchmarkCliConstants.ProviderOllama}, {BenchmarkCliConstants.ProviderOllamaRouter}, {BenchmarkCliConstants.ProviderOpenAi}, {BenchmarkCliConstants.ProviderOpenRouter}.";
                     return null;
                 }
                 options.Provider = parsedProvider;
+                options.ProviderDefaultEndpoint = ResolveDefaultEndpointForProviderAlias(providerVal!);
                 continue;
             }
 
@@ -185,10 +186,11 @@ public static class BenchmarkCliArgumentParser
                 if (error != null) return null;
                 if (!TryParseProvider(judgeProviderVal!, out var parsedJudgeProvider))
                 {
-                    error = $"Invalid value '{judgeProviderVal}' for '{BenchmarkCliConstants.OptionJudgeProvider}'. Expected one of: {BenchmarkCliConstants.ProviderOllama}, {BenchmarkCliConstants.ProviderOllamaRouter}, {BenchmarkCliConstants.ProviderOpenAi}.";
+                    error = $"Invalid value '{judgeProviderVal}' for '{BenchmarkCliConstants.OptionJudgeProvider}'. Expected one of: {BenchmarkCliConstants.ProviderOllama}, {BenchmarkCliConstants.ProviderOllamaRouter}, {BenchmarkCliConstants.ProviderOpenAi}, {BenchmarkCliConstants.ProviderOpenRouter}.";
                     return null;
                 }
                 options.JudgeProvider = parsedJudgeProvider;
+                options.JudgeProviderDefaultEndpoint = ResolveDefaultEndpointForProviderAlias(judgeProviderVal!);
                 continue;
             }
 
@@ -620,6 +622,7 @@ public static class BenchmarkCliArgumentParser
                 return true;
             case BenchmarkCliConstants.ProviderOpenAi:
             case BenchmarkCliConstants.ProviderOpenAiCompatible:
+            case BenchmarkCliConstants.ProviderOpenRouter:
             case "openaicompatible":
                 provider = LlmProviderType.OpenAiCompatible;
                 return true;
@@ -627,6 +630,18 @@ public static class BenchmarkCliArgumentParser
                 provider = default;
                 return false;
         }
+    }
+
+    public static string? ResolveDefaultEndpointForProviderAlias(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return raw.Trim().Equals(BenchmarkCliConstants.ProviderOpenRouter, StringComparison.OrdinalIgnoreCase)
+            ? BenchmarkCliConstants.DefaultOpenRouterEndpoint
+            : null;
     }
 
     public static bool TryParseCategory(string raw, out BenchmarkProblemCategory category)

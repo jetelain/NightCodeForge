@@ -226,4 +226,36 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
         Assert.Throws<BenchmarkException>(() =>
             BenchmarkCandidateConfigLoader.LoadFromConfigFile(path, null, timeoutOverride));
     }
+
+    [Fact]
+    public void LoadFromConfigFile_CommittedOpenRouterFreeManifest_IsValidAndRespectsCaps()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        string? manifestPath = null;
+        while (current != null)
+        {
+            var candidate = Path.Combine(current.FullName, "benchmarks", "candidates", "openrouter-free.candidates.json");
+            if (File.Exists(candidate))
+            {
+                manifestPath = candidate;
+                break;
+            }
+
+            current = current.Parent;
+        }
+
+        Assert.NotNull(manifestPath);
+        var candidates = BenchmarkCandidateConfigLoader.LoadFromConfigFile(manifestPath!, null, null);
+
+        Assert.Equal(10, candidates.Count);
+        Assert.All(candidates, c =>
+        {
+            Assert.EndsWith(":free", c.ModelName, StringComparison.Ordinal);
+            Assert.True(c.ContextWindowTokens is > 0);
+            Assert.True(c.MaxOutputTokens is > 0);
+        });
+
+        var lfm = Assert.Single(candidates, c => c.ModelName == "liquid/lfm-3-1.7b:free");
+        Assert.True(lfm.MaxOutputTokens <= 8192);
+    }
 }

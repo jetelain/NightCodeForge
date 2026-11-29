@@ -64,7 +64,7 @@ public sealed class DefaultBenchmarkJudgeClientFactory : IBenchmarkJudgeClientFa
                 throw new BenchmarkVerificationException($"Valid judge endpoint URL is required for OpenAiCompatible judge provider (got '{config.Endpoint ?? "<null>"}').");
             }
 
-            var apiKey = ResolveOpenAiApiKey(config.ApiKey, Environment.GetEnvironmentVariable);
+            var apiKey = ResolveOpenAiApiKey(config.ApiKey, endpoint, Environment.GetEnvironmentVariable);
 
             var clientOptions = new OpenAIClientOptions
             {
@@ -80,7 +80,10 @@ public sealed class DefaultBenchmarkJudgeClientFactory : IBenchmarkJudgeClientFa
         throw new BenchmarkVerificationException($"Unsupported judge provider type '{config.ProviderType}'.");
     }
 
-    internal static string ResolveOpenAiApiKey(string? explicitKey, Func<string, string?> getEnvironmentVariable)
+    internal static string ResolveOpenAiApiKey(string? explicitKey, Func<string, string?> getEnvironmentVariable) =>
+        ResolveOpenAiApiKey(explicitKey, endpoint: null, getEnvironmentVariable);
+
+    internal static string ResolveOpenAiApiKey(string? explicitKey, string? endpoint, Func<string, string?> getEnvironmentVariable)
     {
         ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
 
@@ -89,7 +92,7 @@ public sealed class DefaultBenchmarkJudgeClientFactory : IBenchmarkJudgeClientFa
             return explicitKey.Trim();
         }
 
-        return RunBenchmarkCommand.ResolveApiKeyFromEnvironment(getEnvironmentVariable)
+        return RunBenchmarkCommand.ResolveApiKeyFromEnvironment(endpoint, getEnvironmentVariable)
             ?? KnownDefaultModels.LocalAuthBypassKey;
     }
 

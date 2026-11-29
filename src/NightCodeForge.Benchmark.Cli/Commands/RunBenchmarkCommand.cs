@@ -14,10 +14,17 @@ namespace NightCodeForge.Benchmark.Cli.Commands;
 public sealed class RunBenchmarkCommand
 {
     private readonly ICrucibleBenchmarkRunner _runner;
+    private readonly Func<string, string?> _getEnvironmentVariable;
 
     public RunBenchmarkCommand(ICrucibleBenchmarkRunner runner)
+        : this(runner, Environment.GetEnvironmentVariable)
+    {
+    }
+
+    internal RunBenchmarkCommand(ICrucibleBenchmarkRunner runner, Func<string, string?> getEnvironmentVariable)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
+        _getEnvironmentVariable = getEnvironmentVariable ?? throw new ArgumentNullException(nameof(getEnvironmentVariable));
     }
 
     public async Task<int> ExecuteAsync(
@@ -31,7 +38,7 @@ public sealed class RunBenchmarkCommand
         ArgumentNullException.ThrowIfNull(writeLine);
 
         var suiteName = ResolveSuiteName(options);
-        var endpoint = ResolveEndpoint(options.Provider, options.Endpoint);
+        var endpoint = ResolveEndpoint(options.Provider, options.Endpoint, options.ProviderDefaultEndpoint);
         var outputDir = ResolveOutputDirectory(options, suiteName);
         var judgeConfig = BuildJudgeConfig(options, endpoint);
 
@@ -86,16 +93,50 @@ public sealed class RunBenchmarkCommand
         return string.IsNullOrWhiteSpace(stem) ? BenchmarkCliConstants.DefaultSuiteName : stem.Trim();
     }
 
-    public static string ResolveEndpoint(LlmProviderType providerType, string? explicitEndpoint)
+    public static string ResolveEndpoint(LlmProviderType providerType, string? explicitEndpoint) =>
+        ResolveEndpoint(providerType, explicitEndpoint, providerDefaultEndpoint: null);
+
+    public static string ResolveEndpoint(
+        LlmProviderType providerType,
+        string? explicitEndpoint,
+        string? providerDefaultEndpoint)
     {
         if (!string.IsNullOrWhiteSpace(explicitEndpoint))
         {
             return explicitEndpoint.Trim();
         }
 
+        if (!string.IsNullOrWhiteSpace(providerDefaultEndpoint))
+        {
+            return providerDefaultEndpoint.Trim();
+        }
+
         return providerType == LlmProviderType.OpenAiCompatible
             ? BenchmarkCliConstants.DefaultOpenAiEndpoint
             : BenchmarkCliConstants.DefaultOllamaEndpoint;
+    }
+
+    public static bool IsOpenRouterEndpoint(string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(endpoint.Trim(), UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var host = uri.Host;
+        return host.Equals(BenchmarkCliConstants.OpenRouterHost, StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith("." + BenchmarkCliConstants.OpenRouterHost, StringComparison.OrdinalIgnoreCase);
     }
 
     public static string ResolveOutputDirectory(RunCommandOptions options, string suiteName)
@@ -120,9 +161,15 @@ public sealed class RunBenchmarkCommand
     }
 
     public static string? ResolveApiKeyFromEnvironment() =>
-        ResolveApiKeyFromEnvironment(Environment.GetEnvironmentVariable);
+        ResolveApiKeyFromEnvironment(endpoint: null, Environment.GetEnvironmentVariable);
 
-    internal static string? ResolveApiKeyFromEnvironment(Func<string, string?> getEnvironmentVariable)
+    public static string? ResolveApiKeyFromEnvironment(string? endpoint) =>
+        ResolveApiKeyFromEnvironment(endpoint, Environment.GetEnvironmentVariable);
+
+    internal static string? ResolveApiKeyFromEnvironment(Func<string, string?> getEnvironmentVariable) =>
+        ResolveApiKeyFromEnvironment(endpoint: null, getEnvironmentVariable);
+
+    internal static string? ResolveApiKeyFromEnvironment(string? endpoint, Func<string, string?> getEnvironmentVariable)
     {
         ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
 
@@ -132,11 +179,44 @@ public sealed class RunBenchmarkCommand
             return benchKey.Trim();
         }
 
+        if (IsOpenRouterEndpoint(endpoint))
+        {
+            var openRouterKey = getEnvironmentVariable(BenchmarkCliConstants.OpenRouterApiKeyEnvVar);
+            if (!string.IsNullOrWhiteSpace(openRouterKey))
+            {
+                return openRouterKey.Trim();
+            }
+        }
+
         var openAiKey = getEnvironmentVariable(BenchmarkCliConstants.OpenAiApiKeyEnvVar);
         return string.IsNullOrWhiteSpace(openAiKey) ? null : openAiKey.Trim();
     }
 
-    private static BenchmarkJudgeConfig? BuildJudgeConfig(RunCommandOptions options, string mainEndpoint)
+    internal static string ResolveJudgeEndpoint(RunCommandOptions options, string mainEndpoint)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (!string.IsNullOrWhiteSpace(options.JudgeEndpoint))
+        {
+            return options.JudgeEndpoint.Trim();
+        }
+
+        if (!options.JudgeProvider.HasValue)
+        {
+            return mainEndpoint;
+        }
+
+        var judgeProvider = options.JudgeProvider.Value;
+        if (judgeProvider == options.Provider &&
+            string.Equals(options.JudgeProviderDefaultEndpoint, options.ProviderDefaultEndpoint, StringComparison.OrdinalIgnoreCase))
+        {
+            return mainEndpoint;
+        }
+
+        return ResolveEndpoint(judgeProvider, null, options.JudgeProviderDefaultEndpoint);
+    }
+
+    private BenchmarkJudgeConfig? BuildJudgeConfig(RunCommandOptions options, string mainEndpoint)
     {
         if (string.IsNullOrWhiteSpace(options.JudgeModel))
         {
@@ -144,16 +224,16 @@ public sealed class RunBenchmarkCommand
         }
 
         var judgeProvider = options.JudgeProvider ?? options.Provider;
-        var judgeEndpoint = !string.IsNullOrWhiteSpace(options.JudgeEndpoint)
-            ? options.JudgeEndpoint.Trim()
-            : (judgeProvider == options.Provider ? mainEndpoint : ResolveEndpoint(judgeProvider, null));
+        var judgeEndpoint = ResolveJudgeEndpoint(options, mainEndpoint);
 
         return new BenchmarkJudgeConfig
         {
             ModelName = options.JudgeModel.Trim(),
             ProviderType = judgeProvider,
             Endpoint = judgeEndpoint,
-            ApiKey = ResolveApiKeyFromEnvironment()
+            ApiKey = judgeProvider == LlmProviderType.OpenAiCompatible
+                ? ResolveApiKeyFromEnvironment(judgeEndpoint, _getEnvironmentVariable)
+                : null
         };
     }
 }

@@ -44,7 +44,124 @@ public sealed class ProgramTests : IDisposable
 
         Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
         Assert.Contains("USAGE:", stdout.ToString());
+        Assert.Contains("openrouter", stdout.ToString());
+        Assert.Contains("OPENROUTER_API_KEY", stdout.ToString());
         Assert.Equal(string.Empty, stderr.ToString());
+    }
+
+    [Fact]
+    public void ValidateAndResolveRunApiKey_OpenRouterWithoutApiKey_ThrowsBenchmarkException()
+    {
+        var options = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "particle-ai/particle-1:free",
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint
+        };
+
+        var ex = Assert.Throws<BenchmarkException>(() =>
+            Program.ValidateAndResolveRunApiKey(options, BenchmarkCliConstants.DefaultOpenRouterEndpoint, _ => null));
+
+        Assert.Contains(BenchmarkCliConstants.OpenRouterApiKeyEnvVar, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ValidateAndResolveRunApiKey_OpenRouterJudgeWithoutApiKey_ThrowsBenchmarkException()
+    {
+        var options = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "qwen3:8b",
+            Provider = LlmProviderType.Ollama,
+            JudgeModel = "google/gemma-4-31b-it:free",
+            JudgeProvider = LlmProviderType.OpenAiCompatible,
+            JudgeProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint
+        };
+
+        var ex = Assert.Throws<BenchmarkException>(() =>
+            Program.ValidateAndResolveRunApiKey(options, BenchmarkCliConstants.DefaultOllamaEndpoint, _ => null));
+
+        Assert.Contains(BenchmarkCliConstants.OpenRouterApiKeyEnvVar, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ValidateAndResolveRunApiKey_OpenRouterWithApiKey_ReturnsTrimmedKey()
+    {
+        var options = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "particle-ai/particle-1:free",
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint
+        };
+
+        var resolved = Program.ValidateAndResolveRunApiKey(
+            options,
+            BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            name => name == BenchmarkCliConstants.OpenRouterApiKeyEnvVar ? " sk-or-v1-test " : null);
+
+        Assert.Equal("sk-or-v1-test", resolved);
+    }
+
+    [Fact]
+    public void ValidateAndResolveRunApiKey_OpenRouterWithLocalEndpointOverride_SucceedsWithoutApiKey()
+    {
+        var options = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "local-model",
+            Provider = LlmProviderType.OpenAiCompatible,
+            ProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint,
+            Endpoint = "http://localhost:8080/v1"
+        };
+
+        var resolved = Program.ValidateAndResolveRunApiKey(options, "http://localhost:8080/v1", _ => null);
+
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public void ValidateAndResolveRunApiKey_OpenAiProviderWithExplicitOpenRouterEndpointAndNoKey_ThrowsBenchmarkException()
+    {
+        var options = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "particle-ai/particle-1:free",
+            Provider = LlmProviderType.OpenAiCompatible,
+            Endpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint
+        };
+
+        var ex = Assert.Throws<BenchmarkException>(() =>
+            Program.ValidateAndResolveRunApiKey(options, BenchmarkCliConstants.DefaultOpenRouterEndpoint, _ => null));
+
+        Assert.Contains(BenchmarkCliConstants.OpenRouterApiKeyEnvVar, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ValidateAndResolveRunApiKey_OllamaMainWithOpenAiEnvAndOpenRouterJudge_ReturnsNullForMainAndValidatesJudge()
+    {
+        var options = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "qwen3:8b",
+            Provider = LlmProviderType.Ollama,
+            JudgeModel = "google/gemma-4-31b-it:free",
+            JudgeProvider = LlmProviderType.OpenAiCompatible,
+            JudgeProviderDefaultEndpoint = BenchmarkCliConstants.DefaultOpenRouterEndpoint
+        };
+
+        var resolved = Program.ValidateAndResolveRunApiKey(
+            options,
+            BenchmarkCliConstants.DefaultOllamaEndpoint,
+            name => name switch
+            {
+                BenchmarkCliConstants.OpenAiApiKeyEnvVar => "openai-key",
+                BenchmarkCliConstants.OpenRouterApiKeyEnvVar => "or-judge-key",
+                _ => null
+            });
+
+        Assert.Null(resolved);
     }
 
     [Theory]

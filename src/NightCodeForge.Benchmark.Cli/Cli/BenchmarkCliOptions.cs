@@ -25,6 +25,7 @@ public sealed class RunCommandOptions
     public string? ModelsCsv { get; set; }
     public string? ConfigPath { get; set; }
     public LlmProviderType Provider { get; set; } = LlmProviderType.Ollama;
+    public string? ProviderDefaultEndpoint { get; set; }
     public string? Endpoint { get; set; }
     public BenchmarkProblemCategory? Category { get; set; }
     public List<string> FilterInstanceIds { get; } = [];
@@ -39,6 +40,7 @@ public sealed class RunCommandOptions
     public string? ResumeFromDir { get; set; }
     public string? JudgeModel { get; set; }
     public LlmProviderType? JudgeProvider { get; set; }
+    public string? JudgeProviderDefaultEndpoint { get; set; }
     public string? JudgeEndpoint { get; set; }
     public string? OutputDirectory { get; set; }
 }
