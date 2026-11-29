@@ -47,6 +47,24 @@ public sealed partial class CssArchitectureGuardrailTests
     [GeneratedRegex(@"(?:#[0-9a-fA-F]{3,8}\b|rgba?\s*\([^)]+\))", RegexOptions.IgnoreCase)]
     private static partial Regex HardcodedColorLiteralRegex();
 
+    [GeneratedRegex(@"@\*[\s\S]*?\*@|<!--[\s\S]*?-->", RegexOptions.None)]
+    private static partial Regex RazorCommentRegex();
+
+    [GeneratedRegex(@"<([A-Za-z][A-Za-z0-9_]*)\b((?:[^<>""']|""[^""]*""|'[^']*')*)>", RegexOptions.Singleline)]
+    private static partial Regex RazorTagRegex();
+
+    [GeneratedRegex(@"\bclass\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex HtmlClassAttributeRegex();
+
+    [GeneratedRegex(@"@\((?:[^()""']|""[^""]*""|'[^']*')*\)", RegexOptions.Singleline)]
+    private static partial Regex RazorExplicitExpressionRegex();
+
+    [GeneratedRegex(@"^[a-zA-Z_-][a-zA-Z0-9_-]*$", RegexOptions.None)]
+    private static partial Regex CssClassIdentifierRegex();
+
+    [GeneratedRegex(@"\.([a-zA-Z_-][a-zA-Z0-9_-]*)", RegexOptions.None)]
+    private static partial Regex CssClassSelectorTokenRegex();
+
     [Fact]
     public void AppRazor_LoadsLayeredStylesheetsInStrictOrder_WithoutAppCssOrBootstrap()
     {
@@ -366,6 +384,175 @@ public sealed partial class CssArchitectureGuardrailTests
         Assert.True(
             offendingFiles.Count == 0,
             $"Razor components with colocated .razor.css must use Razor markup instead of manual RenderTreeBuilder.OpenElement so CSS isolation scope attributes are emitted: {string.Join(", ", offendingFiles)}");
+    }
+
+    [Fact]
+    public void ScopedCss_TargetingChildComponentClasses_UsesDeepCombinator()
+    {
+        var componentsDir = Path.Combine(WebProjectTestHelper.FindWebProjectRoot(), "Components");
+        var scopedCssFiles = Directory.GetFiles(componentsDir, "*.razor.css", SearchOption.AllDirectories);
+        Assert.NotEmpty(scopedCssFiles);
+
+        var violations = new List<string>();
+        foreach (var cssFile in scopedCssFiles)
+        {
+            var razorFile = cssFile[..^4];
+            if (!File.Exists(razorFile))
+            {
+                continue;
+            }
+
+            var razorContent = File.ReadAllText(razorFile, Encoding.UTF8);
+            var (childComponentClasses, nativeElementClasses) = ExtractRazorTagClassSets(razorContent);
+            childComponentClasses.ExceptWith(nativeElementClasses);
+
+            if (childComponentClasses.Count == 0)
+            {
+                continue;
+            }
+
+            var cssContent = StripComments(File.ReadAllText(cssFile, Encoding.UTF8));
+            var relativeCssPath = Path.GetRelativePath(componentsDir, cssFile);
+
+            foreach (var selectorList in ExtractRuleSelectorLists(cssContent))
+            {
+                foreach (var branch in SplitTopLevelComma(selectorList))
+                {
+                    foreach (Match match in CssClassSelectorTokenRegex().Matches(branch))
+                    {
+                        var className = match.Groups[1].Value;
+                        if (!childComponentClasses.Contains(className))
+                        {
+                            continue;
+                        }
+
+                        var deepIndex = branch.IndexOf("::deep", StringComparison.Ordinal);
+                        if (deepIndex < 0 || deepIndex > match.Index)
+                        {
+                            violations.Add($"{relativeCssPath}: selector '{branch.Trim()}' targets child component class '.{className}' without a preceding '::deep' combinator");
+                        }
+                    }
+                }
+            }
+        }
+
+        Assert.True(
+            violations.Count == 0,
+            $"Scoped CSS targeting child Blazor component classes must use '::deep' so Blazor CSS isolation matches the child component's rendered DOM: {string.Join("; ", violations)}");
+    }
+
+    private static (HashSet<string> ChildComponentClasses, HashSet<string> NativeElementClasses) ExtractRazorTagClassSets(string razorContent)
+    {
+        var childClasses = new HashSet<string>(StringComparer.Ordinal);
+        var nativeClasses = new HashSet<string>(StringComparer.Ordinal);
+        var sanitized = RazorCommentRegex().Replace(razorContent, string.Empty);
+
+        foreach (Match tagMatch in RazorTagRegex().Matches(sanitized))
+        {
+            var tagName = tagMatch.Groups[1].Value;
+            var attributes = tagMatch.Groups[2].Value;
+            if (string.IsNullOrWhiteSpace(attributes))
+            {
+                continue;
+            }
+
+            var targetSet = char.IsUpper(tagName[0]) ? childClasses : nativeClasses;
+            foreach (Match classAttr in HtmlClassAttributeRegex().Matches(attributes))
+            {
+                var rawClassValue = !string.IsNullOrEmpty(classAttr.Groups[1].Value)
+                    ? classAttr.Groups[1].Value
+                    : classAttr.Groups[2].Value;
+
+                var withoutExpressions = RazorExplicitExpressionRegex().Replace(rawClassValue, " ");
+                foreach (var token in withoutExpressions.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (!token.StartsWith('@') && CssClassIdentifierRegex().IsMatch(token))
+                    {
+                        targetSet.Add(token);
+                    }
+                }
+            }
+        }
+
+        return (childClasses, nativeClasses);
+    }
+
+    private static List<string> ExtractRuleSelectorLists(string css)
+    {
+        var selectors = new List<string>();
+        var currentHeader = new StringBuilder();
+        var atRuleScopeStack = new Stack<bool>();
+
+        foreach (var ch in css)
+        {
+            if (ch == '{')
+            {
+                var header = Regex.Replace(currentHeader.ToString().Trim(), @"\s+", " ");
+                currentHeader.Clear();
+
+                var insideNonSelectorAtRule = atRuleScopeStack.Contains(true);
+                var isAtRule = header.StartsWith('@');
+                var isNonSelectorAtRule = isAtRule &&
+                    !header.StartsWith("@media", StringComparison.OrdinalIgnoreCase) &&
+                    !header.StartsWith("@supports", StringComparison.OrdinalIgnoreCase) &&
+                    !header.StartsWith("@layer", StringComparison.OrdinalIgnoreCase) &&
+                    !header.StartsWith("@container", StringComparison.OrdinalIgnoreCase);
+
+                atRuleScopeStack.Push(insideNonSelectorAtRule || isNonSelectorAtRule);
+
+                if (!string.IsNullOrEmpty(header) && !isAtRule && !insideNonSelectorAtRule)
+                {
+                    selectors.Add(header);
+                }
+            }
+            else if (ch == '}')
+            {
+                if (atRuleScopeStack.Count > 0)
+                {
+                    atRuleScopeStack.Pop();
+                }
+
+                currentHeader.Clear();
+            }
+            else if (ch == ';')
+            {
+                currentHeader.Clear();
+            }
+            else
+            {
+                currentHeader.Append(ch);
+            }
+        }
+
+        return selectors;
+    }
+
+    private static List<string> SplitTopLevelComma(string selectorList)
+    {
+        var branches = new List<string>();
+        var start = 0;
+        var parenDepth = 0;
+
+        for (var i = 0; i < selectorList.Length; i++)
+        {
+            var ch = selectorList[i];
+            if (ch == '(')
+            {
+                parenDepth++;
+            }
+            else if (ch == ')')
+            {
+                parenDepth = Math.Max(0, parenDepth - 1);
+            }
+            else if (ch == ',' && parenDepth == 0)
+            {
+                branches.Add(selectorList[start..i]);
+                start = i + 1;
+            }
+        }
+
+        branches.Add(selectorList[start..]);
+        return branches;
     }
 
     private static string StripComments(string css) =>
