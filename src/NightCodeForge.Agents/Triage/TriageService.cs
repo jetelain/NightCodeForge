@@ -500,7 +500,6 @@ Please inspect the codebase and review <existing_workspace_tasks> (plus get_task
             MaxTurns = profile.MaxTurns,
             AllowNoTests = profile.AllowNoTests,
             ContextWindowTokens = profile.ContextWindowTokens,
-            MaxOutputTokens = profile.MaxOutputTokens,
             RoutingTarget = profile.RoutingTarget,
             Workspace = profile.Workspace
         };

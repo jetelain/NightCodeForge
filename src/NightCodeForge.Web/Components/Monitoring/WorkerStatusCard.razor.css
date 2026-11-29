@@ -305,3 +305,16 @@
 .wsc-preload-summary {
     font-size: 0.76rem;
 }
+
+.wsc-status-link {
+    text-decoration: none;
+    cursor: pointer;
+    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.worker-status-pill.wsc-status-link:hover,
+.worker-status-pill.wsc-status-link:focus-visible {
+    background: var(--tint-emerald-md);
+    border-color: var(--text-emerald);
+    color: var(--text-white);
+}

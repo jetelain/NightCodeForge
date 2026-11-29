@@ -242,7 +242,6 @@ public sealed class BenchmarkSummaryAggregatorTests
             ModelName = "qwen3.8:27b",
             ThinkingEffort = ThinkingEffort.High,
             ThinkingTokenBudget = 8192,
-            MaxOutputTokens = 4096,
             Temperature = 0.2,
             MaxTurns = 60,
             InstanceTimeoutSeconds = 900,
@@ -256,7 +255,6 @@ public sealed class BenchmarkSummaryAggregatorTests
         Assert.NotNull(emptySummary.Config);
         Assert.Equal(ThinkingEffort.High, emptySummary.Config!.ThinkingEffort);
         Assert.Equal(8192, emptySummary.Config.ThinkingTokenBudget);
-        Assert.Equal(4096, emptySummary.Config.MaxOutputTokens);
         Assert.Equal(0.2, emptySummary.Config.Temperature);
         Assert.Equal(60, emptySummary.Config.MaxTurns);
         Assert.Equal(900, emptySummary.Config.InstanceTimeoutSeconds);

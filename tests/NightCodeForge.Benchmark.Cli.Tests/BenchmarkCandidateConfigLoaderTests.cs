@@ -100,7 +100,6 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
         Assert.Equal(ThinkingEffort.High, c.ThinkingEffort);
         Assert.Equal(4096, c.ThinkingTokenBudget);
         Assert.Equal(65536, c.ContextWindowTokens);
-        Assert.Equal(8192, c.MaxOutputTokens);
         Assert.Equal(0.15, c.Temperature);
         Assert.Equal(60, c.MaxTurns);
         Assert.Equal(300, c.InstanceTimeoutSeconds);
@@ -211,7 +210,6 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
     [InlineData("""[{ "modelName": "m1", "thinkingTokenBudget": 0 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "thinkingTokenBudget": -10 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "contextWindowTokens": 0 }]""", null)]
-    [InlineData("""[{ "modelName": "m1", "maxOutputTokens": -5 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "temperature": -0.1 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "temperature": 2.5 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "maxTurns": 0 }]""", null)]
@@ -252,10 +250,31 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
         {
             Assert.EndsWith(":free", c.ModelName, StringComparison.Ordinal);
             Assert.True(c.ContextWindowTokens is > 0);
-            Assert.True(c.MaxOutputTokens is > 0);
         });
 
-        var lfm = Assert.Single(candidates, c => c.ModelName == "liquid/lfm-3-1.7b:free");
-        Assert.True(lfm.MaxOutputTokens <= 8192);
+        Assert.Single(candidates, c => c.ModelName == "liquid/lfm-3-1.7b:free");
+    }
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(8192)]
+    public void LoadCandidates_IgnoresLegacyMaxOutputTokensProperty_EvenWhenNonPositive(int legacyMaxOutputTokens)
+    {
+        var configPath = Path.Combine(_tempDir, $"legacy-max-output-{legacyMaxOutputTokens}.json");
+        File.WriteAllText(configPath, $$"""
+        [
+          {
+            "modelName": "particle-ai/particle-1:free",
+            "contextWindowTokens": 131072,
+            "maxOutputTokens": {{legacyMaxOutputTokens}}
+          }
+        ]
+        """);
+
+        var candidates = BenchmarkCandidateConfigLoader.LoadFromConfigFile(configPath, null, null);
+
+        var c = Assert.Single(candidates);
+        Assert.Equal("particle-ai/particle-1:free", c.ModelName);
+        Assert.Equal(131072, c.ContextWindowTokens);
     }
 }

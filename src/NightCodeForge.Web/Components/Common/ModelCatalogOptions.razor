@@ -1,0 +1,41 @@
+@using NightCodeForge.Web.Services
+
+@if (!string.IsNullOrWhiteSpace(ConfiguredModelId) &&
+     !AgentProfileModelCatalogHelper.IsModelInDisplayedCatalog(ConfiguredModelId, ViewState))
+{
+    <option value="@ConfiguredModelId">@ConfiguredModelId (Configured)</option>
+}
+@if (ViewState.DisplayedModels.Count == 0)
+{
+    <option disabled>@EmptyPlaceholderText</option>
+}
+else if (ViewState.UseOptGroups)
+{
+    @foreach (var group in ViewState.DisplayedGroups)
+    {
+        <optgroup label="@group.DisplayLabel">
+            @foreach (var m in group.Models)
+            {
+                <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+            }
+        </optgroup>
+    }
+}
+else
+{
+    @foreach (var m in ViewState.DisplayedModels)
+    {
+        <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public AgentProfileModelCatalogViewState ViewState { get; set; } = default!;
+
+    [Parameter]
+    public string? ConfiguredModelId { get; set; }
+
+    [Parameter]
+    public string EmptyPlaceholderText { get; set; } = "No matching models (adjust filter above)";
+}

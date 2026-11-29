@@ -9,6 +9,7 @@ using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Skills;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -34,6 +35,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     private readonly ToastService _toastService;
     private readonly MockGlobalOptimizationSettingsService _optService;
     private readonly MockModelCatalogService _catalogService;
+    private readonly MockOpenAiEndpointProbeService _openAiProbeService;
     private readonly MockHostSdkDiscoveryService _sdkService;
     private readonly MockOllamaRouterGatewayService _gatewayService;
     private readonly MockWslMetadataService _wslService;
@@ -70,6 +72,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         _toastService = TestServices.CreateToastService();
         _optService = new MockGlobalOptimizationSettingsService();
         _catalogService = new MockModelCatalogService();
+        _openAiProbeService = new MockOpenAiEndpointProbeService();
         _sdkService = new MockHostSdkDiscoveryService();
         _gatewayService = new MockOllamaRouterGatewayService();
         _wslService = new MockWslMetadataService();
@@ -108,6 +111,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<IWebSearchSettingsService>(_webSearchSettingsService);
         Services.AddSingleton<NightCodeForge.Agents.Tools.IWebSearchService>(_webSearchService);
         Services.AddSingleton<ILlmModelCatalogService>(_catalogService);
+        Services.AddSingleton<IOpenAiEndpointProbeService>(_openAiProbeService);
         Services.AddSingleton<IAcpHarnessCatalogService>(_acpCatalogService);
         Services.AddSingleton<IHostSdkDiscoveryService>(_sdkService);
         Services.AddSingleton<ILlmGatewayService>(_gatewayService);
@@ -367,7 +371,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     public void OllamaRouterGatewayCard_WhenDiscoveryImplemented_DisplaysDiscoveredCountBadge()
     {
         _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
-        _catalogService.VerificationResult = new EndpointVerificationResult(true, true, 24, [new("deepseek-chat", "DeepSeek Chat", ContextWindowTokens: 65536)]);
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(true, true, 24, [new("deepseek-chat", "DeepSeek Chat", ContextWindowTokens: 65536)]);
 
         var cut = Render<OllamaRouterGatewayCard>();
 
@@ -380,7 +384,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     public void OllamaRouterGatewayCard_WhenDiscoveryNotImplemented_RendersMandatoryAllowedModels()
     {
         _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
-        _catalogService.VerificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: "/api/v1/models not implemented (HTTP 404)");
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: "/api/v1/models not implemented (HTTP 404)");
 
         var cut = Render<OllamaRouterGatewayCard>();
 
@@ -393,7 +397,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     public void OllamaRouterGatewayCard_WhenProbeFails_ShowsErrorAlert()
     {
         _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
-        _catalogService.VerificationResult = new EndpointVerificationResult(
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
             IsSuccess: false,
             IsDiscoveryImplemented: true,
             DiscoveredCount: 0,
@@ -417,6 +421,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
         testBtn.Click();
 
         Assert.Contains("discovery-status-badge", cut.Markup);
+        Assert.Equal(2, _openAiProbeService.CallCount);
+        Assert.Equal(0, _catalogService.VerifyEndpointCallCount);
     }
 
     [Fact]
@@ -494,7 +500,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     {
         _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
         // Real-world 401 response sets IsSuccess=false and IsDiscoveryImplemented=false
-        _catalogService.VerificationResult = new EndpointVerificationResult(
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
             IsSuccess: false,
             IsDiscoveryImplemented: false,
             DiscoveredCount: 0,
@@ -539,7 +545,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
             new OpenAiAllowedModel { ModelId = "custom-deepseek", DisplayName = "Custom DeepSeek", ContextWindowTokens = 65536 }
         ];
         _catalogService.Models = [];
-        _catalogService.VerificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: "/api/v1/models not implemented (HTTP 404)");
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: "/api/v1/models not implemented (HTTP 404)");
         _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
 
         var cut = Render<OllamaRouterGatewayCard>();
@@ -565,7 +571,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
             new OpenAiAllowedModel { ModelId = "custom-qwen", DisplayName = "Custom Qwen", ContextWindowTokens = 131072 }
         ];
         _catalogService.Models = [];
-        _catalogService.VerificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: "/api/v1/models not implemented (HTTP 404)");
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: "/api/v1/models not implemented (HTTP 404)");
         _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
 
         var cut = Render<OllamaRouterGatewayCard>();
@@ -573,6 +579,458 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var defaultSelect = cut.Find("#select-default-model");
         Assert.Contains("Auto-select (Strategy-based: lowest prompt cost)", defaultSelect.InnerHtml);
         Assert.Contains("custom-qwen", defaultSelect.InnerHtml);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_SwitchingFromOllamaRouterToOpenAi_TestConnectionProbesEnteredOpenAiEndpointNotOllamaCatalog()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+        _catalogService.Models = [new("Qwen3.8-27B:latest", "Qwen3.8-27B:latest", ContextWindowTokens: 262144, SupportsVision: true)];
+        _catalogService.VerificationResult = new EndpointVerificationResult(true, true, 1, _catalogService.Models);
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 2,
+            VerifiedModels:
+            [
+                new("openai/gpt-4o", "OpenAI: GPT-4o", ContextWindowTokens: 128000, ProviderType: LlmProviderType.OpenAiCompatible),
+                new("anthropic/claude-sonnet-4", "Anthropic: Claude Sonnet 4", ContextWindowTokens: 200000, ProviderType: LlmProviderType.OpenAiCompatible)
+            ]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        var radioInputs = cut.FindAll("input[name=providerOption]");
+        radioInputs[2].Change(new ChangeEventArgs { Value = "OpenAiCompatible" });
+
+        cut.Find("#openai-endpoint-input").Input("https://openrouter.ai/api/v1");
+        cut.Find("#openai-apikey-input").Input("sk-or-v1-test-key");
+        cut.Find("#openai-orgid-input").Change("org-openrouter");
+
+        cut.Find("#btn-test-connection").Click();
+
+        Assert.Equal(0, _catalogService.VerifyEndpointCallCount);
+        Assert.Equal(1, _openAiProbeService.CallCount);
+        Assert.NotNull(_openAiProbeService.LastRequest);
+        Assert.Equal("https://openrouter.ai/api/v1", _openAiProbeService.LastRequest.Endpoint);
+        Assert.Equal("sk-or-v1-test-key", _openAiProbeService.LastRequest.ApiKeyOverride);
+        Assert.Equal("org-openrouter", _openAiProbeService.LastRequest.OrganizationId);
+
+        var badge = cut.Find("#discovery-status-badge");
+        Assert.Contains("Probed /api/v1/models: 2 models discovered automatically", badge.TextContent);
+
+        var defaultSelect = cut.Find("#select-default-model");
+        Assert.Contains("openai/gpt-4o", defaultSelect.InnerHtml);
+        Assert.Contains("anthropic/claude-sonnet-4", defaultSelect.InnerHtml);
+        Assert.DoesNotContain("Qwen3.8-27B:latest", defaultSelect.InnerHtml);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_EditingOpenAiEndpoint_ClearsStaleVerificationResultAndModels()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://api.openai.com/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels: [new("gpt-4o", "GPT-4o", ContextWindowTokens: 128000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.NotNull(cut.Find("#discovery-status-badge"));
+        Assert.Contains("gpt-4o", cut.Find("#select-default-model").InnerHtml);
+
+        cut.Find("#openai-endpoint-input").Input("https://openrouter.ai/api/v1");
+
+        Assert.Empty(cut.FindAll("#discovery-status-badge"));
+        Assert.Equal("INPUT", cut.Find("#select-default-model").TagName);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_TestConnectionFailsAfterPreviousSuccess_ClearsStaleDiscoveredModels()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels: [new("openai/gpt-4o", "GPT-4o", ContextWindowTokens: 128000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.Contains("openai/gpt-4o", cut.Find("#select-default-model").InnerHtml);
+
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: false,
+            IsDiscoveryImplemented: false,
+            ErrorMessage: "Authentication failed (HTTP 401 Unauthorized). Verify your API key in Settings.");
+
+        cut.Find("#btn-test-connection").Click();
+
+        var badge = cut.Find("#discovery-status-badge");
+        Assert.Contains("Authentication failed (HTTP 401 Unauthorized)", badge.TextContent);
+        Assert.Equal("INPUT", cut.Find("#select-default-model").TagName);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_OpenAiActive_DoesNotDuplicateInitProbe_AndHeaderRefreshPreservesLiveProbedModels()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://api.openai.com/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _catalogService.Models = [new("saved-stale-model", "Saved Stale Model", ContextWindowTokens: 32000)];
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels: [new("gpt-4o", "GPT-4o", ContextWindowTokens: 128000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.Equal(0, _catalogService.GetAvailableModelsCallCount);
+        Assert.Equal(1, _openAiProbeService.CallCount);
+
+        cut.Find("#openai-endpoint-input").Input("https://openrouter.ai/api/v1");
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels: [new("anthropic/claude-sonnet-4", "Claude Sonnet 4", ContextWindowTokens: 200000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+        cut.Find("#btn-test-connection").Click();
+
+        var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
+        refreshBtn.Click();
+
+        Assert.Equal(0, _catalogService.GetAvailableModelsCallCount);
+        var defaultSelect = cut.Find("#select-default-model");
+        Assert.Contains("anthropic/claude-sonnet-4", defaultSelect.InnerHtml);
+        Assert.DoesNotContain("saved-stale-model", defaultSelect.InnerHtml);
+    }
+
+    [Fact]
+    public async Task OllamaRouterGatewayCard_InFlightProbeCancelledOnEndpointEdit_IgnoresStaleResult()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://api.openai.com/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        var tcs = new TaskCompletionSource<EndpointVerificationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken capturedToken = default;
+        _openAiProbeService.Handler = (_, ct) =>
+        {
+            capturedToken = ct;
+            return tcs.Task;
+        };
+
+        var clickTask = cut.InvokeAsync(() => cut.Find("#btn-test-connection").Click());
+        Assert.True(capturedToken.CanBeCanceled);
+        Assert.False(capturedToken.IsCancellationRequested);
+
+        cut.Find("#openai-endpoint-input").Input("https://openrouter.ai/api/v1");
+        Assert.True(capturedToken.IsCancellationRequested);
+
+        tcs.SetResult(new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels: [new("stale-in-flight-model", "Stale Model", ContextWindowTokens: 64000, ProviderType: LlmProviderType.OpenAiCompatible)]));
+        await clickTask;
+
+        Assert.Empty(cut.FindAll("#discovery-status-badge"));
+        Assert.Equal("INPUT", cut.Find("#select-default-model").TagName);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_When200ReturnsZeroDiscoveredModelsWithManualFallback_ShowsWarningBadgeAndPopulatesDropdown()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://api.openai.com/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 0,
+            VerifiedModels: [new("manual-model", "Manual Model", ContextWindowTokens: 65536, ProviderType: LlmProviderType.OpenAiCompatible)],
+            WarningMessage: "Remote endpoint returned 0 models. Configured manual models are active.");
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        var badge = cut.Find("#discovery-status-badge");
+        Assert.Contains("forge-alert-amber", badge.GetAttribute("class"));
+        Assert.Contains("Remote endpoint returned 0 models. Configured manual models are active.", badge.TextContent);
+        Assert.DoesNotContain("models discovered automatically", badge.TextContent);
+
+        var defaultSelect = cut.Find("#select-default-model");
+        Assert.Equal("SELECT", defaultSelect.TagName);
+        Assert.Contains("manual-model", defaultSelect.InnerHtml);
+    }
+
+    private static List<AvailableModelInfo> CreateOpenRouterSampleCatalog() =>
+    [
+        new(
+            "google/imagen-4:free",
+            "Imagen 4 Free",
+            ContextWindowTokens: 4096,
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 0m,
+            CompletionCostPerMillion: 0m,
+            SupportsTextInput: true,
+            SupportsTextOutput: false,
+            SupportsTools: false),
+        new(
+            "openai/no-tools-chat",
+            "No Tools Chat",
+            ContextWindowTokens: 32768,
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 0.1m,
+            CompletionCostPerMillion: 0.2m,
+            SupportsTextInput: true,
+            SupportsTextOutput: true,
+            SupportsTools: false),
+        new(
+            "deepseek/deepseek-r1:free",
+            "DeepSeek R1 Free",
+            ContextWindowTokens: 64000,
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            SupportsReasoning: true,
+            PromptCostPerMillion: 0m,
+            CompletionCostPerMillion: 0m,
+            SupportsTextInput: true,
+            SupportsTextOutput: true,
+            SupportsTools: true),
+        new(
+            "anthropic/claude-sonnet-4",
+            "Claude Sonnet 4",
+            ContextWindowTokens: 200000,
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 3m,
+            CompletionCostPerMillion: 15m,
+            SupportsVision: true,
+            SupportsTextInput: true,
+            SupportsTextOutput: true,
+            SupportsTools: true),
+        new(
+            "custom-local",
+            "Custom Local",
+            ContextWindowTokens: 131072,
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 1m,
+            CompletionCostPerMillion: 2m,
+            SupportsTextInput: true,
+            SupportsTextOutput: true,
+            SupportsTools: true)
+    ];
+
+    [Fact]
+    public void OllamaRouterGatewayCard_OpenRouterCatalog_GroupsByFreeAndCompany_AndFiltersAllModelDropdowns()
+    {
+        var catalog = CreateOpenRouterSampleCatalog();
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: catalog.Count,
+            VerifiedModels: catalog);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        cut.Find("#chk-differentiate-roles").Change(true);
+
+        var compatToggle = cut.Find("#chk-compatible-models-only");
+        Assert.True(compatToggle.HasAttribute("checked"));
+        Assert.Contains("(3 / 5)", cut.Markup);
+
+        foreach (var selectId in new[] { "#select-default-model", "#select-coder-model", "#select-architect-model" })
+        {
+            var select = cut.Find(selectId);
+            var groupLabels = select.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
+            Assert.Equal(["Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], groupLabels);
+            Assert.DoesNotContain("google/imagen-4:free", select.InnerHtml);
+            Assert.DoesNotContain("openai/no-tools-chat", select.InnerHtml);
+        }
+
+        // DeepSeek free model appears both in Free and in deepseek company group
+        var freeGroup = cut.Find("#select-default-model").QuerySelectorAll("optgroup")[0];
+        var deepseekGroup = cut.Find("#select-default-model").QuerySelectorAll("optgroup")[2];
+        Assert.Contains("deepseek/deepseek-r1:free", freeGroup.InnerHtml);
+        Assert.Contains("deepseek/deepseek-r1:free", deepseekGroup.InnerHtml);
+
+        var categorySelect = cut.Find("#select-model-category");
+        var categoryTexts = categorySelect.QuerySelectorAll("option").Select(o => o.TextContent.Trim()).ToArray();
+        Assert.Equal(["All Models (3)", "Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], categoryTexts);
+
+        // Select Free category -> all three dropdowns filter to Free only
+        categorySelect.Change(OpenAiModelGroupingHelper.FreeCategoryKey);
+        foreach (var selectId in new[] { "#select-default-model", "#select-coder-model", "#select-architect-model" })
+        {
+            var select = cut.Find(selectId);
+            var groupLabels = select.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
+            Assert.Equal(["Free (1)"], groupLabels);
+            Assert.Contains("deepseek/deepseek-r1:free", select.InnerHtml);
+            Assert.DoesNotContain("anthropic/claude-sonnet-4", select.InnerHtml);
+        }
+
+        // Reset to All Models and uncheck compatibility filter -> incompatible models & their company groups appear
+        cut.Find("#select-model-category").Change(OpenAiModelGroupingHelper.AllCategoryKey);
+        cut.Find("#chk-compatible-models-only").Change(false);
+
+        var expandedLabels = cut.Find("#select-default-model")
+            .QuerySelectorAll("optgroup")
+            .Select(g => g.GetAttribute("label") ?? string.Empty)
+            .ToArray();
+        Assert.Equal(["Free (2)", "anthropic (1)", "deepseek (1)", "google (1)", "openai (1)", "Other (1)"], expandedLabels);
+        Assert.Contains("google/imagen-4:free", cut.Find("#select-default-model").InnerHtml);
+        Assert.Contains("openai/no-tools-chat", cut.Find("#select-default-model").InnerHtml);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_OpenRouterCatalog_PreservesConfiguredModelWhenFilteredOut_AndResetsCategoryOnEndpointEdit()
+    {
+        var catalog = CreateOpenRouterSampleCatalog();
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _llmOptions.DefaultModelId = "openai/no-tools-chat";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: catalog.Count,
+            VerifiedModels: catalog);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        var defaultSelect = cut.Find("#select-default-model");
+        Assert.Contains("openai/no-tools-chat (Configured)", defaultSelect.InnerHtml);
+
+        cut.Find("#select-model-category").Change("anthropic");
+        Assert.Contains("anthropic (1)", cut.Find("#select-default-model").InnerHtml);
+        Assert.DoesNotContain("deepseek/deepseek-r1:free", cut.Find("#select-default-model").InnerHtml);
+
+        // Edit endpoint -> clears verification and resets category; probe a new catalog without anthropic
+        cut.Find("#openai-endpoint-input").Input("https://custom.gateway.test/v1");
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 2,
+            VerifiedModels:
+            [
+                new("meta/llama-3.3-70b", "Llama 3.3 70B", ContextWindowTokens: 131072, ProviderType: LlmProviderType.OpenAiCompatible),
+                new("qwen/qwen3-32b", "Qwen 3 32B", ContextWindowTokens: 131072, ProviderType: LlmProviderType.OpenAiCompatible)
+            ]);
+        cut.Find("#btn-test-connection").Click();
+
+        var refreshedCategory = cut.Find("#select-model-category");
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, refreshedCategory.GetAttribute("value"));
+        var refreshedDefault = cut.Find("#select-default-model");
+        Assert.Contains("meta/llama-3.3-70b", refreshedDefault.InnerHtml);
+        Assert.Contains("qwen/qwen3-32b", refreshedDefault.InnerHtml);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_SingleGroupCatalogWithoutCapabilityMetadata_RendersFlatOptionsWithoutFilterStrip()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "http://localhost:1234/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 2,
+            VerifiedModels:
+            [
+                new("local-coder-a", "Local Coder A", ContextWindowTokens: 32768, ProviderType: LlmProviderType.OpenAiCompatible),
+                new("local-coder-b", "Local Coder B", ContextWindowTokens: 65536, ProviderType: LlmProviderType.OpenAiCompatible)
+            ]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.Empty(cut.FindAll("#chk-compatible-models-only"));
+        Assert.Empty(cut.FindAll("#select-model-category"));
+
+        var defaultSelect = cut.Find("#select-default-model");
+        Assert.Empty(defaultSelect.QuerySelectorAll("optgroup"));
+        Assert.Contains("local-coder-a", defaultSelect.InnerHtml);
+        Assert.Contains("local-coder-b", defaultSelect.InnerHtml);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_WhenAllModelsIncompatible_PreservesSingleEmptyAutoSelectOptionAndShowsDisabledPlaceholder()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 2,
+            VerifiedModels:
+            [
+                new("google/imagen-4:free", "Imagen 4 Free", ContextWindowTokens: 4096, ProviderType: LlmProviderType.OpenAiCompatible, SupportsTextInput: true, SupportsTextOutput: false, SupportsTools: false),
+                new("openai/no-tools-chat", "No Tools Chat", ContextWindowTokens: 32768, ProviderType: LlmProviderType.OpenAiCompatible, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: false)
+            ]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.Contains("(0 / 2)", cut.Markup);
+        var defaultSelect = cut.Find("#select-default-model");
+        var options = defaultSelect.QuerySelectorAll("option").ToList();
+        var emptyValueOptions = options.Where(o => o.GetAttribute("value") == string.Empty).ToList();
+        Assert.Single(emptyValueOptions);
+        Assert.Contains("Auto-select", emptyValueOptions[0].TextContent);
+
+        var placeholderOption = options.Single(o => o.TextContent.Contains("No matching models (adjust filter above)"));
+        Assert.True(placeholderOption.HasAttribute("disabled"));
+        Assert.False(placeholderOption.HasAttribute("value"));
+    }
+
+    [Fact]
+    public async Task OllamaRouterGatewayCard_DisposedDuringInitialRefresh_DoesNotLaunchOpenAiProbe()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        var statusTcs = new TaskCompletionSource<GatewayStatusReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _gatewayService.GetGatewayStatusHandler = _ => statusTcs.Task;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        Assert.Equal(0, _openAiProbeService.CallCount);
+
+        cut.Instance.Dispose();
+        statusTcs.SetResult(new GatewayStatusReport(true, LlmProviderType.OpenAiCompatible, "https://openrouter.ai/api/v1", "1.0.0", []));
+        await Task.Yield();
+
+        Assert.Equal(0, _openAiProbeService.CallCount);
+    }
+
+    [Fact]
+    public async Task OllamaRouterGatewayCard_SwitchingToOpenAiDuringInFlightOllamaRefresh_IgnoresStaleOllamaModels()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+
+        var catalogTcs = new TaskCompletionSource<IReadOnlyList<AvailableModelInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _catalogService.GetAvailableModelsHandler = _ => catalogTcs.Task;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        var radioInputs = cut.FindAll("input[name=providerOption]");
+        radioInputs[2].Change(new ChangeEventArgs { Value = "OpenAiCompatible" });
+
+        catalogTcs.SetResult([new("qwen2.5-coder:32b", "qwen2.5-coder:32b", ContextWindowTokens: 131072)]);
+        await Task.Yield();
+
+        var defaultControl = cut.Find("#select-default-model");
+        Assert.Equal("INPUT", defaultControl.TagName);
+        Assert.DoesNotContain("qwen2.5-coder:32b", cut.Markup);
+        Assert.Equal(0, _openAiProbeService.CallCount);
     }
 
     [Fact]
@@ -1638,6 +2096,10 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
     private class MockModelCatalogService : ILlmModelCatalogService
     {
+        public int VerifyEndpointCallCount { get; private set; }
+        public int GetAvailableModelsCallCount { get; private set; }
+        public Func<CancellationToken, Task<IReadOnlyList<AvailableModelInfo>>>? GetAvailableModelsHandler { get; set; }
+
         public List<AvailableModelInfo> Models { get; set; } = new()
         {
             new("qwen2.5-coder:32b", "qwen2.5-coder:32b", SizeBytes: 19800000000)
@@ -1650,12 +2112,42 @@ public class SettingsComponentTests : BunitContext, IDisposable
         public Task<AvailableModelInfo?> GetDefaultModelAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Models.FirstOrDefault());
 
-        public Task<EndpointVerificationResult> VerifyEndpointAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(VerificationResult);
+        public Task<EndpointVerificationResult> VerifyEndpointAsync(CancellationToken cancellationToken = default)
+        {
+            VerifyEndpointCallCount++;
+            return Task.FromResult(VerificationResult);
+        }
 
         public Task<IReadOnlyList<AvailableModelInfo>> GetAvailableModelsAsync(CancellationToken cancellationToken = default)
         {
+            GetAvailableModelsCallCount++;
+            if (GetAvailableModelsHandler != null)
+            {
+                return GetAvailableModelsHandler(cancellationToken);
+            }
             return Task.FromResult<IReadOnlyList<AvailableModelInfo>>(Models);
+        }
+    }
+
+    private class MockOpenAiEndpointProbeService : IOpenAiEndpointProbeService
+    {
+        public int CallCount { get; private set; }
+        public OpenAiEndpointProbeRequest? LastRequest { get; private set; }
+        public Func<OpenAiEndpointProbeRequest, CancellationToken, Task<EndpointVerificationResult>>? Handler { get; set; }
+        public EndpointVerificationResult VerificationResult { get; set; } =
+            new(true, true, 1, [new("gpt-4o", "GPT-4o", ContextWindowTokens: 128000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+
+        public Task<EndpointVerificationResult> ProbeEndpointAsync(
+            OpenAiEndpointProbeRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            LastRequest = request;
+            if (Handler != null)
+            {
+                return Handler(request, cancellationToken);
+            }
+            return Task.FromResult(VerificationResult);
         }
     }
 
@@ -1704,11 +2196,18 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         public RouterRecommendationsDto? Recommendations { get; set; }
 
+        public Func<CancellationToken, Task<GatewayStatusReport>>? GetGatewayStatusHandler { get; set; }
+
         public Task<LlmProviderType?> DetectProviderAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<LlmProviderType?>(ProviderType);
 
         public Task<GatewayStatusReport> GetGatewayStatusAsync(CancellationToken cancellationToken = default)
         {
+            if (GetGatewayStatusHandler != null)
+            {
+                return GetGatewayStatusHandler(cancellationToken);
+            }
+
             var targets = new List<FleetTargetStatus>
             {
                 new("Local GPU Target", "http://localhost:11434", true, FleetLiveness.Online, 15, new FleetTargetHardware("Desktop", "Nvidia", ["GPU"], 16384, 2), new FleetTargetExecution(0, null, null)),

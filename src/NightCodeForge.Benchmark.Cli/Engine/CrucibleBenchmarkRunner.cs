@@ -481,7 +481,6 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 ThinkingEffort = candidate.ThinkingEffort,
                 ThinkingTokenBudget = candidate.ThinkingTokenBudget,
                 ContextWindowTokens = candidate.ContextWindowTokens,
-                MaxOutputTokens = candidate.MaxOutputTokens,
                 Temperature = candidate.Temperature,
                 MaxTurns = candidate.MaxTurns,
                 OptimizationFlags = candidate.OptimizationFlags?.Clone(),

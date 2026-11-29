@@ -85,7 +85,6 @@ public sealed record BenchmarkModelCandidate
     public ThinkingEffort ThinkingEffort { get; init; } = ThinkingEffort.Medium;
     public int? ThinkingTokenBudget { get; init; }
     public int? ContextWindowTokens { get; init; }
-    public int? MaxOutputTokens { get; init; }
     public double? Temperature { get; init; }
     public int MaxTurns { get; init; } = BenchmarkDefaults.DefaultMaxTurns;
     public int InstanceTimeoutSeconds { get; init; } = BenchmarkDefaults.DefaultInstanceTimeoutSeconds;
@@ -338,7 +337,6 @@ public sealed record BenchmarkCandidateConfigSnapshot
 {
     public ThinkingEffort ThinkingEffort { get; init; }
     public int? ThinkingTokenBudget { get; init; }
-    public int? MaxOutputTokens { get; init; }
     public double? Temperature { get; init; }
     public int MaxTurns { get; init; }
     public int InstanceTimeoutSeconds { get; init; }
@@ -355,7 +353,6 @@ public sealed record BenchmarkCandidateConfigSnapshot
         {
             ThinkingEffort = candidate.ThinkingEffort,
             ThinkingTokenBudget = candidate.ThinkingTokenBudget,
-            MaxOutputTokens = candidate.MaxOutputTokens,
             Temperature = candidate.Temperature,
             MaxTurns = candidate.MaxTurns,
             InstanceTimeoutSeconds = candidate.InstanceTimeoutSeconds,

@@ -12,7 +12,6 @@ public class DifficultyStageOverride
     public int? ThinkingTokenBudget { get; set; }
     public OllamaRoutingTarget RoutingTarget { get; set; } = OllamaRoutingTarget.Auto;
     public int? ContextWindowTokens { get; set; }
-    public int? MaxOutputTokens { get; set; }
     public string? HarnessConfigurationJson { get; set; }
 
     public DifficultyStageOverride Clone() => new()
@@ -23,7 +22,6 @@ public class DifficultyStageOverride
         ThinkingTokenBudget = ThinkingTokenBudget,
         RoutingTarget = RoutingTarget,
         ContextWindowTokens = ContextWindowTokens,
-        MaxOutputTokens = MaxOutputTokens,
         HarnessConfigurationJson = HarnessConfigurationJson
     };
 }

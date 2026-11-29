@@ -240,9 +240,12 @@
                     </div>
                     @if (activeList.Count > 0)
                     {
-                        <span class="badge-running" id="badge-active-task-running">
+                        <a href="/inspector/@activeList[0].TaskId"
+                           class="badge-running"
+                           id="badge-active-task-running"
+                           title="Task actively running - Click to open Task Inspector">
                             <span class="pulse-dot"></span> @OperationsTelemetryUiService.FormatActiveTaskBadge(activeList.Count)
-                        </span>
+                        </a>
                     }
                     else
                     {

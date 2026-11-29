@@ -246,6 +246,7 @@
                                ActiveTaskId="@(WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null)"
                                RunningTaskIds="@EffectiveRunningTaskIds"
                                OnTaskSelected="OpenTask"
+                               OnInspectTask="OpenInspector"
                                OnLinkDependencies="OpenDependencyModal" />
             }
         </div>

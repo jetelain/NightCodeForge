@@ -337,7 +337,7 @@
     margin: 0;
 }
 
-.create-task-attachment-input-file {
+.create-task-file-drop-zone ::deep .create-task-attachment-input-file {
     position: absolute;
     inset: 0;
     opacity: 0;

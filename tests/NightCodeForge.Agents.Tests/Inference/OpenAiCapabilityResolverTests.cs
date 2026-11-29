@@ -180,41 +180,29 @@ public class OpenAiCapabilityResolverTests
     }
 
     [Fact]
-    public void CreateChatOptions_ResolvesMaxOutputTokens_PrecedenceChain()
+    public void CreateChatOptions_NeverSetsMaxOutputTokens_RegardlessOfConfigOrProfile()
     {
         var options = new LlmProviderOptions
         {
-            MaxOutputTokens = 16384,
             OpenAiCompatible = new()
             {
                 AllowedModels =
                 [
-                    new OpenAiAllowedModel { ModelId = "allowed-model", MaxOutputTokens = 8192 }
+                    new OpenAiAllowedModel { ModelId = "allowed-model" }
                 ]
             },
             ModelProfiles = new Dictionary<string, ModelCapabilityProfile>(StringComparer.OrdinalIgnoreCase)
             {
-                ["profile-model"] = new() { MaxOutputTokens = 4096 }
+                ["profile-model"] = new() { DefaultEffort = "medium" }
             }
         };
 
         var resolver = CreateResolver(options);
 
-        // 1. Fallback to LlmProviderOptions
-        var chatOptsFallback = resolver.CreateChatOptions(new AgentProfile { ModelName = "unknown-model" });
-        Assert.Equal(16384, chatOptsFallback.MaxOutputTokens);
-
-        // 2. OpenAiAllowedModel
-        var chatOptsAllowed = resolver.CreateChatOptions(new AgentProfile { ModelName = "allowed-model" });
-        Assert.Equal(8192, chatOptsAllowed.MaxOutputTokens);
-
-        // 3. ModelCapabilityProfile
-        var chatOptsProfile = resolver.CreateChatOptions(new AgentProfile { ModelName = "profile-model" });
-        Assert.Equal(4096, chatOptsProfile.MaxOutputTokens);
-
-        // 4. Override by AgentProfile.MaxOutputTokens
-        var chatOptsOverride = resolver.CreateChatOptions(new AgentProfile { ModelName = "allowed-model", MaxOutputTokens = 2048 });
-        Assert.Equal(2048, chatOptsOverride.MaxOutputTokens);
+        Assert.Null(resolver.CreateChatOptions(new AgentProfile { ModelName = "unknown-model" }).MaxOutputTokens);
+        Assert.Null(resolver.CreateChatOptions(new AgentProfile { ModelName = "allowed-model" }).MaxOutputTokens);
+        Assert.Null(resolver.CreateChatOptions(new AgentProfile { ModelName = "profile-model" }).MaxOutputTokens);
+        Assert.Null(resolver.CreateChatOptions(null, "allowed-model").MaxOutputTokens);
     }
 }
 

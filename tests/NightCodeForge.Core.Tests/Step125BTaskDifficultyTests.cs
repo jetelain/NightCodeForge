@@ -225,8 +225,7 @@ public class Step125BTaskDifficultyTests : IDisposable
                     ModelName = "gemini-4-argon",
                     ThinkingEffort = ThinkingEffort.High,
                     RoutingTarget = OllamaRoutingTarget.Auto,
-                    ContextWindowTokens = 200_000,
-                    MaxOutputTokens = 16_384
+                    ContextWindowTokens = 200_000
                 }
             }
         };
@@ -250,7 +249,6 @@ public class Step125BTaskDifficultyTests : IDisposable
         Assert.Equal("gemini-4-argon", expResolved.ModelName);
         Assert.Equal(ThinkingEffort.High, expResolved.ThinkingEffort);
         Assert.Equal(200_000, expResolved.ContextWindowTokens);
-        Assert.Equal(16_384, expResolved.MaxOutputTokens);
         Assert.Equal("coder-fast", implProfile.ModelName);
     }
 

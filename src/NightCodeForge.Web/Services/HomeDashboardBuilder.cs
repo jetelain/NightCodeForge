@@ -19,7 +19,8 @@ public record RecentWorkspaceSummary(
     string IdeationUrl,
     string InboxUrl,
     int PendingReviewCount,
-    string ReviewUrl);
+    string ReviewUrl,
+    string InspectorUrl);
 
 public record HomePendingReviewItem(
     int TaskId,
@@ -167,7 +168,15 @@ public static class HomeDashboardBuilder
                 : ws.CreatedAt;
             var lastActivity = lastTaskActivity > ws.CreatedAt ? lastTaskActivity : ws.CreatedAt;
 
-            var runningCount = tasks.Count(t => runningTaskIds.Contains(t.Id));
+            var runningTasks = tasks
+                .Where(t => runningTaskIds.Contains(t.Id))
+                .OrderBy(t => t.Priority)
+                .ThenBy(t => t.Id)
+                .ToList();
+            var runningCount = runningTasks.Count;
+            var inspectorUrl = runningCount > 0
+                ? WorkspaceUrlHelper.BuildPath(ws.Id, $"inspector/{runningTasks[0].Id}")
+                : WorkspaceUrlHelper.BuildPath(ws.Id, "inspector");
             var openCount = tasks.Count(t =>
                 t.Status == TaskOverallStatus.Open ||
                 t.Status == TaskOverallStatus.Reviewed ||
@@ -193,7 +202,8 @@ public static class HomeDashboardBuilder
                 IdeationUrl: WorkspaceUrlHelper.BuildPath(ws.Id, "ideation"),
                 InboxUrl: WorkspaceUrlHelper.BuildPath(ws.Id, "inbox"),
                 PendingReviewCount: wsPendingReviewCount,
-                ReviewUrl: WorkspaceUrlHelper.BuildPath(ws.Id, "review")));
+                ReviewUrl: WorkspaceUrlHelper.BuildPath(ws.Id, "review"),
+                InspectorUrl: inspectorUrl));
         }
 
         var orderedWorkspaces = workspaceSummaries

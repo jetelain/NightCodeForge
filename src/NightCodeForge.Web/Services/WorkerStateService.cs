@@ -190,6 +190,18 @@ public class WorkerStateService : IWorkerStateService, IDisposable
         return $"{snapshot.ActiveTasks.Count} / {snapshot.ConfiguredWorkerCount} Workers Active";
     }
 
+    public static string GetRunningInspectorUrl(WorkerStatusSnapshot snapshot, int? activeWorkspaceId = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var activeTaskId = snapshot.ActiveTaskId is > 0
+            ? snapshot.ActiveTaskId
+            : snapshot.ActiveTasks?.FirstOrDefault(t => t.TaskId > 0)?.TaskId;
+
+        return activeTaskId.HasValue
+            ? WorkspaceUrlHelper.BuildPath(activeWorkspaceId, $"inspector/{activeTaskId.Value}")
+            : WorkspaceUrlHelper.BuildPath(activeWorkspaceId, "inspector");
+    }
+
     private void HandleTelemetryActiveTasksChanged(IReadOnlyList<ActiveTaskSummary> activeTasks)
     {
         lock (_lock)

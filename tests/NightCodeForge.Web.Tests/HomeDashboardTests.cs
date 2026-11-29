@@ -114,6 +114,8 @@ public class HomeDashboardTests : BunitContext
         Assert.Equal($"/w/{ws2.Id}/backlog", snapshot.RecentWorkspaces[0].BacklogUrl);
         Assert.Equal($"/w/{ws2.Id}/ideation", snapshot.RecentWorkspaces[0].IdeationUrl);
         Assert.Equal($"/w/{ws2.Id}/inbox", snapshot.RecentWorkspaces[0].InboxUrl);
+        Assert.Equal($"/w/{ws2.Id}/inspector/{runningTask.Id}", snapshot.RecentWorkspaces[0].InspectorUrl);
+        Assert.Equal($"/w/{ws1.Id}/inspector", snapshot.RecentWorkspaces[1].InspectorUrl);
         Assert.Equal(2, snapshot.RecentWorkspaces[0].PendingQuestionCount);
         Assert.Equal(2, snapshot.PendingQuestionCount);
 
@@ -207,10 +209,13 @@ public class HomeDashboardTests : BunitContext
 
         var cut = Render<Home>();
 
-        // 1. Recent workspace card with Backlog & Ideation links
+        // 1. Recent workspace card with Backlog, Ideation & clickable Running badge links
         Assert.Contains("Core Engine Repo", cut.Markup);
         Assert.Equal($"/w/{ws.Id}/backlog", cut.Find($"#home-ws-backlog-{ws.Id}").GetAttribute("href"));
         Assert.Equal($"/w/{ws.Id}/ideation", cut.Find($"#home-ws-ideation-{ws.Id}").GetAttribute("href"));
+        var wsRunningBadge = cut.Find($"#home-ws-running-{ws.Id}");
+        Assert.Equal("A", wsRunningBadge.TagName);
+        Assert.Equal($"/w/{ws.Id}/inspector/{task1.Id}", wsRunningBadge.GetAttribute("href"));
 
         // 2. Question Inbox access + count badge + alert banner
         var inboxBtn = cut.Find("#home-inbox-btn");
@@ -221,6 +226,10 @@ public class HomeDashboardTests : BunitContext
         // 3. Running & next tasks
         Assert.Contains("Implement Vector Index", cut.Find($"#home-scheduled-task-{task1.Id}").TextContent);
         Assert.Contains("Add Unit Tests", cut.Find($"#home-scheduled-task-{task2.Id}").TextContent);
+        var scheduledRunningBadge = cut.Find($"#home-scheduled-running-{task1.Id}");
+        Assert.Equal("A", scheduledRunningBadge.TagName);
+        Assert.Equal($"/w/{ws.Id}/inspector/{task1.Id}", scheduledRunningBadge.GetAttribute("href"));
+        Assert.Empty(cut.FindAll($"#home-scheduled-running-{task2.Id}"));
 
         // 4. Live telemetry access
         Assert.Equal("/monitoring", cut.Find("#home-live-telemetry-btn").GetAttribute("href"));
@@ -996,5 +1005,139 @@ public class HomeDashboardTests : BunitContext
         Assert.NotNull(reviewRow.QuerySelector(".dashboard-task-actions"));
         Assert.NotNull(runningRow.QuerySelector(".dashboard-task-actions"));
         Assert.NotNull(failedRow.QuerySelector(".dashboard-task-actions"));
+    }
+
+    [Fact]
+    public async Task BuildSnapshotAsync_WhenWorkspaceHasMultipleRunningTasks_SelectsHighestPriorityThenLowestIdForInspectorUrl()
+    {
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var taskRepo = new InMemoryTaskRepository();
+
+        var busyWs = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "Busy Repo",
+            RepositoryPath = "/repos/busy",
+            CreatedAt = DateTime.UtcNow.AddDays(-2)
+        });
+        var idleWs = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "Idle Repo",
+            RepositoryPath = "/repos/idle",
+            CreatedAt = DateTime.UtcNow.AddDays(-1)
+        });
+
+        var p3LowId = await taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 1,
+            WorkspaceId = busyWs.Id,
+            Title = "Normal Priority Task",
+            Status = TaskOverallStatus.Open,
+            Priority = TaskPriority.Normal
+        });
+        var p1HighId = await taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 5,
+            WorkspaceId = busyWs.Id,
+            Title = "Critical Higher Id",
+            Status = TaskOverallStatus.Open,
+            Priority = TaskPriority.Critical
+        });
+        var p1LowId = await taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 3,
+            WorkspaceId = busyWs.Id,
+            Title = "Critical Lower Id",
+            Status = TaskOverallStatus.Open,
+            Priority = TaskPriority.Critical
+        });
+
+        var devQueueMock = new Mock<IDevQueueService>();
+        devQueueMock
+            .Setup(s => s.GetSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevQueueSnapshot(
+                UrgentJobs: Array.Empty<QueuedJobItem>(),
+                CodeReviewJobs: Array.Empty<QueuedJobItem>(),
+                ImplementationJobs: Array.Empty<QueuedJobItem>(),
+                TaskReviewJobs: Array.Empty<QueuedJobItem>(),
+                InferenceJobs: Array.Empty<QueuedJobItem>(),
+                UtilityJobs: Array.Empty<QueuedJobItem>(),
+                ProcessingJobs: new[]
+                {
+                    new QueuedJobItem("j1", HangfireQueues.LlmImplementation, p3LowId.Id, p3LowId.Title, "implementation", DateTime.UtcNow, "Running", p3LowId.Priority),
+                    new QueuedJobItem("j5", HangfireQueues.LlmUrgent, p1HighId.Id, p1HighId.Title, "implementation", DateTime.UtcNow, "Running", p1HighId.Priority),
+                    new QueuedJobItem("j3", HangfireQueues.LlmUrgent, p1LowId.Id, p1LowId.Title, "implementation", DateTime.UtcNow, "Running", p1LowId.Priority)
+                },
+                FailedJobs: Array.Empty<QueuedJobItem>(),
+                ActiveLocks: Array.Empty<ActiveLockSnapshot>(),
+                SkippedJobs: Array.Empty<SkippedJobItem>()));
+
+        var snapshot = await HomeDashboardBuilder.BuildSnapshotAsync(
+            workspaceRepo,
+            taskRepo,
+            devQueueMock.Object,
+            NullLogger.Instance);
+
+        var busySummary = Assert.Single(snapshot.RecentWorkspaces, w => w.Workspace.Id == busyWs.Id);
+        Assert.Equal(3, busySummary.RunningTaskCount);
+        Assert.Equal($"/w/{busyWs.Id}/inspector/{p1LowId.Id}", busySummary.InspectorUrl);
+
+        var idleSummary = Assert.Single(snapshot.RecentWorkspaces, w => w.Workspace.Id == idleWs.Id);
+        Assert.Equal(0, idleSummary.RunningTaskCount);
+        Assert.Equal($"/w/{idleWs.Id}/inspector", idleSummary.InspectorUrl);
+    }
+
+    [Fact]
+    public async Task HomePage_WhenWorkspaceIsIdle_DoesNotRenderWorkspaceRunningBadge()
+    {
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var taskRepo = new InMemoryTaskRepository();
+
+        var idleWs = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "Idle Workspace",
+            RepositoryPath = "/repos/idle",
+            DefaultBaseBranch = "main"
+        });
+
+        var devQueueMock = new Mock<IDevQueueService>();
+        devQueueMock
+            .Setup(s => s.GetSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevQueueSnapshot(
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<ActiveLockSnapshot>(),
+                Array.Empty<SkippedJobItem>()));
+
+        var workspaceState = new WorkspaceStateService();
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+        telemetryMock.Setup(t => t.GetRecentLlmCalls(It.IsAny<int>())).Returns(new List<LlmCallRecord>());
+        telemetryMock.Setup(t => t.GetRecentShellCommands(It.IsAny<int>())).Returns(new List<ShellCommandRecord>());
+        var workerState = WorkerStateTestHelper.Create(telemetryMock.Object);
+        var hubConnection = TestHubConnectionHelper.Create(workerStateService: workerState);
+        var gatewayMock = new Mock<ILlmGatewayService>();
+        gatewayMock.Setup(g => g.ProviderType).Returns(LlmProviderType.OllamaRouter);
+
+        Services.AddSingleton<IWorkspaceRepository>(workspaceRepo);
+        Services.AddSingleton<ITaskRepository>(taskRepo);
+        Services.AddSingleton(devQueueMock.Object);
+        Services.AddSingleton(workspaceState);
+        Services.AddSingleton(workerState);
+        Services.AddSingleton(new OperationsTelemetryUiService(hubConnection, telemetryMock.Object));
+        Services.AddSingleton(TestServices.CreateOperationsControlService());
+        Services.AddSingleton(gatewayMock.Object);
+        Services.AddSingleton(TestServices.CreateToastService());
+        Services.AddSingleton(NullLogger<Home>.Instance);
+        Services.AddSingleton(NullLogger<ActiveOperationsHero>.Instance);
+
+        var cut = Render<Home>();
+
+        cut.WaitForState(() => cut.FindAll($"#home-workspace-card-{idleWs.Id}").Count > 0);
+        Assert.Empty(cut.FindAll($"#home-ws-running-{idleWs.Id}"));
     }
 }

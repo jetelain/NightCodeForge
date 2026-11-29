@@ -685,14 +685,14 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
             {
                 foreach (var content in msg.Contents)
                 {
-                    if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
+                    if (content is TextReasoningContent reasoning && !string.IsNullOrWhiteSpace(reasoning.Text))
                     {
                         AddEntry(new TranscriptEntry(DateTime.UtcNow, "THINKING", reasoning.Text));
                     }
                 }
             }
 
-            if (!string.IsNullOrEmpty(msg.Text))
+            if (!string.IsNullOrWhiteSpace(msg.Text))
             {
                 AddEntry(new TranscriptEntry(DateTime.UtcNow, "ASSISTANT", msg.Text));
             }
@@ -713,14 +713,16 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
 
     private void FlushStream(StringBuilder reasoningBuilder, StringBuilder textBuilder, List<FunctionCallContent> functionCalls)
     {
-        if (reasoningBuilder.Length > 0)
+        var reasoningText = reasoningBuilder.ToString();
+        if (!string.IsNullOrWhiteSpace(reasoningText))
         {
-            AddEntry(new TranscriptEntry(DateTime.UtcNow, "THINKING", reasoningBuilder.ToString()));
+            AddEntry(new TranscriptEntry(DateTime.UtcNow, "THINKING", reasoningText));
         }
 
-        if (textBuilder.Length > 0)
+        var assistantText = textBuilder.ToString();
+        if (!string.IsNullOrWhiteSpace(assistantText))
         {
-            AddEntry(new TranscriptEntry(DateTime.UtcNow, "ASSISTANT", textBuilder.ToString()));
+            AddEntry(new TranscriptEntry(DateTime.UtcNow, "ASSISTANT", assistantText));
         }
 
         if (functionCalls.Count > 0)

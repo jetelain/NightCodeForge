@@ -1126,6 +1126,10 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
             else
             {
                 bool hasImages = contents.Any(c => c is DataContent dc && dc.HasTopLevelMediaType(VisionConstants.TopLevelImageMediaType));
+                if (msg.Role == ChatRole.Assistant && !hasImages && string.IsNullOrWhiteSpace(text))
+                {
+                    continue;
+                }
                 var effectiveContent = hasImages ? ThinkingAndActivityTracingChatClient.DescribeMessage(msg) : text;
                 var roleKind = string.Equals(role, CompactionRole, StringComparison.Ordinal)
                     ? TranscriptRoleKind.Compaction

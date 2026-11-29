@@ -127,9 +127,12 @@
                                 <div class="home-ws-card-badges">
                                     @if (item.RunningTaskCount > 0)
                                     {
-                                        <span class="badge-running home-badge-xs">
+                                        <a href="@item.InspectorUrl"
+                                           id="home-ws-running-@ws.Id"
+                                           class="badge-running home-badge-xs"
+                                           title="Task actively running - Click to open Task Inspector">
                                             <span class="pulse-dot"></span> @item.RunningTaskCount Running
-                                        </span>
+                                        </a>
                                     }
                                     <span class="forge-badge badge-teal home-badge-xs">@ws.DefaultBaseBranch</span>
                                 </div>
@@ -430,9 +433,12 @@
                                 <div class="dashboard-task-meta">
                                     @if (task.IsRunning)
                                     {
-                                        <span class="badge-running font-mono home-badge-sm">
+                                        <a href="@task.InspectorUrl"
+                                           id="home-scheduled-running-@task.TaskId"
+                                           class="badge-running font-mono home-badge-sm"
+                                           title="Task actively running - Click to open Task Inspector">
                                             <span class="pulse-dot"></span> Running
-                                        </span>
+                                        </a>
                                     }
                                     else
                                     {

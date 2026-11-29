@@ -378,7 +378,6 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
             {
                 ThinkingEffort = ThinkingEffort.High,
                 ThinkingTokenBudget = 8192,
-                MaxOutputTokens = 4096,
                 Temperature = 0.25,
                 MaxTurns = 80,
                 InstanceTimeoutSeconds = 1800,

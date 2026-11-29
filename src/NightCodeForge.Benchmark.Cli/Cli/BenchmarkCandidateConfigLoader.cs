@@ -36,7 +36,6 @@ public static class BenchmarkCandidateConfigLoader
         public ThinkingEffort? ThinkingEffort { get; set; }
         public int? ThinkingTokenBudget { get; set; }
         public int? ContextWindowTokens { get; set; }
-        public int? MaxOutputTokens { get; set; }
         public double? Temperature { get; set; }
         public int? MaxTurns { get; set; }
         public int? InstanceTimeoutSeconds { get; set; }
@@ -207,11 +206,6 @@ public static class BenchmarkCandidateConfigLoader
                 throw new BenchmarkException($"Candidate '{candidateId}' in '{fullPath}' has invalid ContextWindowTokens ({entry.ContextWindowTokens}).");
             }
 
-            if (entry.MaxOutputTokens is <= 0)
-            {
-                throw new BenchmarkException($"Candidate '{candidateId}' in '{fullPath}' has invalid MaxOutputTokens ({entry.MaxOutputTokens}).");
-            }
-
             if (entry.Temperature.HasValue &&
                 (double.IsNaN(entry.Temperature.Value) ||
                  double.IsInfinity(entry.Temperature.Value) ||
@@ -246,7 +240,6 @@ public static class BenchmarkCandidateConfigLoader
                 ThinkingEffort = entry.ThinkingEffort ?? ThinkingEffort.Medium,
                 ThinkingTokenBudget = entry.ThinkingTokenBudget,
                 ContextWindowTokens = entry.ContextWindowTokens,
-                MaxOutputTokens = entry.MaxOutputTokens,
                 Temperature = entry.Temperature,
                 MaxTurns = maxTurns,
                 InstanceTimeoutSeconds = timeoutSeconds,

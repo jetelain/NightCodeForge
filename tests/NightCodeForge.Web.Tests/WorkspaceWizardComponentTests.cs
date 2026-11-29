@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -71,6 +72,49 @@ public class WorkspaceWizardComponentTests : BunitContext
         var cut = Render<WorkspaceCreationWizardModal>(parameters => parameters.Add(p => p.IsOpen, false));
 
         Assert.Empty(cut.FindAll(".forge-modal-backdrop"));
+    }
+
+    [Fact]
+    public void WizardStep3Environment_OpenRouterCatalog_GroupsAndFiltersDedicatedModelSelect()
+    {
+        _modelCatalogService.Models =
+        [
+            new("google/imagen-4:free", "Imagen 4 Free", ContextWindowTokens: 4096, ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 0m, CompletionCostPerMillion: 0m, SupportsTextInput: true, SupportsTextOutput: false, SupportsTools: false),
+            new("openai/no-tools-chat", "No Tools Chat", ContextWindowTokens: 32768, ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 0.1m, CompletionCostPerMillion: 0.2m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: false),
+            new("deepseek/deepseek-r1:free", "DeepSeek R1 Free", ContextWindowTokens: 64000, ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 0m, CompletionCostPerMillion: 0m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: true),
+            new("anthropic/claude-sonnet-4", "Claude Sonnet 4", ContextWindowTokens: 200000, ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 3m, CompletionCostPerMillion: 15m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: true),
+            new("standalone-model", "Standalone Model", ContextWindowTokens: 131072, ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 1m, CompletionCostPerMillion: 2m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: true)
+        ];
+
+        var model = new WorkspaceCreationModel
+        {
+            UseDedicatedAgentProfiles = true,
+            DedicatedModelName = "openai/no-tools-chat"
+        };
+
+        var cut = Render<WizardStep3Environment>(ps => ps.Add(p => p.Model, model));
+
+        var select = cut.Find("#dedicated-model-select");
+        Assert.Contains("openai/no-tools-chat (Configured)", select.InnerHtml);
+        Assert.DoesNotContain("google/imagen-4:free", select.InnerHtml);
+        var groupLabels = select.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
+        Assert.Equal(["Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], groupLabels);
+
+        Assert.Empty(cut.FindAll("#chk-compatible-models-only"));
+        Assert.Empty(cut.FindAll("#select-model-category"));
+        Assert.NotNull(cut.Find("label[for='wizard-select-model-category']"));
+
+        cut.Find("#wizard-select-model-category").Change("anthropic");
+        var anthropicSelect = cut.Find("#dedicated-model-select");
+        Assert.Equal(["anthropic (1)"], anthropicSelect.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray());
+        Assert.Contains("anthropic/claude-sonnet-4", anthropicSelect.InnerHtml);
+        Assert.DoesNotContain("deepseek/deepseek-r1:free", anthropicSelect.InnerHtml);
+
+        cut.Find("#wizard-select-model-category").Change(OpenAiModelGroupingHelper.AllCategoryKey);
+        cut.Find("#wizard-chk-compatible-models-only").Change(false);
+        var expandedSelect = cut.Find("#dedicated-model-select");
+        Assert.Contains("google/imagen-4:free", expandedSelect.InnerHtml);
+        Assert.DoesNotContain("openai/no-tools-chat (Configured)", expandedSelect.InnerHtml);
     }
 
     [Fact]
@@ -712,22 +756,21 @@ public class WorkspaceWizardComponentTests : BunitContext
 
     private class MockModelCatalogService : ILlmModelCatalogService
     {
+        public List<AvailableModelInfo> Models { get; set; } =
+        [
+            new("Qwen3.8-27B:latest", "Qwen3.8-27B:latest", SizeBytes: 1024)
+        ];
+
         public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<AvailableModelInfo?> GetDefaultModelAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<AvailableModelInfo?>(new("Qwen3.8-27B:latest", "Qwen3.8-27B:latest", SizeBytes: 1024));
+            Task.FromResult<AvailableModelInfo?>(Models.FirstOrDefault());
 
         public Task<EndpointVerificationResult> VerifyEndpointAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new EndpointVerificationResult(true, true, 1));
+            Task.FromResult(new EndpointVerificationResult(true, true, Models.Count));
 
-        public Task<IReadOnlyList<AvailableModelInfo>> GetAvailableModelsAsync(CancellationToken cancellationToken = default)
-        {
-            IReadOnlyList<AvailableModelInfo> list = new List<AvailableModelInfo>
-            {
-                new("Qwen3.8-27B:latest", "Qwen3.8-27B:latest", SizeBytes: 1024)
-            };
-            return Task.FromResult(list);
-        }
+        public Task<IReadOnlyList<AvailableModelInfo>> GetAvailableModelsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AvailableModelInfo>>(Models);
     }
 
     private class MockWslMetadataService : IWslMetadataService

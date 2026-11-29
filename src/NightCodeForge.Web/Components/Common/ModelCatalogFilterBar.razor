@@ -1,0 +1,75 @@
+@using NightCodeForge.Core.Inference
+@using NightCodeForge.Web.Services
+
+@if (ViewState.IsOpenAiCompatible && (ViewState.HasCapabilityMetadata || ViewState.ShowCategoryFilter))
+{
+    var compatibleToggleId = AgentProfileModelCatalogHelper.BuildFilterElementId(IdPrefix, AgentProfileModelCatalogHelper.CompatibleToggleBaseId);
+    var categorySelectId = AgentProfileModelCatalogHelper.BuildFilterElementId(IdPrefix, AgentProfileModelCatalogHelper.CategorySelectBaseId);
+
+    <div class="model-filter-bar @(InlineDivider ? "model-filter-bar-inline" : "model-filter-bar-card")">
+        @if (ViewState.HasCapabilityMetadata)
+        {
+            <label class="model-filter-compat-toggle">
+                <input id="@compatibleToggleId"
+                       type="checkbox"
+                       checked="@ViewState.ShowOnlyCompatibleModels"
+                       @onchange="OnCompatibleToggleChangedAsync" />
+                <span>Compatible models only (text + tools)</span>
+                @if (ShowCompatibleCount && ViewState.IsCapabilityFilterActive)
+                {
+                    <span class="model-filter-compat-count">(@ViewState.CompatibleCount / @ViewState.TotalCount)</span>
+                }
+            </label>
+        }
+        @if (ViewState.ShowCategoryFilter)
+        {
+            <div class="model-filter-category-group">
+                <label class="forge-field-label model-filter-category-label" for="@categorySelectId">Model Group</label>
+                <select id="@categorySelectId"
+                        class="forge-input model-filter-category-select"
+                        value="@ViewState.SelectedCategoryKey"
+                        @onchange="OnCategoryChangedAsync">
+                    <option value="@OpenAiModelGroupingHelper.AllCategoryKey">
+                        @AgentProfileModelCatalogHelper.FormatAllCategoryOptionLabel(ViewState)
+                    </option>
+                    @foreach (var group in ViewState.AllFilterableGroups)
+                    {
+                        <option value="@group.Key">@group.DisplayLabel</option>
+                    }
+                </select>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public AgentProfileModelCatalogViewState ViewState { get; set; } = default!;
+
+    [Parameter]
+    public string? IdPrefix { get; set; }
+
+    [Parameter]
+    public bool ShowCompatibleCount { get; set; }
+
+    [Parameter]
+    public bool InlineDivider { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> ShowOnlyCompatibleModelsChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<string> SelectedCategoryKeyChanged { get; set; }
+
+    private Task OnCompatibleToggleChangedAsync(ChangeEventArgs e)
+    {
+        var updated = AgentProfileModelCatalogHelper.ParseCompatibleToggleValue(e.Value, ViewState.ShowOnlyCompatibleModels);
+        return ShowOnlyCompatibleModelsChanged.InvokeAsync(updated);
+    }
+
+    private Task OnCategoryChangedAsync(ChangeEventArgs e)
+    {
+        var selected = AgentProfileModelCatalogHelper.ParseSelectedCategoryValue(e.Value);
+        return SelectedCategoryKeyChanged.InvokeAsync(selected);
+    }
+}

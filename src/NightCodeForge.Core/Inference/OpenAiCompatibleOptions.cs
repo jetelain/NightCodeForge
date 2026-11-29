@@ -24,11 +24,6 @@ public class OpenAiAllowedModel
     public int ContextWindowTokens { get; set; } = 131072;
 
     /// <summary>
-    /// Maximum output token budget reserved from the context window (default: 8192).
-    /// </summary>
-    public int MaxOutputTokens { get; set; } = 8192;
-
-    /// <summary>
     /// Indicates whether the model supports chain-of-thought or reasoning parameters (e.g. OpenAI o1/o3-mini, DeepSeek-R1).
     /// </summary>
     public bool SupportsReasoning { get; set; } = false;

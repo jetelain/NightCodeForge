@@ -276,6 +276,7 @@ public class DagLayoutEngine : IDagLayoutEngine
             IsReadyToExecute = isReadyToExecute,
             IsRecentTerminal = isRecentTerminal,
             RecentBadgeText = isRecentTerminal ? TaskRecencyAndRetentionHelper.RecentBadgeText : null,
+            InspectorUrl = BuildInspectorUrl(task),
             FillColor = GetNodeFillColor(task, isBlocked, isInFlight, isRunning),
             StrokeColor = GetNodeStrokeColor(task, isBlocked, isInFlight, isRunning),
             StatusTextColor = isRunning ? "#6ee7b7" : GetStatusTextColor(task, isInFlight),
@@ -284,6 +285,15 @@ public class DagLayoutEngine : IDagLayoutEngine
             PriorityText = GetPriorityText(task.Priority),
             TruncatedTitle = TruncateText(task.Title, 26)
         };
+    }
+
+    public static string BuildInspectorUrl(ForgeTask task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        int? workspaceId = task.WorkspaceId > 0 ? task.WorkspaceId : null;
+        return task.Id > 0
+            ? WorkspaceUrlHelper.BuildPath(workspaceId, $"inspector/{task.Id}")
+            : WorkspaceUrlHelper.BuildPath(workspaceId, "inspector");
     }
 
     public static bool IsInFlight(

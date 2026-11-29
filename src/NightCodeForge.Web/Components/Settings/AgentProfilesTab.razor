@@ -5,6 +5,7 @@
 @using Microsoft.Extensions.Options
 @using NightCodeForge.Agents.Inference
 @using NightCodeForge.Core.Domain
+@using NightCodeForge.Core.Inference
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Infrastructure.Data
 @using NightCodeForge.Web.Services
@@ -60,6 +61,9 @@
     </div>
 
     <!-- Provider Connection & Model Refresh Strip -->
+    @{
+        var modelCatalogView = GetModelCatalogViewState();
+    }
     <div class="agent-provider-strip">
         <div class="agent-provider-row">
             <div class="agent-provider-status-group">
@@ -74,7 +78,7 @@
                 {
                     <span class="status-dot running"></span>
                     <span class="agent-provider-status-text">
-                        @($"{GetProviderTitle(_providerType)} connected ({_availableModels.Count} models available)")
+                        @AgentProfileModelCatalogHelper.FormatConnectionStatus(GetProviderTitle(_providerType), modelCatalogView)
                     </span>
                 }
                 else
@@ -94,6 +98,14 @@
                 </button>
             </div>
         </div>
+
+        @if (_isOllamaOnline)
+        {
+            <ModelCatalogFilterBar ViewState="modelCatalogView"
+                                   InlineDivider="true"
+                                   ShowOnlyCompatibleModelsChanged="OnCompatibleModelsChanged"
+                                   SelectedCategoryKeyChanged="OnModelCategoryChanged" />
+        }
 
         @{
             var acpBadge = AgentProfileAcpPresentationHelper.FormatAntigravityBadge(_acpStatus, _isLoadingAcp);
@@ -175,7 +187,7 @@
     {
         @if (_profiles.Count > 0)
         {
-            var crucibleModelIds = _availableModels.Select(m => m.ModelId).ToList();
+            var crucibleModelIds = modelCatalogView.DisplayedModels.Select(m => m.ModelId).ToList();
             var acpModels = AgentProfileAcpPresentationHelper.GetEffectiveAcpModels(_acpStatus);
 
             <!-- Role-Based Task Difficulty Escalation Matrix -->
@@ -293,14 +305,7 @@
                                                         <select class="forge-input matrix-model-select matrix-control-mono"
                                                                 value="@cell.ModelName"
                                                                 @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())">
-                                                            @if (!string.IsNullOrWhiteSpace(cell.ModelName) && !_availableModels.Any(m => string.Equals(m.ModelId, cell.ModelName, StringComparison.OrdinalIgnoreCase)))
-                                                            {
-                                                                <option value="@cell.ModelName">@cell.ModelName (Configured)</option>
-                                                            }
-                                                            @foreach (var m in _availableModels)
-                                                            {
-                                                                <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                                            }
+                                                            <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@cell.ModelName" />
                                                         </select>
                                                     }
                                                     else
@@ -484,16 +489,9 @@
                                 @if (_availableModels.Count > 0 && !IsCustomModel(profile.Id))
                                 {
                                     <select class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)">
-                                        @if (!string.IsNullOrWhiteSpace(profile.ModelName) && !_availableModels.Any(m => string.Equals(m.ModelId, profile.ModelName, StringComparison.OrdinalIgnoreCase)))
-                                        {
-                                            <option value="@profile.ModelName">@profile.ModelName (Configured)</option>
-                                        }
-                                         @foreach (var m in _availableModels)
-                                         {
-                                             <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                         }
-                                     </select>
-                                 }
+                                        <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@profile.ModelName" />
+                                    </select>
+                                }
                                  else
                                  {
                                      <input type="text" class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)" placeholder="e.g. qwen2.5-coder:32b" />
@@ -691,6 +689,7 @@
     private bool _isLoadingModels = true;
     private bool _isLoadingAcp = true;
     private bool _showAcpLoginModal;
+    private readonly ModelCatalogFilterState _modelFilterState = new();
     private bool _isSaving;
     private bool _isDetecting;
     private int? _lastLoadedWorkspaceId;
@@ -729,6 +728,15 @@
 
     private void ToggleAcpLoginModal() => _showAcpLoginModal = !_showAcpLoginModal;
 
+    private AgentProfileModelCatalogViewState GetModelCatalogViewState() =>
+        _modelFilterState.BuildViewState(_availableModels, _providerType);
+
+    private void OnCompatibleModelsChanged(bool showOnlyCompatible) =>
+        _modelFilterState.SetShowOnlyCompatibleModels(showOnlyCompatible, _availableModels, _providerType);
+
+    private void OnModelCategoryChanged(string categoryKey) =>
+        _modelFilterState.SetSelectedCategoryKey(categoryKey);
+
     private async Task TestAcpConnectionAsync()
     {
         await RefreshAcpStatusAsync(forceRefresh: true);
@@ -748,7 +756,10 @@
 
     private async Task OnHarnessChangedAsync(AgentProfile profile, string? selectedHarnessId)
     {
-        var fallbackCrucibleModel = _availableModels.FirstOrDefault()?.ModelId ?? LlmOptions.Value.DefaultModelId;
+        var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
+            GetModelCatalogViewState(),
+            _availableModels,
+            LlmOptions.Value.DefaultModelId);
         AgentProfileAcpPresentationHelper.ApplyHarnessChange(profile, selectedHarnessId, _acpStatus, fallbackCrucibleModel);
         _customModelProfiles.Remove(profile.Id);
 
@@ -874,6 +885,7 @@
             var models = await ModelCatalogService.GetAvailableModelsAsync();
             _availableModels = models.ToList();
             _isOllamaOnline = _availableModels.Count > 0;
+            _modelFilterState.NormalizeCategory(_availableModels, _providerType);
             foreach (var m in _availableModels)
             {
                 if (m.ContextWindowTokens.HasValue)
@@ -1097,7 +1109,7 @@
 
     private DifficultyMatrixCellModel BuildCurrentMatrixCell(TaskDifficulty difficulty, EscalationMatrixRole role)
     {
-        var crucibleModelIds = _availableModels.Select(m => m.ModelId).ToList();
+        var crucibleModelIds = GetModelCatalogViewState().DisplayedModels.Select(m => m.ModelId).ToList();
         return AgentProfileDifficultyMatrixHelper.BuildCell(_profiles, difficulty, role, crucibleModelIds, _acpStatus);
     }
 
@@ -1107,7 +1119,10 @@
     private async Task OnMatrixHarnessChangedAsync(TaskDifficulty difficulty, EscalationMatrixRole role, string? selectedHarnessId)
     {
         var cell = BuildCurrentMatrixCell(difficulty, role);
-        var fallbackCrucibleModel = _availableModels.FirstOrDefault()?.ModelId ?? LlmOptions.Value.DefaultModelId;
+        var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
+            GetModelCatalogViewState(),
+            _availableModels,
+            LlmOptions.Value.DefaultModelId);
         AgentProfileDifficultyMatrixHelper.ApplyHarnessSwitch(cell, selectedHarnessId, fallbackCrucibleModel, _acpStatus);
         _customMatrixCells.Remove((difficulty, role));
         ApplyMatrixCell(cell);

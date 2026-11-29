@@ -22,7 +22,6 @@ public sealed class DifficultyMatrixCellModel
     public int? ThinkingTokenBudget { get; set; }
     public OllamaRoutingTarget RoutingTarget { get; set; } = OllamaRoutingTarget.Auto;
     public int? ContextWindowTokens { get; set; }
-    public int? MaxOutputTokens { get; set; }
     public string? HarnessConfigurationJson { get; set; }
 }
 
@@ -118,7 +117,6 @@ public static class AgentProfileDifficultyMatrixHelper
             ThinkingTokenBudget = resolved.ThinkingTokenBudget,
             RoutingTarget = resolved.RoutingTarget,
             ContextWindowTokens = resolved.ContextWindowTokens,
-            MaxOutputTokens = resolved.MaxOutputTokens,
             HarnessConfigurationJson = resolved.HarnessConfigurationJson
         };
     }
@@ -218,7 +216,6 @@ public static class AgentProfileDifficultyMatrixHelper
                 profile.ThinkingTokenBudget = cell.ThinkingTokenBudget;
                 profile.RoutingTarget = cell.RoutingTarget;
                 profile.ContextWindowTokens = cell.ContextWindowTokens;
-                profile.MaxOutputTokens = cell.MaxOutputTokens;
                 profile.HarnessConfigurationJson = cell.HarnessConfigurationJson;
                 if (isAcp)
                 {
@@ -237,7 +234,6 @@ public static class AgentProfileDifficultyMatrixHelper
                     ThinkingTokenBudget = cell.ThinkingTokenBudget,
                     RoutingTarget = cell.RoutingTarget,
                     ContextWindowTokens = cell.ContextWindowTokens,
-                    MaxOutputTokens = cell.MaxOutputTokens,
                     HarnessConfigurationJson = cell.HarnessConfigurationJson
                 };
             }
@@ -296,7 +292,6 @@ public static class AgentProfileDifficultyMatrixHelper
             ThinkingTokenBudget = architectCell.ThinkingTokenBudget,
             RoutingTarget = architectCell.RoutingTarget,
             ContextWindowTokens = architectCell.ContextWindowTokens,
-            MaxOutputTokens = architectCell.MaxOutputTokens,
             HarnessConfigurationJson = architectCell.HarnessConfigurationJson
         };
 

@@ -53,6 +53,7 @@ public class DagLayoutNode
     public bool IsReadyToExecute { get; set; }
     public bool IsRecentTerminal { get; set; }
     public string? RecentBadgeText { get; set; }
+    public string InspectorUrl { get; set; } = string.Empty;
 
     public string FillColor { get; set; } = "#162238";
     public string StrokeColor { get; set; } = "#6366f1";

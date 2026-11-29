@@ -29,11 +29,6 @@ public class ModelCapabilityProfile
     public int? ContextWindowTokens { get; set; }
 
     /// <summary>
-    /// Optional output token budget overriding <see cref="LlmProviderOptions.MaxOutputTokens"/>.
-    /// </summary>
-    public int? MaxOutputTokens { get; set; }
-
-    /// <summary>
     /// Optional static override declaring whether this model supports multimodal image inputs.
     /// When <see langword="null"/>, vision capability is determined dynamically from model discovery.
     /// </summary>

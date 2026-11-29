@@ -216,6 +216,9 @@ public class MultiWorkerTelemetryUiTests : BunitContext
 
         // Verify multi-task hero header and content
         var taskCard = cut.Find("#active-task-card");
+        var activeRunningBadge = cut.Find("#badge-active-task-running");
+        Assert.Equal("A", activeRunningBadge.TagName);
+        Assert.Equal("/inspector/101", activeRunningBadge.GetAttribute("href"));
         Assert.Contains("Running (2)", taskCard.TextContent);
         Assert.Contains("#101", taskCard.TextContent);
         Assert.Contains("Autonomous Task Alpha", taskCard.TextContent);
@@ -281,7 +284,9 @@ public class MultiWorkerTelemetryUiTests : BunitContext
         var cut = Render<WorkerStatusCard>();
 
         // Utilization pill
-        var statusPill = cut.Find(".worker-status-pill");
+        var statusPill = cut.Find("#worker-status-running-link");
+        Assert.Equal("A", statusPill.TagName);
+        Assert.Equal("/inspector/202", statusPill.GetAttribute("href"));
         Assert.Contains("RUNNING (2 / 2)", statusPill.TextContent);
 
         // Active task & scope section
@@ -329,6 +334,7 @@ public class MultiWorkerTelemetryUiTests : BunitContext
 
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(catalogMock.Object);
+        Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
         Services.AddSingleton(configWriterMock.Object);
         Services.AddSingleton<IOptions<LlmProviderOptions>>(Options.Create(initialOptions));
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());

@@ -6,7 +6,6 @@
       "modelName": "particle-ai/particle-1:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -15,7 +14,6 @@
       "modelName": "nvidia/nemotron-3-ultra-550b-a55b:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -24,7 +22,6 @@
       "modelName": "baidu/ernie-5.5-flash-preview:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -33,7 +30,6 @@
       "modelName": "nvidia/nemotron-3.5-super-vl:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -42,7 +38,6 @@
       "modelName": "recursive/flint-v1.0:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -51,7 +46,6 @@
       "modelName": "google/gemma-4-31b-it:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -60,7 +54,6 @@
       "modelName": "google/gemma-4-26b-a4b-it:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -69,7 +62,6 @@
       "modelName": "nvidia/nemotron-3.5-lightning:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -78,7 +70,6 @@
       "modelName": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 16384,
       "enableStackSkills": true
     },
     {
@@ -87,7 +78,6 @@
       "modelName": "liquid/lfm-3-1.7b:free",
       "thinkingEffort": "medium",
       "contextWindowTokens": 131072,
-      "maxOutputTokens": 8192,
       "enableStackSkills": true
     }
   ]

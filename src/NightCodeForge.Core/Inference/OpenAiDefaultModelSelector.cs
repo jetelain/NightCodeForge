@@ -37,7 +37,10 @@ public sealed class OpenAiDefaultModelSelector : IDefaultModelSelector
             }
         }
 
-        return list
+        var compatible = list.Where(m => m.IsAgentCompatible).ToList();
+        var pool = compatible.Count > 0 ? compatible : list;
+
+        return pool
             .OrderBy(m => (m.PromptCostPerMillion.HasValue || m.CompletionCostPerMillion.HasValue) ? 0 : 1)
             .ThenBy(m => m.PromptCostPerMillion ?? decimal.MaxValue)
             .ThenBy(m => m.CompletionCostPerMillion ?? decimal.MaxValue)

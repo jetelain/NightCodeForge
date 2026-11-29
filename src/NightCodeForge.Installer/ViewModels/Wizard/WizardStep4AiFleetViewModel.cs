@@ -49,6 +49,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         RoleAssignments = [];
         LogLines = [];
         FilteredDiscoveredModels = [];
+        AvailableModelCategories = [];
 
         _synchronizingMode = true;
         IsOllamaRouterMode = _state.SelectedAiSetupMode == AiSetupMode.OllamaRouter;
@@ -57,14 +58,17 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
         _suppressOpenAiTracking = true;
         _synchronizingProvider = true;
+        _synchronizingModels = true;
         SelectedOpenAiProvider = OpenAiProviderPresetCatalog.OpenAi;
         OpenAiEndpointUrl = OpenAiProviderPresetCatalog.OpenAi.DefaultEndpoint;
         OpenAiApiKeyInput = string.Empty;
         OpenAiOrganizationId = string.Empty;
         OpenAiModelFilter = string.Empty;
+        ShowOnlyCompatibleModels = true;
         OpenAiDefaultModelId = string.Empty;
         OpenAiArchitectModelId = string.Empty;
         OpenAiCoderModelId = string.Empty;
+        _synchronizingModels = false;
         _synchronizingProvider = false;
         _suppressOpenAiTracking = false;
 
@@ -92,6 +96,8 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     public ObservableCollection<string> LogLines { get; }
 
     public ObservableCollection<OpenAiDiscoveredModel> FilteredDiscoveredModels { get; }
+
+    public ObservableCollection<OpenAiModelCategoryOption> AvailableModelCategories { get; }
 
     [ObservableProperty]
     public partial bool IsOllamaRouterMode { get; set; }
@@ -180,12 +186,38 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     [ObservableProperty]
     public partial string OpenAiModelFilter { get; set; }
 
+    [ObservableProperty]
+    public partial OpenAiModelCategoryOption? SelectedModelCategory { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowOnlyCompatibleModels { get; set; }
+
     public bool HasDiscoveredOpenAiModels => _allDiscoveredModels.Count > 0;
 
-    public string DiscoveredModelCountDisplay =>
-        _allDiscoveredModels.Count == 0
-            ? string.Empty
-            : $"{FilteredDiscoveredModels.Count} / {_allDiscoveredModels.Count} models shown";
+    public bool HasCapabilityMetadata => OpenAiDiscoveredModelGroupingHelper.HasAnyCapabilityMetadata(_allDiscoveredModels);
+
+    public bool ShowCompatibleModelsToggle => HasDiscoveredOpenAiModels && HasCapabilityMetadata;
+
+    public bool ShowModelCategorySelector => HasDiscoveredOpenAiModels && AvailableModelCategories.Count > 2;
+
+    public string DiscoveredModelCountDisplay
+    {
+        get
+        {
+            if (_allDiscoveredModels.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            if (HasCapabilityMetadata && ShowOnlyCompatibleModels)
+            {
+                var compatibleCount = _allDiscoveredModels.Count(m => m.IsAgentCompatible);
+                return $"Showing {FilteredDiscoveredModels.Count} of {compatibleCount} compatible models ({_allDiscoveredModels.Count} total)";
+            }
+
+            return $"Showing {FilteredDiscoveredModels.Count} of {_allDiscoveredModels.Count} models";
+        }
+    }
 
     [ObservableProperty]
     public partial OpenAiDiscoveredModel? SelectedDefaultDiscoveredModel { get; set; }
@@ -252,6 +284,9 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             ShowApiKey = false;
             OpenAiOrganizationId = string.Empty;
             OpenAiModelFilter = string.Empty;
+            ShowOnlyCompatibleModels = true;
+            SelectedModelCategory = null;
+            AvailableModelCategories.Clear();
             OpenAiDefaultModelId = string.Empty;
             OpenAiArchitectModelId = string.Empty;
             OpenAiCoderModelId = string.Empty;
@@ -276,6 +311,9 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasDiscoveredOpenAiModels));
+        OnPropertyChanged(nameof(HasCapabilityMetadata));
+        OnPropertyChanged(nameof(ShowCompatibleModelsToggle));
+        OnPropertyChanged(nameof(ShowModelCategorySelector));
         OnPropertyChanged(nameof(DiscoveredModelCountDisplay));
         RefreshOpenAiCredentialStatus();
     }
@@ -440,7 +478,36 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     partial void OnOpenAiOrganizationIdChanged(string value) =>
         MarkOpenAiInputChanged();
 
-    partial void OnOpenAiModelFilterChanged(string value) => ApplyModelFilter();
+    partial void OnOpenAiModelFilterChanged(string value)
+    {
+        if (_synchronizingModels)
+        {
+            return;
+        }
+
+        ApplyModelFilter();
+    }
+
+    partial void OnSelectedModelCategoryChanged(OpenAiModelCategoryOption? value)
+    {
+        if (_synchronizingModels)
+        {
+            return;
+        }
+
+        ApplyModelFilter();
+    }
+
+    partial void OnShowOnlyCompatibleModelsChanged(bool value)
+    {
+        if (_synchronizingModels)
+        {
+            return;
+        }
+
+        RebuildModelCategories(preserveSelectedKey: true);
+        ApplyModelFilter();
+    }
 
     partial void OnSelectedDefaultDiscoveredModelChanged(OpenAiDiscoveredModel? value)
     {
@@ -737,14 +804,22 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             {
                 _allDiscoveredModels.Clear();
                 _allDiscoveredModels.AddRange(result.Models);
-                if (!string.IsNullOrEmpty(OpenAiModelFilter))
+
+                _synchronizingModels = true;
+                try
                 {
-                    OpenAiModelFilter = string.Empty;
+                    if (!string.IsNullOrEmpty(OpenAiModelFilter))
+                    {
+                        OpenAiModelFilter = string.Empty;
+                    }
                 }
-                else
+                finally
                 {
-                    ApplyModelFilter();
+                    _synchronizingModels = false;
                 }
+
+                RebuildModelCategories(preserveSelectedKey: false);
+                ApplyModelFilter();
 
                 IsOpenAiDiscoverySuccess = result.IsSuccess;
                 IsOpenAiDiscoveryUnsupported = result.IsSuccess && !result.IsDiscoveryImplemented;
@@ -753,20 +828,26 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
                 {
                     OpenAiDiscoveryStatusText = result.Message ?? $"Discovered {result.Models.Count} model(s).";
                     StatusMessage = OpenAiDiscoveryStatusText;
-                    if (string.IsNullOrWhiteSpace(OpenAiDefaultModelId) && result.Models.Count > 0)
+                    if (string.IsNullOrWhiteSpace(OpenAiDefaultModelId) && _allDiscoveredModels.Count > 0)
                     {
-                        _synchronizingModels = true;
-                        try
+                        var preferredInitialModel = OpenAiDiscoveredModelGroupingHelper.SelectPreferredInitialModel(
+                            FilteredDiscoveredModels,
+                            _allDiscoveredModels);
+                        if (preferredInitialModel is not null)
                         {
-                            SelectedDefaultDiscoveredModel = result.Models[0];
-                            OpenAiDefaultModelId = result.Models[0].ModelId;
-                        }
-                        finally
-                        {
-                            _synchronizingModels = false;
-                        }
+                            _synchronizingModels = true;
+                            try
+                            {
+                                SelectedDefaultDiscoveredModel = FindMatchingModel(preferredInitialModel.ModelId);
+                                OpenAiDefaultModelId = preferredInitialModel.ModelId;
+                            }
+                            finally
+                            {
+                                _synchronizingModels = false;
+                            }
 
-                        HasUnsavedOpenAiChanges = true;
+                            HasUnsavedOpenAiChanges = true;
+                        }
                     }
                 }
                 else
@@ -1092,6 +1173,10 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         _synchronizingModels = true;
         try
         {
+            OpenAiModelFilter = string.Empty;
+            ShowOnlyCompatibleModels = true;
+            AvailableModelCategories.Clear();
+            SelectedModelCategory = null;
             FilteredDiscoveredModels.Clear();
             SelectedDefaultDiscoveredModel = null;
             SelectedArchitectDiscoveredModel = null;
@@ -1106,24 +1191,58 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasDiscoveredOpenAiModels));
+        OnPropertyChanged(nameof(HasCapabilityMetadata));
+        OnPropertyChanged(nameof(ShowCompatibleModelsToggle));
+        OnPropertyChanged(nameof(ShowModelCategorySelector));
         OnPropertyChanged(nameof(DiscoveredModelCountDisplay));
+    }
+
+    private void RebuildModelCategories(bool preserveSelectedKey)
+    {
+        var previousKey = preserveSelectedKey ? SelectedModelCategory?.Key : null;
+        var onlyCompatible = ShowOnlyCompatibleModels && HasCapabilityMetadata;
+        var options = OpenAiDiscoveredModelGroupingHelper.BuildCategoryOptions(_allDiscoveredModels, onlyCompatible);
+
+        _synchronizingModels = true;
+        try
+        {
+            AvailableModelCategories.Clear();
+            foreach (var option in options)
+            {
+                AvailableModelCategories.Add(option);
+            }
+
+            SelectedModelCategory = !string.IsNullOrWhiteSpace(previousKey)
+                ? AvailableModelCategories.FirstOrDefault(o => string.Equals(o.Key, previousKey, StringComparison.OrdinalIgnoreCase))
+                    ?? AvailableModelCategories.FirstOrDefault()
+                : AvailableModelCategories.FirstOrDefault();
+        }
+        finally
+        {
+            _synchronizingModels = false;
+        }
+
+        OnPropertyChanged(nameof(HasCapabilityMetadata));
+        OnPropertyChanged(nameof(ShowCompatibleModelsToggle));
+        OnPropertyChanged(nameof(ShowModelCategorySelector));
     }
 
     private void ApplyModelFilter()
     {
-        var filter = OpenAiModelFilter?.Trim();
+        var onlyCompatible = ShowOnlyCompatibleModels && HasCapabilityMetadata;
+        var filtered = OpenAiDiscoveredModelGroupingHelper.FilterModels(
+            _allDiscoveredModels,
+            onlyCompatible,
+            SelectedModelCategory,
+            OpenAiModelFilter);
+
         _synchronizingModels = true;
         try
         {
             FilteredDiscoveredModels.Clear();
-            foreach (var model in _allDiscoveredModels)
+            foreach (var model in filtered)
             {
-                if (string.IsNullOrWhiteSpace(filter) ||
-                    model.ModelId.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                    model.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                {
-                    FilteredDiscoveredModels.Add(model);
-                }
+                FilteredDiscoveredModels.Add(model);
             }
 
             SelectedDefaultDiscoveredModel = FindMatchingModel(OpenAiDefaultModelId);
@@ -1136,6 +1255,9 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(HasDiscoveredOpenAiModels));
+        OnPropertyChanged(nameof(HasCapabilityMetadata));
+        OnPropertyChanged(nameof(ShowCompatibleModelsToggle));
+        OnPropertyChanged(nameof(ShowModelCategorySelector));
         OnPropertyChanged(nameof(DiscoveredModelCountDisplay));
     }
 

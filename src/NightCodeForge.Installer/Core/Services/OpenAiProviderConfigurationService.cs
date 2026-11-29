@@ -21,6 +21,10 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
     private const string BearerScheme = "Bearer";
     private const string PathV1 = "v1";
     private const string PathOpenAi = "openai";
+    private const string ModalityText = "text";
+    private const string ParamTools = "tools";
+    private const string ModalityArrow = "->";
+    private static readonly char[] ModalitySeparators = ['+', ',', '/', ' '];
     private const double MaxSafeDecimalDouble = 7.9e28;
 
     private readonly HttpClient _httpClient;
@@ -529,7 +533,18 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
                     }
                 }
 
-                parsedModels.Add(new OpenAiDiscoveredModel(trimmedId, displayName, contextLength, promptCost, completionCost));
+                var (supportsTextInput, supportsTextOutput) = ExtractTextModalities(item);
+                var supportsTools = ExtractSupportsTools(item);
+
+                parsedModels.Add(new OpenAiDiscoveredModel(
+                    ModelId: trimmedId,
+                    DisplayName: displayName,
+                    ContextWindowTokens: contextLength,
+                    PromptCostPerMillion: promptCost,
+                    CompletionCostPerMillion: completionCost,
+                    SupportsTextInput: supportsTextInput,
+                    SupportsTextOutput: supportsTextOutput,
+                    SupportsTools: supportsTools));
             }
 
             parsedModels.Sort(static (a, b) => string.Compare(a.ModelId, b.ModelId, StringComparison.OrdinalIgnoreCase));
@@ -656,8 +671,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
             {
                 [InstallerConstants.LlmOpenAiAllowedModelIdKey] = trimmed,
                 [InstallerConstants.LlmOpenAiDisplayNameKey] = trimmed,
-                [InstallerConstants.LlmContextWindowTokensKey] = contextWindowTokens,
-                [InstallerConstants.LlmOpenAiMaxOutputTokensKey] = InstallerConstants.DefaultOpenAiMaxOutputTokens
+                [InstallerConstants.LlmContextWindowTokensKey] = contextWindowTokens
             });
         }
 
@@ -787,6 +801,100 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
         }
 
         return rawCost < 0.01m ? rawCost * 1_000_000m : rawCost;
+    }
+
+    private static (bool? SupportsTextInput, bool? SupportsTextOutput) ExtractTextModalities(JsonElement item)
+    {
+        var hasArch = item.TryGetProperty("architecture", out var arch) && arch.ValueKind == JsonValueKind.Object;
+
+        var supportsTextInput = (hasArch ? TryCheckTextModalityInArray(arch, "input_modalities") : null)
+            ?? TryCheckTextModalityInArray(item, "input_modalities");
+        var supportsTextOutput = (hasArch ? TryCheckTextModalityInArray(arch, "output_modalities") : null)
+            ?? TryCheckTextModalityInArray(item, "output_modalities");
+
+        if (supportsTextInput is null || supportsTextOutput is null)
+        {
+            var modality = (hasArch ? TryGetStringProperty(arch, "modality") : null)
+                ?? TryGetStringProperty(item, "modality");
+
+            if (!string.IsNullOrWhiteSpace(modality))
+            {
+                var arrowIdx = modality.IndexOf(ModalityArrow, StringComparison.Ordinal);
+                if (arrowIdx >= 0)
+                {
+                    supportsTextInput ??= HasTextTokenInModalitySegment(modality[..arrowIdx]);
+                    supportsTextOutput ??= HasTextTokenInModalitySegment(modality[(arrowIdx + ModalityArrow.Length)..]);
+                }
+            }
+        }
+
+        return (supportsTextInput, supportsTextOutput);
+    }
+
+    private static string? TryGetStringProperty(JsonElement parent, string propertyName) =>
+        parent.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static bool? TryCheckTextModalityInArray(JsonElement parent, string propertyName)
+    {
+        if (!parent.TryGetProperty(propertyName, out var arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var hasAnyString = false;
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var value = el.GetString()?.Trim();
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            hasAnyString = true;
+            if (string.Equals(value, ModalityText, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return hasAnyString ? false : null;
+    }
+
+    private static bool? HasTextTokenInModalitySegment(string segment)
+    {
+        var tokens = segment.Split(ModalitySeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+        {
+            return null;
+        }
+
+        return tokens.Any(t => string.Equals(t, ModalityText, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool? ExtractSupportsTools(JsonElement item)
+    {
+        if (!item.TryGetProperty("supported_parameters", out var sp) || sp.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var p in sp.EnumerateArray())
+        {
+            if (p.ValueKind == JsonValueKind.String &&
+                string.Equals(p.GetString()?.Trim(), ParamTools, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Exception CreateConfigurationException(string message, Exception? innerException) =>

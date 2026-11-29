@@ -33,6 +33,7 @@ public static class InferenceServiceCollectionExtensions
         services.TryAddSingleton<ILlmContextWindowCache, LlmContextWindowCache>();
         services.TryAddSingleton<IOpenAiModelAllowlistCache, OpenAiModelAllowlistCache>();
         services.TryAddSingleton<ILlmConfigurationWriter, LlmConfigurationWriter>();
+        services.AddHttpClient<IOpenAiEndpointProbeService, OpenAiEndpointProbeService>();
 
         switch (providerType)
         {

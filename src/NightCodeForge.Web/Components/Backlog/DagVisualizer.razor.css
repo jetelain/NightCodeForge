@@ -110,3 +110,14 @@
     filter: brightness(1.25);
     stroke-width: 2px;
 }
+
+.dag-node-running-badge {
+    cursor: pointer;
+}
+
+.dag-node-running-badge:hover rect,
+.dag-node-running-badge:focus-visible rect {
+    fill: var(--border-emerald);
+    stroke: var(--text-emerald-soft);
+    filter: brightness(1.15);
+}

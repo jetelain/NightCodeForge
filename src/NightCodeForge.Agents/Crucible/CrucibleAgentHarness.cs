@@ -472,9 +472,18 @@ public partial class CrucibleAgentHarness : IAgentHarness
         string? targetRouting = null;
         var accumulatedText = new StringBuilder();
         var accumulatedReasoning = new StringBuilder();
-        bool streamingFailed = false;
         bool sawToolCallInPass = false;
+        ChatFinishReason? finalCallFinishReason = null;
+        bool finalCallHasSubstantiveOutput = false;
+        bool finalCallHasUnexecutedToolCall = false;
         bool conversationClosed = false;
+
+        void ResetFinalCallTracking()
+        {
+            finalCallFinishReason = null;
+            finalCallHasSubstantiveOutput = false;
+            finalCallHasUnexecutedToolCall = false;
+        }
 
         (long Prompt, long Completion) GetEffectiveTokenTotals()
         {
@@ -803,32 +812,49 @@ public partial class CrucibleAgentHarness : IAgentHarness
             {
                 var text = accumulatedText.ToString();
                 var reasoning = accumulatedReasoning.ToString();
+                var hasText = !string.IsNullOrWhiteSpace(text);
+                var hasReasoning = !string.IsNullOrWhiteSpace(reasoning);
 
-                var lastMsg = chatHistory.LastOrDefault();
-                if (lastMsg == null || lastMsg.Role != ChatRole.Assistant)
+                if (hasText || hasReasoning)
                 {
-                    var assistantMsg = new ChatMessage(ChatRole.Assistant, text);
-                    if (!string.IsNullOrEmpty(reasoning))
+                    var lastMsg = chatHistory.LastOrDefault();
+                    if (lastMsg == null || lastMsg.Role != ChatRole.Assistant)
                     {
-                        assistantMsg.Contents.Add(new TextReasoningContent(reasoning));
+                        var contents = new List<AIContent>();
+                        if (hasText)
+                        {
+                            contents.Add(new TextContent(text));
+                        }
+                        if (hasReasoning)
+                        {
+                            contents.Add(new TextReasoningContent(reasoning));
+                        }
+                        chatHistory.Add(new ChatMessage(ChatRole.Assistant, contents));
                     }
-                    chatHistory.Add(assistantMsg);
-                }
-                else
-                {
-                    if (string.IsNullOrEmpty(lastMsg.Text) && !string.IsNullOrEmpty(text))
+                    else
                     {
-                        lastMsg.Contents.Insert(0, new TextContent(text));
+                        if (string.IsNullOrWhiteSpace(lastMsg.Text) && hasText)
+                        {
+                            for (int i = lastMsg.Contents.Count - 1; i >= 0; i--)
+                            {
+                                if (lastMsg.Contents[i] is TextContent existingTc && string.IsNullOrWhiteSpace(existingTc.Text))
+                                {
+                                    lastMsg.Contents.RemoveAt(i);
+                                }
+                            }
+                            lastMsg.Contents.Insert(0, new TextContent(text));
+                        }
+                        if (hasReasoning && !lastMsg.Contents.OfType<TextReasoningContent>().Any())
+                        {
+                            lastMsg.Contents.Add(new TextReasoningContent(reasoning));
+                        }
                     }
-                    if (!string.IsNullOrEmpty(reasoning) && !lastMsg.Contents.OfType<TextReasoningContent>().Any())
-                    {
-                        lastMsg.Contents.Add(new TextReasoningContent(reasoning));
-                    }
+
+                    latestSerializedState = SerializeSession(chatHistory);
                 }
 
                 accumulatedText.Clear();
                 accumulatedReasoning.Clear();
-                latestSerializedState = SerializeSession(chatHistory);
             }
         }
 
@@ -839,6 +865,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
             // deltas; broadcasting them again here would duplicate every delta in the activity feed.
             var broadcastDeltas = !streaming;
             var sawUsageContent = false;
+            var sawFunctionResultInUpdate = false;
 
             if (update.Contents != null)
             {
@@ -846,7 +873,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                 {
                     if (content is FunctionCallContent fc)
                     {
-                        sawToolCallInPass = true;
+                        finalCallHasUnexecutedToolCall = true;
                         FlushTurnToHistory();
                         var canonicalName = dispatcher.ResolveCanonicalToolName(fc.Name);
                         if (!string.IsNullOrEmpty(fc.CallId))
@@ -858,6 +885,11 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     }
                     else if (content is FunctionResultContent frc)
                     {
+                        sawToolCallInPass = true;
+                        sawFunctionResultInUpdate = true;
+                        accumulatedText.Clear();
+                        accumulatedReasoning.Clear();
+                        ResetFinalCallTracking();
                         var resultStr = frc.Result?.ToString() ?? string.Empty;
                         var resultToolName = frc.CallId != null && toolNamesByCallId.TryGetValue(frc.CallId, out var calledName) ? calledName : null;
                         var resultIsError = resultStr.StartsWith("Error", StringComparison.OrdinalIgnoreCase)
@@ -909,6 +941,13 @@ public partial class CrucibleAgentHarness : IAgentHarness
                             cancellationToken,
                             new Dictionary<string, object?> { [AgentActivityMetadataKeys.ToolName] = resultToolName ?? "tool" });
                     }
+                    else if (content is TextContent tc && !string.IsNullOrWhiteSpace(tc.Text))
+                    {
+                        if (update.Role != ChatRole.Tool && !sawFunctionResultInUpdate)
+                        {
+                            finalCallHasSubstantiveOutput = true;
+                        }
+                    }
                     else if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
                     {
                         accumulatedReasoning.Append(reasoning.Text);
@@ -946,6 +985,11 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
             if (!string.IsNullOrEmpty(update.Text))
             {
+                if (update.Role != ChatRole.Tool && !sawFunctionResultInUpdate && !string.IsNullOrWhiteSpace(update.Text))
+                {
+                    finalCallHasSubstantiveOutput = true;
+                }
+
                 accumulatedText.Append(update.Text);
 
                 if (broadcastDeltas)
@@ -953,6 +997,11 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     await BroadcastAsync(sessionId, context.ForgeTask.Id, context.StageId, AgentActivityKind.MessageDelta, update.Text, cancellationToken);
                 }
 
+            }
+
+            if (update.FinishReason.HasValue && update.Role != ChatRole.Tool && !sawFunctionResultInUpdate)
+            {
+                finalCallFinishReason = update.FinishReason;
             }
 
             return false;
@@ -966,7 +1015,9 @@ public partial class CrucibleAgentHarness : IAgentHarness
             int consecutiveTruncationNudges = 0;
             while (true)
             {
+                bool streamingFailed = false;
                 sawToolCallInPass = false;
+                ResetFinalCallTracking();
                 var historySnapshot = chatHistory.ToList();
                 var maxTransientRetries = _retryOptions.MaxRetries;
                 int streamRetryCount = 0;
@@ -1063,6 +1114,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                         streamRetryCount = 0;
                                         streamTimeoutRetries = 0;
                                         streamOutageStartTimestamp = null;
+                                        ResetFinalCallTracking();
 
                                         session = await agent.CreateSessionAsync(cancellationToken);
                                         enumerator = agent.RunStreamingAsync(chatHistory.ToList(), session, cancellationToken: interruptionController.InterruptionToken)
@@ -1136,6 +1188,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
                             accumulatedText.Clear();
                             accumulatedReasoning.Clear();
+                            ResetFinalCallTracking();
 
                             await enumerator.DisposeAsync();
                             enumerator = null;
@@ -1196,8 +1249,11 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     // Discard what a partially consumed stream produced so the non-streaming retry does not duplicate it.
                     accumulatedText.Clear();
                     accumulatedReasoning.Clear();
+                    sawToolCallInPass = false;
+                    ResetFinalCallTracking();
                     chatHistory.Clear();
                     chatHistory.AddRange(historySnapshot);
+                    session = await agent.CreateSessionAsync(cancellationToken);
 
                     int nonStreamingRetries = 0;
                     int nonStreamingTimeoutRetries = 0;
@@ -1206,11 +1262,13 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     {
                         try
                         {
+                            ResetFinalCallTracking();
                             var response = await agent.RunAsync(chatHistory.ToList(), session, cancellationToken: interruptionController.InterruptionToken);
                             foreach (var update in response.ToAgentResponseUpdates())
                             {
                                 await ProcessUpdateAsync(update, streaming: false);
                             }
+                            finalCallFinishReason = response.FinishReason;
                             break;
                         }
                         catch (RequestChangesException reqChange)
@@ -1282,6 +1340,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                         nonStreamingRetries = 0;
                                         nonStreamingTimeoutRetries = 0;
                                         nonStreamingOutageStartTimestamp = null;
+                                        ResetFinalCallTracking();
 
                                         session = await agent.CreateSessionAsync(cancellationToken);
                                         continue;
@@ -1338,6 +1397,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
                             accumulatedText.Clear();
                             accumulatedReasoning.Clear();
+                            ResetFinalCallTracking();
 
                             await WaitRetryBackoffAsync(delay);
 
@@ -1366,45 +1426,99 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
                 FlushTurnToHistory();
 
-                var lastAssistantMsg = chatHistory.LastOrDefault(m => m.Role == ChatRole.Assistant);
                 if (sawToolCallInPass)
                 {
                     consecutiveTruncationNudges = 0;
                 }
 
-                if (!InterruptedGenerationDetector.IsTruncated(lastAssistantMsg))
+                // Only evaluate the trailing assistant message as this pass's final-call output when the final
+                // model call actually emitted substantive output (preventing an earlier tool-call turn from
+                // masking an empty final model call).
+                ChatMessage? finalCallAssistantMessage = finalCallHasSubstantiveOutput
+                    && chatHistory.LastOrDefault() is { Role: var lastRole } lastMsg
+                    && lastRole == ChatRole.Assistant
+                    ? lastMsg
+                    : null;
+
+                var interruptedReason = InterruptedGenerationDetector.EvaluatePass(
+                    finalCallAssistantMessage,
+                    finalCallFinishReason,
+                    finalCallHasSubstantiveOutput,
+                    finalCallHasUnexecutedToolCall);
+
+                if (interruptedReason == InterruptedPassReason.None)
                 {
                     break;
                 }
+
+                if (finalCallHasUnexecutedToolCall)
+                {
+                    SanitizeInFlightTurns(chatHistory);
+                    latestSerializedState = SerializeSession(chatHistory);
+                    await conversationState.DrainAsync();
+                    await conversationState.SanitizeTrailingInterruptedTurnsAsync(cancellationToken);
+                }
+
+                var reasonDescription = interruptedReason switch
+                {
+                    InterruptedPassReason.FinishReasonLength => "finish_reason: length (output token limit reached)",
+                    InterruptedPassReason.UnexecutedToolCall => "unexecuted tool call",
+                    InterruptedPassReason.EmptyAssistantPass => "empty assistant pass (no visible text or tool calls)",
+                    _ => "mid-thought text truncation"
+                };
 
                 consecutiveTruncationNudges++;
                 var modelCallsUsed = tracingClient.TotalModelCalls;
                 if (consecutiveTruncationNudges > MaxConsecutiveTruncationNudges || modelCallsUsed >= maxTurns)
                 {
                     var truncationFailure = consecutiveTruncationNudges > MaxConsecutiveTruncationNudges
-                        ? $"Model repeatedly emitted truncated responses ({MaxConsecutiveTruncationNudges} consecutive continuation prompts did not recover the turn)."
-                        : $"Model response was cut off mid-thought and the turn budget ({maxTurns}) is exhausted.";
+                        ? interruptedReason switch
+                        {
+                            InterruptedPassReason.FinishReasonLength =>
+                                $"Model repeatedly hit finish_reason: length / truncated responses ({MaxConsecutiveTruncationNudges} consecutive continuation prompts did not recover the turn).",
+                            InterruptedPassReason.UnexecutedToolCall =>
+                                $"Model repeatedly emitted unexecuted tool calls ({MaxConsecutiveTruncationNudges} consecutive continuation prompts did not recover the turn).",
+                            InterruptedPassReason.EmptyAssistantPass =>
+                                $"Model repeatedly emitted empty/truncated assistant responses with no text or tool calls ({MaxConsecutiveTruncationNudges} consecutive continuation prompts did not recover the turn).",
+                            _ =>
+                                $"Model repeatedly emitted truncated responses ({MaxConsecutiveTruncationNudges} consecutive continuation prompts did not recover the turn)."
+                        }
+                        : $"Model response was interrupted ({reasonDescription}) and the turn budget ({maxTurns}) is exhausted.";
                     _logger.LogError("Crucible stage for task #{TaskId} failed: {Reason}", context.ForgeTask.Id, truncationFailure);
                     return await FailAsync(truncationFailure);
                 }
 
                 _logger.LogWarning(
-                    "Assistant response in conversation #{ConversationId} appears cut off mid-thought. Injecting continuation prompt.",
-                    conversation.Id);
+                    "Assistant response in conversation #{ConversationId} was interrupted ({Reason}, finish_reason={FinishReason}). Injecting continuation prompt (attempt {Attempt}/{MaxAttempts}).",
+                    conversation.Id,
+                    reasonDescription,
+                    finalCallFinishReason?.Value ?? "none",
+                    consecutiveTruncationNudges,
+                    MaxConsecutiveTruncationNudges);
 
-                chatHistory.Add(new ChatMessage(ChatRole.User, TruncationContinuationPrompt));
+                StripTrailingEmptyAssistantMessages(chatHistory);
+
+                bool alreadyEndsWithContinuationPrompt = chatHistory.Count > 0
+                    && chatHistory[^1].Role == ChatRole.User
+                    && string.Equals(chatHistory[^1].Text?.Trim(), TruncationContinuationPrompt, StringComparison.Ordinal);
+
+                if (!alreadyEndsWithContinuationPrompt)
+                {
+                    chatHistory.Add(new ChatMessage(ChatRole.User, TruncationContinuationPrompt));
+                    conversationState.EnqueueTurn(
+                        StageTurnRole.User,
+                        $"Failed to record continuation turn for conversation #{conversation.Id}",
+                        content: TruncationContinuationPrompt);
+                }
+
                 latestSerializedState = SerializeSession(chatHistory);
-                conversationState.EnqueueTurn(
-                    StageTurnRole.User,
-                    $"Failed to record continuation turn for conversation #{conversation.Id}",
-                    content: TruncationContinuationPrompt);
 
                 await BroadcastAsync(
                     sessionId,
                     context.ForgeTask.Id,
                     context.StageId,
                     AgentActivityKind.Notice,
-                    $"Response was interrupted mid-thought; asking the model to resume (attempt {consecutiveTruncationNudges}/{MaxConsecutiveTruncationNudges}).",
+                    $"Response was interrupted ({reasonDescription}); asking the model to resume (attempt {consecutiveTruncationNudges}/{MaxConsecutiveTruncationNudges}).",
                     cancellationToken);
 
                 harnessOptions.MaximumIterationsPerRequest = Math.Max(1, maxTurns - modelCallsUsed);
@@ -2258,6 +2372,29 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     history.RemoveRange(index, history.Count - index);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Removes trailing <see cref="ChatRole.Assistant"/> messages that carry no meaningful content
+    /// (empty, whitespace-only, or metadata/<see cref="UsageContent"/>-only) so continuation prompts
+    /// never follow malformed assistant turns.
+    /// </summary>
+    internal static void StripTrailingEmptyAssistantMessages(List<ChatMessage> history)
+    {
+        if (history == null || history.Count == 0)
+        {
+            return;
+        }
+
+        while (history.Count > 0 && history[^1].Role == ChatRole.Assistant)
+        {
+            if (PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent(history[^1].Contents))
+            {
+                break;
+            }
+
+            history.RemoveAt(history.Count - 1);
         }
     }
 }

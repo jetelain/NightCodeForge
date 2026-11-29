@@ -14,24 +14,33 @@
                 </div>
             </div>
         </div>
-        <div class="worker-status-pill @GetStatusClass()">
-            @switch (CurrentSnapshot.Status)
-            {
-                case WorkerExecutionStatus.Running:
-                    <span class="spinner-pulse wsc-running-spinner"></span>
-                    <span>@WorkerStateService.FormatRunningStatusLabel(CurrentSnapshot)</span>
-                    break;
-                case WorkerExecutionStatus.WaitingForHuman:
-                    <span>✋ WAITING FOR HUMAN</span>
-                    break;
-                case WorkerExecutionStatus.Blocked:
-                    <span>⛔ BLOCKED</span>
-                    break;
-                default:
-                    <span>● IDLE</span>
-                    break;
-            }
-        </div>
+        @if (CurrentSnapshot.Status == WorkerExecutionStatus.Running)
+        {
+            <a href="@GetRunningInspectorUrl()"
+               class="worker-status-pill @GetStatusClass() wsc-status-link"
+               id="worker-status-running-link"
+               title="Task actively running - Click to open Task Inspector">
+                <span class="spinner-pulse wsc-running-spinner"></span>
+                <span>@WorkerStateService.FormatRunningStatusLabel(CurrentSnapshot)</span>
+            </a>
+        }
+        else
+        {
+            <div class="worker-status-pill @GetStatusClass()">
+                @switch (CurrentSnapshot.Status)
+                {
+                    case WorkerExecutionStatus.WaitingForHuman:
+                        <span>✋ WAITING FOR HUMAN</span>
+                        break;
+                    case WorkerExecutionStatus.Blocked:
+                        <span>⛔ BLOCKED</span>
+                        break;
+                    default:
+                        <span>● IDLE</span>
+                        break;
+                }
+            </div>
+        }
     </div>
 
     @if (CurrentSnapshot.PendingQuestionCount > 0)
@@ -203,6 +212,9 @@
         WorkerExecutionStatus.Blocked => "status-blocked",
         _ => "status-idle"
     };
+
+    private string GetRunningInspectorUrl() =>
+        WorkerStateService.GetRunningInspectorUrl(CurrentSnapshot, WorkspaceState.ActiveWorkspaceId);
 
     private string GetElapsedDisplay()
     {

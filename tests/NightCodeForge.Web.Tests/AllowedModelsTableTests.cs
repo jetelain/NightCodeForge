@@ -45,7 +45,6 @@ public class AllowedModelsTableTests : BunitContext
                 ModelId = "meta-llama/llama-3.1-70b-instruct",
                 DisplayName = "Llama 3.1 70B",
                 ContextWindowTokens = 131072,
-                MaxOutputTokens = 8192,
                 SupportsReasoning = true,
                 DefaultThinkingEffort = ThinkingEffort.High
             }
@@ -57,8 +56,8 @@ public class AllowedModelsTableTests : BunitContext
         Assert.Contains("meta-llama/llama-3.1-70b-instruct", cut.Markup);
         Assert.Contains("Llama 3.1 70B", cut.Markup);
         Assert.Contains("131,072 tokens", cut.Markup);
-        Assert.Contains("8,192", cut.Markup);
         Assert.Contains("High", cut.Markup);
+        Assert.DoesNotContain("Max Output", cut.Markup);
     }
 
     [Fact]
@@ -178,8 +177,7 @@ public class AllowedModelsTableTests : BunitContext
             {
                 ModelId = "claude-3-5-sonnet",
                 DisplayName = "Claude Sonnet",
-                ContextWindowTokens = 200000,
-                MaxOutputTokens = 8192
+                ContextWindowTokens = 200000
             }
         ];
 
@@ -269,37 +267,21 @@ public class AllowedModelsTableTests : BunitContext
     }
 
     [Fact]
-    public void AllowedModelsTable_AddAllowedModel_ValidatesMaxOutputTokensLessThanContextWindow()
+    public void AllowedModelsTable_AddAllowedModel_OmitsMaxOutputField_AndRejectsNegativePricing()
     {
         List<OpenAiAllowedModel> models = [];
         var cut = Render<AllowedModelsTable>(p => p
             .Add(x => x.Models, models));
 
         cut.Find("#btn-add-allowed-model").Click();
-        cut.Find("#input-model-id").Change("small-ctx-model");
-        cut.Find("#input-context-tokens").Change(4096);
-        cut.Find("#input-max-output").Change(8192);
+        Assert.Empty(cut.FindAll("#input-max-output"));
+
+        cut.Find("#input-model-id").Change("test-neg-pricing");
+        cut.Find("input[placeholder='e.g. 0.14']").Change(-0.5);
 
         cut.Find("#btn-save-model").Click();
 
-        Assert.Contains("Max output tokens must be less than context window tokens.", cut.Markup);
-        Assert.Empty(models);
-    }
-
-    [Fact]
-    public void AllowedModelsTable_AddAllowedModel_RejectsNegativeMaxOutputOrPricing()
-    {
-        List<OpenAiAllowedModel> models = [];
-        var cut = Render<AllowedModelsTable>(p => p
-            .Add(x => x.Models, models));
-
-        cut.Find("#btn-add-allowed-model").Click();
-        cut.Find("#input-model-id").Change("test-neg");
-        cut.Find("#input-max-output").Change(-1);
-
-        cut.Find("#btn-save-model").Click();
-
-        Assert.Contains("Max output tokens cannot be negative.", cut.Markup);
+        Assert.Contains("Token pricing cannot be negative.", cut.Markup);
         Assert.Empty(models);
     }
 

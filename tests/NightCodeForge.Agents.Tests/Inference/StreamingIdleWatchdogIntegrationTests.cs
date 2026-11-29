@@ -126,8 +126,7 @@ public class StreamingIdleWatchdogIntegrationTests
         var options = new LlmProviderOptions
         {
             Endpoint = "http://localhost:11434",
-            DefaultModelId = "test-model",
-            MaxOutputTokens = 16384
+            DefaultModelId = "test-model"
         };
 
         var retryOptions = new RetryPolicyOptions
@@ -184,7 +183,7 @@ public class StreamingIdleWatchdogIntegrationTests
         var (client, _) = CreateTestPipeline(innerHandler, firstTokenTimeout, streamIdleTimeout, timeProvider);
 
         var tokens = new List<string>();
-        var chatOptions = new ChatOptions { MaxOutputTokens = 16384 };
+        var chatOptions = new ChatOptions();
         using var tokenReceived = new SemaphoreSlim(0);
 
         var enumerationTask = Task.Run(async () =>
@@ -388,7 +387,7 @@ public class StreamingIdleWatchdogIntegrationTests
     }
 
     [Fact]
-    public async Task OutboundRequestBody_ContainsNumPredict_Ceiling()
+    public async Task OutboundRequestBody_OmitsNumPredict_WhenMaxOutputTokensIsNull()
     {
         var firstTokenTimeout = TimeSpan.FromSeconds(5);
         var streamIdleTimeout = TimeSpan.FromSeconds(5);
@@ -408,15 +407,22 @@ public class StreamingIdleWatchdogIntegrationTests
 
         var (client, capturedRequests) = CreateTestPipeline(innerHandler, firstTokenTimeout, streamIdleTimeout);
 
-        var chatOptions = new ChatOptions { MaxOutputTokens = 16384 };
+        var resolver = new OllamaCapabilityResolver(
+            Options.Create(new LlmProviderOptions { DefaultModelId = "test-model" }),
+            EmptyLlmContextWindowCache.Instance);
+        var chatOptions = resolver.CreateChatOptions(new AgentProfile { ModelName = "test-model", ThinkingEffort = ThinkingEffort.Medium });
+        Assert.Null(chatOptions.MaxOutputTokens);
+
         await foreach (var _ in client.GetStreamingResponseAsync([new(ChatRole.User, "hello")], chatOptions)) { }
 
         Assert.NotEmpty(capturedRequests);
         var json = capturedRequests[0];
         using var doc = JsonDocument.Parse(json);
-        Assert.True(doc.RootElement.TryGetProperty("options", out var optionsProp));
-        Assert.True(optionsProp.TryGetProperty("num_predict", out var numPredictProp));
-        Assert.Equal(16384, numPredictProp.GetInt32());
+        if (doc.RootElement.TryGetProperty("options", out var optionsProp))
+        {
+            Assert.False(optionsProp.TryGetProperty("num_predict", out _));
+        }
+        Assert.DoesNotContain("num_predict", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -720,8 +726,7 @@ public class StreamingIdleWatchdogIntegrationTests
         var options = new LlmProviderOptions
         {
             Endpoint = "http://localhost:11434",
-            DefaultModelId = "test-model",
-            MaxOutputTokens = 16384
+            DefaultModelId = "test-model"
         };
 
         var retryOptions = new RetryPolicyOptions

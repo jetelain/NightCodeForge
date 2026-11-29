@@ -3,6 +3,7 @@
 @using NightCodeForge.Core.Dependencies
 @using NightCodeForge.Web.Services
 @inject IDagLayoutEngine LayoutEngine
+@inject NavigationManager Navigation
 
 <div class="dag-visualizer-container card-glass">
     <!-- Toolbar -->
@@ -106,8 +107,20 @@
                             <!-- Status Footer Badge -->
                             @if (node.IsRunning)
                             {
-                                <rect x="12" y="52" width="86" height="16" rx="3" fill="rgba(16, 185, 129, 0.35)" stroke="#10b981" stroke-width="1.2" />
-                                @SvgText(18, 64, "🚀 Running", fill: "#6ee7b7", fontSize: 10, fontWeight: "700")
+                                var inspectorUrl = !string.IsNullOrWhiteSpace(node.InspectorUrl)
+                                    ? node.InspectorUrl
+                                    : DagLayoutEngine.BuildInspectorUrl(task);
+                                <a href="@inspectorUrl"
+                                   class="dag-node-running-badge"
+                                   id="dag-badge-running-@task.Id"
+                                   aria-label="Task #@task.Id actively running - Click to open Task Inspector"
+                                   @onclick="() => HandleInspectClick(node)"
+                                   @onclick:preventDefault="true"
+                                   @onclick:stopPropagation="true">
+                                    <title>Task actively running - Click to open Task Inspector</title>
+                                    <rect x="12" y="52" width="86" height="16" rx="3" fill="rgba(16, 185, 129, 0.35)" stroke="#10b981" stroke-width="1.2" />
+                                    @SvgText(18, 64, "🚀 Running", fill: "#6ee7b7", fontSize: 10, fontWeight: "700")
+                                </a>
                             }
                             else if (task.IsWaitingForHuman)
                             {
@@ -151,6 +164,7 @@
     [Parameter] public int? ActiveTaskId { get; set; }
     [Parameter] public IReadOnlyCollection<int>? RunningTaskIds { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnTaskSelected { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnInspectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
 
     private float _zoomScale = 1.0f;
@@ -171,6 +185,21 @@
     private async Task HandleNodeClick(ForgeTask task)
     {
         await OnTaskSelected.InvokeAsync(task);
+    }
+
+    private async Task HandleInspectClick(DagLayoutNode node)
+    {
+        if (OnInspectTask.HasDelegate)
+        {
+            await OnInspectTask.InvokeAsync(node.Task);
+        }
+        else
+        {
+            var inspectorUrl = !string.IsNullOrWhiteSpace(node.InspectorUrl)
+                ? node.InspectorUrl
+                : DagLayoutEngine.BuildInspectorUrl(node.Task);
+            Navigation.NavigateTo(inspectorUrl);
+        }
     }
 
     private static MarkupString SvgText(

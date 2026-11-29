@@ -11,12 +11,23 @@ namespace NightCodeForge.Infrastructure.Inference;
 /// </summary>
 public static class OpenAiModelsResponseParser
 {
+    private const string ModalityText = "text";
+    private const string ParamTools = "tools";
+    private const string ModalityArrow = "->";
+    private static readonly char[] ModalitySeparators = ['+', ',', '/', ' '];
 
     public static IReadOnlyList<AvailableModelInfo> Parse(string jsonContent, int? defaultContextTokens = null)
     {
+        TryParse(jsonContent, defaultContextTokens, out var models);
+        return models;
+    }
+
+    public static bool TryParse(string jsonContent, int? defaultContextTokens, out IReadOnlyList<AvailableModelInfo> models)
+    {
+        models = Array.Empty<AvailableModelInfo>();
         if (string.IsNullOrWhiteSpace(jsonContent))
         {
-            return Array.Empty<AvailableModelInfo>();
+            return false;
         }
 
         try
@@ -39,7 +50,7 @@ public static class OpenAiModelsResponseParser
             }
             else
             {
-                return Array.Empty<AvailableModelInfo>();
+                return false;
             }
 
             var results = new List<AvailableModelInfo>();
@@ -121,6 +132,10 @@ public static class OpenAiModelsResponseParser
                 // MoE heuristic: check model ID and architecture
                 var isMoe = CheckIsMoe(item, trimmedId);
 
+                // Capability metadata: text input/output modalities and tools support
+                var (supportsTextInput, supportsTextOutput) = ExtractTextModalities(item);
+                var supportsTools = ExtractSupportsTools(item);
+
                 results.Add(new AvailableModelInfo(
                     ModelId: trimmedId,
                     DisplayName: displayName,
@@ -131,14 +146,19 @@ public static class OpenAiModelsResponseParser
                     PromptCostPerMillion: promptCost,
                     CompletionCostPerMillion: completionCost,
                     IsMoE: isMoe,
-                    SupportsVision: supportsVision));
+                    SupportsVision: supportsVision,
+                    SupportsTextInput: supportsTextInput,
+                    SupportsTextOutput: supportsTextOutput,
+                    SupportsTools: supportsTools));
             }
 
-            return results;
+            models = results;
+            return true;
         }
         catch (JsonException)
         {
-            return Array.Empty<AvailableModelInfo>();
+            models = Array.Empty<AvailableModelInfo>();
+            return false;
         }
     }
 
@@ -297,7 +317,7 @@ public static class OpenAiModelsResponseParser
                 var modality = modalityProp.GetString();
                 if (!string.IsNullOrWhiteSpace(modality))
                 {
-                    var arrowIdx = modality.IndexOf("->", StringComparison.Ordinal);
+                    var arrowIdx = modality.IndexOf(ModalityArrow, StringComparison.Ordinal);
                     var inputPart = arrowIdx >= 0 ? modality[..arrowIdx] : modality;
                     if (inputPart.Contains("image", StringComparison.OrdinalIgnoreCase))
                     {
@@ -321,6 +341,100 @@ public static class OpenAiModelsResponseParser
         {
             if (el.ValueKind == JsonValueKind.String &&
                 string.Equals(el.GetString()?.Trim(), "image", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static (bool? SupportsTextInput, bool? SupportsTextOutput) ExtractTextModalities(JsonElement item)
+    {
+        var hasArch = item.TryGetProperty("architecture", out var arch) && arch.ValueKind == JsonValueKind.Object;
+
+        var supportsTextInput = (hasArch ? TryCheckTextModalityInArray(arch, "input_modalities") : null)
+            ?? TryCheckTextModalityInArray(item, "input_modalities");
+        var supportsTextOutput = (hasArch ? TryCheckTextModalityInArray(arch, "output_modalities") : null)
+            ?? TryCheckTextModalityInArray(item, "output_modalities");
+
+        if (supportsTextInput is null || supportsTextOutput is null)
+        {
+            var modality = (hasArch ? TryGetStringProperty(arch, "modality") : null)
+                ?? TryGetStringProperty(item, "modality");
+
+            if (!string.IsNullOrWhiteSpace(modality))
+            {
+                var arrowIdx = modality.IndexOf(ModalityArrow, StringComparison.Ordinal);
+                if (arrowIdx >= 0)
+                {
+                    supportsTextInput ??= HasTextTokenInModalitySegment(modality[..arrowIdx]);
+                    supportsTextOutput ??= HasTextTokenInModalitySegment(modality[(arrowIdx + ModalityArrow.Length)..]);
+                }
+            }
+        }
+
+        return (supportsTextInput, supportsTextOutput);
+    }
+
+    private static string? TryGetStringProperty(JsonElement parent, string propertyName) =>
+        parent.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static bool? TryCheckTextModalityInArray(JsonElement parent, string propertyName)
+    {
+        if (!parent.TryGetProperty(propertyName, out var arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var hasAnyString = false;
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var value = el.GetString()?.Trim();
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            hasAnyString = true;
+            if (string.Equals(value, ModalityText, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return hasAnyString ? false : null;
+    }
+
+    private static bool? HasTextTokenInModalitySegment(string segment)
+    {
+        var tokens = segment.Split(ModalitySeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+        {
+            return null;
+        }
+
+        return tokens.Any(t => string.Equals(t, ModalityText, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool? ExtractSupportsTools(JsonElement item)
+    {
+        if (!item.TryGetProperty("supported_parameters", out var sp) || sp.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var p in sp.EnumerateArray())
+        {
+            if (p.ValueKind == JsonValueKind.String &&
+                string.Equals(p.GetString()?.Trim(), ParamTools, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

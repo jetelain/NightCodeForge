@@ -30,11 +30,15 @@ public class PerServiceCallChatHistoryPersistingChatClient : DelegatingChatClien
         await PersistIfCompactedAsync(messages);
         var response = await base.GetResponseAsync(messages, options, cancellationToken);
 
-        // Add response to the tracked history and persist
+        // Add meaningful response messages (without UsageContent) to the tracked history and persist
         var updated = new List<ChatMessage>(messages);
         foreach (var message in response.Messages)
         {
-            updated.Add(message);
+            var sanitized = SanitizeAssistantMessageForHistory(message);
+            if (sanitized != null)
+            {
+                updated.Add(sanitized);
+            }
         }
 
         try
@@ -65,7 +69,10 @@ public class PerServiceCallChatHistoryPersistingChatClient : DelegatingChatClien
             {
                 foreach (var content in update.Contents)
                 {
-                    assistantContents.Add(content);
+                    if (content is not null and not UsageContent)
+                    {
+                        assistantContents.Add(content);
+                    }
                 }
             }
             if (!string.IsNullOrEmpty(update.Text))
@@ -77,14 +84,14 @@ public class PerServiceCallChatHistoryPersistingChatClient : DelegatingChatClien
         }
 
         var updated = new List<ChatMessage>(messages);
-        if (assistantContents.Count > 0 || textBuilder.Length > 0)
+        if (textBuilder.Length > 0 && !assistantContents.OfType<TextContent>().Any())
         {
-            if (textBuilder.Length > 0 && !assistantContents.OfType<TextContent>().Any())
-            {
-                assistantContents.Insert(0, new TextContent(textBuilder.ToString()));
-            }
-            var assistantMsg = new ChatMessage(ChatRole.Assistant, assistantContents);
-            updated.Add(assistantMsg);
+            assistantContents.Insert(0, new TextContent(textBuilder.ToString()));
+        }
+
+        if (HasMeaningfulAssistantContent(assistantContents))
+        {
+            updated.Add(new ChatMessage(ChatRole.Assistant, assistantContents));
         }
 
         try
@@ -95,6 +102,79 @@ public class PerServiceCallChatHistoryPersistingChatClient : DelegatingChatClien
         {
             _logger?.LogWarning(ex, "Failed to persist chat history after streaming response; continuing inference.");
         }
+    }
+
+    /// <summary>
+    /// Returns true when the content list contains at least one meaningful assistant item
+    /// (tool call, non-whitespace text, non-whitespace reasoning, or non-metadata content such as DataContent/UriContent),
+    /// excluding <see cref="UsageContent"/>.
+    /// </summary>
+    internal static bool HasMeaningfulAssistantContent(IEnumerable<AIContent>? contents)
+    {
+        if (contents == null)
+        {
+            return false;
+        }
+
+        foreach (var content in contents)
+        {
+            switch (content)
+            {
+                case null:
+                case UsageContent:
+                    continue;
+                case FunctionCallContent:
+                    return true;
+                case TextContent tc:
+                    if (!string.IsNullOrWhiteSpace(tc.Text))
+                    {
+                        return true;
+                    }
+                    break;
+                case TextReasoningContent rc:
+                    if (!string.IsNullOrWhiteSpace(rc.Text))
+                    {
+                        return true;
+                    }
+                    break;
+                default:
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ChatMessage? SanitizeAssistantMessageForHistory(ChatMessage? message)
+    {
+        if (message == null)
+        {
+            return null;
+        }
+
+        if (message.Role != ChatRole.Assistant)
+        {
+            return message;
+        }
+
+        var filtered = message.Contents.Where(c => c is not null and not UsageContent).ToList();
+        if (!HasMeaningfulAssistantContent(filtered))
+        {
+            return null;
+        }
+
+        if (filtered.Count == message.Contents.Count)
+        {
+            return message;
+        }
+
+        return new ChatMessage(message.Role, filtered)
+        {
+            AuthorName = message.AuthorName,
+            MessageId = message.MessageId,
+            CreatedAt = message.CreatedAt,
+            AdditionalProperties = message.AdditionalProperties
+        };
     }
 
     private async Task PersistIfCompactedAsync(IReadOnlyList<ChatMessage> messages)

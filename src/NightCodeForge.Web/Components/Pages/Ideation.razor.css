@@ -565,7 +565,7 @@
     cursor: pointer;
 }
 
-.ideation-input-file {
+.ideation-file-drop-zone ::deep .ideation-input-file {
     position: absolute;
     inset: 0;
     opacity: 0;

@@ -255,24 +255,18 @@ public class HarnessAgentFactoryTests
     }
 
     [Fact]
-    public async Task Create_SetsMaxOutputTokens_FromProfileOverrideOrProviderDefault()
+    public async Task Create_LeavesMaxOutputTokensNull_WhilePreservingCompactionHeadroom()
     {
         var factory = CreateAgentFactory(new Mock<IChatClient>().Object);
 
-        // Default from LlmProviderOptions
-        var defaultSetup = await factory.CreateAsync(
-            AgentRequest(new AgentProfile { Id = "p1", ModelName = "configured-model" }),
+        var setup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "p1", ModelName = "configured-model", ContextWindowTokens = 65536 }),
             CancellationToken.None);
 
-        Assert.Equal(16384, defaultSetup.Options.MaxOutputTokens);
-        Assert.Equal(16384, defaultSetup.Options.ChatOptions?.MaxOutputTokens);
-
-        // Explicit override on AgentProfile
-        var overrideSetup = await factory.CreateAsync(
-            AgentRequest(new AgentProfile { Id = "p2", ModelName = "configured-model", MaxOutputTokens = 2048 }),
-            CancellationToken.None);
-
-        Assert.Equal(2048, overrideSetup.Options.MaxOutputTokens);
-        Assert.Equal(2048, overrideSetup.Options.ChatOptions?.MaxOutputTokens);
+        Assert.Null(setup.Options.MaxOutputTokens);
+        Assert.Null(setup.Options.ChatOptions?.MaxOutputTokens);
+        var strategy = Assert.IsType<PiStyleCrucibleCompactionStrategy>(setup.Options.CompactionStrategy);
+        Assert.Equal(CrucibleCompactionOptions.DefaultReserveTokens, strategy.Options.ReserveTokens);
+        Assert.Equal(65536 - CrucibleCompactionOptions.DefaultReserveTokens, strategy.Options.TriggerThresholdTokens);
     }
 }

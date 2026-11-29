@@ -2,7 +2,7 @@
 
 > **Phase 12 Implementation Step (Extend Features - Deep Integrations & Remote Experience)**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
-> *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `src/NightCodeForge.Installer`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests`, `tests/NightCodeForge.Installer.Tests` | *Status:* Planned
+> *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `src/NightCodeForge.Installer`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests`, `tests/NightCodeForge.Installer.Tests` | *Status:* Completed
 
 ---
 
@@ -88,12 +88,22 @@ Steps **12.47** and **12.48** both extend `AvailableModelInfo`, `OpenAiDiscovere
 
 ## 6. Verification & Test Plan
 
-- **Infrastructure & Core Tests (`NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Core.Tests`):**
-  - `OpenAiModelsResponseParserTests`: verify `SupportsTextInput`, `SupportsTextOutput`, `SupportsTools`, `HasCapabilityMetadata`, `IsAgentCompatible`, `CompanyPrefix`, and `IsFree` across OpenRouter payloads (text+image->text with tools, image-gen, audio, no-tools, `:free` models), partial metadata (`architecture` without `supported_parameters` -> `IsAgentCompatible == true`), minimal `/v1/models` payloads, and `null` pricing (`IsFree == false`).
+- [x] **Infrastructure & Core Tests (`NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Core.Tests`):**
+  - `OpenAiModelsResponseParserTests`: verify `SupportsTextInput`, `SupportsTextOutput`, `SupportsTools`, `HasCapabilityMetadata`, `IsAgentCompatible`, `CompanyPrefix`, and `IsFree` across OpenRouter payloads (text+image->text with tools, image-gen, audio, no-tools, `:free` models), partial metadata (`architecture` without `supported_parameters` -> `IsAgentCompatible == true`), minimal `/v1/models` payloads, top-level modality/array fallbacks, empty array fallback, and `null` / negative pricing (`IsFree == false`).
   - `OpenAiCompatibleModelCatalogServiceTests`: verify `ApplyAllowedModelsFilter` preserves `SupportsTextInput`, `SupportsTextOutput`, and `SupportsTools` from matched discovered models.
   - `OpenAiDefaultModelSelectorTests`: verify compatible models are preferred over incompatible models during default selection.
-  - `OpenAiModelGroupingHelperTests`: verify `"Free"` group placement (and presence in company groups), case-insensitive alphabetical company ordering with `"Other"` last, and compatibility filtering.
-- **Installer Tests (`NightCodeForge.Installer.Tests`):**
-  - `OpenAiProviderConfigurationServiceTests` and `SetupWizardViewModelTests`: verify `"Free"` category, company prefix filtering, `ShowOnlyCompatibleModels`, `ClearDiscoveredModels()` reset behavior, compatible default model auto-selection, and non-destructive filter changes.
-- **Web Tests (`NightCodeForge.Web.Tests`):**
-  - `AgentProfilesTabTests`: verify `<optgroup label="Free ...">` and company `<optgroup>` rendering for OpenRouter-style catalogs, compatibility filtering toggle, preservation of custom/already-configured `ModelName` values when hidden by active filters, and compatible fallback selection on ACP->Crucible harness switch.
+  - `OpenAiModelGroupingHelperTests`: verify `"Free"` group placement (and presence in company groups), case-insensitive alphabetical company ordering with `"Other"` last, `"free"` company-prefix separation, key trimming, and compatibility filtering.
+- [x] **Installer Tests (`NightCodeForge.Installer.Tests`):**
+  - `OpenAiProviderConfigurationServiceTests`, `OpenAiDiscoveredModelGroupingHelperTests`, and `SetupWizardViewModelTests`: verify `"Free"` category, company prefix filtering (including `"free"` prefix separation), `ShowOnlyCompatibleModels`, `ClearDiscoveredModels()` reset behavior, empty discovery category state, compatible default model auto-selection, and non-destructive filter changes.
+- [x] **Web Tests (`NightCodeForge.Web.Tests`):**
+  - `AgentProfilesTabTests`: verify `<optgroup label="Free ...">` and company `<optgroup>` rendering for OpenRouter-style catalogs, compatibility filtering toggle, category normalization on catalog refresh, preservation of custom/already-configured `ModelName` values when hidden by active filters (and disabled placeholder when all models are filtered out), and compatible fallback selection on ACP->Crucible harness switch.
+
+---
+
+## 7. Definition of Done (DoD) Checklist
+
+- [x] Extend `AvailableModelInfo` and `OpenAiDiscoveredModel` with tri-state capability flags (`SupportsTextInput`, `SupportsTextOutput`, `SupportsTools`) plus `HasCapabilityMetadata`, `IsAgentCompatible`, `CompanyPrefix`, and `IsFree`, and parse them in `OpenAiModelsResponseParser` and `OpenAiProviderConfigurationService` while preserving capability metadata in `OpenAiCompatibleModelCatalogService.ApplyAllowedModelsFilter` and preferring compatible models in `OpenAiDefaultModelSelector`.
+- [x] Implement `OpenAiModelGroupingHelper` (Core) and AOT-/compiled-binding-safe `OpenAiDiscoveredModelGroupingHelper` (Installer) with `"Free"` category + case-insensitive alphabetical company groups (`"Other"` last) without `"free"` company-prefix collisions.
+- [x] Update `WizardStep4AiFleetViewModel` and `WizardStep4AiFleetView.axaml` with the compatibility toggle, category selector, count display, compatible initial default selection, non-destructive filter changes, and clean `ClearDiscoveredModels()` reset.
+- [x] Update `AgentProfilesTab.razor`, `AgentProfilesTab.razor.css`, and `AgentProfileModelCatalogHelper` with capability filtering, connection strip counts, `"Free"` and company `<optgroup>` sections, category filter with refresh normalization, `(Configured)` fallback preservation + empty-filter placeholder, and compatible-first ACP->Crucible fallback resolution.
+- [x] All unit and component tests pass (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`).

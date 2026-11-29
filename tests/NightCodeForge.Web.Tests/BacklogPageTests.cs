@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
@@ -24,6 +25,7 @@ public class BacklogPageTests : BunitContext
     private readonly ToastService _toastService;
 
     private readonly MockTaskDiskSyncCoordinator _diskSyncCoordinator;
+    private readonly WorkerStateService _workerState;
 
     public BacklogPageTests()
     {
@@ -51,8 +53,8 @@ public class BacklogPageTests : BunitContext
         Services.AddSingleton<ITaskDiskSyncCoordinator>(_diskSyncCoordinator);
         Services.AddSingleton<IDagLayoutEngine, DagLayoutEngine>();
         var telemetryMock = new Moq.Mock<NightCodeForge.Core.Interfaces.IOperationsTelemetryService>();
-        var workerStateService = WorkerStateTestHelper.Create(telemetryMock.Object);
-        Services.AddSingleton(workerStateService);
+        _workerState = WorkerStateTestHelper.Create(telemetryMock.Object);
+        Services.AddSingleton(_workerState);
         Services.AddSingleton(TestServices.CreateOperationsControlService());
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             _taskRepository,
@@ -229,5 +231,44 @@ public class BacklogPageTests : BunitContext
 
         Assert.Equal(1, _diskSyncCoordinator.SyncCount);
         Assert.Contains(_toastService.Toasts, t => t.Title == "docs/tasks Sync Error" && t.Level == ToastLevel.Error);
+    }
+
+    [Fact]
+    public async Task DagView_ClickingRunningBadge_NavigatesToWorkspaceInspectorWithoutOpeningTaskDetails()
+    {
+        var nav = Services.GetRequiredService<NavigationManager>();
+        var workspace = new Workspace { Id = 8, Name = "DAG Nav Proj", RepositoryPath = "C:\\Projects\\DagNav" };
+        _workspaceState.SetActiveWorkspace(workspace);
+
+        var runningTask = new ForgeTask
+        {
+            Id = 42,
+            WorkspaceId = 8,
+            Title = "Running DAG Task",
+            Status = TaskOverallStatus.Open
+        };
+        await _taskRepository.CreateAsync(runningTask);
+
+        _workerState.UpdateStatus(new WorkerStatusSnapshot(
+            WorkerExecutionStatus.Running,
+            42,
+            runningTask.Title,
+            StandardStageIds.Implementation,
+            "Agentic",
+            "Local GPU",
+            0));
+
+        var cut = Render<Backlog>();
+        var dagToggleBtn = cut.FindAll(".view-toggle-btn").First(b => b.TextContent.Contains("Visual DAG"));
+        dagToggleBtn.Click();
+
+        var runningBadge = cut.Find("#dag-badge-running-42");
+        Assert.Equal("a", runningBadge.TagName, ignoreCase: true);
+        Assert.Equal("/w/8/inspector/42", runningBadge.GetAttribute("href"));
+
+        runningBadge.Click();
+
+        Assert.EndsWith("/w/8/inspector/42", nav.Uri);
+        Assert.DoesNotContain("/tasks/42", nav.Uri);
     }
 }

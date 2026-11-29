@@ -108,11 +108,6 @@
     font-weight: 600;
 }
 
-.max-output-cell {
-    padding: 0.75rem 1rem;
-    color: var(--text-muted);
-}
-
 .vision-cell {
     padding: 0.75rem 1rem;
 }

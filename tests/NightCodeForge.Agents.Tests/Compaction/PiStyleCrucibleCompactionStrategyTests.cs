@@ -128,9 +128,11 @@ public class PiStyleCrucibleCompactionStrategyTests
     [Fact]
     public async Task CompactAsync_WithSummarizerClient_CallsLlmAndAttachesFileOps()
     {
+        ChatOptions? capturedSummarizerOptions = null;
         var mockSummarizer = new Moq.Mock<IChatClient>();
         mockSummarizer
             .Setup(c => c.GetResponseAsync(Moq.It.IsAny<IEnumerable<ChatMessage>>(), Moq.It.IsAny<ChatOptions>(), Moq.It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken>((_, opts, _) => capturedSummarizerOptions = opts)
             .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, "## Goal\nCustom LLM summarized goal\n\n## Progress\n### Done\n- Custom progress")));
 
         var options = new CrucibleCompactionOptions
@@ -141,6 +143,8 @@ public class PiStyleCrucibleCompactionStrategyTests
         };
 
         var strategy = new PiStyleCrucibleCompactionStrategy(options, mockSummarizer.Object, NullLogger.Instance);
+        Assert.Equal(1000, strategy.Options.ReserveTokens);
+        Assert.Equal(3000, strategy.Options.TriggerThresholdTokens);
 
         var anchorGroup = CreateGroup(CompactionGroupKind.User, new[] { new ChatMessage(ChatRole.User, "Goal") }, tokenCount: 500);
         var callGroup = CreateGroup(CompactionGroupKind.ToolCall, new[] {
@@ -156,6 +160,8 @@ public class PiStyleCrucibleCompactionStrategyTests
         var result = await strategy.CompactAsync(index, NullLogger.Instance, CancellationToken.None);
 
         Assert.True(result);
+        Assert.NotNull(capturedSummarizerOptions);
+        Assert.Null(capturedSummarizerOptions!.MaxOutputTokens);
         var summaryGroup = index.Groups.FirstOrDefault(g => g.Kind == CompactionGroupKind.Summary);
         Assert.NotNull(summaryGroup);
         var text = summaryGroup.Messages[0].Text!;

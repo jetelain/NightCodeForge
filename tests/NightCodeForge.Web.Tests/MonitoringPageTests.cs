@@ -579,7 +579,10 @@ public class MonitoringPageTests : BunitContext
         Assert.Contains("#42", cut.Find("#active-task-card").TextContent);
         Assert.Contains("Refactor Telemetry Pipeline", cut.Find("#active-task-card").TextContent);
         Assert.Contains("implementation", cut.Find("#active-task-card").TextContent);
-        Assert.NotNull(cut.Find("#badge-active-task-running"));
+        var activeRunningBadge = cut.Find("#badge-active-task-running");
+        Assert.NotNull(activeRunningBadge);
+        Assert.Equal("A", activeRunningBadge.TagName);
+        Assert.Equal("/inspector/42", activeRunningBadge.GetAttribute("href"));
     }
 
     [Fact]

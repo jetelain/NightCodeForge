@@ -1,9 +1,12 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Agents.Crucible;
+using NightCodeForge.Agents.Crucible.ChatClients;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Streaming;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests;
@@ -22,18 +25,38 @@ public class CrucibleContinuationLoopTests : IDisposable
     private sealed class ScriptedChatClient : IChatClient
     {
         private readonly Func<IEnumerable<ChatMessage>, int, IAsyncEnumerable<ChatResponseUpdate>> _handler;
+        private readonly Func<IEnumerable<ChatMessage>, int, Task<ChatResponse>>? _nonStreamingHandler;
         private int _calls;
 
-        public ScriptedChatClient(Func<IEnumerable<ChatMessage>, int, IAsyncEnumerable<ChatResponseUpdate>> handler) => _handler = handler;
+        public ScriptedChatClient(
+            Func<IEnumerable<ChatMessage>, int, IAsyncEnumerable<ChatResponseUpdate>> handler,
+            Func<IEnumerable<ChatMessage>, int, Task<ChatResponse>>? nonStreamingHandler = null)
+        {
+            _handler = handler;
+            _nonStreamingHandler = nonStreamingHandler;
+        }
 
         public int Calls => _calls;
+        public int StreamingCalls { get; private set; }
+        public int NonStreamingCalls { get; private set; }
         public List<List<ChatMessage>> Requests { get; } = new();
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> chatMessages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+        {
+            if (_nonStreamingHandler == null)
+            {
+                throw new NotImplementedException();
+            }
+
+            NonStreamingCalls++;
+            var list = chatMessages.ToList();
+            lock (Requests) Requests.Add(list);
+            return _nonStreamingHandler(list, Interlocked.Increment(ref _calls));
+        }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> chatMessages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
+            StreamingCalls++;
             var list = chatMessages.ToList();
             lock (Requests) Requests.Add(list);
             return _handler(list, Interlocked.Increment(ref _calls));
@@ -69,6 +92,69 @@ public class CrucibleContinuationLoopTests : IDisposable
     {
         await Task.Yield();
         yield return new ChatResponseUpdate { Contents = [new FunctionCallContent(callId, name, args)] };
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> EmptyWithUsage(ChatFinishReason? finishReason = null, int inputTokens = 100, int outputTokens = 8192)
+    {
+        await Task.Yield();
+        yield return new ChatResponseUpdate
+        {
+            Role = ChatRole.Assistant,
+            Contents = [new UsageContent(new UsageDetails { InputTokenCount = inputTokens, OutputTokenCount = outputTokens })],
+            FinishReason = finishReason
+        };
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> EmptyStream()
+    {
+        await Task.Yield();
+        yield break;
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> EmptyZeroAiContent(ChatFinishReason? finishReason)
+    {
+        await Task.Yield();
+        yield return new ChatResponseUpdate
+        {
+            Role = ChatRole.Assistant,
+            FinishReason = finishReason
+        };
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> TextWithFinishReason(string text, ChatFinishReason? finishReason)
+    {
+        await Task.Yield();
+        yield return new ChatResponseUpdate
+        {
+            Role = ChatRole.Assistant,
+            Contents = [new TextContent(text)],
+            FinishReason = finishReason
+        };
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> ToolCallWithTrailingReasoning(
+        string callId,
+        string name,
+        IDictionary<string, object?> args,
+        string trailingReasoning)
+    {
+        await Task.Yield();
+        yield return new ChatResponseUpdate { Contents = [new FunctionCallContent(callId, name, args)] };
+        yield return new ChatResponseUpdate { Contents = [new TextReasoningContent(trailingReasoning)] };
+    }
+
+    private static (IAgentActivityStreamer Streamer, List<AgentActivityEvent> Events) CreateCapturingStreamer()
+    {
+        var activityEvents = new List<AgentActivityEvent>();
+        var streamerMock = new Moq.Mock<IAgentActivityStreamer>();
+        streamerMock
+            .Setup(s => s.BroadcastAsync(Moq.It.IsAny<AgentActivityEvent>(), Moq.It.IsAny<CancellationToken>()))
+            .Callback<AgentActivityEvent, CancellationToken>((evt, _) =>
+            {
+                lock (activityEvents) activityEvents.Add(evt);
+            })
+            .Returns(Task.CompletedTask);
+        return (streamerMock.Object, activityEvents);
     }
 
     [Fact]
@@ -204,5 +290,600 @@ public class CrucibleContinuationLoopTests : IDisposable
     {
         var msg = new ChatMessage(ChatRole.Assistant, new List<AIContent> { new FunctionCallContent("1", "bash"), new TextReasoningContent("x") });
         Assert.False(InterruptedGenerationDetector.IsTruncated(msg));
+    }
+
+    [Fact]
+    public void IsTruncated_Message_EmptyWhitespaceUsageOnly_AndNullSemantics()
+    {
+        Assert.False(InterruptedGenerationDetector.IsTruncated((ChatMessage?)null));
+        Assert.True(InterruptedGenerationDetector.IsTruncated(new ChatMessage(ChatRole.Assistant, new List<AIContent>())));
+        Assert.True(InterruptedGenerationDetector.IsTruncated(new ChatMessage(ChatRole.Assistant, "   \r\n\t  ")));
+        Assert.True(InterruptedGenerationDetector.IsTruncated(new ChatMessage(ChatRole.Assistant, [new UsageContent(new UsageDetails { OutputTokenCount = 50 })])));
+        Assert.False(InterruptedGenerationDetector.IsTruncated(new ChatMessage(ChatRole.Assistant, "Implementation complete.")));
+
+        Assert.Equal(
+            InterruptedPassReason.FinishReasonLength,
+            InterruptedGenerationDetector.EvaluatePass(null, ChatFinishReason.Length, finalCallHasSubstantiveOutput: false));
+        Assert.Equal(
+            InterruptedPassReason.FinishReasonLength,
+            InterruptedGenerationDetector.EvaluatePass(new ChatMessage(ChatRole.Assistant, "Complete sentence."), ChatFinishReason.Length, finalCallHasSubstantiveOutput: true));
+        Assert.Equal(
+            InterruptedPassReason.EmptyAssistantPass,
+            InterruptedGenerationDetector.EvaluatePass(null, ChatFinishReason.Stop, finalCallHasSubstantiveOutput: false));
+        Assert.Equal(
+            InterruptedPassReason.EmptyAssistantPass,
+            InterruptedGenerationDetector.EvaluatePass(null, null, finalCallHasSubstantiveOutput: false));
+        Assert.Equal(
+            InterruptedPassReason.None,
+            InterruptedGenerationDetector.EvaluatePass(new ChatMessage(ChatRole.Assistant, "All done."), ChatFinishReason.Stop, finalCallHasSubstantiveOutput: true));
+    }
+
+    [Fact]
+    public async Task StreamingEmptyUsageOnlyWithFinishReasonLength_NudgesAndRecovers()
+    {
+        var (streamer, activityEvents) = CreateCapturingStreamer();
+
+        var client = new ScriptedChatClient((messages, call) => call == 1
+            ? EmptyWithUsage(ChatFinishReason.Length)
+            : Text("Recovered and completed."));
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository(),
+            ActivityStreamer = streamer
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(2, client.Calls);
+        Assert.Contains(client.Requests[1], m => m.Role == ChatRole.User && m.Text.Contains("interrupted mid-thought"));
+        Assert.DoesNotContain(client.Requests[1], m => m.Role == ChatRole.Assistant && string.IsNullOrWhiteSpace(m.Text));
+        Assert.Contains(activityEvents, e => e.Kind == AgentActivityKind.Notice && e.Content.Contains("finish_reason: length", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Recovered and completed", result.Summary);
+    }
+
+    [Fact]
+    public async Task StreamingZeroUpdatesEmptyPass_RepeatsUntilCircuitBreakerFails()
+    {
+        var client = new ScriptedChatClient((messages, call) => EmptyStream());
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository()
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(CrucibleAgentHarness.MaxConsecutiveTruncationNudges + 1, client.Calls);
+        Assert.Contains("empty", result.Error ?? result.Summary ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StreamingZeroAiContentWithFinishReasonLength_RepeatsUntilCircuitBreakerFails()
+    {
+        var client = new ScriptedChatClient((messages, call) => EmptyZeroAiContent(ChatFinishReason.Length));
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository()
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(CrucibleAgentHarness.MaxConsecutiveTruncationNudges + 1, client.Calls);
+        Assert.Contains("finish_reason: length", result.Error ?? result.Summary ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task NonStreamingFallback_ObservesFinishReasonLength_WhenMessagesEmpty_AndResetsStreamingPerPass()
+    {
+        var (streamer, activityEvents) = CreateCapturingStreamer();
+
+        var client = new ScriptedChatClient(
+            handler: (messages, call) =>
+            {
+                if (call == 1)
+                {
+                    throw new NotImplementedException("Streaming disabled on first pass");
+                }
+
+                return Text("Recovered cleanly via streaming on pass 2.");
+            },
+            nonStreamingHandler: (messages, call) => Task.FromResult(new ChatResponse(new List<ChatMessage>())
+            {
+                FinishReason = ChatFinishReason.Length,
+                Usage = new UsageDetails { InputTokenCount = 200, OutputTokenCount = 8192 }
+            }));
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository(),
+            ActivityStreamer = streamer
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(3, client.Calls);
+        Assert.Equal(2, client.StreamingCalls);
+        Assert.Equal(1, client.NonStreamingCalls);
+        Assert.Contains(activityEvents, e => e.Kind == AgentActivityKind.Notice && e.Content.Contains("finish_reason: length", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(client.Requests[2], m => m.Role == ChatRole.User && string.Equals(m.Text?.Trim(), CrucibleAgentHarness.TruncationContinuationPrompt, StringComparison.Ordinal));
+        Assert.DoesNotContain(client.Requests[2], m => m.Role == ChatRole.Assistant && !PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent(m.Contents));
+        Assert.Contains("Recovered cleanly via streaming on pass 2", result.Summary);
+    }
+
+    [Theory]
+    [InlineData("length")]
+    [InlineData("stop")]
+    public async Task EmptyFinalCallAfterPriorToolCall_StillNudgesInsteadOfCompleting(string finalReasonValue)
+    {
+        var sampleFile = Path.Combine(_tempDir, "Target.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Target {}");
+
+        var (streamer, activityEvents) = CreateCapturingStreamer();
+        var finishReason = finalReasonValue == "length" ? ChatFinishReason.Length : ChatFinishReason.Stop;
+
+        // Calls 1..3: 3 truncated passes (reaches MaxConsecutiveTruncationNudges = 3).
+        // Call 4: executes 'read' tool (resets consecutiveTruncationNudges to 0).
+        // Call 5 (same pass after tool result): emits 0 visible text & 0 tool calls -> MUST nudge, NOT complete!
+        // Call 6: completes cleanly.
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("Step 1:\n   - \\"),
+            2 => Text("Step 2:\n   - \\"),
+            3 => Text("Step 3:\n   - \\"),
+            4 => ToolCall("call-read-1", "read", new Dictionary<string, object?> { ["filePath"] = "Target.cs" }),
+            5 => EmptyWithUsage(finishReason),
+            _ => Text("Final verified summary.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository(),
+            ActivityStreamer = streamer
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(6, client.Calls);
+        var expectedNoticeFragment = finalReasonValue == "length" ? "finish_reason: length" : "empty assistant pass";
+        Assert.Contains(activityEvents, e => e.Kind == AgentActivityKind.Notice && e.Content.Contains(expectedNoticeFragment, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Final verified summary", result.Summary);
+    }
+
+    [Fact]
+    public async Task StreamingCompleteTextWithFinishReasonLength_StillNudgesAndRecovers()
+    {
+        var (streamer, activityEvents) = CreateCapturingStreamer();
+
+        var client = new ScriptedChatClient((messages, call) => call == 1
+            ? TextWithFinishReason("Updated Target.cs.", ChatFinishReason.Length)
+            : TextWithFinishReason("Verified and complete.", ChatFinishReason.Stop));
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository(),
+            ActivityStreamer = streamer
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(2, client.Calls);
+        Assert.Contains(activityEvents, e => e.Kind == AgentActivityKind.Notice && e.Content.Contains("finish_reason: length", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Verified and complete", result.Summary);
+    }
+
+    [Theory]
+    [InlineData("length", "finish_reason: length")]
+    [InlineData("empty", "empty assistant pass")]
+    public async Task InterruptedPass_WhenTurnBudgetExhausted_FailsImmediatelyWithClearReason(string mode, string expectedReasonFragment)
+    {
+        var client = new ScriptedChatClient((messages, call) => mode == "length"
+            ? EmptyWithUsage(ChatFinishReason.Length)
+            : EmptyStream());
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository()
+        }.Build();
+        var ctx = NewContext();
+        ctx.Profile.MaxTurns = 2;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(2, client.Calls);
+        var message = result.Error ?? result.Summary ?? string.Empty;
+        Assert.Contains("turn budget", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedReasonFragment, message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StrayReasoningAfterToolCallBeforeToolResult_DoesNotLeakIntoPostToolAssistantMessage()
+    {
+        var sampleFile = Path.Combine(_tempDir, "Target.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Target {}");
+
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => ToolCallWithTrailingReasoning(
+                "call-read-1",
+                "read",
+                new Dictionary<string, object?> { ["filePath"] = "Target.cs" },
+                "stray reasoning after tool call"),
+            2 => EmptyWithUsage(ChatFinishReason.Stop),
+            _ => Text("Recovered cleanly.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository()
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(3, client.Calls);
+        Assert.Contains("Recovered cleanly", result.Summary);
+
+        var postNudgeRequest = client.Requests[2];
+        var continuationIndex = postNudgeRequest.FindIndex(m =>
+            m.Role == ChatRole.User &&
+            string.Equals(m.Text?.Trim(), CrucibleAgentHarness.TruncationContinuationPrompt, StringComparison.Ordinal));
+        Assert.True(continuationIndex > 0);
+        Assert.Equal(ChatRole.Tool, postNudgeRequest[continuationIndex - 1].Role);
+        Assert.DoesNotContain(
+            postNudgeRequest.Skip(continuationIndex - 1),
+            m => m.Role == ChatRole.Assistant);
+    }
+
+    [Fact]
+    public async Task ConsecutiveEmptyAndWhitespacePasses_DoNotStackContinuationPrompts_AndFailFast()
+    {
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("   \n\t  "),
+            2 => EmptyWithUsage(ChatFinishReason.Length),
+            _ => EmptyStream()
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = new InMemoryTaskRepository()
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(CrucibleAgentHarness.MaxConsecutiveTruncationNudges + 1, client.Calls);
+
+        // Verify no outbound request has consecutive duplicate TruncationContinuationPrompt user messages
+        // and no empty/whitespace/usage-only assistant message was persisted.
+        foreach (var request in client.Requests)
+        {
+            Assert.DoesNotContain(
+                request,
+                m => m.Role == ChatRole.Assistant && !PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent(m.Contents));
+
+            var continuationCount = request.Count(m =>
+                m.Role == ChatRole.User &&
+                string.Equals(m.Text?.Trim(), CrucibleAgentHarness.TruncationContinuationPrompt, StringComparison.Ordinal));
+            Assert.True(continuationCount <= 1, $"Expected at most 1 continuation prompt in outbound history, found {continuationCount}.");
+        }
+    }
+
+    [Fact]
+    public async Task PerServiceCallPersistingClient_OmitsEmptyAndUsageOnlyMessages_AcrossBothSyncAndStreaming()
+    {
+        var persistedSnapshots = new List<IReadOnlyList<ChatMessage>>();
+        var inner = new ScriptedChatClient(
+            handler: (messages, call) => call switch
+            {
+                1 => EmptyWithUsage(ChatFinishReason.Length),
+                2 => TextWithUsage("Valid streamed response."),
+                _ => EmptyStream()
+            },
+            nonStreamingHandler: (messages, call) => call switch
+            {
+                3 => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new UsageContent(new UsageDetails { OutputTokenCount = 12 })]))),
+                _ => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new TextContent("Valid sync response."), new UsageContent(new UsageDetails { OutputTokenCount = 24 })])))
+            });
+
+        var persisting = new PerServiceCallChatHistoryPersistingChatClient(
+            inner,
+            history =>
+            {
+                persistedSnapshots.Add(history.ToList());
+                return Task.CompletedTask;
+            },
+            NullLogger.Instance);
+
+        var input = new[] { new ChatMessage(ChatRole.User, "Hello") };
+
+        // 1. Streaming UsageContent-only -> omitted
+        await foreach (var _ in persisting.GetStreamingResponseAsync(input)) { }
+        Assert.Single(persistedSnapshots[0]); // only user prompt
+
+        // 2. Streaming Text + Usage -> text kept, UsageContent stripped
+        await foreach (var _ in persisting.GetStreamingResponseAsync(input)) { }
+        Assert.Equal(2, persistedSnapshots[1].Count);
+        Assert.Equal("Valid streamed response.", persistedSnapshots[1][1].Text);
+        Assert.DoesNotContain(persistedSnapshots[1][1].Contents, c => c is UsageContent);
+
+        // 3. Sync UsageContent-only -> omitted
+        var syncEmptyResp = await persisting.GetResponseAsync(input);
+        Assert.Single(persistedSnapshots[2]);
+        Assert.Single(syncEmptyResp.Messages[0].Contents); // original response untouched
+
+        // 4. Sync Text + Usage -> text kept, UsageContent stripped
+        var syncValidResp = await persisting.GetResponseAsync(input);
+        Assert.Equal(2, persistedSnapshots[3].Count);
+        Assert.Equal("Valid sync response.", persistedSnapshots[3][1].Text);
+        Assert.DoesNotContain(persistedSnapshots[3][1].Contents, c => c is UsageContent);
+        Assert.Equal(2, syncValidResp.Messages[0].Contents.Count); // original response untouched
+    }
+
+    [Fact]
+    public async Task HasMeaningfulAssistantContent_AndPersistence_HandlesNullWhitespaceAndEmptyContents()
+    {
+        Assert.False(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent(null));
+        Assert.False(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([null!]));
+        Assert.False(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new UsageContent(new UsageDetails { OutputTokenCount = 10 })]));
+        Assert.False(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new TextContent("  \r\n\t ")]));
+        Assert.False(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new TextReasoningContent("   ")]));
+
+        Assert.True(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new FunctionCallContent("1", "read")]));
+        Assert.True(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new TextContent("ok")]));
+        Assert.True(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new TextReasoningContent("thought")]));
+        Assert.True(PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent([new DataContent(new byte[] { 1 }, "application/octet-stream")]));
+
+        var persistedSnapshots = new List<IReadOnlyList<ChatMessage>>();
+        var inner = new ScriptedChatClient(
+            handler: (messages, call) => call switch
+            {
+                1 => Text("  \r\n\t "),
+                _ => EmptyStream()
+            },
+            nonStreamingHandler: (messages, call) => call switch
+            {
+                3 => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent("   \t  ")]))),
+                _ => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, new List<AIContent> { null! })))
+            });
+
+        var persisting = new PerServiceCallChatHistoryPersistingChatClient(
+            inner,
+            history =>
+            {
+                persistedSnapshots.Add(history.ToList());
+                return Task.CompletedTask;
+            },
+            NullLogger.Instance);
+
+        var input = new[] { new ChatMessage(ChatRole.User, "Hello") };
+
+        // 1. Streaming whitespace-only TextContent -> omitted
+        await foreach (var _ in persisting.GetStreamingResponseAsync(input)) { }
+        Assert.Single(persistedSnapshots[0]);
+
+        // 2. Streaming empty stream -> omitted
+        await foreach (var _ in persisting.GetStreamingResponseAsync(input)) { }
+        Assert.Single(persistedSnapshots[1]);
+
+        // 3. Sync whitespace-only TextContent -> omitted
+        await persisting.GetResponseAsync(input);
+        Assert.Single(persistedSnapshots[2]);
+
+        // 4. Sync null AIContent entry -> omitted without crashing
+        await persisting.GetResponseAsync(input);
+        Assert.Single(persistedSnapshots[3]);
+    }
+
+    [Fact]
+    public void StripTrailingEmptyAssistantMessages_StripsEmptyWhitespaceAndUsageOnly_PreservesMeaningful()
+    {
+        var meaningful = new ChatMessage(ChatRole.Assistant, "Real response.");
+        var history = new List<ChatMessage>
+        {
+            new(ChatRole.User, "Prompt"),
+            meaningful,
+            new(ChatRole.Assistant, new List<AIContent>()),
+            new(ChatRole.Assistant, "  \n\t "),
+            new(ChatRole.Assistant, [new UsageContent(new UsageDetails { OutputTokenCount = 42 })])
+        };
+
+        CrucibleAgentHarness.StripTrailingEmptyAssistantMessages(history);
+
+        Assert.Equal(2, history.Count);
+        Assert.Same(meaningful, history[1]);
+    }
+
+    [Fact]
+    public void EvaluatePass_UnexecutedToolCall_TriggersInterruption_UnlessFinishReasonLength()
+    {
+        var toolCallMsg = new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("c1", "edit")]);
+
+        Assert.Equal(
+            InterruptedPassReason.UnexecutedToolCall,
+            InterruptedGenerationDetector.EvaluatePass(
+                toolCallMsg,
+                ChatFinishReason.Stop,
+                finalCallHasSubstantiveOutput: true,
+                finalCallHasUnexecutedToolCall: true));
+
+        Assert.Equal(
+            InterruptedPassReason.FinishReasonLength,
+            InterruptedGenerationDetector.EvaluatePass(
+                toolCallMsg,
+                ChatFinishReason.Length,
+                finalCallHasSubstantiveOutput: true,
+                finalCallHasUnexecutedToolCall: true));
+
+        Assert.True(InterruptedGenerationDetector.IsTruncated(
+            toolCallMsg,
+            ChatFinishReason.Stop,
+            finalCallHasSubstantiveOutput: true,
+            finalCallHasUnexecutedToolCall: true));
+    }
+
+    [Fact]
+    public async Task UnexecutedToolCallAtMaxTurns_FailsFastInsteadOfCompleting_AndSanitizesOrphanToolTurn()
+    {
+        var sampleFile = Path.Combine(_tempDir, "Target.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Target {}");
+
+        var repo = new InMemoryTaskRepository();
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => ToolCall("call-read-1", "read", new Dictionary<string, object?> { ["filePath"] = "Target.cs" }),
+            2 => ToolCall("call-read-2", "read", new Dictionary<string, object?> { ["filePath"] = "Target.cs" }),
+            _ => ToolCall("call-edit-3", "edit", new Dictionary<string, object?> { ["filePath"] = "Target.cs", ["oldString"] = "Target", ["newString"] = "Updated" })
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = repo
+        }.Build();
+        var ctx = NewContext();
+        ctx.Profile.MaxTurns = 2;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(3, client.Calls);
+        var message = result.Error ?? result.Summary ?? string.Empty;
+        Assert.Contains("turn budget", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("unexecuted tool call", message, StringComparison.OrdinalIgnoreCase);
+
+        Assert.False(string.IsNullOrWhiteSpace(result.UpdatedState));
+        var restored = CrucibleAgentHarness.DeserializeSession(result.UpdatedState!);
+        Assert.DoesNotContain(
+            restored,
+            m => m.Contents.OfType<FunctionCallContent>().Any(fc => fc.CallId == "call-edit-3"));
+
+        var turns = repo.GetAllConversationTurns();
+        Assert.DoesNotContain(
+            turns,
+            t => t.Role == StageTurnRole.Tool && t.MetadataJson?.Contains("call-edit-3", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task UnexecutedToolCallAfterToolExecutionAtMaxTurns_StillFailsFast_AndSanitizesOrphanToolTurn()
+    {
+        var sampleFile = Path.Combine(_tempDir, "Target.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Target {}");
+
+        var repo = new InMemoryTaskRepository();
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("Step 1:\n   - \\"),
+            2 => Text("Step 2:\n   - \\"),
+            3 => Text("Step 3:\n   - \\"),
+            4 => ToolCall("call-read-4", "read", new Dictionary<string, object?> { ["filePath"] = "Target.cs" }),
+            _ => ToolCall("call-unexecuted-5", "edit", new Dictionary<string, object?> { ["filePath"] = "Target.cs", ["oldString"] = "Target", ["newString"] = "Updated" })
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = repo
+        }.Build();
+        var ctx = NewContext();
+        ctx.Profile.MaxTurns = 4;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(5, client.Calls);
+        var message = result.Error ?? result.Summary ?? string.Empty;
+        Assert.Contains("turn budget", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("unexecuted tool call", message, StringComparison.OrdinalIgnoreCase);
+
+        var restored = CrucibleAgentHarness.DeserializeSession(result.UpdatedState!);
+        Assert.Contains(
+            restored,
+            m => m.Contents.OfType<FunctionCallContent>().Any(fc => fc.CallId == "call-read-4"));
+        Assert.DoesNotContain(
+            restored,
+            m => m.Contents.OfType<FunctionCallContent>().Any(fc => fc.CallId == "call-unexecuted-5"));
+        Assert.DoesNotContain(
+            repo.GetAllConversationTurns(),
+            t => t.Role == StageTurnRole.Tool && t.MetadataJson?.Contains("call-unexecuted-5", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task WhitespaceOnlyTurn_DoesNotPersistWhitespaceAssistantOrThinkingTurns_ToRepository()
+    {
+        var repo = new InMemoryTaskRepository();
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => WhitespaceTextAndReasoning("   \r\n\t  ", "   \t  "),
+            _ => Text("Completed cleanly.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            TaskRepository = repo
+        }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(2, client.Calls);
+
+        var turns = repo.GetAllConversationTurns();
+        Assert.DoesNotContain(turns, t => t.Role == StageTurnRole.Assistant && string.IsNullOrWhiteSpace(t.Content));
+        Assert.DoesNotContain(turns, t => t.Role == StageTurnRole.Thinking && string.IsNullOrWhiteSpace(t.ThinkingTrace ?? t.Content));
+
+        var conv = Assert.Single(repo.GetAllConversations());
+        var loadedConv = await repo.GetConversationWithTurnsAsync(conv.Id);
+        Assert.NotNull(loadedConv);
+        var serializedFromTurns = NightCodeForge.Core.Workflow.ConversationHistorySerializer.Serialize(loadedConv!.Turns);
+        var rehydratedFromTurns = CrucibleAgentHarness.DeserializeSession(serializedFromTurns);
+        Assert.DoesNotContain(
+            rehydratedFromTurns,
+            m => m.Role == ChatRole.Assistant && !PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent(m.Contents));
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> WhitespaceTextAndReasoning(string text, string reasoning)
+    {
+        await Task.Yield();
+        yield return new ChatResponseUpdate
+        {
+            Role = ChatRole.Assistant,
+            Contents = [new TextReasoningContent(reasoning), new TextContent(text)]
+        };
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> TextWithUsage(string text)
+    {
+        await Task.Yield();
+        yield return new ChatResponseUpdate
+        {
+            Role = ChatRole.Assistant,
+            Contents =
+            [
+                new TextContent(text),
+                new UsageContent(new UsageDetails { InputTokenCount = 10, OutputTokenCount = 5 })
+            ]
+        };
     }
 }

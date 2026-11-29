@@ -262,6 +262,7 @@ public class VisionUiComponentTests : BunitContext
             .ReturnsAsync([]);
 
         Services.AddSingleton(catalogMock.Object);
+        Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(Mock.Of<ILlmConfigurationWriter>());
         Services.AddSingleton(Options.Create(new LlmProviderOptions()));

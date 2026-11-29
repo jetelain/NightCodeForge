@@ -169,32 +169,45 @@ public static class ConversationHistorySerializer
                     break;
 
                 case StageTurnRole.Assistant:
+                    var hasAssistantText = !string.IsNullOrWhiteSpace(turn.Content);
+                    var hasEmbeddedThinking = !string.IsNullOrWhiteSpace(turn.ThinkingTrace) && !sawThinkingTurnInExchange;
+                    if (!hasAssistantText && !hasEmbeddedThinking)
+                    {
+                        sawThinkingTurnInExchange = false;
+                        break;
+                    }
+
                     var assistantContents = new List<SerializedContent>();
-                    if (!string.IsNullOrWhiteSpace(turn.ThinkingTrace) && !sawThinkingTurnInExchange)
+                    if (hasEmbeddedThinking)
                     {
                         assistantContents.Add(new SerializedContent(ContentTypeReasoning, Text: turn.ThinkingTrace));
                     }
-                    assistantContents.Add(new SerializedContent(ContentTypeText, Text: turn.Content));
+                    if (hasAssistantText)
+                    {
+                        assistantContents.Add(new SerializedContent(ContentTypeText, Text: turn.Content));
+                    }
 
                     items.Add(new SerializedMessageItem(
                         Role: RoleAssistant,
-                        Text: turn.Content,
+                        Text: hasAssistantText ? turn.Content : null,
                         Contents: assistantContents));
                     sawThinkingTurnInExchange = false;
                     break;
 
                 case StageTurnRole.Thinking:
                     var thinkingText = turn.ThinkingTrace ?? turn.Content;
+                    if (string.IsNullOrWhiteSpace(thinkingText))
+                    {
+                        break;
+                    }
+
                     items.Add(new SerializedMessageItem(
                         Role: RoleAssistant,
                         Contents: new List<SerializedContent>
                         {
                             new(ContentTypeReasoning, Text: thinkingText)
                         }));
-                    if (!string.IsNullOrWhiteSpace(thinkingText))
-                    {
-                        sawThinkingTurnInExchange = true;
-                    }
+                    sawThinkingTurnInExchange = true;
                     break;
 
                 case StageTurnRole.Tool:
