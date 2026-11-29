@@ -25,7 +25,7 @@
 ### 2.1 Review Room Integration (`TaskReviewService`, `Review.razor`, `SecurityReviewPanel.razor`, `DiffWorkspace.razor`)
 
 1. **`TaskReviewSnapshot` Enrichment ([`TaskReviewService.cs`](../../src/NightCodeForge.Web/Services/TaskReviewService.cs)):**
-   - Extend [`TaskReviewSnapshot`](../../src/NightCodeForge.Core/Domain/TaskReviewModels.cs) with `TaskSecurityReport? SecurityReport = null`.
+   - Extend [`TaskReviewSnapshot`](../../src/NightCodeForge.Core/Domain/TaskReviewModels.cs) with `int WorkspaceId = 0` (populated from `task.WorkspaceId`) and `TaskSecurityReport? SecurityReport = null`.
    - Extract `TaskSecurityReport` via `TaskSecurityReportExtractor.Extract(task)` inside `TaskReviewService.GetSnapshotAsync`.
    - Create `SecurityPresentationHelper` in `src/NightCodeForge.Web/Services/` to format gate card status, summary subtitles, disposition labels, severity/category/source badge CSS classes, filter counts, and contextual 1-click action descriptors.
 
@@ -58,12 +58,12 @@
    - **Unified Finding Rows (via shared `SecurityFindingsList.razor`):**
      - **Badges:** Source (`🛡️ DevSkim` / `🔍 DiffGuard` / `🧠 LLM Judge`), Severity (`Critical`, `High`, `Medium`, `Low`, `Info`), Disposition (`Triggers Human Review` / `Blocks Auto-Merge` / `LLM Loopback Gate` / `Advisory`), and Category (`SecurityFindingCategory`).
      - **Details:** `RuleId`, `Title`, `Message`, optional `Recommendation`, and monospace `Snippet` (when present).
-     - **Click-to-Jump (`DiffWorkspace.razor`):** Clickable `FilePath:StartLine` link invokes `OnSelectFile(FilePath)` to select and highlight that file in [`DiffWorkspace.razor`](../../src/NightCodeForge.Web/Components/Review/DiffWorkspace.razor).
-     - **Per-File Indicators in `DiffWorkspace.razor`:** Display a compact finding count badge next to files in the diff file tree that have security points.
-     - **Contextual 1-Click Actions:**
-       - DiffGuard `NET-URL-*` (with `AllowlistTarget`): **"Allow Domain"** → calls `ISecuritySettingsService.AddWellKnownDomainAsync(finding.AllowlistTarget, workspaceId)` and surfaces toast feedback.
-       - DiffGuard `DEP-NEW-*` (with `AllowlistTarget`): **"Allow Package"** → calls `ISecuritySettingsService.AddWellKnownPackageAsync(finding.AllowlistTarget, workspaceId)` and surfaces toast feedback.
-       - DevSkim findings (with `AllowlistTarget` / `RuleId`): **"Ignore Rule"** → calls `ISecuritySettingsService.AddSastIgnoredRuleAsync(finding.RuleId, workspaceId)` and surfaces toast feedback.
+     - **Click-to-Jump (`DiffWorkspace.razor`):** Clickable `FilePath:StartLine` link invokes `OnSelectFile(FilePath)`, which matches normalized `/` repo-relative paths in `Review.razor` to select and highlight that file in [`DiffWorkspace.razor`](../../src/NightCodeForge.Web/Components/Review/DiffWorkspace.razor).
+     - **Per-File Indicators in `DiffWorkspace.razor`:** Extend `DiffWorkspace.razor` with an optional `IReadOnlyDictionary<string, int>? SecurityFindingCountsByFile` parameter (keyed by normalized `/` repo-relative paths) to display a compact finding count badge next to files in the diff file tree that have security points.
+     - **Contextual 1-Click Actions (scoped to `_snapshot.WorkspaceId`):**
+       - DiffGuard `NET-URL-*` (with `AllowlistTarget`): **"Allow Domain"** → calls `ISecuritySettingsService.AddWellKnownDomainAsync(finding.AllowlistTarget, _snapshot.WorkspaceId)` and surfaces toast feedback.
+       - DiffGuard `DEP-NEW-*` (with `AllowlistTarget`): **"Allow Package"** → calls `ISecuritySettingsService.AddWellKnownPackageAsync(finding.AllowlistTarget, _snapshot.WorkspaceId)` and surfaces toast feedback.
+       - DevSkim findings (with `AllowlistTarget` / `RuleId`): **"Ignore Rule"** → calls `ISecuritySettingsService.AddSastIgnoredRuleAsync(finding.RuleId, _snapshot.WorkspaceId)` and surfaces toast feedback.
        - Any finding with `FilePath`: **"Draft Review Comment"** → adds a pre-filled inline review comment in [`ReviewCommentStateService`](../../src/NightCodeForge.Web/Services/ReviewCommentModels.cs) at `(FilePath, StartLine ?? 1)` so the maintainer can send an advisory point or DiffGuard issue back to the coding LLM via *Request Changes*.
 
 ---
@@ -73,13 +73,14 @@
 1. **Shared `SecurityFindingsList.razor` Component:**
    - Extract the finding row list into a shared Blazor component (`src/NightCodeForge.Web/Components/Review/SecurityFindingsList.razor` or shared folder) consumed by both `SecurityReviewPanel.razor` (Review Room, with interactive file-jump & action buttons enabled) and the Inspector (read-only mode).
 2. **Stage 4 & Stage 6 Inspector Visibility ([`StageConversationViewer.razor`](../../src/NightCodeForge.Web/Components/Monitoring/StageConversationViewer.razor) & [`TaskExecutionInspector.razor`](../../src/NightCodeForge.Web/Components/Monitoring/TaskExecutionInspector.razor)):**
-   - When inspecting either a standalone `deterministic-sast` / `deterministic-security-guardrail` stage run or a composite stage run (`PostImplementationGates` / `PostReviewVerification`) that executed `sast` or `security-guardrail`, render an expandable **"Security Findings"** section showing the stage's findings via `SecurityFindingsList.razor` (including historical Stage 4 failed loopback findings that the LLM subsequently remediated).
+   - When inspecting either a standalone `deterministic-sast` / `deterministic-security-guardrail` stage run or a composite stage run (`PostImplementationGates` / `PostReviewVerification`) that executed `sast` or `security-guardrail`, read the per-run `SecurityScannerReport` persisted in the `sast` / `security-guardrail` `StageTurnRole.ToolResult` turn's `MetadataJson` (recorded by Steps 12.7A & 12.7B) and render an expandable **"Security Findings"** section via `SecurityFindingsList.razor`.
+   - Reading from the turn's `MetadataJson` ensures historical Stage 4 failed loopback findings render accurately even after subsequent LLM retries or Stage 6 overwrite `PipelineDataBagKeys.SastReport`.
 
 ---
 
 ### 2.3 Unified Security Settings Tab (`SecuritySettingsTab.razor` in `/settings`)
 
-Register one **`🛡️ Security & Guardrails`** tab (`SecuritySettingsTab.razor`) in [`Settings.razor`](../../src/NightCodeForge.Web/Components/Pages/Settings.razor) under **both `SettingsScope.Global` and `SettingsScope.Workspace`**, backed by `ISecuritySettingsService` (Steps 12.7A/12.7B):
+Register one **`🛡️ Security & Guardrails`** tab (`SecuritySettingsTab.razor`) in [`Settings.razor`](../../src/NightCodeForge.Web/Components/Pages/Settings.razor) under **both `SettingsScope.Global` and `SettingsScope.Workspace`**, backed by `ISecuritySettingsService` (Steps 12.7A/12.7B). In `SettingsScope.Workspace`, clearly indicate inherited global values vs. workspace overrides and provide a workspace-scoped **Reset to Global Defaults** action calling `ISecuritySettingsService.ResetToDefaultsAsync(workspaceId)`:
 
 1. **Section 1 — DevSkim SAST Gate (Stage 4 & Stage 6 — Autonomous LLM Loopback):**
    - Toggle: `Enable DevSkim SAST Gate` (`Sast.Enabled`).
@@ -96,27 +97,39 @@ Register one **`🛡️ Security & Guardrails`** tab (`SecuritySettingsTab.razor
      - Toggle: `Enable LLM-as-a-Judge Backdoor Analysis` (`Guardrail.EnableLlmJudge`).
      - Judge Model selector / input with quick presets for [`jetelain/Flint`](https://ollama.com/jetelain/Flint) and [`jetelain/Gemma-4-26B-A4B`](https://ollama.com/jetelain/Gemma-4-26B-A4B), plus live availability indicator from `ILlmModelCatalogService`.
      - Numeric input: `Max Judge Chunk Bytes` (`Guardrail.MaxJudgeChunkBytes`, default `120,000`).
-     - Toggle: `Filter Deleted Lines from Judge Prompt` (`Guardrail.FilterDeletedLines`).
+     - Toggle: `Filter Deleted Lines from Judge Prompt` (`Guardrail.FilterDeletedLines`, default `false`).
+     - Numeric input: `Max Consecutive Deleted Lines` (`Guardrail.MaxConsecutiveDeletedLines`, default `3`).
+     - Toggle: `Fail Closed on LLM Judge Error` (`Guardrail.FailClosedOnError`, default `true`).
    - **Blast Radius Thresholds (Absolute + Relative):**
-     - `MaxCodebaseImpactPercent` (default `10.0%`), `MaxFileImpactPercent` (default `15.0%`), `MaxChangedFiles` (default `25`), `MaxChangedLines` (default `1,500`).
+     - `MaxCodebaseImpactPercent` (default `10.0%`), `MaxFileImpactPercent` (default `15.0%`), `MaxChangedFiles` (default `50`), `MaxChangedLines` (default `3,000`).
    - **Payload & Obfuscation Thresholds:**
-     - `ShannonEntropyThreshold` (default `4.50`), `EntropyMinStringLength` (default `20`), `MinSuspiciousBase64Length` (default `64`), `MinSuspiciousHexLength` (default `64`), `MaxLineLength` (default `500`).
+     - `ShannonEntropyThreshold` (default `4.95`), `EntropyMinStringLength` (default `20`), `MinSuspiciousBase64Length` (default `64`), `MinSuspiciousHexLength` (default `64`), `MaxLineLength` (default `500`).
    - **Editable Well-Known Safe Lists (Add / Remove / Reset to Defaults):**
-     - `WellKnownSafeDomains` (e.g., `github.com`, `*.nuget.org`, `schemas.microsoft.com`)
-     - `WellKnownSafePackages` (e.g., `Microsoft.*`, `System.*`, `Pmad.*`, `xunit*`)
-     - `AllowedIpAddresses`
+     - `WellKnownSafeDomains` (e.g., `localhost`, `example.com`, `github.com`, `*.nuget.org`, `*.microsoft.com`, `*.pmad.net`)
+     - `WellKnownSafePackages` (default `Microsoft.*`, `System.*`, `Pmad.*`)
+     - `WellKnownSafeTestPackages` (default `Microsoft.*`, `System.*`, `xunit`, `xunit.*`, `NUnit`, `NUnit.*`, `AwesomeAssertions`, `AwesomeAssertions.*`, `FluentAssertions`, `FluentAssertions.*`, `Moq`, `Moq.*`, `NSubstitute`, `NSubstitute.*`, `MSTest.*`, `coverlet.*`, `Verify.*`, `Bogus`)
+     - `AllowedIpAddresses` (default empty `[]`; loopback/unspecified IPs are inherently allowed)
      - `AllowedImageExtensions` (default `.png, .jpg, .jpeg, .gif, .webp, .ico`)
-     - `ExcludedFileGlobs` & `TestFileGlobs`
-     - Toggles: `EnableTestTolerance` and `FlagPrivateNetworkIps`.
+     - `MaxLineLengthExcludedExtensions` (default `.md, .markdown, .txt, .svg`)
+     - `ExcludedFileGlobs` (default empty `[]`) & `TestFileGlobs` (default `test/**`, `tests/**`)
+     - Toggles: `EnableTestTolerance` (default `true`), `FlagPrivateNetworkIps` (default `false`), and `AllowUnverifiedImageExtensionsWhenStreamUnavailable` (default `false`).
+
+---
+
+### 2.4 CSS Architecture & Guardrail Compliance ([AGENTS.md](../../AGENTS.md))
+
+- Add `.gate-card.gate-warn` styling to [`Review.razor.css`](../../src/NightCodeForge.Web/Components/Pages/Review.razor.css) (currently only `.gate-pass` and `.gate-fail` exist) so the Warning state on `#card-metric-security` renders with amber accent parity.
+- Place all component-specific styles in colocated Blazor CSS isolation files: `SecurityReviewPanel.razor.css`, `SecurityFindingsList.razor.css`, and `SecuritySettingsTab.razor.css` (and `DiffWorkspace.razor.css` if needed for per-file finding badges).
+- Follow `CssArchitectureGuardrailTests`: zero inline `<style>` tags, zero static inline `style="..."` attributes, reference only custom properties defined in `wwwroot/css/theme.css` (or declared locally), avoid `transform: scale(...)` animations on clickable controls, and support the 4-tier responsive breakpoints (`> 1024px`, `<= 1024px`, `<= 767.98px`, `<= 479.98px`).
 
 ---
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] Add `TaskSecurityReport? SecurityReport` to [`TaskReviewSnapshot`](../../src/NightCodeForge.Core/Domain/TaskReviewModels.cs) and extract it in [`TaskReviewService`](../../src/NightCodeForge.Web/Services/TaskReviewService.cs).
+- [ ] Add `int WorkspaceId` and `TaskSecurityReport? SecurityReport` to [`TaskReviewSnapshot`](../../src/NightCodeForge.Core/Domain/TaskReviewModels.cs) and populate them in [`TaskReviewService`](../../src/NightCodeForge.Web/Services/TaskReviewService.cs).
 - [ ] Implement `SecurityPresentationHelper` in `src/NightCodeForge.Web/Services/` (badge classes, disposition labels, scanner summaries, filter predicates, and action descriptors).
-- [ ] Create shared `SecurityFindingsList.razor` and `SecurityReviewPanel.razor`, and integrate the unified alert banner (`#alert-security-review`), single 4th Security metric card (`#card-metric-security`), filter chips, file jump links, per-file diff-tree badges, and 1-click actions (`Allow Domain`, `Allow Package`, `Ignore Rule`, `Draft Review Comment`) into [`Review.razor`](../../src/NightCodeForge.Web/Components/Pages/Review.razor) and [`DiffWorkspace.razor`](../../src/NightCodeForge.Web/Components/Review/DiffWorkspace.razor).
-- [ ] Integrate expandable Security Findings (`SecurityFindingsList.razor`) into [`StageConversationViewer.razor`](../../src/NightCodeForge.Web/Components/Monitoring/StageConversationViewer.razor) / [`TaskExecutionInspector.razor`](../../src/NightCodeForge.Web/Components/Monitoring/TaskExecutionInspector.razor) for both Stage 4 (`sast`) and Stage 6 (`sast` + `security-guardrail`) runs.
-- [ ] Create `SecuritySettingsTab.razor` covering both DevSkim SAST and DiffGuard Guardrail settings, and register it in [`Settings.razor`](../../src/NightCodeForge.Web/Components/Pages/Settings.razor) for both Global and Workspace scopes.
-- [ ] Write unit and bUnit tests in `tests/NightCodeForge.Web.Tests` verifying `SecurityPresentationHelper`, unified 4th card states (`pass`/`warn`/`fail`), unified alert banner & auto-merge downgrade notice, filter chips, finding click file selection, 1-click allowlist/ignore-rule/draft-comment actions, Inspector Stage 4 & Stage 6 rendering, and `SecuritySettingsTab.razor` Global & Workspace saving.
+- [ ] Create shared `SecurityFindingsList.razor` + `.razor.css` and `SecurityReviewPanel.razor` + `.razor.css`, add `.gate-card.gate-warn` to [`Review.razor.css`](../../src/NightCodeForge.Web/Components/Pages/Review.razor.css), and integrate the unified alert banner (`#alert-security-review`), single 4th Security metric card (`#card-metric-security`), filter chips, normalized file-jump matching, `SecurityFindingCountsByFile` badges in [`DiffWorkspace.razor`](../../src/NightCodeForge.Web/Components/Review/DiffWorkspace.razor), and workspace-scoped 1-click actions (`Allow Domain`, `Allow Package`, `Ignore Rule`, `Draft Review Comment`) into [`Review.razor`](../../src/NightCodeForge.Web/Components/Pages/Review.razor).
+- [ ] Integrate expandable Security Findings (`SecurityFindingsList.razor`) into [`StageConversationViewer.razor`](../../src/NightCodeForge.Web/Components/Monitoring/StageConversationViewer.razor) / [`TaskExecutionInspector.razor`](../../src/NightCodeForge.Web/Components/Monitoring/TaskExecutionInspector.razor) reading per-run `SecurityScannerReport` from `StageTurnRole.ToolResult` `MetadataJson` for both Stage 4 (`sast`) and Stage 6 (`sast` + `security-guardrail`) runs.
+- [ ] Create `SecuritySettingsTab.razor` + `.razor.css` covering both DevSkim SAST and DiffGuard Guardrail settings (including workspace override indicators and Reset to Global Defaults), and register it in [`Settings.razor`](../../src/NightCodeForge.Web/Components/Pages/Settings.razor) for both Global and Workspace scopes.
+- [ ] Write unit and bUnit tests in `tests/NightCodeForge.Web.Tests` verifying `SecurityPresentationHelper`, unified 4th card states (`pass`/`warn`/`fail`), unified alert banner & auto-merge downgrade notice, filter chips, finding click file selection, workspace-scoped 1-click allowlist/ignore-rule/draft-comment actions, Inspector Stage 4 & Stage 6 rendering from `ToolResult.MetadataJson`, `SecuritySettingsTab.razor` Global & Workspace saving/resetting, and CSS guardrail compliance (`CssArchitectureGuardrailTests`).
 - [ ] Verify all non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and run the full test suite on completion per [AGENTS.md](../../AGENTS.md).

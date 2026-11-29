@@ -11,12 +11,18 @@ public class LlmEndpointOptions
 {
     public const string DefaultEndpoint = "http://localhost:11434";
     public const int DefaultContextWindowTokens = 131072;
+    public const double DefaultRequestTimeoutMinutes = 10;
+    public const double MinRequestTimeoutMinutes = 1;
+    public const double MaxRequestTimeoutMinutes = 35_791;
 
     /// <summary>Base HTTP/HTTPS endpoint of the Ollama or OllamaRouter server.</summary>
     public string Endpoint { get; set; } = DefaultEndpoint;
 
     /// <summary>Baseline context window (tokens) used when no model name is available to probe.</summary>
     public int ContextWindowTokens { get; set; } = DefaultContextWindowTokens;
+
+    /// <summary>HTTP request timeout in minutes for long-running LLM endpoint operations such as JIT model preload.</summary>
+    public double RequestTimeoutMinutes { get; set; } = DefaultRequestTimeoutMinutes;
 
     private string? _defaultModelId;
     private bool _hasExplicitDefaultModelId;

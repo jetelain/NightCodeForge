@@ -1,8 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Resilience;
 using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Infrastructure.Resilience;
@@ -13,11 +15,19 @@ namespace NightCodeForge.Infrastructure;
 public static class InferenceServiceCollectionExtensions
 {
     /// <summary>
+    /// Default HTTP timeout for JIT model preload requests, which may cold-load large models into VRAM.
+    /// </summary>
+    public static readonly TimeSpan ModelPreloadHttpTimeout =
+        TimeSpan.FromMinutes(LlmEndpointOptions.DefaultRequestTimeoutMinutes);
+
+    /// <summary>
     /// Registers the gateway and catalog implementations matching <paramref name="providerType"/>.
     /// The provider is fixed at startup; switching requires a restart.
     /// </summary>
     public static IServiceCollection AddNightCodeForgeInference(this IServiceCollection services, LlmProviderType providerType)
     {
+        ArgumentNullException.ThrowIfNull(services);
+
         services.AddOptions<LlmEndpointOptions>();
         services.AddMemoryCache();
         services.TryAddSingleton<ILlmContextWindowCache, LlmContextWindowCache>();
@@ -30,13 +40,13 @@ public static class InferenceServiceCollectionExtensions
                 services.TryAddSingleton<IDefaultModelSelector, OllamaDefaultModelSelector>();
                 services.AddHttpClient<ILlmGatewayService, OllamaGatewayService>();
                 services.AddHttpClient<ILlmModelCatalogService, OllamaModelCatalogService>();
-                services.AddHttpClient<ILlmModelPreloadService, OllamaModelPreloadService>().AddTransientHttpErrorRetry();
+                AddModelPreloadHttpClient<OllamaModelPreloadService>(services);
                 break;
             case LlmProviderType.OllamaRouter:
                 services.TryAddSingleton<IDefaultModelSelector, OllamaDefaultModelSelector>();
                 services.AddHttpClient<ILlmGatewayService, OllamaRouterGatewayService>();
                 services.AddHttpClient<ILlmModelCatalogService, OllamaRouterModelCatalogService>();
-                services.AddHttpClient<ILlmModelPreloadService, OllamaRouterModelPreloadService>().AddTransientHttpErrorRetry();
+                AddModelPreloadHttpClient<OllamaRouterModelPreloadService>(services);
                 break;
             case LlmProviderType.OpenAiCompatible:
                 services.TryAddSingleton<IDefaultModelSelector, OpenAiDefaultModelSelector>();
@@ -49,5 +59,55 @@ public static class InferenceServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    private static void AddModelPreloadHttpClient<TImplementation>(IServiceCollection services)
+        where TImplementation : class, ILlmModelPreloadService
+    {
+        services.AddHttpClient<ILlmModelPreloadService, TImplementation>(ConfigureModelPreloadHttpClient)
+            .AddTransientHttpErrorRetry(CreatePreloadRetryOptions);
+    }
+
+    private static void ConfigureModelPreloadHttpClient(IServiceProvider serviceProvider, HttpClient client)
+    {
+        var options = serviceProvider.GetRequiredService<IOptions<LlmEndpointOptions>>().Value;
+        client.Timeout = ResolveModelPreloadHttpTimeout(options);
+    }
+
+    private static TimeSpan ResolveModelPreloadHttpTimeout(LlmEndpointOptions options)
+    {
+        var minutes = options.RequestTimeoutMinutes;
+        if (!double.IsFinite(minutes) || minutes <= 0)
+        {
+            return ModelPreloadHttpTimeout;
+        }
+
+        var clampedMinutes = Math.Clamp(
+            minutes,
+            LlmEndpointOptions.MinRequestTimeoutMinutes,
+            LlmEndpointOptions.MaxRequestTimeoutMinutes);
+        return TimeSpan.FromMinutes(clampedMinutes);
+    }
+
+    private static RetryPolicyOptions CreatePreloadRetryOptions(RetryPolicyOptions baseOptions)
+    {
+        if (!baseOptions.PerAttemptTimeout.HasValue)
+        {
+            return baseOptions;
+        }
+
+        // Clear PerAttemptTimeout so a shorter global RetryPolicy:PerAttemptTimeout cannot
+        // prematurely abort cold VRAM model loading governed by HttpClient.Timeout.
+        return new RetryPolicyOptions
+        {
+            MaxRetries = baseOptions.MaxRetries,
+            BaseDelay = baseOptions.BaseDelay,
+            MaxDelay = baseOptions.MaxDelay,
+            MaxRetryDuration = baseOptions.MaxRetryDuration,
+            MaxTimeoutRetries = baseOptions.MaxTimeoutRetries,
+            PerAttemptTimeout = null,
+            OnRetry = baseOptions.OnRetry,
+            OnRetryAsync = baseOptions.OnRetryAsync
+        };
     }
 }

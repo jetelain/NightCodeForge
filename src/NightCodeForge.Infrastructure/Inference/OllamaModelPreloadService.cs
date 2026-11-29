@@ -185,7 +185,7 @@ public class OllamaModelPreloadService : ILlmModelPreloadService
                 IsActive: false));
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or TimeoutException)
         {
             sw.Stop();
             _logger.LogWarning(ex, "JIT model preload failed for '{ModelName}'", modelName);
