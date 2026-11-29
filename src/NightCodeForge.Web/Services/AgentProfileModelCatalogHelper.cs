@@ -27,6 +27,18 @@ public sealed record AgentProfileModelCatalogViewState(
 /// </summary>
 public static class AgentProfileModelCatalogHelper
 {
+    public const string CompatibleToggleBaseId = "chk-compatible-models-only";
+    public const string CategorySelectBaseId = "select-model-category";
+
+    public static string BuildFilterElementId(string? idPrefix, string baseId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseId);
+        var trimmedPrefix = idPrefix?.Trim();
+        return string.IsNullOrEmpty(trimmedPrefix)
+            ? baseId
+            : $"{trimmedPrefix}-{baseId}";
+    }
+
     public static AgentProfileModelCatalogViewState BuildViewState(
         IReadOnlyList<AvailableModelInfo> allModels,
         LlmProviderType providerType,
@@ -124,6 +136,26 @@ public static class AgentProfileModelCatalogHelper
             ?? defaultModelId;
     }
 
+    public static bool ParseCompatibleToggleValue(object? eventValue, bool currentValue) => eventValue switch
+    {
+        bool b => b,
+        string s when bool.TryParse(s, out var parsed) => parsed,
+        _ => !currentValue
+    };
+
+    public static string ParseSelectedCategoryValue(object? eventValue)
+    {
+        var raw = eventValue?.ToString();
+        return string.IsNullOrWhiteSpace(raw)
+            ? OpenAiModelGroupingHelper.AllCategoryKey
+            : raw.Trim();
+    }
+
+    public static LlmProviderType InferProviderType(IEnumerable<AvailableModelInfo>? models) =>
+        models?.Any(m => m is not null && m.ProviderType == LlmProviderType.OpenAiCompatible) == true
+            ? LlmProviderType.OpenAiCompatible
+            : LlmProviderType.Ollama;
+
     private static string NormalizeSelectedCategoryKey(IReadOnlyList<OpenAiModelGroup> allGroups, string? selectedCategoryKey)
     {
         var trimmedKey = selectedCategoryKey?.Trim();
@@ -139,4 +171,48 @@ public static class AgentProfileModelCatalogHelper
 
         return matched is not null ? matched.Key : OpenAiModelGroupingHelper.AllCategoryKey;
     }
+}
+
+/// <summary>
+/// Stateful filter coordinator shared across settings and wizard views rendering OpenAI-compatible model selectors.
+/// </summary>
+public sealed class ModelCatalogFilterState
+{
+    public bool ShowOnlyCompatibleModels { get; private set; } = true;
+
+    public string SelectedCategoryKey { get; private set; } = OpenAiModelGroupingHelper.AllCategoryKey;
+
+    public AgentProfileModelCatalogViewState BuildViewState(
+        IReadOnlyList<AvailableModelInfo> models,
+        LlmProviderType providerType) =>
+        AgentProfileModelCatalogHelper.BuildViewState(models, providerType, ShowOnlyCompatibleModels, SelectedCategoryKey);
+
+    public AgentProfileModelCatalogViewState BuildViewState(IReadOnlyList<AvailableModelInfo> models) =>
+        BuildViewState(models, AgentProfileModelCatalogHelper.InferProviderType(models));
+
+    public void SetShowOnlyCompatibleModels(
+        bool value,
+        IReadOnlyList<AvailableModelInfo> models,
+        LlmProviderType providerType)
+    {
+        ShowOnlyCompatibleModels = value;
+        NormalizeCategory(models, providerType);
+    }
+
+    public void SetShowOnlyCompatibleModels(bool value, IReadOnlyList<AvailableModelInfo> models) =>
+        SetShowOnlyCompatibleModels(value, models, AgentProfileModelCatalogHelper.InferProviderType(models));
+
+    public void SetSelectedCategoryKey(string? categoryKey) =>
+        SelectedCategoryKey = AgentProfileModelCatalogHelper.ParseSelectedCategoryValue(categoryKey);
+
+    public void NormalizeCategory(
+        IReadOnlyList<AvailableModelInfo> models,
+        LlmProviderType providerType) =>
+        SelectedCategoryKey = BuildViewState(models, providerType).SelectedCategoryKey;
+
+    public void NormalizeCategory(IReadOnlyList<AvailableModelInfo> models) =>
+        NormalizeCategory(models, AgentProfileModelCatalogHelper.InferProviderType(models));
+
+    public void ResetCategory() =>
+        SelectedCategoryKey = OpenAiModelGroupingHelper.AllCategoryKey;
 }

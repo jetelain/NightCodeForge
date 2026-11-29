@@ -334,6 +334,7 @@ public class MultiWorkerTelemetryUiTests : BunitContext
 
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(catalogMock.Object);
+        Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
         Services.AddSingleton(configWriterMock.Object);
         Services.AddSingleton<IOptions<LlmProviderOptions>>(Options.Create(initialOptions));
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());

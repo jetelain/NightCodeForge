@@ -357,4 +357,59 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         Assert.Contains("google/imagen-4:free", updatedProfileSelect.InnerHtml);
         Assert.Contains("openai/no-tools-chat", updatedProfileSelect.InnerHtml);
     }
+
+    [Fact]
+    public void ModelCatalogFilterState_And_ParsingHelpers_BehaveConsistently()
+    {
+        Assert.True(AgentProfileModelCatalogHelper.ParseCompatibleToggleValue(true, false));
+        Assert.False(AgentProfileModelCatalogHelper.ParseCompatibleToggleValue("false", true));
+        Assert.False(AgentProfileModelCatalogHelper.ParseCompatibleToggleValue(null, true));
+
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, AgentProfileModelCatalogHelper.ParseSelectedCategoryValue(null));
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, AgentProfileModelCatalogHelper.ParseSelectedCategoryValue("   "));
+        Assert.Equal("anthropic", AgentProfileModelCatalogHelper.ParseSelectedCategoryValue("  anthropic  "));
+
+        var openAiCatalog = CreateOpenRouterSampleCatalog();
+        Assert.Equal(LlmProviderType.OpenAiCompatible, AgentProfileModelCatalogHelper.InferProviderType(openAiCatalog));
+        Assert.Equal(LlmProviderType.Ollama, AgentProfileModelCatalogHelper.InferProviderType([new("qwen3:8b", "qwen3:8b")]));
+
+        var state = new ModelCatalogFilterState();
+        Assert.True(state.ShowOnlyCompatibleModels);
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, state.SelectedCategoryKey);
+
+        state.SetSelectedCategoryKey("anthropic");
+        var anthropicView = state.BuildViewState(openAiCatalog);
+        Assert.Equal("anthropic", anthropicView.SelectedCategoryKey);
+        Assert.Single(anthropicView.DisplayedModels);
+
+        // Switching to a catalog without anthropic normalizes category back to All
+        state.NormalizeCategory(
+            [
+                new("deepseek/deepseek-r1:free", "DeepSeek R1", ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 0m, CompletionCostPerMillion: 0m),
+                new("meta/llama-3.3-70b", "Llama 3.3", ProviderType: LlmProviderType.OpenAiCompatible, PromptCostPerMillion: 1m, CompletionCostPerMillion: 2m)
+            ],
+            LlmProviderType.OpenAiCompatible);
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, state.SelectedCategoryKey);
+
+        state.SetSelectedCategoryKey(OpenAiModelGroupingHelper.FreeCategoryKey);
+        state.SetShowOnlyCompatibleModels(false, openAiCatalog, LlmProviderType.OpenAiCompatible);
+        Assert.False(state.ShowOnlyCompatibleModels);
+        Assert.Equal(OpenAiModelGroupingHelper.FreeCategoryKey, state.SelectedCategoryKey);
+
+        state.ResetCategory();
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, state.SelectedCategoryKey);
+
+        Assert.Equal("chk-compatible-models-only", AgentProfileModelCatalogHelper.BuildFilterElementId(null, AgentProfileModelCatalogHelper.CompatibleToggleBaseId));
+        Assert.Equal("chk-compatible-models-only", AgentProfileModelCatalogHelper.BuildFilterElementId("   ", AgentProfileModelCatalogHelper.CompatibleToggleBaseId));
+        Assert.Equal("wizard-chk-compatible-models-only", AgentProfileModelCatalogHelper.BuildFilterElementId(" wizard ", AgentProfileModelCatalogHelper.CompatibleToggleBaseId));
+        Assert.Equal("wizard-select-model-category", AgentProfileModelCatalogHelper.BuildFilterElementId("wizard", AgentProfileModelCatalogHelper.CategorySelectBaseId));
+
+        state.SetSelectedCategoryKey("anthropic");
+        state.SetShowOnlyCompatibleModels(true, openAiCatalog);
+        Assert.True(state.ShowOnlyCompatibleModels);
+        Assert.Equal("anthropic", state.SelectedCategoryKey);
+
+        state.NormalizeCategory([new("qwen3:8b", "qwen3:8b")]);
+        Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, state.SelectedCategoryKey);
+    }
 }

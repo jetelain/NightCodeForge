@@ -155,11 +155,14 @@
                 <label class="form-label" for="dedicated-model-select">Dedicated Inference Model</label>
                 @if (_availableModels.Count > 0)
                 {
+                    var modelCatalogView = GetModelCatalogViewState();
+                    <ModelCatalogFilterBar ViewState="modelCatalogView"
+                                           IdPrefix="wizard"
+                                           ShowCompatibleCount="true"
+                                           ShowOnlyCompatibleModelsChanged="OnCompatibleModelsChanged"
+                                           SelectedCategoryKeyChanged="OnModelCategoryChanged" />
                     <select id="dedicated-model-select" class="forge-select font-mono" @bind="Model.DedicatedModelName">
-                        @foreach (var m in _availableModels)
-                        {
-                            <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                        }
+                        <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@Model.DedicatedModelName" />
                     </select>
                 }
                 else
@@ -183,6 +186,7 @@
     private bool _isWindows;
     private string _defaultWslDistro = "Ubuntu";
     private List<AvailableModelInfo> _availableModels = new();
+    private readonly ModelCatalogFilterState _modelFilterState = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -216,10 +220,7 @@
             if (models != null && models.Count > 0)
             {
                 _availableModels = models.ToList();
-                if (!_availableModels.Any(m => string.Equals(m.ModelId, Model.DedicatedModelName, StringComparison.OrdinalIgnoreCase)))
-                {
-                    _availableModels.Insert(0, new AvailableModelInfo(Model.DedicatedModelName, Model.DedicatedModelName));
-                }
+                _modelFilterState.NormalizeCategory(_availableModels);
             }
         }
         catch (Exception)
@@ -228,6 +229,15 @@
             _availableModels = new List<AvailableModelInfo> { new(Model.DedicatedModelName ?? defaultModel, Model.DedicatedModelName ?? defaultModel) };
         }
     }
+
+    private AgentProfileModelCatalogViewState GetModelCatalogViewState() =>
+        _modelFilterState.BuildViewState(_availableModels);
+
+    private void OnCompatibleModelsChanged(bool showOnlyCompatible) =>
+        _modelFilterState.SetShowOnlyCompatibleModels(showOnlyCompatible, _availableModels);
+
+    private void OnModelCategoryChanged(string categoryKey) =>
+        _modelFilterState.SetSelectedCategoryKey(categoryKey);
 
     private void SetMode(ExecutionMode mode)
     {

@@ -1,4 +1,5 @@
 @namespace NightCodeForge.Web.Components.Settings
+@implements IDisposable
 @using Microsoft.Extensions.Options
 @using NightCodeForge.Agents.Inference
 @using NightCodeForge.Core.Domain
@@ -9,6 +10,7 @@
 @using NightCodeForge.Web.Services
 @inject ILlmGatewayService GatewayService
 @inject ILlmModelCatalogService ModelCatalogService
+@inject IOpenAiEndpointProbeService OpenAiEndpointProbeService
 @inject ILlmConfigurationWriter ConfigurationWriter
 @inject IOptions<LlmProviderOptions> LlmOptions
 @inject IApiKeySettingsUiService ApiKeySettingsUi
@@ -68,15 +70,15 @@
             <div class="provider-radio-group">
                 <strong class="gw-provider-strip-title">LLM Provider Selection:</strong>
                 <label class="gw-radio-option">
-                    <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.Ollama)" @onchange="() => OnProviderSelectionChanged(LlmProviderType.Ollama)" />
+                    <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.Ollama)" @onchange="() => OnProviderSelectionChangedAsync(LlmProviderType.Ollama)" />
                     <span>Standalone Ollama</span>
                 </label>
                 <label class="gw-radio-option">
-                    <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.OllamaRouter)" @onchange="() => OnProviderSelectionChanged(LlmProviderType.OllamaRouter)" />
+                    <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.OllamaRouter)" @onchange="() => OnProviderSelectionChangedAsync(LlmProviderType.OllamaRouter)" />
                     <span>OllamaRouter</span>
                 </label>
                 <label class="gw-radio-option">
-                    <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.OpenAiCompatible)" @onchange="() => OnProviderSelectionChanged(LlmProviderType.OpenAiCompatible)" />
+                    <input type="radio" name="providerOption" checked="@(_selectedProvider == LlmProviderType.OpenAiCompatible)" @onchange="() => OnProviderSelectionChangedAsync(LlmProviderType.OpenAiCompatible)" />
                     <span>OpenAI Compatible</span>
                 </label>
             </div>
@@ -217,6 +219,16 @@
 
             <!-- Model Selection & Role Differentiation -->
             <div class="gw-model-section">
+                @{
+                    var openAiModelCatalogView = GetOpenAiModelCatalogViewState();
+                }
+                @if (_availableModels.Count > 0)
+                {
+                    <ModelCatalogFilterBar ViewState="openAiModelCatalogView"
+                                           ShowCompatibleCount="true"
+                                           ShowOnlyCompatibleModelsChanged="OnCompatibleModelsChanged"
+                                           SelectedCategoryKeyChanged="OnModelCategoryChanged" />
+                }
                 <div class="gw-fields-grid-tight-mb">
                     <div>
                         <label class="forge-field-label">Default Model</label>
@@ -224,14 +236,7 @@
                         {
                             <select id="select-default-model" class="forge-input font-mono gw-control-full" @bind="_defaultModelId">
                                 <option value="">Auto-select (Strategy-based: lowest prompt cost)</option>
-                                @if (!string.IsNullOrWhiteSpace(_defaultModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _defaultModelId, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    <option value="@_defaultModelId">@_defaultModelId (Configured)</option>
-                                }
-                                @foreach (var m in _availableModels)
-                                {
-                                    <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                }
+                                <ModelCatalogOptions ViewState="openAiModelCatalogView" ConfiguredModelId="@_defaultModelId" />
                             </select>
                         }
                         else if (_allowedModels.Count > 0)
@@ -277,14 +282,7 @@
                             {
                                 <select id="select-coder-model" class="forge-input font-mono gw-control-full" @bind="_coderModelId">
                                     <option value="">Inherit Default Model</option>
-                                    @if (!string.IsNullOrWhiteSpace(_coderModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _coderModelId, StringComparison.OrdinalIgnoreCase)))
-                                    {
-                                        <option value="@_coderModelId">@_coderModelId (Configured)</option>
-                                    }
-                                    @foreach (var m in _availableModels)
-                                    {
-                                        <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                    }
+                                    <ModelCatalogOptions ViewState="openAiModelCatalogView" ConfiguredModelId="@_coderModelId" />
                                 </select>
                             }
                             else if (_allowedModels.Count > 0)
@@ -312,14 +310,7 @@
                             {
                                 <select id="select-architect-model" class="forge-input font-mono gw-control-full" @bind="_architectModelId">
                                     <option value="">Inherit Default Model</option>
-                                    @if (!string.IsNullOrWhiteSpace(_architectModelId) && !_availableModels.Any(m => string.Equals(m.ModelId, _architectModelId, StringComparison.OrdinalIgnoreCase)))
-                                    {
-                                        <option value="@_architectModelId">@_architectModelId (Configured)</option>
-                                    }
-                                    @foreach (var m in _availableModels)
-                                    {
-                                        <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                    }
+                                    <ModelCatalogOptions ViewState="openAiModelCatalogView" ConfiguredModelId="@_architectModelId" />
                                 </select>
                             }
                             else if (_allowedModels.Count > 0)
@@ -602,6 +593,39 @@
     private bool _isVerifying;
     private bool _isSaving;
     private bool _showApiKey;
+    private readonly ModelCatalogFilterState _modelFilterState = new();
+    private CancellationTokenSource? _probeCts;
+    private int _probeVersion;
+    private int _refreshVersion;
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _refreshVersion++;
+        CancelPendingProbe();
+    }
+
+    private AgentProfileModelCatalogViewState GetOpenAiModelCatalogViewState() =>
+        _modelFilterState.BuildViewState(_availableModels, _selectedProvider);
+
+    private void OnCompatibleModelsChanged(bool showOnlyCompatible) =>
+        _modelFilterState.SetShowOnlyCompatibleModels(showOnlyCompatible, _availableModels, _selectedProvider);
+
+    private void OnModelCategoryChanged(string categoryKey) =>
+        _modelFilterState.SetSelectedCategoryKey(categoryKey);
+
+    private void CancelPendingProbe()
+    {
+        _probeVersion++;
+        var cts = _probeCts;
+        _probeCts = null;
+        if (cts != null)
+        {
+            cts.Cancel();
+        }
+        _isVerifying = false;
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -639,7 +663,7 @@
 
         await RefreshAsync();
 
-        if (_selectedProvider == LlmProviderType.OpenAiCompatible && _verificationResult == null)
+        if (!_disposed && _selectedProvider == LlmProviderType.OpenAiCompatible && _verificationResult == null)
         {
             await TestConnectionAsync();
         }
@@ -702,24 +726,15 @@
         return false;
     }
 
-    private void OnProviderSelectionChanged(LlmProviderType provider)
+    private Task OnProviderSelectionChangedAsync(LlmProviderType provider)
     {
+        _refreshVersion++;
+        CancelPendingProbe();
         _selectedProvider = provider;
         if (_selectedProvider == LlmProviderType.OpenAiCompatible)
         {
+            _isLoading = false;
             RefreshOpenAiCredentialStatus();
-        }
-        else
-        {
-            _openAiCredentialStatus = null;
-        }
-
-        if (_selectedProvider == GatewayService.ProviderType)
-        {
-            _ = RefreshAsync();
-        }
-        else if (_selectedProvider == LlmProviderType.OpenAiCompatible)
-        {
             _residentModels.Clear();
             if (_verificationResult?.VerifiedModels != null && _verificationResult.VerifiedModels.Count > 0)
             {
@@ -729,11 +744,24 @@
             {
                 _availableModels.Clear();
             }
+
+            _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
+            return Task.CompletedTask;
         }
         else
         {
-            _availableModels.Clear();
-            _residentModels.Clear();
+            _openAiCredentialStatus = null;
+            if (_selectedProvider == GatewayService.ProviderType)
+            {
+                return RefreshAsync();
+            }
+            else
+            {
+                _isLoading = false;
+                _availableModels.Clear();
+                _residentModels.Clear();
+                return Task.CompletedTask;
+            }
         }
     }
 
@@ -752,9 +780,19 @@
 
     private void OnOpenAiEndpointChanged(ChangeEventArgs e)
     {
-        _openAiEndpoint = e.Value?.ToString() ?? string.Empty;
+        var newEndpoint = e.Value?.ToString() ?? string.Empty;
+        var endpointChanged = !string.Equals(_openAiEndpoint.Trim(), newEndpoint.Trim(), StringComparison.OrdinalIgnoreCase);
+        _openAiEndpoint = newEndpoint;
         if (_selectedProvider == LlmProviderType.OpenAiCompatible)
         {
+            if (endpointChanged)
+            {
+                CancelPendingProbe();
+                _verificationResult = null;
+                _availableModels.Clear();
+                _modelFilterState.ResetCategory();
+            }
+
             RefreshOpenAiCredentialStatus();
         }
     }
@@ -870,13 +908,30 @@
 
     public async Task RefreshAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var refreshVersion = ++_refreshVersion;
+        var targetProvider = _selectedProvider;
         _isLoading = true;
         try
         {
-            _status = await GatewayService.GetGatewayStatusAsync();
+            var status = await GatewayService.GetGatewayStatusAsync();
+            if (_disposed || refreshVersion != _refreshVersion || _selectedProvider != targetProvider)
+            {
+                return;
+            }
+            _status = status;
+
             if (_selectedProvider != LlmProviderType.OpenAiCompatible && GatewayService.ProviderType != LlmProviderType.OpenAiCompatible)
             {
                 var models = await GatewayService.GetResidentModelsAsync();
+                if (_disposed || refreshVersion != _refreshVersion || _selectedProvider != targetProvider)
+                {
+                    return;
+                }
                 _residentModels = models.ToList();
             }
             else
@@ -884,12 +939,7 @@
                 _residentModels.Clear();
             }
 
-            if (_selectedProvider == GatewayService.ProviderType)
-            {
-                var available = await ModelCatalogService.GetAvailableModelsAsync();
-                _availableModels = available.ToList();
-            }
-            else if (_selectedProvider == LlmProviderType.OpenAiCompatible)
+            if (_selectedProvider == LlmProviderType.OpenAiCompatible)
             {
                 if (_verificationResult?.VerifiedModels != null && _verificationResult.VerifiedModels.Count > 0)
                 {
@@ -900,6 +950,15 @@
                     _availableModels.Clear();
                 }
             }
+            else if (_selectedProvider == GatewayService.ProviderType)
+            {
+                var available = await ModelCatalogService.GetAvailableModelsAsync();
+                if (_disposed || refreshVersion != _refreshVersion || _selectedProvider != targetProvider)
+                {
+                    return;
+                }
+                _availableModels = available.ToList();
+            }
             else
             {
                 _availableModels.Clear();
@@ -907,11 +966,17 @@
         }
         catch (Exception ex)
         {
-            ToastService.Show("Gateway Query Error", ex.Message, ToastLevel.Warning);
+            if (!_disposed && refreshVersion == _refreshVersion && _selectedProvider == targetProvider)
+            {
+                ToastService.Show("Gateway Query Error", ex.Message, ToastLevel.Warning);
+            }
         }
         finally
         {
-            _isLoading = false;
+            if (refreshVersion == _refreshVersion)
+            {
+                _isLoading = false;
+            }
         }
     }
 
@@ -944,36 +1009,94 @@
 
     private async Task TestConnectionAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CancelPendingProbe();
+        var probeVersion = _probeVersion;
+        var probeCts = new CancellationTokenSource();
+        _probeCts = probeCts;
         _isVerifying = true;
         try
         {
-            _verificationResult = await ModelCatalogService.VerifyEndpointAsync();
-            if (_verificationResult.VerifiedModels != null && _verificationResult.VerifiedModels.Count > 0)
+            var probeRequest = new OpenAiEndpointProbeRequest(
+                Endpoint: _openAiEndpoint,
+                ApiKeyOverride: string.IsNullOrWhiteSpace(_openAiApiKeyInput) ? null : _openAiApiKeyInput,
+                OrganizationId: string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId,
+                AllowedModels: _allowedModels.ToList(),
+                DefaultDiscoveredContextTokens: LlmOptions.Value.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
+
+            var result = await OpenAiEndpointProbeService.ProbeEndpointAsync(probeRequest, probeCts.Token);
+            if (_disposed || probeVersion != _probeVersion || _selectedProvider != LlmProviderType.OpenAiCompatible)
             {
-                _availableModels = _verificationResult.VerifiedModels.ToList();
+                return;
             }
+
+            _verificationResult = result;
+            _availableModels = _verificationResult.VerifiedModels is { Count: > 0 } verifiedModels
+                ? verifiedModels.ToList()
+                : [];
+            _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
 
             if (_verificationResult.IsSuccess)
             {
-                ToastService.Show("Endpoint Verified", 
-                    _verificationResult.IsDiscoveryImplemented 
-                        ? $"Successfully discovered {_verificationResult.DiscoveredCount} models from endpoint."
-                        : "Endpoint reachable. Manual model configuration is active.", 
-                    ToastLevel.Success);
+                if (_verificationResult.IsDiscoveryImplemented && _verificationResult.DiscoveredCount > 0)
+                {
+                    ToastService.Show(
+                        "Endpoint Verified",
+                        $"Successfully discovered {_verificationResult.DiscoveredCount} models from endpoint.",
+                        ToastLevel.Success);
+                }
+                else if (_verificationResult.IsDiscoveryImplemented)
+                {
+                    ToastService.Show(
+                        "Endpoint Verified",
+                        _verificationResult.WarningMessage ?? "Endpoint returned 0 available models.",
+                        ToastLevel.Warning);
+                }
+                else
+                {
+                    ToastService.Show(
+                        "Endpoint Verified",
+                        _verificationResult.WarningMessage ?? "Endpoint reachable. Manual model configuration is active.",
+                        ToastLevel.Success);
+                }
             }
             else
             {
                 ToastService.Show("Verification Issue", _verificationResult.ErrorMessage ?? "Could not discover models from endpoint.", ToastLevel.Warning);
             }
         }
+        catch (OperationCanceledException) when (probeCts.IsCancellationRequested || probeVersion != _probeVersion)
+        {
+            // Superseded by a newer probe, endpoint edit, provider switch, or component disposal.
+        }
         catch (Exception ex)
         {
+            if (_disposed || probeVersion != _probeVersion || _selectedProvider != LlmProviderType.OpenAiCompatible)
+            {
+                return;
+            }
+
+            _availableModels.Clear();
             _verificationResult = new EndpointVerificationResult(false, false, 0, null, ErrorMessage: ex.Message);
             ToastService.Show("Verification Error", ex.Message, ToastLevel.Error);
         }
         finally
         {
-            _isVerifying = false;
+            if (ReferenceEquals(_probeCts, probeCts))
+            {
+                _probeCts = null;
+            }
+
+            probeCts.Dispose();
+
+            if (probeVersion == _probeVersion)
+            {
+                _isVerifying = false;
+            }
         }
     }
 

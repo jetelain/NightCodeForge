@@ -573,37 +573,3 @@
     line-height: 1.6;
     padding: 0.85rem;
 }
-
-.agent-model-filter-row {
-    justify-content: flex-start;
-    gap: 1.25rem;
-}
-
-.agent-model-compat-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.86rem;
-    color: var(--text-primary);
-    cursor: pointer;
-    user-select: none;
-}
-
-.agent-model-category-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    flex-wrap: wrap;
-}
-
-.agent-model-category-label {
-    margin: 0;
-    font-size: 0.82rem;
-    color: var(--text-secondary);
-}
-
-.agent-model-category-select {
-    min-width: 13rem;
-    font-size: 0.84rem;
-    border-radius: var(--radius-md);
-}

@@ -1,0 +1,54 @@
+.model-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.25rem;
+}
+
+.model-filter-bar-card {
+    margin-bottom: 1rem;
+    padding: 0.75rem 1rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.model-filter-bar-inline {
+    justify-content: flex-start;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.model-filter-compat-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.model-filter-compat-count {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.model-filter-category-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
+}
+
+.model-filter-category-label {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.model-filter-category-select {
+    min-width: 13rem;
+    font-size: 0.84rem;
+    border-radius: var(--radius-md);
+}

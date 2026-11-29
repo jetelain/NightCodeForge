@@ -99,38 +99,12 @@
             </div>
         </div>
 
-        @if (_isOllamaOnline && _providerType == LlmProviderType.OpenAiCompatible && (modelCatalogView.HasCapabilityMetadata || modelCatalogView.ShowCategoryFilter))
+        @if (_isOllamaOnline)
         {
-            <div class="agent-provider-row agent-provider-row-divider agent-model-filter-row">
-                @if (modelCatalogView.HasCapabilityMetadata)
-                {
-                    <label class="agent-model-compat-toggle">
-                        <input id="chk-compatible-models-only"
-                               type="checkbox"
-                               checked="@_showOnlyCompatibleModels"
-                               @onchange="OnCompatibleModelsToggleChanged" />
-                        <span>Compatible models only (text + tools)</span>
-                    </label>
-                }
-                @if (modelCatalogView.ShowCategoryFilter)
-                {
-                    <div class="agent-model-category-group">
-                        <label class="forge-field-label agent-model-category-label" for="select-model-category">Model Group</label>
-                        <select id="select-model-category"
-                                class="forge-input agent-model-category-select"
-                                value="@modelCatalogView.SelectedCategoryKey"
-                                @onchange="OnModelCategoryChanged">
-                            <option value="@OpenAiModelGroupingHelper.AllCategoryKey">
-                                @AgentProfileModelCatalogHelper.FormatAllCategoryOptionLabel(modelCatalogView)
-                            </option>
-                            @foreach (var group in modelCatalogView.AllFilterableGroups)
-                            {
-                                <option value="@group.Key">@group.DisplayLabel</option>
-                            }
-                        </select>
-                    </div>
-                }
-            </div>
+            <ModelCatalogFilterBar ViewState="modelCatalogView"
+                                   InlineDivider="true"
+                                   ShowOnlyCompatibleModelsChanged="OnCompatibleModelsChanged"
+                                   SelectedCategoryKeyChanged="OnModelCategoryChanged" />
         }
 
         @{
@@ -331,33 +305,7 @@
                                                         <select class="forge-input matrix-model-select matrix-control-mono"
                                                                 value="@cell.ModelName"
                                                                 @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())">
-                                                            @if (!string.IsNullOrWhiteSpace(cell.ModelName) && !AgentProfileModelCatalogHelper.IsModelInDisplayedCatalog(cell.ModelName, modelCatalogView))
-                                                            {
-                                                                <option value="@cell.ModelName">@cell.ModelName (Configured)</option>
-                                                            }
-                                                            @if (modelCatalogView.DisplayedModels.Count == 0)
-                                                            {
-                                                                <option value="" disabled>No matching models (adjust filter above)</option>
-                                                            }
-                                                            else if (modelCatalogView.UseOptGroups)
-                                                            {
-                                                                @foreach (var group in modelCatalogView.DisplayedGroups)
-                                                                {
-                                                                    <optgroup label="@group.DisplayLabel">
-                                                                        @foreach (var m in group.Models)
-                                                                        {
-                                                                            <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                                                        }
-                                                                    </optgroup>
-                                                                }
-                                                            }
-                                                            else
-                                                            {
-                                                                @foreach (var m in modelCatalogView.DisplayedModels)
-                                                                {
-                                                                    <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                                                }
-                                                            }
+                                                            <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@cell.ModelName" />
                                                         </select>
                                                     }
                                                     else
@@ -541,33 +489,7 @@
                                 @if (_availableModels.Count > 0 && !IsCustomModel(profile.Id))
                                 {
                                     <select class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)">
-                                        @if (!string.IsNullOrWhiteSpace(profile.ModelName) && !AgentProfileModelCatalogHelper.IsModelInDisplayedCatalog(profile.ModelName, modelCatalogView))
-                                        {
-                                            <option value="@profile.ModelName">@profile.ModelName (Configured)</option>
-                                        }
-                                        @if (modelCatalogView.DisplayedModels.Count == 0)
-                                        {
-                                            <option value="" disabled>No matching models (adjust filter above)</option>
-                                        }
-                                        else if (modelCatalogView.UseOptGroups)
-                                        {
-                                            @foreach (var group in modelCatalogView.DisplayedGroups)
-                                            {
-                                                <optgroup label="@group.DisplayLabel">
-                                                    @foreach (var m in group.Models)
-                                                    {
-                                                        <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                                    }
-                                                </optgroup>
-                                            }
-                                        }
-                                        else
-                                        {
-                                            @foreach (var m in modelCatalogView.DisplayedModels)
-                                            {
-                                                <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                            }
-                                        }
+                                        <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@profile.ModelName" />
                                     </select>
                                 }
                                  else
@@ -767,8 +689,7 @@
     private bool _isLoadingModels = true;
     private bool _isLoadingAcp = true;
     private bool _showAcpLoginModal;
-    private bool _showOnlyCompatibleModels = true;
-    private string _selectedModelCategory = OpenAiModelGroupingHelper.AllCategoryKey;
+    private readonly ModelCatalogFilterState _modelFilterState = new();
     private bool _isSaving;
     private bool _isDetecting;
     private int? _lastLoadedWorkspaceId;
@@ -808,25 +729,13 @@
     private void ToggleAcpLoginModal() => _showAcpLoginModal = !_showAcpLoginModal;
 
     private AgentProfileModelCatalogViewState GetModelCatalogViewState() =>
-        AgentProfileModelCatalogHelper.BuildViewState(_availableModels, _providerType, _showOnlyCompatibleModels, _selectedModelCategory);
+        _modelFilterState.BuildViewState(_availableModels, _providerType);
 
-    private void OnCompatibleModelsToggleChanged(ChangeEventArgs e)
-    {
-        _showOnlyCompatibleModels = e.Value switch
-        {
-            bool b => b,
-            string s when bool.TryParse(s, out var parsed) => parsed,
-            _ => !_showOnlyCompatibleModels
-        };
-        _selectedModelCategory = GetModelCatalogViewState().SelectedCategoryKey;
-    }
+    private void OnCompatibleModelsChanged(bool showOnlyCompatible) =>
+        _modelFilterState.SetShowOnlyCompatibleModels(showOnlyCompatible, _availableModels, _providerType);
 
-    private void OnModelCategoryChanged(ChangeEventArgs e)
-    {
-        _selectedModelCategory = string.IsNullOrWhiteSpace(e.Value?.ToString())
-            ? OpenAiModelGroupingHelper.AllCategoryKey
-            : e.Value!.ToString()!;
-    }
+    private void OnModelCategoryChanged(string categoryKey) =>
+        _modelFilterState.SetSelectedCategoryKey(categoryKey);
 
     private async Task TestAcpConnectionAsync()
     {
@@ -976,7 +885,7 @@
             var models = await ModelCatalogService.GetAvailableModelsAsync();
             _availableModels = models.ToList();
             _isOllamaOnline = _availableModels.Count > 0;
-            _selectedModelCategory = GetModelCatalogViewState().SelectedCategoryKey;
+            _modelFilterState.NormalizeCategory(_availableModels, _providerType);
             foreach (var m in _availableModels)
             {
                 if (m.ContextWindowTokens.HasValue)

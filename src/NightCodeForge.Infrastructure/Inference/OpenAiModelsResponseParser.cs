@@ -18,9 +18,16 @@ public static class OpenAiModelsResponseParser
 
     public static IReadOnlyList<AvailableModelInfo> Parse(string jsonContent, int? defaultContextTokens = null)
     {
+        TryParse(jsonContent, defaultContextTokens, out var models);
+        return models;
+    }
+
+    public static bool TryParse(string jsonContent, int? defaultContextTokens, out IReadOnlyList<AvailableModelInfo> models)
+    {
+        models = Array.Empty<AvailableModelInfo>();
         if (string.IsNullOrWhiteSpace(jsonContent))
         {
-            return Array.Empty<AvailableModelInfo>();
+            return false;
         }
 
         try
@@ -43,7 +50,7 @@ public static class OpenAiModelsResponseParser
             }
             else
             {
-                return Array.Empty<AvailableModelInfo>();
+                return false;
             }
 
             var results = new List<AvailableModelInfo>();
@@ -145,11 +152,13 @@ public static class OpenAiModelsResponseParser
                     SupportsTools: supportsTools));
             }
 
-            return results;
+            models = results;
+            return true;
         }
         catch (JsonException)
         {
-            return Array.Empty<AvailableModelInfo>();
+            models = Array.Empty<AvailableModelInfo>();
+            return false;
         }
     }
 
