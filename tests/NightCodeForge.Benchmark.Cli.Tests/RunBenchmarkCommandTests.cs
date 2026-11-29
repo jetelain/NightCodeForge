@@ -7,6 +7,7 @@ using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Infrastructure.Inference;
 
 namespace NightCodeForge.Benchmark.Cli.Tests;
 
@@ -323,6 +324,7 @@ public sealed class RunBenchmarkCommandTests : IDisposable
             provenanceProvider.Object,
             envProvider.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var options = new RunCommandOptions

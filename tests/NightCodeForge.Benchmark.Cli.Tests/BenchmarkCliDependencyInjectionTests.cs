@@ -16,6 +16,7 @@ using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Execution;
+using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Infrastructure.Telemetry;
 
 namespace NightCodeForge.Benchmark.Cli.Tests;
@@ -79,6 +80,7 @@ public sealed class BenchmarkCliDependencyInjectionTests
         var chatClientFactory = sp.GetRequiredService<ILlmChatClientFactory>();
         var gatewayService = sp.GetRequiredService<ILlmGatewayService>();
         var catalogService = sp.GetRequiredService<ILlmModelCatalogService>();
+        var preloadService = sp.GetRequiredService<ILlmModelPreloadService>();
         var attachmentRepo = sp.GetRequiredService<ITaskAttachmentRepository>();
         var webSearchService = sp.GetRequiredService<IWebSearchService>();
         var secretStore = sp.GetRequiredService<IApiKeySecretStore>();
@@ -101,6 +103,15 @@ public sealed class BenchmarkCliDependencyInjectionTests
         Assert.NotNull(chatClientFactory);
         Assert.NotNull(gatewayService);
         Assert.NotNull(catalogService);
+        Assert.NotNull(preloadService);
+        var expectedPreloadType = providerType switch
+        {
+            LlmProviderType.Ollama => typeof(OllamaModelPreloadService),
+            LlmProviderType.OllamaRouter => typeof(OllamaRouterModelPreloadService),
+            LlmProviderType.OpenAiCompatible => typeof(NoOpModelPreloadService),
+            _ => throw new ArgumentOutOfRangeException(nameof(providerType), providerType, null)
+        };
+        Assert.IsType(expectedPreloadType, preloadService);
         Assert.NotNull(attachmentRepo);
         Assert.NotNull(webSearchService);
         Assert.NotNull(secretStore);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -6,9 +7,11 @@ using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow.Filtering;
 using NightCodeForge.Infrastructure.Execution;
+using NightCodeForge.Infrastructure.Inference;
 using Pmad.AI.Tools;
 
 namespace NightCodeForge.Benchmark.Cli.Tests.Engine;
@@ -120,6 +123,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             envProvider.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var candidate = new BenchmarkModelCandidate
@@ -242,6 +246,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             envProvider.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -318,6 +323,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await Assert.ThrowsAsync<BenchmarkException>(() => runner.RunAsync(new BenchmarkRunRequest
@@ -525,6 +531,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -600,6 +607,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var candidate = new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" };
@@ -685,6 +693,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -768,6 +777,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -868,6 +878,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -944,6 +955,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1027,6 +1039,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1154,6 +1167,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await runner.RunAsync(new BenchmarkRunRequest
@@ -1258,6 +1272,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1348,6 +1363,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1494,6 +1510,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1569,6 +1586,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await runner.RunAsync(new BenchmarkRunRequest
@@ -1644,6 +1662,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             preflight.Object,
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1714,6 +1733,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1784,6 +1804,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2082,6 +2103,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             provenance.Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2237,5 +2259,567 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
 
         Assert.Equal(expected, deserialized);
         Assert.Equal(expected.GetHashCode(), deserialized!.GetHashCode());
+    }
+
+    [Theory]
+    [InlineData(LlmProviderType.Ollama, -1, OllamaRoutingTarget.Auto, null)]
+    [InlineData(LlmProviderType.OllamaRouter, null, OllamaRoutingTarget.Remote, "Remote")]
+    [InlineData(LlmProviderType.OllamaRouter, null, OllamaRoutingTarget.Local, "Local")]
+    [InlineData(LlmProviderType.OllamaRouter, null, OllamaRoutingTarget.Cloud, "Cloud")]
+    public async Task RunAsync_PreloadsEachCandidateOnceBeforeItsInstances(
+        LlmProviderType providerType,
+        int? expectedKeepAliveSeconds,
+        OllamaRoutingTarget routingTarget,
+        string? expectedPreloadTarget)
+    {
+        var datasetPath = Path.Combine(_tempDir, $"preload-{providerType}-{routingTarget}.jsonl");
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""",
+            """{"instance_id":"inst-2","language":"csharp","repo":"owner/repo","base_commit":"c2","problem_statement":"Fix 2"}"""
+        ]));
+
+        var wks1 = Path.Combine(_tempDir, $"wks1-{Guid.NewGuid():N}");
+        var wks2 = Path.Combine(_tempDir, $"wks2-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(wks1);
+        Directory.CreateDirectory(wks2);
+
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "inst-1"), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks1, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "inst-2"), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-2", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks2, BaseCommit = "c2" });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/A.cs b/A.cs\n+fix");
+
+        var events = new ConcurrentQueue<string>();
+        var preloadCalls = new List<(string Model, ModelPreloadOptions? Options)>();
+        var preloadService = new Mock<ILlmModelPreloadService>();
+        preloadService
+            .Setup(p => p.PreloadModelAsync(It.IsAny<string>(), It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, ModelPreloadOptions?, CancellationToken>((model, opts, _) =>
+            {
+                preloadCalls.Add((model, opts));
+                events.Enqueue($"preload:{model}");
+            })
+            .ReturnsAsync((string model, ModelPreloadOptions? _, CancellationToken _) =>
+                new ModelPreloadResult(true, model, SelectedTarget: "node-1", PreloadDurationMs: 250));
+
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>((ctx, _) =>
+            {
+                events.Enqueue($"run:{ctx.Profile.ModelName}");
+                return Task.FromResult(AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done"));
+            });
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(providerType, "http://localhost:11434", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, providerType, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            preloadService.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-test",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, $"out-{Guid.NewGuid():N}"),
+            ProviderType = providerType,
+            Endpoint = "http://localhost:11434",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Concurrency = 2,
+            Candidates =
+            [
+                new BenchmarkModelCandidate
+                {
+                    CandidateId = "cand-a",
+                    ModelName = "model-a:latest",
+                    ContextWindowTokens = 65536,
+                    RoutingTarget = routingTarget
+                },
+                new BenchmarkModelCandidate
+                {
+                    CandidateId = "cand-b",
+                    ModelName = "model-b:latest",
+                    ContextWindowTokens = 32768,
+                    RoutingTarget = routingTarget
+                }
+            ]
+        });
+
+        Assert.Equal(4, report.Results.Count);
+        Assert.Equal(2, preloadCalls.Count);
+        Assert.Equal("model-a:latest", preloadCalls[0].Model);
+        Assert.Equal(expectedKeepAliveSeconds, preloadCalls[0].Options?.KeepAliveSeconds);
+        Assert.Equal(65536, preloadCalls[0].Options?.ContextIntentTokens);
+        Assert.Equal(expectedPreloadTarget, preloadCalls[0].Options?.Target);
+        Assert.Equal("benchmark-preload", preloadCalls[0].Options?.StageId);
+
+        Assert.Equal("model-b:latest", preloadCalls[1].Model);
+        Assert.Equal(expectedKeepAliveSeconds, preloadCalls[1].Options?.KeepAliveSeconds);
+        Assert.Equal(32768, preloadCalls[1].Options?.ContextIntentTokens);
+        Assert.Equal(expectedPreloadTarget, preloadCalls[1].Options?.Target);
+        Assert.Equal("benchmark-preload", preloadCalls[1].Options?.StageId);
+
+        var orderedEvents = events.ToArray();
+        Assert.Equal("preload:model-a:latest", orderedEvents[0]);
+        Assert.Equal("run:model-a:latest", orderedEvents[1]);
+        Assert.Equal("run:model-a:latest", orderedEvents[2]);
+        Assert.Equal("preload:model-b:latest", orderedEvents[3]);
+        Assert.Equal("run:model-b:latest", orderedEvents[4]);
+        Assert.Equal("run:model-b:latest", orderedEvents[5]);
+    }
+
+    [Fact]
+    public async Task RunAsync_SkipsPreloadWhenAllCandidateInstancesAreResumed()
+    {
+        var datasetPath = Path.Combine(_tempDir, "preload-resume.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""");
+
+        var resumeDir = Path.Combine(_tempDir, "resume-src");
+        Directory.CreateDirectory(resumeDir);
+        var priorReport = new BenchmarkRunReport
+        {
+            SuiteName = "preload-resume",
+            DatasetPath = datasetPath,
+            Provenance = new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null),
+            Results =
+            [
+                new BenchmarkInstanceResult
+                {
+                    InstanceId = "inst-1",
+                    CandidateId = "cand-done",
+                    ModelName = "done-model:latest",
+                    Category = BenchmarkProblemCategory.Implementation,
+                    Language = "csharp",
+                    Outcome = BenchmarkInstanceOutcome.Passed,
+                    DeterministicScore = 1.0
+                }
+            ]
+        };
+        await File.WriteAllTextAsync(
+            Path.Combine(resumeDir, BenchmarkPaths.ResultsFileName),
+            JsonSerializer.Serialize(priorReport, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
+            }));
+
+        var wks = Path.Combine(_tempDir, "wks-resume");
+        Directory.CreateDirectory(wks);
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(wks, "c1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/A.cs b/A.cs\n+fix");
+
+        var preloadService = new Mock<ILlmModelPreloadService>();
+        preloadService
+            .Setup(p => p.PreloadModelAsync(It.IsAny<string>(), It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string model, ModelPreloadOptions? _, CancellationToken _) => new ModelPreloadResult(true, model));
+
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done"));
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.Ollama, "http://localhost:11434", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(priorReport.Provenance);
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            preloadService.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-resume",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-resume"),
+            ResumeFromDir = resumeDir,
+            ProviderType = LlmProviderType.Ollama,
+            Endpoint = "http://localhost:11434",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates =
+            [
+                new BenchmarkModelCandidate { CandidateId = "cand-done", ModelName = "done-model:latest" },
+                new BenchmarkModelCandidate { CandidateId = "cand-todo", ModelName = "todo-model:latest" }
+            ]
+        });
+
+        Assert.Equal(2, report.Results.Count);
+        preloadService.Verify(p => p.PreloadModelAsync("done-model:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()), Times.Never);
+        preloadService.Verify(p => p.PreloadModelAsync("todo-model:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunAsync_ContinuesWhenPreloadReturnsFailure()
+    {
+        var datasetPath = Path.Combine(_tempDir, "preload-fail.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""");
+
+        var wks = Path.Combine(_tempDir, "wks-fail");
+        Directory.CreateDirectory(wks);
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(wks, "c1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/A.cs b/A.cs\n+fix");
+
+        var preloadService = new Mock<ILlmModelPreloadService>();
+        preloadService
+            .Setup(p => p.PreloadModelAsync("m1:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelPreloadResult(false, "m1:latest", Reason: "HTTP 503"));
+
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done"));
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.Ollama, "http://localhost:11434", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            preloadService.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var progressMessages = new List<string>();
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-fail",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-fail"),
+            ProviderType = LlmProviderType.Ollama,
+            Endpoint = "http://localhost:11434",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1:latest" }],
+            ProgressCallback = progressMessages.Add
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        Assert.Contains(progressMessages, m => m.Contains("[PRELOAD] Warning: m1:latest preload did not succeed (HTTP 503); continuing with lazy load.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_SkipsPreloadWhenJitModelPreloadFlagIsDisabled()
+    {
+        var datasetPath = Path.Combine(_tempDir, "preload-disabled.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""");
+
+        var wks = Path.Combine(_tempDir, "wks-preload-disabled");
+        Directory.CreateDirectory(wks);
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(wks, "c1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/A.cs b/A.cs\n+fix");
+
+        var preloadService = new Mock<ILlmModelPreloadService>();
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done"));
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var optFlags = new LocalOptimizationFlags { JitModelPreload = false };
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.Ollama, "http://localhost:11434", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, optFlags));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            preloadService.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-disabled",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-preload-disabled"),
+            ProviderType = LlmProviderType.Ollama,
+            Endpoint = "http://localhost:11434",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1:latest", OptimizationFlags = optFlags }]
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        preloadService.Verify(p => p.PreloadModelAsync(It.IsAny<string>(), It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_OmitsNonPositiveContextWindowAndFormatsNullPreloadDuration()
+    {
+        var datasetPath = Path.Combine(_tempDir, "preload-null-dur.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""");
+
+        var wks = Path.Combine(_tempDir, "wks-null-dur");
+        Directory.CreateDirectory(wks);
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(wks, "c1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/A.cs b/A.cs\n+fix");
+
+        ModelPreloadOptions? capturedOptions = null;
+        var preloadService = new Mock<ILlmModelPreloadService>();
+        preloadService
+            .Setup(p => p.PreloadModelAsync("m1:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, ModelPreloadOptions?, CancellationToken>((_, opts, _) => capturedOptions = opts)
+            .ReturnsAsync(new ModelPreloadResult(true, "m1:latest", SelectedTarget: "Cloud / OpenAI-Compatible", PreloadDurationMs: null));
+
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done"));
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.OpenAiCompatible, "https://api.openai.com/v1", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.OpenAiCompatible, "https://api.openai.com/v1", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            preloadService.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var progressMessages = new List<string>();
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-null-dur",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-null-dur"),
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            Endpoint = "https://api.openai.com/v1",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1:latest", ContextWindowTokens = 0 }],
+            ProgressCallback = progressMessages.Add
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        Assert.NotNull(capturedOptions);
+        Assert.Null(capturedOptions!.ContextIntentTokens);
+        Assert.Contains("[PRELOAD] Ready: m1:latest (Cloud / OpenAI-Compatible)", progressMessages);
+        Assert.DoesNotContain(progressMessages, m => m.Contains("0 ms", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_ContinuesWhenPreloadThrowsUnexpectedException()
+    {
+        var datasetPath = Path.Combine(_tempDir, "preload-throws.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""");
+
+        var wks = Path.Combine(_tempDir, "wks-throws");
+        Directory.CreateDirectory(wks);
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(wks, "c1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/A.cs b/A.cs\n+fix");
+
+        var preloadService = new Mock<ILlmModelPreloadService>();
+        preloadService
+            .Setup(p => p.PreloadModelAsync("m1:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Router offline"));
+
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Completed(new AgentRunMetrics(50, 10, 10, 20), summary: "Done"));
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.BareHost, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.OllamaRouter, "http://localhost:11435", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.OllamaRouter, "http://localhost:11435", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            preloadService.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var progressMessages = new List<string>();
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-throws",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-throws"),
+            ProviderType = LlmProviderType.OllamaRouter,
+            Endpoint = "http://localhost:11435",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1:latest" }],
+            ProgressCallback = progressMessages.Add
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        Assert.Contains(progressMessages, m => m.Contains("[PRELOAD] Warning: m1:latest preload failed (Router offline); continuing with lazy load.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_PropagatesCancellationAndPauseFromPreload()
+    {
+        var datasetPath = Path.Combine(_tempDir, "preload-cancel-pause.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix 1"}""");
+
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        var harness = new Mock<IAgentHarness>();
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+        var verifier = new Mock<IBenchmarkVerifier>();
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.OllamaRouter, "http://localhost:11435", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.BareHost, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "sha", "main", DateTimeOffset.UtcNow, LlmProviderType.OllamaRouter, "http://localhost:11435", true, null));
+
+        // 1. OperationsPausedException propagates
+        var pausedPreload = new Mock<ILlmModelPreloadService>();
+        pausedPreload
+            .Setup(p => p.PreloadModelAsync("m1:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationsPausedException("Paused"));
+
+        var pausedRunner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            pausedPreload.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        await Assert.ThrowsAsync<OperationsPausedException>(() => pausedRunner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-pause",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-pause"),
+            ProviderType = LlmProviderType.OllamaRouter,
+            Endpoint = "http://localhost:11435",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1:latest" }]
+        }));
+
+        // 2. OperationCanceledException propagates when CancellationToken is cancelled
+        using var cts = new CancellationTokenSource();
+        var cancelledPreload = new Mock<ILlmModelPreloadService>();
+        cancelledPreload
+            .Setup(p => p.PreloadModelAsync("m1:latest", It.IsAny<ModelPreloadOptions?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, ModelPreloadOptions?, CancellationToken>((_, _, _) => cts.Cancel())
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+
+        var cancelledRunner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            cancelledPreload.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => cancelledRunner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "preload-cancel",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-cancel"),
+            ProviderType = LlmProviderType.OllamaRouter,
+            Endpoint = "http://localhost:11435",
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1:latest" }]
+        }, cts.Token));
+
+        harness.Verify(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

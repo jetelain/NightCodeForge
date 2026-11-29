@@ -10,6 +10,9 @@
 
 .EXAMPLE
     .\benchmarks\run-benchmark.ps1 -Category implementation -NoBuild
+
+.EXAMPLE
+    .\benchmarks\run-benchmark.ps1 -Suite v1-full -Resume "$env:USERPROFILE\.nightcodeforge\benchmarks\results\v1-full-model-20261128-210000"
 #>
 [CmdletBinding()]
 param(
@@ -23,6 +26,7 @@ param(
     [int]$Concurrency = 1,
     [string]$Category = "",
     [string]$OutDir = "",
+    [string]$Resume = "",
     [switch]$NoVerify,
     [switch]$NoBuild,
     [switch]$CleanContainers
@@ -63,6 +67,27 @@ if ([string]::IsNullOrWhiteSpace($Manifest)) {
 elseif (-not (Test-Path -LiteralPath $Manifest -PathType Leaf)) {
     Write-Error "Benchmark manifest not found: $Manifest"
     exit 1
+}
+
+if (-not [string]::IsNullOrWhiteSpace($Resume)) {
+    $Resume = $Resume.Trim()
+    if (-not (Test-Path -LiteralPath $Resume -PathType Container)) {
+        Write-Error "Benchmark resume directory not found: $Resume"
+        exit 1
+    }
+    $resolvedResume = (Resolve-Path -LiteralPath $Resume).Path
+    if ($resolvedResume -ne [System.IO.Path]::GetPathRoot($resolvedResume)) {
+        $resolvedResume = $resolvedResume.TrimEnd('\', '/')
+    }
+    $Resume = $resolvedResume
+    $resumeResultsPath = Join-Path $Resume "results.json"
+    if (-not (Test-Path -LiteralPath $resumeResultsPath -PathType Leaf)) {
+        Write-Error "Benchmark resume directory does not contain results.json: $Resume"
+        exit 1
+    }
+    if ([string]::IsNullOrWhiteSpace($OutDir)) {
+        $OutDir = $Resume
+    }
 }
 
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
@@ -112,6 +137,10 @@ if (-not $NoVerify) {
 
 if (-not [string]::IsNullOrWhiteSpace($Category)) {
     $dotnetArgs += @("--category", $Category)
+}
+
+if (-not [string]::IsNullOrWhiteSpace($Resume)) {
+    $dotnetArgs += @("--resume", $Resume)
 }
 
 Write-Output "OUT_DIR=$OutDir"

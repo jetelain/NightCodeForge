@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Crucible;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Infrastructure.Execution;
 using NightCodeForge.Infrastructure.Git;
@@ -24,6 +26,8 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 {
     private const int MaxInlineReviewDiffChars = 32_000;
     private const int MaxTaskTitleLength = 80;
+    private const string PreloadStageId = "benchmark-preload";
+    private const int OllamaIndefiniteKeepAliveSeconds = -1;
 
     [GeneratedRegex(@"\bcsnav\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CsNavInvocationRegex();
@@ -51,6 +55,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
     private readonly IBenchmarkProvenanceProvider _provenanceProvider;
     private readonly IExecutionEnvironmentProvider _envProvider;
     private readonly IBenchmarkToolchainPreflightValidator _toolchainPreflightValidator;
+    private readonly ILlmModelPreloadService _modelPreloadService;
     private readonly ILogger<CrucibleBenchmarkRunner> _logger;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _predictionFileLocks = new(StringComparer.OrdinalIgnoreCase);
 
@@ -62,6 +67,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         IBenchmarkProvenanceProvider provenanceProvider,
         IExecutionEnvironmentProvider envProvider,
         IBenchmarkToolchainPreflightValidator toolchainPreflightValidator,
+        ILlmModelPreloadService modelPreloadService,
         ILogger<CrucibleBenchmarkRunner> logger)
     {
         _datasetLoader = datasetLoader ?? throw new ArgumentNullException(nameof(datasetLoader));
@@ -71,6 +77,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         _provenanceProvider = provenanceProvider ?? throw new ArgumentNullException(nameof(provenanceProvider));
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _toolchainPreflightValidator = toolchainPreflightValidator ?? throw new ArgumentNullException(nameof(toolchainPreflightValidator));
+        _modelPreloadService = modelPreloadService ?? throw new ArgumentNullException(nameof(modelPreloadService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -196,9 +203,15 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
         var collectedResults = new ConcurrentBag<BenchmarkInstanceResult>(resumedByKey.Values);
 
-        var workItems = new List<(BenchmarkModelCandidate Candidate, BenchmarkInstance Instance)>();
+        var reportPath = Path.Combine(request.OutputDirectory, BenchmarkPaths.ResultsFileName);
+        using var reportWriteLock = new SemaphoreSlim(1, 1);
+
+        int maxConcurrency = Math.Max(1, request.Concurrency);
+        using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+
         foreach (var candidate in request.Candidates)
         {
+            var candidateInstances = new List<BenchmarkInstance>();
             foreach (var instance in selectedInstances)
             {
                 if (resumedByKey.ContainsKey((candidate.CandidateId, instance.InstanceId)))
@@ -207,42 +220,44 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                     continue;
                 }
 
-                workItems.Add((candidate, instance));
+                candidateInstances.Add(instance);
             }
+
+            if (candidateInstances.Count == 0)
+            {
+                continue;
+            }
+
+            await PreloadCandidateModelAsync(candidate, request, cancellationToken).ConfigureAwait(false);
+
+            var tasks = candidateInstances.Select(async instance =>
+            {
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    var result = await RunSingleEvaluationAsync(
+                        crucibleHarness,
+                        candidate,
+                        instance,
+                        request,
+                        cancellationToken).ConfigureAwait(false);
+                    collectedResults.Add(result);
+                    await PersistReportSnapshotAsync(
+                        reportPath,
+                        request,
+                        provenance,
+                        collectedResults,
+                        reportWriteLock,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            });
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
-
-        var reportPath = Path.Combine(request.OutputDirectory, BenchmarkPaths.ResultsFileName);
-        using var reportWriteLock = new SemaphoreSlim(1, 1);
-
-        int maxConcurrency = Math.Max(1, request.Concurrency);
-        using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
-        var tasks = workItems.Select(async item =>
-        {
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var result = await RunSingleEvaluationAsync(
-                    crucibleHarness,
-                    item.Candidate,
-                    item.Instance,
-                    request,
-                    cancellationToken).ConfigureAwait(false);
-                collectedResults.Add(result);
-                await PersistReportSnapshotAsync(
-                    reportPath,
-                    request,
-                    provenance,
-                    collectedResults,
-                    reportWriteLock,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        });
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
 
         return await PersistReportSnapshotAsync(
             reportPath,
@@ -251,6 +266,62 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             collectedResults,
             reportWriteLock,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PreloadCandidateModelAsync(
+        BenchmarkModelCandidate candidate,
+        BenchmarkRunRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (candidate.OptimizationFlags is { JitModelPreload: false })
+        {
+            return;
+        }
+
+        var preloadOptions = new ModelPreloadOptions(
+            KeepAliveSeconds: request.ProviderType == LlmProviderType.Ollama ? OllamaIndefiniteKeepAliveSeconds : null,
+            ContextIntentTokens: candidate.ContextWindowTokens is > 0 ? candidate.ContextWindowTokens : null,
+            Target: candidate.RoutingTarget != OllamaRoutingTarget.Auto ? candidate.RoutingTarget.ToString() : null,
+            StageId: PreloadStageId);
+
+        request.ProgressCallback?.Invoke($"[PRELOAD] {candidate.EffectiveDisplayName} ({candidate.ModelName})...");
+
+        ModelPreloadResult preloadResult;
+        try
+        {
+            preloadResult = await _modelPreloadService
+                .PreloadModelAsync(candidate.ModelName, preloadOptions, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationsPausedException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Model preload threw an unexpected exception for '{ModelName}'; continuing with lazy load.", candidate.ModelName);
+            request.ProgressCallback?.Invoke($"[PRELOAD] Warning: {candidate.ModelName} preload failed ({ex.Message}); continuing with lazy load.");
+            return;
+        }
+
+        if (preloadResult.Success)
+        {
+            var targetText = string.IsNullOrWhiteSpace(preloadResult.SelectedTarget) ? "default" : preloadResult.SelectedTarget;
+            var detailText = preloadResult.PreloadDurationMs.HasValue
+                ? $"{targetText}, {preloadResult.PreloadDurationMs.Value.ToString("N0", CultureInfo.InvariantCulture)} ms"
+                : targetText;
+            request.ProgressCallback?.Invoke($"[PRELOAD] Ready: {candidate.ModelName} ({detailText})");
+        }
+        else
+        {
+            var reasonText = string.IsNullOrWhiteSpace(preloadResult.Reason) ? "unknown" : preloadResult.Reason;
+            _logger.LogWarning("Model preload did not succeed for '{ModelName}': {Reason}", candidate.ModelName, reasonText);
+            request.ProgressCallback?.Invoke($"[PRELOAD] Warning: {candidate.ModelName} preload did not succeed ({reasonText}); continuing with lazy load.");
+        }
     }
 
     private static async Task<BenchmarkRunReport> PersistReportSnapshotAsync(
