@@ -362,6 +362,36 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
     }
 
     [Fact]
+    public async Task LlmJudge_OmitsMaxOutputTokens_OnChatOptions()
+    {
+        ChatOptions? capturedOptions = null;
+        var factory = new Mock<IBenchmarkJudgeClientFactory>();
+        var client = new Mock<IChatClient>();
+        factory.Setup(f => f.CreateJudgeClient(It.IsAny<BenchmarkJudgeConfig>())).Returns(client.Object);
+
+        client.Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken>((_, opts, _) => capturedOptions = opts)
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, """{"score": 0.9, "rationale": "Solid review."}""")));
+
+        var judge = new BenchmarkLlmJudge(factory.Object, NullLogger<BenchmarkLlmJudge>.Instance);
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "cr-opts",
+            Repo = "a/b",
+            BaseCommit = "c",
+            ProblemStatement = "p",
+            CandidatePatch = "diff",
+            ExpectedVerdict = "Approve"
+        };
+
+        var result = await judge.EvaluateCodeReviewAsync(instance, new BenchmarkAgentOutcome(), new BenchmarkJudgeConfig { ModelName = "judge" });
+
+        Assert.Equal(0.9, result.Score);
+        Assert.NotNull(capturedOptions);
+        Assert.Null(capturedOptions!.MaxOutputTokens);
+    }
+
+    [Fact]
     public async Task VerifyAsync_Implementation_MultiProjectTrx_BareHostWorkingDir_AndIgnoresStaleTestResults()
     {
         var workspaceDir = Path.Combine(_tempDir, "wks-multi-trx");

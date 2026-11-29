@@ -1030,6 +1030,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var defaultControl = cut.Find("#select-default-model");
         Assert.Equal("INPUT", defaultControl.TagName);
         Assert.DoesNotContain("qwen2.5-coder:32b", cut.Markup);
+        Assert.Equal(0, _openAiProbeService.CallCount);
     }
 
     [Fact]

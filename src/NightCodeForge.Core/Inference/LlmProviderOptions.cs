@@ -43,8 +43,7 @@ public class LlmProviderOptions : ILlmProviderOptions
     }
 
     public const int DefaultContextWindowTokens = 131072;
-    public const int DefaultMaxOutputTokens = 16384;
-    public const double DefaultStreamIdleTimeoutMinutes = 15; // Enough for 16384 tokens at ~20 tok/s (minimum recommended)
+    public const double DefaultStreamIdleTimeoutMinutes = 15; // Generous mid-stream silence tolerance (minimum recommended)
 
     /// <summary>
     /// Baseline context window in tokens (used as fallback when provider discovery is unavailable).
@@ -52,12 +51,7 @@ public class LlmProviderOptions : ILlmProviderOptions
     public int ContextWindowTokens { get; set; } = DefaultContextWindowTokens;
 
     /// <summary>
-    /// Output token budget reserved from the context window (default: 16384).
-    /// </summary>
-    public int MaxOutputTokens { get; set; } = DefaultMaxOutputTokens;
-
-    /// <summary>
-    /// Maximum silence interval in minutes between consecutive streamed chunks once generation has started (default: 10 minutes).
+    /// Maximum silence interval in minutes between consecutive streamed chunks once generation has started (default: 15 minutes).
     /// </summary>
     public double StreamIdleTimeoutMinutes { get; set; } = DefaultStreamIdleTimeoutMinutes;
 

@@ -978,4 +978,37 @@ public class CrucibleConversationCoordinatorTests : IDisposable
         Assert.Equal(4, entries.Count);
         Assert.Equal([t0, tTool, tResult, tFinal], entries.Select(e => e.Timestamp).ToArray());
     }
+
+    [Fact]
+    public void BuildTranscriptEntries_ReasoningOnlyInterruptedAssistantTurn_DoesNotEmitBlankAssistantOrStealNextAssistantTimestamp()
+    {
+        var t0 = new DateTime(2026, 11, 24, 19, 0, 0, DateTimeKind.Utc);
+        var tThinking = t0.AddSeconds(4);
+        var tNudge = t0.AddSeconds(5);
+        var tFinal = t0.AddSeconds(12);
+
+        var chatHistory = new List<ChatMessage>
+        {
+            new(ChatRole.User, "Investigate bug"),
+            new(ChatRole.Assistant, new List<AIContent> { new TextReasoningContent("partial thought") }),
+            new(ChatRole.User, CrucibleAgentHarness.TruncationContinuationPrompt),
+            new(ChatRole.Assistant, "Completed.")
+        };
+
+        var trackedTurns = new List<ConversationTurn>
+        {
+            new() { TurnIndex = 0, Role = StageTurnRole.Thinking, ThinkingTrace = "partial thought", Content = "partial thought", Timestamp = tThinking },
+            new() { TurnIndex = 1, Role = StageTurnRole.User, Content = CrucibleAgentHarness.TruncationContinuationPrompt, Timestamp = tNudge },
+            new() { TurnIndex = 2, Role = StageTurnRole.Assistant, Content = "Completed.", Timestamp = tFinal }
+        };
+
+        var entries = CrucibleConversationCoordinator.BuildTranscriptEntries(
+            chatHistory,
+            trackedTurns: trackedTurns,
+            stageStartedAtUtc: t0);
+
+        Assert.Equal(4, entries.Count);
+        Assert.Equal(["user", "THINKING", "user", "assistant"], entries.Select(e => e.Role).ToArray());
+        Assert.Equal([t0, tThinking, tNudge, tFinal], entries.Select(e => e.Timestamp).ToArray());
+    }
 }

@@ -766,4 +766,27 @@ public class ConversationHistorySerializerTests
         Assert.Equal("assistant", items[5].Role);
         Assert.Equal("Done.", items[5].Text);
     }
+
+    [Fact]
+    public void Serialize_OmitsWhitespaceOnlyAssistantAndThinkingTurns_WhilePreservingValidTurns()
+    {
+        var turns = new List<ConversationTurn>
+        {
+            new() { TurnIndex = 0, Role = StageTurnRole.User, Content = "Implement fix" },
+            new() { TurnIndex = 1, Role = StageTurnRole.Thinking, Content = "   \t  ", ThinkingTrace = "   \t  " },
+            new() { TurnIndex = 2, Role = StageTurnRole.Assistant, Content = "  \r\n  ", ThinkingTrace = "   " },
+            new() { TurnIndex = 3, Role = StageTurnRole.Thinking, ThinkingTrace = "Real reasoning" },
+            new() { TurnIndex = 4, Role = StageTurnRole.Assistant, Content = "Done." }
+        };
+
+        var json = ConversationHistorySerializer.Serialize(turns);
+        var items = ConversationHistorySerializer.Deserialize(json);
+
+        Assert.Equal(3, items.Count);
+        Assert.Equal("user", items[0].Role);
+        Assert.Equal("assistant", items[1].Role);
+        Assert.Equal("Real reasoning", items[1].Contents![0].Text);
+        Assert.Equal("assistant", items[2].Role);
+        Assert.Equal("Done.", items[2].Text);
+    }
 }

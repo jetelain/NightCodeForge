@@ -233,7 +233,6 @@ public class LlmConfigurationWriterTests : IDisposable
                 ModelId = "deepseek/deepseek-chat",
                 DisplayName = "DeepSeek Chat",
                 ContextWindowTokens = 65536,
-                MaxOutputTokens = 4096,
                 SupportsReasoning = true,
                 DefaultThinkingEffort = ThinkingEffort.High,
                 PromptCostPerMillion = 0.14m,
@@ -259,7 +258,7 @@ public class LlmConfigurationWriterTests : IDisposable
         Assert.Equal("deepseek/deepseek-chat", first["ModelId"]?.ToString());
         Assert.Equal("DeepSeek Chat", first["DisplayName"]?.ToString());
         Assert.Equal(65536, first["ContextWindowTokens"]?.GetValue<int>());
-        Assert.Equal(4096, first["MaxOutputTokens"]?.GetValue<int>());
+        Assert.False(first.ContainsKey("MaxOutputTokens"));
         Assert.True(first["SupportsReasoning"]?.GetValue<bool>());
         Assert.Equal("High", first["DefaultThinkingEffort"]?.ToString());
         Assert.Equal(0.14m, first["PromptCostPerMillion"]?.GetValue<decimal>());
@@ -538,7 +537,7 @@ public class LlmConfigurationWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveAllowedModelsAsync_NormalizesNonPositiveContextTokensAndMaxOutputTokens()
+    public async Task SaveAllowedModelsAsync_NormalizesNonPositiveContextTokens_AndOmitsMaxOutputTokens()
     {
         var options = Options.Create(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
@@ -548,8 +547,7 @@ public class LlmConfigurationWriterTests : IDisposable
             new()
             {
                 ModelId = "gpt-4o",
-                ContextWindowTokens = 0,
-                MaxOutputTokens = -10
+                ContextWindowTokens = 0
             }
         };
 
@@ -565,7 +563,7 @@ public class LlmConfigurationWriterTests : IDisposable
         var first = allowed[0] as JsonObject;
         Assert.NotNull(first);
         Assert.Equal(LlmProviderOptions.DefaultContextWindowTokens, first["ContextWindowTokens"]?.GetValue<int>());
-        Assert.Equal(LlmProviderOptions.DefaultMaxOutputTokens, first["MaxOutputTokens"]?.GetValue<int>());
+        Assert.False(first.ContainsKey("MaxOutputTokens"));
     }
 
     [Fact]

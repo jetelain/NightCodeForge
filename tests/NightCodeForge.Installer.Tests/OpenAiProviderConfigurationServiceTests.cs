@@ -201,7 +201,9 @@ public sealed class OpenAiProviderConfigurationServiceTests : IDisposable
         var allowed = updatedRoot["LlmProvider"]!["OpenAiCompatible"]!["AllowedModels"]!.AsArray();
         Assert.Equal(2, allowed.Count);
         Assert.Equal("local-coder", allowed[0]!["ModelId"]?.GetValue<string>());
+        Assert.False(allowed[0]!.AsObject().ContainsKey("MaxOutputTokens"));
         Assert.Equal("local-arch", allowed[1]!["ModelId"]?.GetValue<string>());
+        Assert.False(allowed[1]!.AsObject().ContainsKey("MaxOutputTokens"));
 
         var manualExisting = sut.TryReadExistingConfiguration(installDir);
         Assert.NotNull(manualExisting);

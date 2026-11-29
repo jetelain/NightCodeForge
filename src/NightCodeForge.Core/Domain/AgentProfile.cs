@@ -62,12 +62,6 @@ public class AgentProfile
     public int? ContextWindowTokens { get; set; }
 
     /// <summary>
-    /// Model output token ceiling per turn (mapped to num_predict in Ollama or max_tokens in OpenAI).
-    /// If null, falls back to model capability profile or global settings.
-    /// </summary>
-    public int? MaxOutputTokens { get; set; }
-
-    /// <summary>
     /// OllamaRouter target pinning policy (propagated as X-OllamaRouter-Target header).
     /// </summary>
     public OllamaRoutingTarget RoutingTarget { get; set; } = OllamaRoutingTarget.Auto;
@@ -174,7 +168,6 @@ public class AgentProfile
                 thinkingTokenBudget: ov.ThinkingTokenBudget,
                 harnessConfigurationJson: ov.HarnessConfigurationJson ?? (sameHarness ? HarnessConfigurationJson : null),
                 contextWindowTokens: ov.ContextWindowTokens ?? (sameHarness ? ContextWindowTokens : null),
-                maxOutputTokens: ov.MaxOutputTokens ?? MaxOutputTokens,
                 routingTarget: ov.RoutingTarget);
         }
 
@@ -193,7 +186,6 @@ public class AgentProfile
                 thinkingTokenBudget: effectiveArchitect.ThinkingTokenBudget,
                 harnessConfigurationJson: effectiveArchitect.HarnessConfigurationJson,
                 contextWindowTokens: effectiveArchitect.ContextWindowTokens,
-                maxOutputTokens: effectiveArchitect.MaxOutputTokens,
                 routingTarget: effectiveArchitect.RoutingTarget);
         }
 
@@ -207,7 +199,6 @@ public class AgentProfile
         int? thinkingTokenBudget,
         string? harnessConfigurationJson,
         int? contextWindowTokens,
-        int? maxOutputTokens,
         OllamaRoutingTarget routingTarget) => new()
     {
         Id = Id,
@@ -228,7 +219,6 @@ public class AgentProfile
         MaxTurns = MaxTurns,
         AllowNoTests = AllowNoTests,
         ContextWindowTokens = contextWindowTokens,
-        MaxOutputTokens = maxOutputTokens,
         RoutingTarget = routingTarget,
         DifficultyOverrides = CloneDifficultyOverrides(),
         Workspace = Workspace

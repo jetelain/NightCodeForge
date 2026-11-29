@@ -582,6 +582,11 @@ public class AppDbContext : DbContext
     public const string AddTaskAttachmentsAndLinksMigrationId = "20261117104908_AddTaskAttachmentsAndLinks";
 
     /// <summary>
+    /// Migration identifier dropping the unused MaxOutputTokens column from AgentProfiles.
+    /// </summary>
+    public const string DropAgentProfileMaxOutputTokensMigrationId = "20261129171143_DropAgentProfileMaxOutputTokens";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>

@@ -207,11 +207,6 @@ public class LlmConfigurationWriter : ILlmConfigurationWriter
                 m.ContextWindowTokens = LlmProviderOptions.DefaultContextWindowTokens;
             }
 
-            if (m.MaxOutputTokens <= 0)
-            {
-                m.MaxOutputTokens = LlmProviderOptions.DefaultMaxOutputTokens;
-            }
-
             result.Add(m);
         }
 

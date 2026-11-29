@@ -4,9 +4,21 @@ using Microsoft.Extensions.AI;
 namespace NightCodeForge.Agents.Crucible;
 
 /// <summary>
-/// Detects assistant output that was cut off mid-thought (e.g. when the inference server fails to parse an
-/// unterminated tool call and returns the partial text), so the harness can ask the model to resume
-/// instead of treating the fragment as the final stage report.
+/// Categorizes why a Crucible model pass is considered interrupted or incomplete.
+/// </summary>
+public enum InterruptedPassReason
+{
+    None = 0,
+    FinishReasonLength = 1,
+    EmptyAssistantPass = 2,
+    TruncatedText = 3,
+    UnexecutedToolCall = 4
+}
+
+/// <summary>
+/// Detects assistant output that was cut off mid-thought, stopped with <see cref="ChatFinishReason.Length"/>,
+/// or produced no substantive assistant output (e.g. empty, whitespace-only, or reasoning/usage-only),
+/// so the harness can ask the model to resume instead of treating the incomplete pass as a final stage report.
 /// </summary>
 public static class InterruptedGenerationDetector
 {
@@ -38,17 +50,62 @@ public static class InterruptedGenerationDetector
         }
 
         var text = lastAssistantMessage.Text;
-        var reasoning = string.Join(
-            string.Empty,
-            lastAssistantMessage.Contents.OfType<TextReasoningContent>().Select(r => r.Text));
-
         if (string.IsNullOrWhiteSpace(text))
         {
-            return !string.IsNullOrWhiteSpace(reasoning);
+            return true;
         }
 
         return IsTruncated(text);
     }
+
+    /// <summary>
+    /// Evaluates a Crucible pass using its final model-call finish reason, substantive-output flag,
+    /// final-call assistant message (when substantive output was emitted), and whether an unexecuted tool call remained.
+    /// </summary>
+    public static InterruptedPassReason EvaluatePass(
+        ChatMessage? finalCallAssistantMessage,
+        ChatFinishReason? finalCallFinishReason,
+        bool finalCallHasSubstantiveOutput,
+        bool finalCallHasUnexecutedToolCall = false)
+    {
+        if (finalCallFinishReason == ChatFinishReason.Length)
+        {
+            return InterruptedPassReason.FinishReasonLength;
+        }
+
+        if (finalCallHasUnexecutedToolCall)
+        {
+            return InterruptedPassReason.UnexecutedToolCall;
+        }
+
+        if (!finalCallHasSubstantiveOutput)
+        {
+            return InterruptedPassReason.EmptyAssistantPass;
+        }
+
+        if (finalCallAssistantMessage != null && IsTruncated(finalCallAssistantMessage))
+        {
+            return InterruptedPassReason.TruncatedText;
+        }
+
+        return InterruptedPassReason.None;
+    }
+
+    /// <summary>
+    /// Pass-level truncation check combining <paramref name="finalCallAssistantMessage"/>,
+    /// <paramref name="finalCallFinishReason"/>, <paramref name="finalCallHasSubstantiveOutput"/>,
+    /// and <paramref name="finalCallHasUnexecutedToolCall"/>.
+    /// </summary>
+    public static bool IsTruncated(
+        ChatMessage? finalCallAssistantMessage,
+        ChatFinishReason? finalCallFinishReason,
+        bool finalCallHasSubstantiveOutput,
+        bool finalCallHasUnexecutedToolCall = false) =>
+        EvaluatePass(
+            finalCallAssistantMessage,
+            finalCallFinishReason,
+            finalCallHasSubstantiveOutput,
+            finalCallHasUnexecutedToolCall) != InterruptedPassReason.None;
 
     /// <summary>Evaluates raw assistant text for signs of an interrupted generation.</summary>
     public static bool IsTruncated(string? text)

@@ -85,7 +85,6 @@ public sealed record BenchmarkModelCandidate
     public ThinkingEffort ThinkingEffort { get; init; } = ThinkingEffort.Medium;
     public int? ThinkingTokenBudget { get; init; }
     public int? ContextWindowTokens { get; init; }
-    public int? MaxOutputTokens { get; init; }
     public double? Temperature { get; init; }
     public int MaxTurns { get; init; } = BenchmarkDefaults.DefaultMaxTurns;
     public int InstanceTimeoutSeconds { get; init; } = BenchmarkDefaults.DefaultInstanceTimeoutSeconds;

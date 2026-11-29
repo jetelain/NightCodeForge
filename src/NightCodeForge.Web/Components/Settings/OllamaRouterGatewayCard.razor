@@ -653,7 +653,6 @@
                 ModelId = m.ModelId,
                 DisplayName = m.DisplayName,
                 ContextWindowTokens = m.ContextWindowTokens,
-                MaxOutputTokens = m.MaxOutputTokens,
                 SupportsReasoning = m.SupportsReasoning,
                 SupportsVision = m.SupportsVision,
                 DefaultThinkingEffort = m.DefaultThinkingEffort,
@@ -661,9 +660,10 @@
                 CompletionCostPerMillion = m.CompletionCostPerMillion
             }).ToList() ?? [];
 
+        var expectedRefreshVersion = _refreshVersion + 1;
         await RefreshAsync();
 
-        if (!_disposed && _selectedProvider == LlmProviderType.OpenAiCompatible && _verificationResult == null)
+        if (!_disposed && _refreshVersion == expectedRefreshVersion && _selectedProvider == LlmProviderType.OpenAiCompatible && _verificationResult == null)
         {
             await TestConnectionAsync();
         }

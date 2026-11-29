@@ -44,7 +44,6 @@
                         <th class="amt-th">Model Identifier</th>
                         <th class="amt-th">Display Name</th>
                         <th class="amt-th">Context Limit</th>
-                        <th class="amt-th">Max Output</th>
                         <th class="amt-th">Reasoning</th>
                         <th class="amt-th">Vision</th>
                         <th class="amt-th-right">Actions</th>
@@ -57,7 +56,6 @@
                             <td class="model-id-cell">@model.ModelId</td>
                             <td class="display-name-cell">@(string.IsNullOrWhiteSpace(model.DisplayName) ? model.ModelId : model.DisplayName)</td>
                             <td class="context-limit-cell">@model.ContextWindowTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) tokens</td>
-                            <td class="max-output-cell">@(model.MaxOutputTokens > 0 ? model.MaxOutputTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : "—")</td>
                             <td class="amt-td">
                                 @if (model.SupportsReasoning)
                                 {
@@ -144,10 +142,6 @@
 
             <div class="amt-grid-options">
                 <div>
-                    <label class="forge-field-label">Max Output Tokens</label>
-                    <input type="number" id="input-max-output" min="256" max="64000" step="256" class="forge-input font-mono" @bind="_editingModel.MaxOutputTokens" />
-                </div>
-                <div>
                     <label class="forge-field-label">Supports Reasoning</label>
                     <div class="amt-reasoning-wrap">
                         <label class="amt-checkbox-label">
@@ -224,7 +218,6 @@
         _editingModel = new OpenAiAllowedModel
         {
             ContextWindowTokens = 131072,
-            MaxOutputTokens = 8192,
             DefaultThinkingEffort = ThinkingEffort.Medium
         };
         _validationError = null;
@@ -239,7 +232,6 @@
             ModelId = model.ModelId,
             DisplayName = model.DisplayName,
             ContextWindowTokens = model.ContextWindowTokens,
-            MaxOutputTokens = model.MaxOutputTokens,
             SupportsReasoning = model.SupportsReasoning,
             SupportsVision = model.SupportsVision,
             DefaultThinkingEffort = model.DefaultThinkingEffort,
@@ -273,18 +265,6 @@
         if (_editingModel.ContextWindowTokens <= 0)
         {
             _validationError = "Context window must be greater than zero.";
-            return;
-        }
-
-        if (_editingModel.MaxOutputTokens < 0)
-        {
-            _validationError = "Max output tokens cannot be negative.";
-            return;
-        }
-
-        if (_editingModel.MaxOutputTokens > 0 && _editingModel.MaxOutputTokens >= _editingModel.ContextWindowTokens)
-        {
-            _validationError = "Max output tokens must be less than context window tokens.";
             return;
         }
 

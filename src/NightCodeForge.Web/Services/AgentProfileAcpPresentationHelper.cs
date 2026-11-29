@@ -239,7 +239,6 @@ public static class AgentProfileAcpPresentationHelper
             OptimizationFlags = globalProfile.OptimizationFlags?.Clone(),
             DifficultyOverrides = globalProfile.CloneDifficultyOverrides(),
             ContextWindowTokens = globalProfile.ContextWindowTokens,
-            MaxOutputTokens = globalProfile.MaxOutputTokens,
             SystemPrompt = globalProfile.SystemPrompt
         };
     }
@@ -301,6 +300,5 @@ public static class AgentProfileAcpPresentationHelper
         existing.OptimizationFlags = source.OptimizationFlags;
         existing.DifficultyOverrides = source.CloneDifficultyOverrides();
         existing.ContextWindowTokens = source.ContextWindowTokens;
-        existing.MaxOutputTokens = source.MaxOutputTokens;
     }
 }

@@ -83,7 +83,7 @@ public class DatabaseMigrationTests : IDisposable
             historyRows.Add((reader.GetString(0), reader.GetString(1)));
         }
 
-        Assert.Equal(14, historyRows.Count);
+        Assert.Equal(15, historyRows.Count);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.InitialCreateMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddAgentProfileContextWindowTokensMigrationId);
@@ -98,6 +98,11 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddTaskHistoryGitHubFieldsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddTaskDifficultyAndProfileDifficultyOverridesMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddTaskAttachmentsAndLinksMigrationId);
+        Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.DropAgentProfileMaxOutputTokensMigrationId);
+
+        using var colCmd = _inMemoryConnection.CreateCommand();
+        colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+        Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
     }
 
     [Fact]
@@ -261,7 +266,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Null(ex);
 
         var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(14, appliedMigrations.Count);
+        Assert.Equal(15, appliedMigrations.Count);
         Assert.Contains(AppDbContext.InitialCreateMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddAgentProfileContextWindowTokensMigrationId, appliedMigrations);
@@ -276,6 +281,42 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(AppDbContext.AddTaskHistoryGitHubFieldsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddTaskDifficultyAndProfileDifficultyOverridesMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddTaskAttachmentsAndLinksMigrationId, appliedMigrations);
+        Assert.Contains(AppDbContext.DropAgentProfileMaxOutputTokensMigrationId, appliedMigrations);
+    }
+
+    [Fact]
+    public async Task EnsureDatabaseCreatedAndWalAsync_DropsMaxOutputTokensColumn_WhenUpgradingPre1170Database()
+    {
+        using var legacyConn = new SqliteConnection("DataSource=:memory:");
+        await legacyConn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(legacyConn)
+            .Options;
+
+        using (var initialContext = new AppDbContext(options))
+        {
+            await initialContext.Database.MigrateAsync(AppDbContext.AddTaskAttachmentsAndLinksMigrationId);
+        }
+
+        using (var checkBefore = legacyConn.CreateCommand())
+        {
+            checkBefore.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+            Assert.Equal(1L, Convert.ToInt64(await checkBefore.ExecuteScalarAsync()));
+        }
+
+        using (var upgradedContext = new AppDbContext(options))
+        {
+            await upgradedContext.EnsureDatabaseCreatedAndWalAsync();
+            var applied = (await upgradedContext.Database.GetAppliedMigrationsAsync()).ToList();
+            Assert.Contains(AppDbContext.DropAgentProfileMaxOutputTokensMigrationId, applied);
+        }
+
+        using (var checkAfter = legacyConn.CreateCommand())
+        {
+            checkAfter.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+            Assert.Equal(0L, Convert.ToInt64(await checkAfter.ExecuteScalarAsync()));
+        }
     }
 
     [Fact]
@@ -320,9 +361,60 @@ public class DatabaseMigrationTests : IDisposable
             // Assert - migration recorded and existing data preserved
             var applied = (await migratedContext.Database.GetAppliedMigrationsAsync()).ToList();
             Assert.Contains(AppDbContext.InitialCreateMigrationId, applied);
+            Assert.Contains(AppDbContext.DropAgentProfileMaxOutputTokensMigrationId, applied);
+
+            using (var colCmd = preMigrationConnection.CreateCommand())
+            {
+                colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+                Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
+            }
 
             var loadedWs = await migratedContext.Workspaces.FirstOrDefaultAsync(w => w.Name == "PreMigrationWorkspace");
             Assert.NotNull(loadedWs);
+        }
+    }
+
+    [Fact]
+    public async Task EnsureDatabaseCreatedAndWalAsync_BaselinesLegacyPreMigrationDatabaseWithMaxOutputTokens_AndDropsColumn()
+    {
+        using var legacyPreMigrationConn = new SqliteConnection("DataSource=:memory:");
+        await legacyPreMigrationConn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(legacyPreMigrationConn)
+            .Options;
+
+        using (var initialContext = new AppDbContext(options))
+        {
+            await initialContext.Database.EnsureCreatedAsync();
+        }
+
+        using (var alterCmd = legacyPreMigrationConn.CreateCommand())
+        {
+            alterCmd.CommandText = "ALTER TABLE AgentProfiles ADD COLUMN MaxOutputTokens INTEGER NULL;";
+            await alterCmd.ExecuteNonQueryAsync();
+        }
+
+        using (var checkBefore = legacyPreMigrationConn.CreateCommand())
+        {
+            checkBefore.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+            Assert.Equal(1L, Convert.ToInt64(await checkBefore.ExecuteScalarAsync()));
+        }
+
+        using (var migratedContext = new AppDbContext(options))
+        {
+            var ex = await Record.ExceptionAsync(() => migratedContext.EnsureDatabaseCreatedAndWalAsync());
+            Assert.Null(ex);
+
+            var applied = (await migratedContext.Database.GetAppliedMigrationsAsync()).ToList();
+            Assert.Contains(AppDbContext.AddAgentProfileMaxOutputTokensMigrationId, applied);
+            Assert.Contains(AppDbContext.DropAgentProfileMaxOutputTokensMigrationId, applied);
+        }
+
+        using (var checkAfter = legacyPreMigrationConn.CreateCommand())
+        {
+            checkAfter.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+            Assert.Equal(0L, Convert.ToInt64(await checkAfter.ExecuteScalarAsync()));
         }
     }
 

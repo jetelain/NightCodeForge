@@ -48,10 +48,8 @@ public static class InstallerConstants
     public const string LlmOpenAiAllowedModelsKey = "AllowedModels";
     public const string LlmOpenAiAllowedModelIdKey = "ModelId";
     public const string LlmOpenAiDisplayNameKey = "DisplayName";
-    public const string LlmOpenAiMaxOutputTokensKey = "MaxOutputTokens";
     public const string LlmLegacyApiKeyPropertyName = "ApiKey";
     public const int DefaultContextWindowTokens = 131072;
-    public const int DefaultOpenAiMaxOutputTokens = 8192;
     public const int OpenAiDiscoveryTimeoutSeconds = 15;
     public const string KeyringPackageName = "NightCodeForge";
     public const string KeyringOpenAiCompatibleServiceName = "OpenAiCompatibleApiKey";

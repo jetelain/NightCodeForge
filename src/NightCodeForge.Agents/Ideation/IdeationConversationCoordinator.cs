@@ -1571,7 +1571,6 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 ThinkingTokenBudget = baseProfile.ThinkingTokenBudget,
                 MaxTurns = baseProfile.MaxTurns,
                 ContextWindowTokens = baseProfile.ContextWindowTokens,
-                MaxOutputTokens = baseProfile.MaxOutputTokens,
                 SystemPrompt = baseProfile.SystemPrompt,
                 RoutingTarget = options.RoutingTarget != OllamaRoutingTarget.Auto ? options.RoutingTarget : baseProfile.RoutingTarget
             };

@@ -671,8 +671,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
             {
                 [InstallerConstants.LlmOpenAiAllowedModelIdKey] = trimmed,
                 [InstallerConstants.LlmOpenAiDisplayNameKey] = trimmed,
-                [InstallerConstants.LlmContextWindowTokensKey] = contextWindowTokens,
-                [InstallerConstants.LlmOpenAiMaxOutputTokensKey] = InstallerConstants.DefaultOpenAiMaxOutputTokens
+                [InstallerConstants.LlmContextWindowTokensKey] = contextWindowTokens
             });
         }
 
