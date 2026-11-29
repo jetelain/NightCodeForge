@@ -184,4 +184,60 @@ public class OllamaModelPreloadServicePauseTests
         telemetryMock.Verify(t => t.RecordModelPreload(It.Is<ModelPreloadTelemetryRecord>(r =>
             !r.Success && !r.IsActive && r.Model == "qwen2.5-coder:32b")), Times.Once);
     }
+
+    [Fact]
+    public async Task PreloadModelAsync_OnHttpTimeout_ReturnsFailSoftResultAndClearsActiveTelemetry()
+    {
+        var opsMock = new Mock<IOperationsControlService>();
+        opsMock.Setup(o => o.IsPaused).Returns(false);
+        var streamerMock = new Mock<IAgentActivityStreamer>();
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+
+        var httpClient = new HttpClient(new FakeHttpMessageHandler(_ => throw new TaskCanceledException("HttpClient.Timeout elapsed")));
+        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var service = new OllamaModelPreloadService(
+            httpClient,
+            opsMock.Object,
+            streamerMock.Object,
+            telemetryMock.Object,
+            options,
+            NullLogger<OllamaModelPreloadService>.Instance);
+
+        var result = await service.PreloadModelAsync("qwen2.5-coder:32b");
+
+        Assert.False(result.Success);
+        Assert.False(result.LoadAccepted ?? true);
+        Assert.Contains("HttpClient.Timeout", result.Reason);
+
+        telemetryMock.Verify(t => t.RecordModelPreload(It.Is<ModelPreloadTelemetryRecord>(r =>
+            !r.Success && !r.IsActive && r.Model == "qwen2.5-coder:32b")), Times.Once);
+    }
+
+    [Fact]
+    public async Task PreloadModelAsync_OnTimeoutException_ReturnsFailSoftResultAndClearsActiveTelemetry()
+    {
+        var opsMock = new Mock<IOperationsControlService>();
+        opsMock.Setup(o => o.IsPaused).Returns(false);
+        var streamerMock = new Mock<IAgentActivityStreamer>();
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+
+        var httpClient = new HttpClient(new FakeHttpMessageHandler(_ => throw new TimeoutException("The request timed out after 600 seconds (1 attempt(s) exhausted).")));
+        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var service = new OllamaModelPreloadService(
+            httpClient,
+            opsMock.Object,
+            streamerMock.Object,
+            telemetryMock.Object,
+            options,
+            NullLogger<OllamaModelPreloadService>.Instance);
+
+        var result = await service.PreloadModelAsync("qwen2.5-coder:32b");
+
+        Assert.False(result.Success);
+        Assert.False(result.LoadAccepted ?? true);
+        Assert.Contains("timed out", result.Reason);
+
+        telemetryMock.Verify(t => t.RecordModelPreload(It.Is<ModelPreloadTelemetryRecord>(r =>
+            !r.Success && !r.IsActive && r.Model == "qwen2.5-coder:32b")), Times.Once);
+    }
 }

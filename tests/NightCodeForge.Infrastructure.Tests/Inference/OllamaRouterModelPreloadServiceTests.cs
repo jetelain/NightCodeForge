@@ -288,4 +288,22 @@ public class OllamaRouterModelPreloadServiceTests
         _telemetryMock.Verify(t => t.RecordModelPreload(It.Is<ModelPreloadTelemetryRecord>(r =>
             !r.Success && !r.IsActive && r.Model == "qwen2.5-coder:32b")), Times.Once);
     }
+
+    [Fact]
+    public async Task PreloadModelAsync_OnTimeoutException_ReturnsFailSoftResultAndClearsActiveTelemetry()
+    {
+        var handler = new StubHttpHandler(_ => throw new TimeoutException("The request timed out after 600 seconds (1 attempt(s) exhausted)."));
+        var service = CreateService(StubHttpHandler.Client(handler));
+
+        var result = await service.PreloadModelAsync("qwen2.5-coder:32b");
+
+        Assert.False(result.Success);
+        Assert.False(result.LoadAccepted ?? true);
+        Assert.Contains("timed out", result.Reason);
+
+        _telemetryMock.Verify(t => t.RecordModelPreload(It.Is<ModelPreloadTelemetryRecord>(r =>
+            !r.Success && !r.IsActive && r.Model == "qwen2.5-coder:32b")), Times.Once);
+        _streamerMock.Verify(s => s.BroadcastAsync(It.Is<AgentActivityEvent>(e =>
+            e.Kind == AgentActivityKind.Notice && e.Content.Contains("JIT Model Preload Warning")), default), Times.Once);
+    }
 }

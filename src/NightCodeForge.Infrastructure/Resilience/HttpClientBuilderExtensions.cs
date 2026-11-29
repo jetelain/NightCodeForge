@@ -49,16 +49,42 @@ public static class HttpClientBuilderExtensions
         builder.Services.BindConfigurationSectionAsDefault<RetryPolicyOptions>(RetryPolicyOptions.SectionName);
         builder.Services.TryAddTransient<TransientHttpErrorRetryHandler>(sp =>
         {
-            var logger = sp.GetRequiredService<ILogger<TransientHttpErrorRetryHandler>>();
-            var timeProvider = sp.GetRequiredService<TimeProvider>();
             var options = sp.GetRequiredService<IOptions<RetryPolicyOptions>>().Value;
-            var opsControl = sp.GetService<IOperationsControlService>();
-            return opsControl != null
-                ? new TransientHttpErrorRetryHandler(logger, timeProvider, options, opsControl)
-                : new TransientHttpErrorRetryHandler(logger, timeProvider, options);
+            return CreateRetryHandler(sp, options);
         });
 
         return builder.AddHttpMessageHandler<TransientHttpErrorRetryHandler>();
+    }
+
+    /// <summary>
+    /// Attaches a dedicated <see cref="TransientHttpErrorRetryHandler"/> configured with a per-client
+    /// transformation of <see cref="RetryPolicyOptions"/> without mutating the shared options instance.
+    /// </summary>
+    public static IHttpClientBuilder AddTransientHttpErrorRetry(
+        this IHttpClientBuilder builder,
+        Func<RetryPolicyOptions, RetryPolicyOptions> configureOptions)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configureOptions);
+
+        builder.Services.BindConfigurationSectionAsDefault<RetryPolicyOptions>(RetryPolicyOptions.SectionName);
+        return builder.AddHttpMessageHandler(sp =>
+        {
+            var baseOptions = sp.GetRequiredService<IOptions<RetryPolicyOptions>>().Value;
+            var effectiveOptions = configureOptions(baseOptions)
+                ?? throw new InvalidOperationException("Retry policy options transform returned null.");
+            return CreateRetryHandler(sp, effectiveOptions);
+        });
+    }
+
+    private static TransientHttpErrorRetryHandler CreateRetryHandler(IServiceProvider sp, RetryPolicyOptions options)
+    {
+        var logger = sp.GetRequiredService<ILogger<TransientHttpErrorRetryHandler>>();
+        var timeProvider = sp.GetRequiredService<TimeProvider>();
+        var opsControl = sp.GetService<IOperationsControlService>();
+        return opsControl != null
+            ? new TransientHttpErrorRetryHandler(logger, timeProvider, options, opsControl)
+            : new TransientHttpErrorRetryHandler(logger, timeProvider, options);
     }
 
     private sealed class ConfigurationSectionConfigureOptions<TOptions> : IConfigureOptions<TOptions>
