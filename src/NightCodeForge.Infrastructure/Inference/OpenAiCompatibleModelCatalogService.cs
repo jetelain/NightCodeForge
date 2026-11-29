@@ -347,7 +347,10 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
                     PromptCostPerMillion: m.PromptCostPerMillion ?? matched.PromptCostPerMillion,
                     CompletionCostPerMillion: m.CompletionCostPerMillion ?? matched.CompletionCostPerMillion,
                     IsMoE: matched.IsMoE,
-                    SupportsVision: m.SupportsVision ?? matched.SupportsVision));
+                    SupportsVision: m.SupportsVision ?? matched.SupportsVision,
+                    SupportsTextInput: matched.SupportsTextInput,
+                    SupportsTextOutput: matched.SupportsTextOutput,
+                    SupportsTools: matched.SupportsTools));
             }
             else
             {

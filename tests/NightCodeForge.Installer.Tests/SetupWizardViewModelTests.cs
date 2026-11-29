@@ -748,4 +748,168 @@ public sealed class SetupWizardViewModelTests
         Assert.Equal(ProvisioningStatus.NotStarted, dotNetItem.Status);
         Assert.Equal("Not run due to an earlier failure.", dotNetItem.Detail);
     }
+
+    [Fact]
+    public async Task Wizard_Step4OpenAi_GroupsFreeAndCompanies_FiltersCapabilities_AndSelectsCompatibleDefaultNonDestructively()
+    {
+        var discovery = CreateFreshDiscovery();
+        const string modelsJson = """
+            {
+              "data": [
+                {
+                  "id": "aaa/image-gen:free",
+                  "display_name": "AAA Image Gen Free",
+                  "pricing": { "prompt": "0", "completion": "0" },
+                  "architecture": { "modality": "text->image" },
+                  "supported_parameters": ["seed"]
+                },
+                {
+                  "id": "anthropic/claude-sonnet-4",
+                  "display_name": "Claude Sonnet 4",
+                  "context_length": 200000,
+                  "pricing": { "prompt": "0.000003", "completion": "0.000015" },
+                  "architecture": { "modality": "text+image->text" },
+                  "supported_parameters": ["tools"]
+                },
+                {
+                  "id": "deepseek/deepseek-r1:free",
+                  "display_name": "DeepSeek R1 Free",
+                  "context_length": 64000,
+                  "pricing": { "prompt": "0", "completion": "0" },
+                  "architecture": { "modality": "text->text" },
+                  "supported_parameters": ["tools"]
+                },
+                {
+                  "id": "google/gemini-2.5-flash:free",
+                  "display_name": "Gemini Flash Free",
+                  "context_length": 1000000,
+                  "pricing": { "prompt": "0", "completion": "0" },
+                  "architecture": { "modality": "text->text" },
+                  "supported_parameters": ["tools"]
+                },
+                {
+                  "id": "openai/no-tools-model",
+                  "display_name": "No Tools Model",
+                  "pricing": { "prompt": "0.000001", "completion": "0.000002" },
+                  "architecture": { "modality": "text->text" },
+                  "supported_parameters": ["temperature"]
+                },
+                {
+                  "id": "standalone-compatible",
+                  "display_name": "Standalone Compatible",
+                  "pricing": { "prompt": "0.000001", "completion": "0.000002" },
+                  "architecture": { "modality": "text->text" },
+                  "supported_parameters": ["tools"]
+                }
+              ]
+            }
+            """;
+
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(TestArchiveHelper.JsonResponse(modelsJson))));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            httpClient: httpClient,
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery));
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--wizard"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var step4 = mainVm.Wizard.Step4;
+
+        mainVm.Wizard.Step1.InstallOllamaRouter = false;
+        await mainVm.Wizard.GoToAsync(3);
+        step4.SelectedOpenAiProvider = OpenAiProviderPresetCatalog.OpenRouter;
+        await step4.TestAndDiscoverOpenAiModelsCommand.ExecuteAsync(null);
+
+        Assert.True(step4.ShowCompatibleModelsToggle);
+        Assert.True(step4.ShowOnlyCompatibleModels);
+        Assert.True(step4.ShowModelCategorySelector);
+        Assert.Equal("Showing 4 of 4 compatible models (6 total)", step4.DiscoveredModelCountDisplay);
+
+        // Compatible default model auto-selection skips aaa/image-gen:free and selects first compatible model
+        Assert.Equal("anthropic/claude-sonnet-4", step4.OpenAiDefaultModelId);
+        Assert.Equal("anthropic/claude-sonnet-4", step4.SelectedDefaultDiscoveredModel?.ModelId);
+
+        // Categories: All Models, Free (2), anthropic (1), deepseek (1), google (1), Other (1)
+        Assert.Equal(
+            ["All Models", "Free (2)", "anthropic (1)", "deepseek (1)", "google (1)", "Other (1)"],
+            step4.AvailableModelCategories.Select(c => c.DisplayLabel).ToArray());
+
+        // Set explicit Architect & Coder IDs, then filter by Free & text -> IDs remain intact
+        step4.DifferentiateOpenAiRoles = true;
+        step4.OpenAiArchitectModelId = "anthropic/claude-sonnet-4";
+        step4.OpenAiCoderModelId = "standalone-compatible";
+
+        step4.SelectedModelCategory = step4.AvailableModelCategories.Single(c => c.IsFree);
+        Assert.Equal(
+            ["deepseek/deepseek-r1:free", "google/gemini-2.5-flash:free"],
+            step4.FilteredDiscoveredModels.Select(m => m.ModelId).ToArray());
+        Assert.Equal("Showing 2 of 4 compatible models (6 total)", step4.DiscoveredModelCountDisplay);
+        Assert.Equal("anthropic/claude-sonnet-4", step4.OpenAiDefaultModelId);
+        Assert.Equal("anthropic/claude-sonnet-4", step4.OpenAiArchitectModelId);
+        Assert.Equal("standalone-compatible", step4.OpenAiCoderModelId);
+
+        // Combine Free category with text filter
+        step4.OpenAiModelFilter = "gemini";
+        Assert.Equal(["google/gemini-2.5-flash:free"], step4.FilteredDiscoveredModels.Select(m => m.ModelId).ToArray());
+
+        // Filter by company prefix (deepseek still contains its free model)
+        step4.OpenAiModelFilter = string.Empty;
+        step4.SelectedModelCategory = step4.AvailableModelCategories.Single(c => c.Key == "deepseek");
+        Assert.Equal(["deepseek/deepseek-r1:free"], step4.FilteredDiscoveredModels.Select(m => m.ModelId).ToArray());
+
+        // Disable compatibility filter & set text filter -> incompatible models & categories appear
+        step4.SelectedModelCategory = step4.AvailableModelCategories.First();
+        step4.ShowOnlyCompatibleModels = false;
+        step4.OpenAiModelFilter = "image";
+        Assert.Single(step4.FilteredDiscoveredModels);
+        step4.OpenAiModelFilter = string.Empty;
+        Assert.Equal(6, step4.FilteredDiscoveredModels.Count);
+        Assert.Equal("Showing 6 of 6 models", step4.DiscoveredModelCountDisplay);
+        Assert.Contains(step4.AvailableModelCategories, c => c.Key == "aaa");
+        Assert.Contains(step4.AvailableModelCategories, c => c.IsFree && c.Count == 3);
+
+        // Re-apply a text filter before switching endpoint to verify ClearDiscoveredModels resets both filter and compatibility toggle
+        step4.OpenAiModelFilter = "image";
+
+        // Switching endpoint clears discovered models, categories, text filter, and resets compatibility toggle
+        step4.SelectedOpenAiProvider = OpenAiProviderPresetCatalog.OpenAi;
+        Assert.Empty(step4.AvailableModelCategories);
+        Assert.Null(step4.SelectedModelCategory);
+        Assert.Empty(step4.FilteredDiscoveredModels);
+        Assert.True(step4.ShowOnlyCompatibleModels);
+        Assert.Equal(string.Empty, step4.OpenAiModelFilter);
+        Assert.False(step4.ShowCompatibleModelsToggle);
+        Assert.False(step4.ShowModelCategorySelector);
+        Assert.Equal(string.Empty, step4.DiscoveredModelCountDisplay);
+    }
+
+    [Fact]
+    public async Task Wizard_Step4OpenAi_EmptyDiscoveryLeavesCategoriesEmpty()
+    {
+        var discovery = CreateFreshDiscovery();
+        const string emptyModelsJson = """{ "data": [] }""";
+
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(TestArchiveHelper.JsonResponse(emptyModelsJson))));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            httpClient: httpClient,
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery));
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--wizard"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var step4 = mainVm.Wizard.Step4;
+
+        mainVm.Wizard.Step1.InstallOllamaRouter = false;
+        await mainVm.Wizard.GoToAsync(3);
+        step4.SelectedOpenAiProvider = OpenAiProviderPresetCatalog.OpenRouter;
+        await step4.TestAndDiscoverOpenAiModelsCommand.ExecuteAsync(null);
+
+        Assert.Empty(step4.AvailableModelCategories);
+        Assert.Null(step4.SelectedModelCategory);
+        Assert.False(step4.HasDiscoveredOpenAiModels);
+        Assert.False(step4.ShowModelCategorySelector);
+        Assert.Equal(string.Empty, step4.DiscoveredModelCountDisplay);
+    }
 }

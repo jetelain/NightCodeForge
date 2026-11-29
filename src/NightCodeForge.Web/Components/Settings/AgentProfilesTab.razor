@@ -5,6 +5,7 @@
 @using Microsoft.Extensions.Options
 @using NightCodeForge.Agents.Inference
 @using NightCodeForge.Core.Domain
+@using NightCodeForge.Core.Inference
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Infrastructure.Data
 @using NightCodeForge.Web.Services
@@ -60,6 +61,9 @@
     </div>
 
     <!-- Provider Connection & Model Refresh Strip -->
+    @{
+        var modelCatalogView = GetModelCatalogViewState();
+    }
     <div class="agent-provider-strip">
         <div class="agent-provider-row">
             <div class="agent-provider-status-group">
@@ -74,7 +78,7 @@
                 {
                     <span class="status-dot running"></span>
                     <span class="agent-provider-status-text">
-                        @($"{GetProviderTitle(_providerType)} connected ({_availableModels.Count} models available)")
+                        @AgentProfileModelCatalogHelper.FormatConnectionStatus(GetProviderTitle(_providerType), modelCatalogView)
                     </span>
                 }
                 else
@@ -94,6 +98,40 @@
                 </button>
             </div>
         </div>
+
+        @if (_isOllamaOnline && _providerType == LlmProviderType.OpenAiCompatible && (modelCatalogView.HasCapabilityMetadata || modelCatalogView.ShowCategoryFilter))
+        {
+            <div class="agent-provider-row agent-provider-row-divider agent-model-filter-row">
+                @if (modelCatalogView.HasCapabilityMetadata)
+                {
+                    <label class="agent-model-compat-toggle">
+                        <input id="chk-compatible-models-only"
+                               type="checkbox"
+                               checked="@_showOnlyCompatibleModels"
+                               @onchange="OnCompatibleModelsToggleChanged" />
+                        <span>Compatible models only (text + tools)</span>
+                    </label>
+                }
+                @if (modelCatalogView.ShowCategoryFilter)
+                {
+                    <div class="agent-model-category-group">
+                        <label class="forge-field-label agent-model-category-label" for="select-model-category">Model Group</label>
+                        <select id="select-model-category"
+                                class="forge-input agent-model-category-select"
+                                value="@modelCatalogView.SelectedCategoryKey"
+                                @onchange="OnModelCategoryChanged">
+                            <option value="@OpenAiModelGroupingHelper.AllCategoryKey">
+                                @AgentProfileModelCatalogHelper.FormatAllCategoryOptionLabel(modelCatalogView)
+                            </option>
+                            @foreach (var group in modelCatalogView.AllFilterableGroups)
+                            {
+                                <option value="@group.Key">@group.DisplayLabel</option>
+                            }
+                        </select>
+                    </div>
+                }
+            </div>
+        }
 
         @{
             var acpBadge = AgentProfileAcpPresentationHelper.FormatAntigravityBadge(_acpStatus, _isLoadingAcp);
@@ -175,7 +213,7 @@
     {
         @if (_profiles.Count > 0)
         {
-            var crucibleModelIds = _availableModels.Select(m => m.ModelId).ToList();
+            var crucibleModelIds = modelCatalogView.DisplayedModels.Select(m => m.ModelId).ToList();
             var acpModels = AgentProfileAcpPresentationHelper.GetEffectiveAcpModels(_acpStatus);
 
             <!-- Role-Based Task Difficulty Escalation Matrix -->
@@ -293,13 +331,32 @@
                                                         <select class="forge-input matrix-model-select matrix-control-mono"
                                                                 value="@cell.ModelName"
                                                                 @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())">
-                                                            @if (!string.IsNullOrWhiteSpace(cell.ModelName) && !_availableModels.Any(m => string.Equals(m.ModelId, cell.ModelName, StringComparison.OrdinalIgnoreCase)))
+                                                            @if (!string.IsNullOrWhiteSpace(cell.ModelName) && !AgentProfileModelCatalogHelper.IsModelInDisplayedCatalog(cell.ModelName, modelCatalogView))
                                                             {
                                                                 <option value="@cell.ModelName">@cell.ModelName (Configured)</option>
                                                             }
-                                                            @foreach (var m in _availableModels)
+                                                            @if (modelCatalogView.DisplayedModels.Count == 0)
                                                             {
-                                                                <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+                                                                <option value="" disabled>No matching models (adjust filter above)</option>
+                                                            }
+                                                            else if (modelCatalogView.UseOptGroups)
+                                                            {
+                                                                @foreach (var group in modelCatalogView.DisplayedGroups)
+                                                                {
+                                                                    <optgroup label="@group.DisplayLabel">
+                                                                        @foreach (var m in group.Models)
+                                                                        {
+                                                                            <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+                                                                        }
+                                                                    </optgroup>
+                                                                }
+                                                            }
+                                                            else
+                                                            {
+                                                                @foreach (var m in modelCatalogView.DisplayedModels)
+                                                                {
+                                                                    <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+                                                                }
                                                             }
                                                         </select>
                                                     }
@@ -484,16 +541,35 @@
                                 @if (_availableModels.Count > 0 && !IsCustomModel(profile.Id))
                                 {
                                     <select class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)">
-                                        @if (!string.IsNullOrWhiteSpace(profile.ModelName) && !_availableModels.Any(m => string.Equals(m.ModelId, profile.ModelName, StringComparison.OrdinalIgnoreCase)))
+                                        @if (!string.IsNullOrWhiteSpace(profile.ModelName) && !AgentProfileModelCatalogHelper.IsModelInDisplayedCatalog(profile.ModelName, modelCatalogView))
                                         {
                                             <option value="@profile.ModelName">@profile.ModelName (Configured)</option>
                                         }
-                                         @foreach (var m in _availableModels)
-                                         {
-                                             <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
-                                         }
-                                     </select>
-                                 }
+                                        @if (modelCatalogView.DisplayedModels.Count == 0)
+                                        {
+                                            <option value="" disabled>No matching models (adjust filter above)</option>
+                                        }
+                                        else if (modelCatalogView.UseOptGroups)
+                                        {
+                                            @foreach (var group in modelCatalogView.DisplayedGroups)
+                                            {
+                                                <optgroup label="@group.DisplayLabel">
+                                                    @foreach (var m in group.Models)
+                                                    {
+                                                        <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+                                                    }
+                                                </optgroup>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            @foreach (var m in modelCatalogView.DisplayedModels)
+                                            {
+                                                <option value="@m.ModelId">@AttachmentPresentationHelper.FormatModelOptionLabel(m)</option>
+                                            }
+                                        }
+                                    </select>
+                                }
                                  else
                                  {
                                      <input type="text" class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)" placeholder="e.g. qwen2.5-coder:32b" />
@@ -691,6 +767,8 @@
     private bool _isLoadingModels = true;
     private bool _isLoadingAcp = true;
     private bool _showAcpLoginModal;
+    private bool _showOnlyCompatibleModels = true;
+    private string _selectedModelCategory = OpenAiModelGroupingHelper.AllCategoryKey;
     private bool _isSaving;
     private bool _isDetecting;
     private int? _lastLoadedWorkspaceId;
@@ -729,6 +807,27 @@
 
     private void ToggleAcpLoginModal() => _showAcpLoginModal = !_showAcpLoginModal;
 
+    private AgentProfileModelCatalogViewState GetModelCatalogViewState() =>
+        AgentProfileModelCatalogHelper.BuildViewState(_availableModels, _providerType, _showOnlyCompatibleModels, _selectedModelCategory);
+
+    private void OnCompatibleModelsToggleChanged(ChangeEventArgs e)
+    {
+        _showOnlyCompatibleModels = e.Value switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => !_showOnlyCompatibleModels
+        };
+        _selectedModelCategory = GetModelCatalogViewState().SelectedCategoryKey;
+    }
+
+    private void OnModelCategoryChanged(ChangeEventArgs e)
+    {
+        _selectedModelCategory = string.IsNullOrWhiteSpace(e.Value?.ToString())
+            ? OpenAiModelGroupingHelper.AllCategoryKey
+            : e.Value!.ToString()!;
+    }
+
     private async Task TestAcpConnectionAsync()
     {
         await RefreshAcpStatusAsync(forceRefresh: true);
@@ -748,7 +847,10 @@
 
     private async Task OnHarnessChangedAsync(AgentProfile profile, string? selectedHarnessId)
     {
-        var fallbackCrucibleModel = _availableModels.FirstOrDefault()?.ModelId ?? LlmOptions.Value.DefaultModelId;
+        var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
+            GetModelCatalogViewState(),
+            _availableModels,
+            LlmOptions.Value.DefaultModelId);
         AgentProfileAcpPresentationHelper.ApplyHarnessChange(profile, selectedHarnessId, _acpStatus, fallbackCrucibleModel);
         _customModelProfiles.Remove(profile.Id);
 
@@ -874,6 +976,7 @@
             var models = await ModelCatalogService.GetAvailableModelsAsync();
             _availableModels = models.ToList();
             _isOllamaOnline = _availableModels.Count > 0;
+            _selectedModelCategory = GetModelCatalogViewState().SelectedCategoryKey;
             foreach (var m in _availableModels)
             {
                 if (m.ContextWindowTokens.HasValue)
@@ -1097,7 +1200,7 @@
 
     private DifficultyMatrixCellModel BuildCurrentMatrixCell(TaskDifficulty difficulty, EscalationMatrixRole role)
     {
-        var crucibleModelIds = _availableModels.Select(m => m.ModelId).ToList();
+        var crucibleModelIds = GetModelCatalogViewState().DisplayedModels.Select(m => m.ModelId).ToList();
         return AgentProfileDifficultyMatrixHelper.BuildCell(_profiles, difficulty, role, crucibleModelIds, _acpStatus);
     }
 
@@ -1107,7 +1210,10 @@
     private async Task OnMatrixHarnessChangedAsync(TaskDifficulty difficulty, EscalationMatrixRole role, string? selectedHarnessId)
     {
         var cell = BuildCurrentMatrixCell(difficulty, role);
-        var fallbackCrucibleModel = _availableModels.FirstOrDefault()?.ModelId ?? LlmOptions.Value.DefaultModelId;
+        var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
+            GetModelCatalogViewState(),
+            _availableModels,
+            LlmOptions.Value.DefaultModelId);
         AgentProfileDifficultyMatrixHelper.ApplyHarnessSwitch(cell, selectedHarnessId, fallbackCrucibleModel, _acpStatus);
         _customMatrixCells.Remove((difficulty, role));
         ApplyMatrixCell(cell);

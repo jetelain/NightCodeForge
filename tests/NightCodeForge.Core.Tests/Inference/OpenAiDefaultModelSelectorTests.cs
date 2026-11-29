@@ -156,5 +156,36 @@ public class OpenAiDefaultModelSelectorTests
         Assert.NotNull(result);
         Assert.Equal("a-unpriced", result.ModelId);
     }
+
+    [Fact]
+    public void SelectDefaultModel_PrefersAgentCompatibleModelsOverCheaperIncompatibleModels()
+    {
+        var candidates = new List<AvailableModelInfo>
+        {
+            new("google/imagen-4:free", "Imagen Free", PromptCostPerMillion: 0m, CompletionCostPerMillion: 0m, SupportsTextInput: true, SupportsTextOutput: false, SupportsTools: false),
+            new("openai/no-tools", "No Tools", PromptCostPerMillion: 0.01m, CompletionCostPerMillion: 0.02m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: false),
+            new("anthropic/claude-sonnet-4", "Claude Sonnet 4", PromptCostPerMillion: 3.0m, CompletionCostPerMillion: 15.0m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: true)
+        };
+
+        var result = _selector.SelectDefaultModel(candidates);
+
+        Assert.NotNull(result);
+        Assert.Equal("anthropic/claude-sonnet-4", result.ModelId);
+    }
+
+    [Fact]
+    public void SelectDefaultModel_WhenNoCompatibleModelsExist_FallsBackToFullList()
+    {
+        var candidates = new List<AvailableModelInfo>
+        {
+            new("vendor/no-tools-expensive", "Expensive", PromptCostPerMillion: 5.0m, CompletionCostPerMillion: 10.0m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: false),
+            new("vendor/no-tools-cheap", "Cheap", PromptCostPerMillion: 0.10m, CompletionCostPerMillion: 0.20m, SupportsTextInput: true, SupportsTextOutput: true, SupportsTools: false)
+        };
+
+        var result = _selector.SelectDefaultModel(candidates);
+
+        Assert.NotNull(result);
+        Assert.Equal("vendor/no-tools-cheap", result.ModelId);
+    }
 }
 

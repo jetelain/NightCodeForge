@@ -413,4 +413,130 @@ public sealed class OpenAiProviderConfigurationServiceTests : IDisposable
         Assert.Null(model.PromptCostPerMillion);
         Assert.Null(model.CompletionCostPerMillion);
     }
+
+    [Fact]
+    public void ParseModelsJson_ExtractsCapabilitiesCompanyPrefixAndFreeFlag()
+    {
+        const string json = """
+            {
+              "data": [
+                {
+                  "id": "anthropic/claude-sonnet-4",
+                  "display_name": "Claude Sonnet 4",
+                  "context_length": 200000,
+                  "pricing": { "prompt": "0.000003", "completion": "0.000015" },
+                  "architecture": { "modality": "text+image->text" },
+                  "supported_parameters": ["temperature", "tools"]
+                },
+                {
+                  "id": "deepseek/deepseek-r1:free",
+                  "display_name": "DeepSeek R1 Free",
+                  "context_length": 64000,
+                  "pricing": { "prompt": "0", "completion": "0" },
+                  "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] },
+                  "supported_parameters": ["TOOLS"]
+                },
+                {
+                  "id": "google/imagen-4",
+                  "pricing": { "prompt": "0", "completion": "0" },
+                  "architecture": { "modality": "text->image" },
+                  "supported_parameters": ["seed"]
+                },
+                {
+                  "id": "vllm/partial-model",
+                  "architecture": { "modality": "text->text" }
+                },
+                {
+                  "id": "gpt-4o"
+                }
+              ]
+            }
+            """;
+
+        var models = OpenAiProviderConfigurationService.ParseModelsJson(json).ToDictionary(m => m.ModelId);
+
+        var claude = models["anthropic/claude-sonnet-4"];
+        Assert.True(claude.SupportsTextInput);
+        Assert.True(claude.SupportsTextOutput);
+        Assert.True(claude.SupportsTools);
+        Assert.True(claude.IsAgentCompatible);
+        Assert.Equal("anthropic", claude.CompanyPrefix);
+        Assert.False(claude.IsFree);
+
+        var freeR1 = models["deepseek/deepseek-r1:free"];
+        Assert.True(freeR1.IsAgentCompatible);
+        Assert.True(freeR1.IsFree);
+        Assert.Contains("$0/$0/M", freeR1.DisplayLabel, StringComparison.Ordinal);
+
+        var imagen = models["google/imagen-4"];
+        Assert.False(imagen.IsAgentCompatible);
+        Assert.True(imagen.IsFree);
+
+        var partial = models["vllm/partial-model"];
+        Assert.True(partial.HasCapabilityMetadata);
+        Assert.Null(partial.SupportsTools);
+        Assert.True(partial.IsAgentCompatible);
+
+        var minimal = models["gpt-4o"];
+        Assert.False(minimal.HasCapabilityMetadata);
+        Assert.True(minimal.IsAgentCompatible);
+        Assert.Equal("Other", minimal.CompanyPrefix);
+        Assert.False(minimal.IsFree);
+    }
+
+    [Fact]
+    public void ParseModelsJson_TopLevelModalityArraysEmptyArrayFallbackAndNegativePricing_HandledAccurately()
+    {
+        const string json = """
+            {
+              "data": [
+                {
+                  "id": "vendor/top-level-modality",
+                  "modality": "text->image",
+                  "supported_parameters": ["tools"]
+                },
+                {
+                  "id": "vendor/top-level-arrays",
+                  "input_modalities": ["audio"],
+                  "output_modalities": ["text"],
+                  "supported_parameters": ["tools"]
+                },
+                {
+                  "id": "vendor/empty-array-fallback",
+                  "architecture": { "modality": "text->text", "input_modalities": [], "output_modalities": [] },
+                  "supported_parameters": ["tools"]
+                },
+                {
+                  "id": "vendor/negative-sentinel-pricing",
+                  "pricing": { "prompt": "-1", "completion": "-1" },
+                  "architecture": { "modality": "text->text" },
+                  "supported_parameters": ["tools"]
+                }
+              ]
+            }
+            """;
+
+        var models = OpenAiProviderConfigurationService.ParseModelsJson(json).ToDictionary(m => m.ModelId);
+
+        var topModality = models["vendor/top-level-modality"];
+        Assert.True(topModality.SupportsTextInput);
+        Assert.False(topModality.SupportsTextOutput);
+        Assert.True(topModality.SupportsTools);
+        Assert.False(topModality.IsAgentCompatible);
+
+        var topArrays = models["vendor/top-level-arrays"];
+        Assert.False(topArrays.SupportsTextInput);
+        Assert.True(topArrays.SupportsTextOutput);
+        Assert.False(topArrays.IsAgentCompatible);
+
+        var emptyFallback = models["vendor/empty-array-fallback"];
+        Assert.True(emptyFallback.SupportsTextInput);
+        Assert.True(emptyFallback.SupportsTextOutput);
+        Assert.True(emptyFallback.IsAgentCompatible);
+
+        var negPricing = models["vendor/negative-sentinel-pricing"];
+        Assert.Null(negPricing.PromptCostPerMillion);
+        Assert.Null(negPricing.CompletionCostPerMillion);
+        Assert.False(negPricing.IsFree);
+    }
 }

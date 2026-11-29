@@ -496,4 +496,70 @@ public class OpenAiCompatibleModelCatalogServiceTests
         Assert.Contains(stub.CapturedRequests, r => r.RequestUri?.AbsoluteUri == "https://openrouter.ai/api/v1/models");
         secretStoreMock.Verify(s => s.ResolveEffectiveOpenAiApiKey("https://openrouter.ai/api/v1"), Times.Once);
     }
+
+    [Fact]
+    public async Task GetAvailableModelsAsync_WhenAllowedModelsConfigured_PreservesCapabilityMetadataFromDiscoveredModels()
+    {
+        var responseJson = """
+        {
+          "data": [
+            {
+              "id": "anthropic/claude-sonnet-4",
+              "context_length": 200000,
+              "architecture": { "modality": "text+image->text" },
+              "supported_parameters": ["tools"]
+            },
+            {
+              "id": "google/imagen-4",
+              "context_length": 4096,
+              "architecture": { "modality": "text->image" },
+              "supported_parameters": ["seed"]
+            }
+          ]
+        }
+        """;
+
+        var stub = new DelegatingHandlerStub(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(responseJson)
+        });
+
+        var httpClient = new HttpClient(stub) { BaseAddress = new Uri("https://openrouter.ai/api/v1/") };
+        var options = new MutableOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://openrouter.ai/api/v1",
+                AllowedModels =
+                [
+                    new OpenAiAllowedModel { ModelId = "anthropic/claude-sonnet-4", DisplayName = "Claude Override", ContextWindowTokens = 200000 },
+                    new OpenAiAllowedModel { ModelId = "google/imagen-4", DisplayName = "Imagen Override", ContextWindowTokens = 4096 },
+                    new OpenAiAllowedModel { ModelId = "custom/manual-only", DisplayName = "Manual Only", ContextWindowTokens = 65536 }
+                ]
+            }
+        });
+
+        var cache = new OpenAiModelAllowlistCache();
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+
+        var models = await catalog.GetAvailableModelsAsync();
+
+        Assert.Equal(3, models.Count);
+
+        Assert.True(models[0].SupportsTextInput);
+        Assert.True(models[0].SupportsTextOutput);
+        Assert.True(models[0].SupportsTools);
+        Assert.True(models[0].IsAgentCompatible);
+
+        Assert.True(models[1].SupportsTextInput);
+        Assert.False(models[1].SupportsTextOutput);
+        Assert.False(models[1].SupportsTools);
+        Assert.False(models[1].IsAgentCompatible);
+
+        Assert.Null(models[2].SupportsTextInput);
+        Assert.Null(models[2].SupportsTextOutput);
+        Assert.Null(models[2].SupportsTools);
+        Assert.True(models[2].IsAgentCompatible);
+    }
 }

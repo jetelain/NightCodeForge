@@ -297,5 +297,167 @@ public class OpenAiModelsResponseParserTests
         Assert.Single(models);
         Assert.Equal(expectedMoE, models[0].IsMoE);
     }
+
+    [Fact]
+    public void Parse_OpenRouterCapabilitiesAndFreeStatus_DistinguishesCompatibleIncompatiblePartialAndMinimal()
+    {
+        var json = """
+        {
+          "data": [
+            {
+              "id": "anthropic/claude-sonnet-4",
+              "pricing": { "prompt": "0.000003", "completion": "0.000015" },
+              "architecture": { "modality": "text+image->text", "input_modalities": ["text", "image"], "output_modalities": ["text"] },
+              "supported_parameters": ["temperature", "TOOLS", "max_tokens"]
+            },
+            {
+              "id": "deepseek/deepseek-r1:free",
+              "pricing": { "prompt": "0", "completion": "0" },
+              "architecture": { "modality": "text->text" },
+              "supported_parameters": ["tools", "reasoning_effort"]
+            },
+            {
+              "id": "google/imagen-4",
+              "pricing": { "prompt": "0", "completion": "0" },
+              "architecture": { "modality": "text->image", "input_modalities": ["text"], "output_modalities": ["image"] },
+              "supported_parameters": ["seed"]
+            },
+            {
+              "id": "openai/whisper-large",
+              "architecture": { "modality": "audio->text", "input_modalities": ["audio"], "output_modalities": ["text"] },
+              "supported_parameters": []
+            },
+            {
+              "id": "meta-llama/llama-no-tools",
+              "pricing": { "prompt": "0" },
+              "architecture": { "modality": "text->text" },
+              "supported_parameters": ["temperature", "top_p"]
+            },
+            {
+              "id": "vllm/partial-metadata",
+              "architecture": { "modality": "text->text" }
+            },
+            {
+              "id": "gpt-4o"
+            }
+          ]
+        }
+        """;
+
+        var models = OpenAiModelsResponseParser.Parse(json);
+        Assert.Equal(7, models.Count);
+
+        var claude = models[0];
+        Assert.True(claude.SupportsTextInput);
+        Assert.True(claude.SupportsTextOutput);
+        Assert.True(claude.SupportsTools);
+        Assert.True(claude.HasCapabilityMetadata);
+        Assert.True(claude.IsAgentCompatible);
+        Assert.Equal("anthropic", claude.CompanyPrefix);
+        Assert.False(claude.IsFree);
+
+        var freeR1 = models[1];
+        Assert.True(freeR1.SupportsTextInput);
+        Assert.True(freeR1.SupportsTextOutput);
+        Assert.True(freeR1.SupportsTools);
+        Assert.True(freeR1.IsAgentCompatible);
+        Assert.True(freeR1.IsFree);
+        Assert.Equal("deepseek", freeR1.CompanyPrefix);
+
+        var imagen = models[2];
+        Assert.True(imagen.SupportsTextInput);
+        Assert.False(imagen.SupportsTextOutput);
+        Assert.False(imagen.SupportsTools);
+        Assert.False(imagen.IsAgentCompatible);
+        Assert.True(imagen.IsFree);
+
+        var whisper = models[3];
+        Assert.False(whisper.SupportsTextInput);
+        Assert.True(whisper.SupportsTextOutput);
+        Assert.False(whisper.SupportsTools);
+        Assert.False(whisper.IsAgentCompatible);
+        Assert.False(whisper.IsFree);
+
+        var noTools = models[4];
+        Assert.True(noTools.SupportsTextInput);
+        Assert.True(noTools.SupportsTextOutput);
+        Assert.False(noTools.SupportsTools);
+        Assert.False(noTools.IsAgentCompatible);
+        Assert.False(noTools.IsFree); // null completion pricing must not be treated as free
+
+        var partial = models[5];
+        Assert.True(partial.SupportsTextInput);
+        Assert.True(partial.SupportsTextOutput);
+        Assert.Null(partial.SupportsTools);
+        Assert.True(partial.HasCapabilityMetadata);
+        Assert.True(partial.IsAgentCompatible);
+
+        var minimal = models[6];
+        Assert.Null(minimal.SupportsTextInput);
+        Assert.Null(minimal.SupportsTextOutput);
+        Assert.Null(minimal.SupportsTools);
+        Assert.False(minimal.HasCapabilityMetadata);
+        Assert.True(minimal.IsAgentCompatible);
+        Assert.Equal("Other", minimal.CompanyPrefix);
+        Assert.False(minimal.IsFree);
+    }
+
+    [Fact]
+    public void Parse_TopLevelModalityArraysEmptyArrayFallbackAndNegativePricing_HandledAccurately()
+    {
+        var json = """
+        {
+          "data": [
+            {
+              "id": "vendor/top-level-modality",
+              "modality": "text->image",
+              "supported_parameters": ["tools"]
+            },
+            {
+              "id": "vendor/top-level-arrays",
+              "input_modalities": ["audio"],
+              "output_modalities": ["text"],
+              "supported_parameters": ["tools"]
+            },
+            {
+              "id": "vendor/empty-array-fallback",
+              "architecture": { "modality": "text->text", "input_modalities": [], "output_modalities": [] },
+              "supported_parameters": ["tools"]
+            },
+            {
+              "id": "vendor/negative-sentinel-pricing",
+              "pricing": { "prompt": "-1", "completion": "-1" },
+              "architecture": { "modality": "text->text" },
+              "supported_parameters": ["tools"]
+            }
+          ]
+        }
+        """;
+
+        var models = OpenAiModelsResponseParser.Parse(json);
+        Assert.Equal(4, models.Count);
+
+        var topModality = models[0];
+        Assert.True(topModality.SupportsTextInput);
+        Assert.False(topModality.SupportsTextOutput);
+        Assert.True(topModality.SupportsTools);
+        Assert.False(topModality.IsAgentCompatible);
+
+        var topArrays = models[1];
+        Assert.False(topArrays.SupportsTextInput);
+        Assert.True(topArrays.SupportsTextOutput);
+        Assert.True(topArrays.SupportsTools);
+        Assert.False(topArrays.IsAgentCompatible);
+
+        var emptyFallback = models[2];
+        Assert.True(emptyFallback.SupportsTextInput);
+        Assert.True(emptyFallback.SupportsTextOutput);
+        Assert.True(emptyFallback.IsAgentCompatible);
+
+        var negPricing = models[3];
+        Assert.Null(negPricing.PromptCostPerMillion);
+        Assert.Null(negPricing.CompletionCostPerMillion);
+        Assert.False(negPricing.IsFree);
+    }
 }
 

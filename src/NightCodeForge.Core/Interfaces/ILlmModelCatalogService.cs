@@ -14,8 +14,23 @@ public record AvailableModelInfo(
     decimal? CompletionCostPerMillion = null,
     bool IsMoE = false,
     ModelThinkingCapability? ThinkingCapability = null,
-    bool SupportsVision = false)
+    bool SupportsVision = false,
+    bool? SupportsTextInput = null,
+    bool? SupportsTextOutput = null,
+    bool? SupportsTools = null)
 {
+    /// <summary>Whether any modality or tool-calling capability metadata was reported by the endpoint.</summary>
+    public bool HasCapabilityMetadata => SupportsTextInput.HasValue || SupportsTextOutput.HasValue || SupportsTools.HasValue;
+
+    /// <summary>Whether the model is compatible with text + tool-calling agentic coding workflows.</summary>
+    public bool IsAgentCompatible => SupportsTextInput != false && SupportsTextOutput != false && SupportsTools != false;
+
+    /// <summary>Provider/company prefix extracted from <see cref="ModelId"/> before the first <c>/</c>, or <c>"Other"</c>.</summary>
+    public string CompanyPrefix => NightCodeForge.Core.Inference.OpenAiModelGroupingHelper.ExtractCompanyPrefix(ModelId);
+
+    /// <summary>Whether both prompt and completion pricing are explicitly reported as zero.</summary>
+    public bool IsFree => PromptCostPerMillion == 0m && CompletionCostPerMillion == 0m;
+
     /// <summary>Formatted badge for UI dropdowns (e.g. "19.8 GB" or "128k ctx").</summary>
     public string FormattedBadge => ContextWindowTokens.HasValue
         ? $"{ContextWindowTokens.Value / 1024}k ctx"

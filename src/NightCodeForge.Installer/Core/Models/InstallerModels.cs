@@ -294,8 +294,19 @@ public sealed record OpenAiDiscoveredModel(
     string DisplayName,
     int? ContextWindowTokens,
     decimal? PromptCostPerMillion,
-    decimal? CompletionCostPerMillion)
+    decimal? CompletionCostPerMillion,
+    bool? SupportsTextInput = null,
+    bool? SupportsTextOutput = null,
+    bool? SupportsTools = null)
 {
+    public bool HasCapabilityMetadata => SupportsTextInput.HasValue || SupportsTextOutput.HasValue || SupportsTools.HasValue;
+
+    public bool IsAgentCompatible => SupportsTextInput != false && SupportsTextOutput != false && SupportsTools != false;
+
+    public string CompanyPrefix => NightCodeForge.Installer.Core.Services.OpenAiDiscoveredModelGroupingHelper.ExtractCompanyPrefix(ModelId);
+
+    public bool IsFree => PromptCostPerMillion == 0m && CompletionCostPerMillion == 0m;
+
     public string DisplayLabel
     {
         get
@@ -323,6 +334,16 @@ public sealed record OpenAiDiscoveredModel(
             return parts.Count > 0 ? $"{baseName} [{string.Join(", ", parts)}]" : baseName;
         }
     }
+}
+
+public sealed record OpenAiModelCategoryOption(
+    string Key,
+    string Label,
+    int Count,
+    bool IsAll = false,
+    bool IsFree = false)
+{
+    public string DisplayLabel => IsAll ? Label : $"{Label} ({Count})";
 }
 
 public sealed record OpenAiModelDiscoveryResult(

@@ -280,10 +280,30 @@
                            VerticalAlignment="Center" />
               </Grid>
 
-              <TextBox IsVisible="{Binding HasDiscoveredOpenAiModels}"
-                       Text="{Binding OpenAiModelFilter}"
-                       PlaceholderText="Filter discovered models by ID or name..."
-                       IsEnabled="{Binding !IsRunning}" />
+              <StackPanel IsVisible="{Binding HasDiscoveredOpenAiModels}" Spacing="8">
+                <DockPanel>
+                  <ComboBox DockPanel.Dock="Left"
+                            Margin="0,0,8,0"
+                            MinWidth="180"
+                            IsVisible="{Binding ShowModelCategorySelector}"
+                            ItemsSource="{Binding AvailableModelCategories}"
+                            SelectedItem="{Binding SelectedModelCategory}"
+                            IsEnabled="{Binding !IsRunning}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="m:OpenAiModelCategoryOption">
+                        <TextBlock Text="{Binding DisplayLabel}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBox Text="{Binding OpenAiModelFilter}"
+                           PlaceholderText="Filter discovered models by ID or name..."
+                           IsEnabled="{Binding !IsRunning}" />
+                </DockPanel>
+                <CheckBox IsVisible="{Binding ShowCompatibleModelsToggle}"
+                          Content="Compatible models only (text + tools)"
+                          IsChecked="{Binding ShowOnlyCompatibleModels}"
+                          IsEnabled="{Binding !IsRunning}" />
+              </StackPanel>
 
               <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
                 <TextBlock Grid.Column="0" Text="Default Model *:" VerticalAlignment="Top" Margin="0,7,0,0" Foreground="{DynamicResource SemiColorText2}" />
