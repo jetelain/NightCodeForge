@@ -82,6 +82,7 @@ public class HostConfigurationSourcesTests : IDisposable
         Assert.Equal(UserConfigLoadStatus.Loaded, status);
 
         var config = builder.Build();
+        using var configLifetime = config as IDisposable;
         Assert.Equal("http://user-override:11434", config["LlmProvider:Endpoint"]);
         Assert.Equal("custom-user-model", config["LlmProvider:ModelId"]);
         // Non-overridden factory value remains intact
@@ -142,6 +143,7 @@ public class HostConfigurationSourcesTests : IDisposable
         Assert.Equal(UserConfigLoadStatus.Loaded, status);
 
         var config = builder.Build();
+        using var configLifetime = config as IDisposable;
         Assert.Equal("http://192.168.1.100:11434", config["LlmProvider:Endpoint"]);
         Assert.Equal("qwen2.5-coder:32b", config["LlmProvider:ModelId"]);
     }
@@ -201,6 +203,7 @@ public class HostConfigurationSourcesTests : IDisposable
         Assert.Equal(UserConfigLoadStatus.Loaded, status);
 
         var config = builder.Build();
+        using var configLifetime = config as IDisposable;
 
         // SettingA: User override replaces factory base
         Assert.Equal("user-override", config["SettingA"]);
@@ -255,13 +258,20 @@ public class HostConfigurationSourcesTests : IDisposable
         Assert.Equal(UserConfigLoadStatus.Loaded, status);
 
         var config = builder.Build();
+        using var configLifetime = config as IDisposable;
         Assert.Equal("InitialValue", config["DynamicKey"]);
 
         var reloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var registration = ChangeToken.OnChange(config.GetReloadToken, () => reloaded.TrySetResult());
+        using var registration = ChangeToken.OnChange(config.GetReloadToken, () =>
+        {
+            if (string.Equals(config["DynamicKey"], "UpdatedValue", StringComparison.Ordinal))
+            {
+                reloaded.TrySetResult();
+            }
+        });
 
-        // Mutate the file on disk
-        await File.WriteAllTextAsync(configFile, """{ "DynamicKey": "UpdatedValue" }""");
+        // Mutate the file atomically on disk
+        await WriteAtomicallyAsync(configFile, """{ "DynamicKey": "UpdatedValue" }""");
 
         await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal("UpdatedValue", config["DynamicKey"]);
@@ -300,7 +310,7 @@ public class HostConfigurationSourcesTests : IDisposable
             """{ "A": "user", "B": "user", "C": "user" }""");
 
         // Same type as WebApplicationBuilder.Configuration: providers are built eagerly on Add.
-        var manager = new ConfigurationManager();
+        using var manager = new ConfigurationManager();
         manager.SetBasePath(_tempDirectory);
         manager.AddJsonFile("appsettings.json", optional: false);
         manager.AddJsonFile("appsettings.Development.json", optional: false);
@@ -330,10 +340,25 @@ public class HostConfigurationSourcesTests : IDisposable
         using var configLifetime = config as IDisposable;
         Assert.Equal("InitialValue", config["DynamicKey"]);
 
-        await File.WriteAllTextAsync(configFile, "{ broken");
+        await WriteAtomicallyAsync(configFile, "{ broken");
 
         await logger.ErrorLogged.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Contains(logger.Messages, m => m.Contains("could not be reloaded"));
+        Assert.Equal("InitialValue", config["DynamicKey"]);
+
+        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = ChangeToken.OnChange(config.GetReloadToken, () =>
+        {
+            if (string.Equals(config["DynamicKey"], "RecoveredValue", StringComparison.Ordinal))
+            {
+                recovered.TrySetResult();
+            }
+        });
+
+        await WriteAtomicallyAsync(configFile, """{ "DynamicKey": "RecoveredValue" }""");
+
+        await recovered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("RecoveredValue", config["DynamicKey"]);
     }
 
     [Fact]
@@ -361,10 +386,19 @@ public class HostConfigurationSourcesTests : IDisposable
         Assert.Equal("InitialValue", config["DynamicKey"]);
         deferredLogger = logger;
 
-        await File.WriteAllTextAsync(configFile, "{ broken");
+        await WriteAtomicallyAsync(configFile, "{ broken");
 
         await logger.ErrorLogged.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Contains(logger.Messages, m => m.Contains("could not be reloaded"));
+        Assert.Equal("InitialValue", config["DynamicKey"]);
+    }
+
+    private static async Task WriteAtomicallyAsync(string targetPath, string content)
+    {
+        var directory = Path.GetDirectoryName(targetPath)!;
+        var tempPath = Path.Combine(directory, $"{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+        await File.WriteAllTextAsync(tempPath, content);
+        File.Move(tempPath, targetPath, overwrite: true);
     }
 
     private sealed class CapturingLogger : ILogger

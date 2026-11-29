@@ -43,8 +43,9 @@ public enum UserConfigLoadStatus
 /// invalid user file would make the provider throw out of
 /// <c>ConfigurationBuilder.Build()</c> and brick startup. An invalid file is therefore simply
 /// ignored with a prominent error; a botched hand-edit or a truncated write must never take the
-/// application down. Invalid edits made while the application is running are logged and the
-/// reload failure is swallowed (see <see cref="JsonConfigurationSource.OnLoadException"/>).
+/// application down. Invalid edits made while the application is running preserve the previous
+/// valid settings in memory while logging the reload failure (see <see cref="JsonConfigurationSource.OnLoadException"/>
+/// and the resilient reload provider).
 /// </para>
 /// <para>
 /// Effective precedence after wiring:
@@ -142,13 +143,15 @@ public static class HostConfigurationSources
         // AddJsonFile("appsettings.json", ...): in a Web host the base path is the content root,
         // so the provider resolves "config/config.json" next to the executable. (Unit tests
         // must therefore SetBasePath to their isolated content root, as Web hosts do.)
-        var source = new JsonConfigurationSource
+        var source = new ResilientJsonConfigurationSource
         {
             Path = UserConfigRelativePath,
             Optional = false,
             ReloadOnChange = true,
-            // An invalid hot edit must not crash the process, but must never be silent either:
-            // the provider retains its previous valid data on a failed reload, and we log the error prominently.
+            // An invalid hot edit must not crash the process, and must keep the previous valid
+            // settings in memory while logging the error prominently.
+            OnReloadFailed = ex => ReportFailure(ReloadFailedMessageTemplate, fullPath, logger, loggerAccessor, ex),
+            // Initial-load safety net (before _hasLoaded becomes true).
             OnLoadException = context =>
             {
                 context.Ignore = true;
@@ -232,5 +235,43 @@ public static class HostConfigurationSources
 
         // No anchor found (non-Web hosts / unit tests): append the user source last.
         sources.Add(source);
+    }
+
+    private sealed class ResilientJsonConfigurationSource : JsonConfigurationSource
+    {
+        public Action<Exception>? OnReloadFailed { get; init; }
+
+        public override IConfigurationProvider Build(IConfigurationBuilder builder)
+        {
+            EnsureDefaults(builder);
+            return new ResilientJsonConfigurationProvider(this);
+        }
+    }
+
+    private sealed class ResilientJsonConfigurationProvider : JsonConfigurationProvider
+    {
+        private volatile bool _hasLoaded;
+
+        public ResilientJsonConfigurationProvider(ResilientJsonConfigurationSource source)
+            : base(source)
+        {
+        }
+
+        public override void Load(Stream stream)
+        {
+            var previousData = Data;
+            try
+            {
+                base.Load(stream);
+                _hasLoaded = true;
+            }
+            catch (Exception ex) when (_hasLoaded && ex is FormatException or JsonException or IOException)
+            {
+                // Keep previous valid settings intact instead of letting FileConfigurationProvider
+                // wipe Data to an empty dictionary on reload failure.
+                Data = previousData;
+                ((ResilientJsonConfigurationSource)Source).OnReloadFailed?.Invoke(ex);
+            }
+        }
     }
 }
