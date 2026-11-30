@@ -191,28 +191,30 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
+        Assert.Empty(cut.FindAll("#difficulty-escalation-matrix"));
         Assert.Contains("OpenAI-Compatible Gateway connected (3 compatible / 5 total models)", cut.Markup);
 
-        var matrixSelect = cut.Find(".matrix-model-select");
-        var matrixOptGroupLabels = matrixSelect.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
-        Assert.Equal(["Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], matrixOptGroupLabels);
-        Assert.DoesNotContain("google/imagen-4:free", matrixSelect.InnerHtml);
-        Assert.DoesNotContain("openai/no-tools-chat", matrixSelect.InnerHtml);
+        var implCard = cut.Find("[data-profile-id='implementation']");
+        var stdSelect = implCard.QuerySelector("[data-tier='Standard'] select.tier-model-select");
+        Assert.NotNull(stdSelect);
+        var stdOptGroupLabels = stdSelect!.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
+        Assert.Equal(["Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], stdOptGroupLabels);
+        Assert.DoesNotContain("google/imagen-4:free", stdSelect.InnerHtml);
+        Assert.DoesNotContain("openai/no-tools-chat", stdSelect.InnerHtml);
 
-        var profileCard = cut.Find("[data-profile-id='implementation']");
-        var profileSelect = profileCard.QuerySelector("select.font-mono.profile-control-full");
-        Assert.NotNull(profileSelect);
-        var profileOptGroupLabels = profileSelect!.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
-        Assert.Equal(["Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], profileOptGroupLabels);
+        var diffSelect = implCard.QuerySelector("[data-tier='Difficult'] select.tier-model-select");
+        Assert.NotNull(diffSelect);
+        var diffOptGroupLabels = diffSelect!.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
+        Assert.Equal(["Free (1)", "anthropic (1)", "deepseek (1)", "Other (1)"], diffOptGroupLabels);
 
-        // Toggle off "Compatible models only (text + tools)" -> incompatible models appear
+        // Toggle off "Compatible models only (text + tools)" -> incompatible models appear on tier selects
         cut.Find("#chk-compatible-models-only").Change(false);
 
         Assert.Contains("OpenAI-Compatible Gateway connected (5 models available)", cut.Markup);
-        var updatedMatrixSelect = cut.Find(".matrix-model-select");
-        Assert.Contains("google/imagen-4:free", updatedMatrixSelect.InnerHtml);
-        Assert.Contains("openai/no-tools-chat", updatedMatrixSelect.InnerHtml);
-        var expandedGroupLabels = updatedMatrixSelect.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
+        var updatedStdSelect = cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] select.tier-model-select");
+        Assert.Contains("google/imagen-4:free", updatedStdSelect.InnerHtml);
+        Assert.Contains("openai/no-tools-chat", updatedStdSelect.InnerHtml);
+        var expandedGroupLabels = updatedStdSelect.QuerySelectorAll("optgroup").Select(g => g.GetAttribute("label") ?? string.Empty).ToArray();
         Assert.Equal(["Free (2)", "anthropic (1)", "deepseek (1)", "google (1)", "openai (1)", "Other (1)"], expandedGroupLabels);
     }
 
@@ -234,7 +236,7 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
         // Triage saved model is incompatible -> hidden from compatible list, so fallback option is emitted and selected
-        var triageSelect = cut.Find("[data-profile-id='triage'] select.font-mono.profile-control-full");
+        var triageSelect = cut.Find("[data-profile-id='triage'] select.tier-model-select");
         Assert.Contains("openai/no-tools-chat (Configured)", triageSelect.InnerHtml);
         Assert.Equal("openai/no-tools-chat", triageSelect.GetAttribute("value"));
 
@@ -243,15 +245,11 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         cut.Find("#select-model-category").Change("anthropic");
 
         var implCard = cut.Find("[data-profile-id='implementation']");
-        var implSelect = implCard.QuerySelector("select.font-mono.profile-control-full");
+        var implSelect = implCard.QuerySelector("[data-tier='Standard'] select.tier-model-select");
         Assert.NotNull(implSelect);
         Assert.Contains("deepseek/deepseek-r1:free (Configured)", implSelect!.InnerHtml);
         Assert.Equal("deepseek/deepseek-r1:free", implSelect.GetAttribute("value"));
         Assert.Contains("Reasoning: low, high", implCard.TextContent);
-
-        // Difficulty Matrix Coder cell also preserves configured fallback
-        var matrixCoderSelect = cut.Find(".matrix-role-cell[data-difficulty='Standard'][data-matrix-role='CoderImplementation'] .matrix-model-select");
-        Assert.Contains("deepseek/deepseek-r1:free (Configured)", matrixCoderSelect.InnerHtml);
     }
 
     [Fact]
@@ -262,22 +260,19 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        // Profile card: Crucible -> ACP -> Crucible
-        var implCard = cut.Find("[data-profile-id='implementation']");
-        implCard.QuerySelector("select.harness-select")!.Change(StandardHarnessIds.Acp);
-        cut.Find("[data-profile-id='implementation'] select.harness-select").Change(StandardHarnessIds.Crucible);
+        // Standard tier on implementation: Crucible -> ACP -> Crucible
+        cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] select.tier-harness-select").Change(StandardHarnessIds.Acp);
+        cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] select.tier-harness-select").Change(StandardHarnessIds.Crucible);
 
-        var updatedImplSelect = cut.Find("[data-profile-id='implementation'] select.font-mono.profile-control-full");
+        var updatedImplSelect = cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] select.tier-model-select");
         Assert.Equal("deepseek/deepseek-r1:free", updatedImplSelect.GetAttribute("value"));
 
-        // Difficulty Matrix: Crucible -> ACP -> Crucible
-        var archHarnessSelect = cut.Find(".matrix-role-cell[data-difficulty='Standard'][data-matrix-role='ArchitectureAndReview'] .matrix-harness-select");
-        archHarnessSelect.Change(StandardHarnessIds.Acp);
-        cut.Find(".matrix-role-cell[data-difficulty='Standard'][data-matrix-role='ArchitectureAndReview'] .matrix-harness-select")
-            .Change(StandardHarnessIds.Crucible);
+        // Difficult tier on task-review: Crucible -> ACP -> Crucible
+        cut.Find("[data-profile-id='task-review'] [data-tier='Difficult'] select.tier-harness-select").Change(StandardHarnessIds.Acp);
+        cut.Find("[data-profile-id='task-review'] [data-tier='Difficult'] select.tier-harness-select").Change(StandardHarnessIds.Crucible);
 
-        var updatedMatrixSelect = cut.Find(".matrix-role-cell[data-difficulty='Standard'][data-matrix-role='ArchitectureAndReview'] .matrix-model-select");
-        Assert.Equal("deepseek/deepseek-r1:free", updatedMatrixSelect.GetAttribute("value"));
+        var updatedReviewDiffSelect = cut.Find("[data-profile-id='task-review'] [data-tier='Difficult'] select.tier-model-select");
+        Assert.Equal("deepseek/deepseek-r1:free", updatedReviewDiffSelect.GetAttribute("value"));
     }
 
     [Fact]
@@ -342,17 +337,17 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
 
         Assert.Contains("OpenAI-Compatible Gateway connected (0 compatible / 2 total models)", cut.Markup);
 
-        var profileSelect = cut.Find("[data-profile-id='implementation'] select.font-mono.profile-control-full");
+        var profileSelect = cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] select.tier-model-select");
         Assert.Contains("anthropic/claude-sonnet-4 (Configured)", profileSelect.InnerHtml);
         Assert.Contains("No matching models (adjust filter above)", profileSelect.InnerHtml);
 
-        var matrixSelect = cut.Find(".matrix-model-select");
-        Assert.Contains("No matching models (adjust filter above)", matrixSelect.InnerHtml);
+        var reviewDiffSelect = cut.Find("[data-profile-id='task-review'] [data-tier='Difficult'] select.tier-model-select");
+        Assert.Contains("No matching models (adjust filter above)", reviewDiffSelect.InnerHtml);
 
         // Uncheck compatibility filter -> incompatible models become selectable
         cut.Find("#chk-compatible-models-only").Change(false);
         Assert.Contains("OpenAI-Compatible Gateway connected (2 models available)", cut.Markup);
-        var updatedProfileSelect = cut.Find("[data-profile-id='implementation'] select.font-mono.profile-control-full");
+        var updatedProfileSelect = cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] select.tier-model-select");
         Assert.DoesNotContain("No matching models (adjust filter above)", updatedProfileSelect.InnerHtml);
         Assert.Contains("google/imagen-4:free", updatedProfileSelect.InnerHtml);
         Assert.Contains("openai/no-tools-chat", updatedProfileSelect.InnerHtml);

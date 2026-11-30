@@ -5,7 +5,7 @@
 > *Related Steps:* [Step 12.5B: Task Difficulty & Role Escalation Matrix](../archive/phase-12/STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md) | [Step 12.44: CSS Architecture Rationalization & Scoped Styles](STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) | [Step 12.48: OpenRouter Model Grouping & Capability Filtering](STEP_12_48_INSTALLER_OPENROUTER_MODEL_GROUPING_AND_FILTERING.md) | [Step 12.49A: Hot-Swap LLM Provider & Live Options Reload](STEP_12_49A_HOT_SWAP_LLM_PROVIDER_AND_LIVE_OPTIONS_RELOAD.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md)  
 > *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests`  
-> *Status:* Planned | *Target Framework:* .NET 10 (C# 13)
+> *Status:* Implemented (Pending E2E Verification) | *Target Framework:* .NET 10 (C# 13)
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
@@ -114,15 +114,15 @@ This step removes the top Escalation Matrix, embeds a **3-row stacked difficulty
 
 ## 4. Deliverables & Testing Checklist
 
-- [ ] **Domain & Persistence (`NightCodeForge.Core`, `NightCodeForge.Infrastructure`):**
-  - [ ] Unify `AgentProfile.ResolveForDifficulty` to strictly self-contained `Standard -> Difficult -> Expert` inheritance; remove `RequiresArchitectFallbackForDifficulty` and `fallbackArchitectProfile` plumbing from `IWorkspaceRepository`, `EfCoreWorkspaceRepository`, `DeterministicBuildStage`, and `TaskWorkspacePreparer`.
-  - [ ] Ensure `AppDbContext` startup seeding/reconciliation does not re-populate cleared/empty `DifficultyOverrides` on existing global profiles after restart.
-- [ ] **Web Settings UI & Helpers (`NightCodeForge.Web`):**
-  - [ ] Remove `#difficulty-escalation-matrix` and legacy 2-role matrix coupling from `AgentProfilesTab.razor` and `NightCodeForge.Web.Services`; introduce clean per-role ordering, tier editing/inheritance, dirty-state tracking, and save normalization helpers.
-  - [ ] Implement lifecycle-grouped role cards with the 3-row stacked difficulty layout (`Standard`, `Difficult`, `Expert` with Inherit/Customize states), single-row pinned cards (`triage`, `ideation`), collapsible `Behavior, Optimizations & System Prompt` drawers with live summary chips, compact provider/ACP health strip, role jump strip, and sticky unsaved-changes bar (without any cross-role copy button).
-  - [ ] Style in colocated `AgentProfilesTab.razor.css` respecting CSS Layer 3 and `CssArchitectureGuardrailTests`.
+- [x] **Domain & Persistence (`NightCodeForge.Core`, `NightCodeForge.Infrastructure`):**
+  - [x] Unify `AgentProfile.ResolveForDifficulty` to strictly self-contained `Standard -> Difficult -> Expert` inheritance; remove `RequiresArchitectFallbackForDifficulty` and `fallbackArchitectProfile` plumbing from `IWorkspaceRepository`, `EfCoreWorkspaceRepository`, `DeterministicBuildStage`, and `TaskWorkspacePreparer`.
+  - [x] Ensure `AppDbContext` startup seeding/reconciliation does not re-populate cleared/empty `DifficultyOverrides` on existing global profiles after restart.
+- [x] **Web Settings UI & Helpers (`NightCodeForge.Web`):**
+  - [x] Remove `#difficulty-escalation-matrix` and legacy 2-role matrix coupling from `AgentProfilesTab.razor` and `NightCodeForge.Web.Services`; introduce clean per-role ordering, tier editing/inheritance, dirty-state tracking, and save normalization helpers.
+  - [x] Implement lifecycle-grouped role cards with the 3-row stacked difficulty layout (`Standard`, `Difficult`, `Expert` with Inherit/Customize states), single-row pinned cards (`triage`, `ideation`), collapsible `Behavior, Optimizations & System Prompt` drawers with live summary chips, compact provider/ACP health strip, role jump strip, and sticky unsaved-changes bar (without any cross-role copy button).
+  - [x] Style in colocated `AgentProfilesTab.razor.css` respecting CSS Layer 3 and `CssArchitectureGuardrailTests`.
 - [ ] **Automated Testing (`*.Tests`):**
-  - [ ] Update `Step125BTaskDifficultyTests.cs` (`NightCodeForge.Core.Tests`) to verify self-contained per-role `Standard -> Difficult -> Expert` inheritance (confirming `implementation` without overrides inherits its own `Standard`, not `task-review`).
-  - [ ] Add persistence/reconciliation test coverage in `NightCodeForge.Infrastructure.Tests` verifying that saving a global profile with all difficulty overrides cleared persists across startup seeding without being overwritten.
-  - [ ] Update `Step125BDifficultyUiTests.cs`, `AgentProfilesTabTests.cs`, `SettingsComponentTests.cs`, and `VisionUiComponentTests.cs` (`NightCodeForge.Web.Tests`) to verify: absence of `#difficulty-escalation-matrix`, lifecycle ordering and section grouping, 3-row tier Customize/Inherit flows, ACP/Crucible switching and capability badges per tier, OpenRouter grouping and `(Configured)` fallback preservation, collapsible drawer summary chips and security-tier locking, dirty-state sticky bar (`Discard` / `Save`), and `CssArchitectureGuardrailTests`.
+  - [x] Update `Step125BTaskDifficultyTests.cs` (`NightCodeForge.Core.Tests`) to verify self-contained per-role `Standard -> Difficult -> Expert` inheritance (confirming `implementation` without overrides inherits its own `Standard`, not `task-review`).
+  - [x] Add persistence/reconciliation test coverage in `NightCodeForge.Infrastructure.Tests` verifying that saving a global profile with all difficulty overrides cleared persists across startup seeding without being overwritten.
+  - [x] Update `Step125BDifficultyUiTests.cs`, `AgentProfilesTabTests.cs`, `SettingsComponentTests.cs`, and `VisionUiComponentTests.cs` (`NightCodeForge.Web.Tests`) to verify: absence of `#difficulty-escalation-matrix`, lifecycle ordering and section grouping, 3-row tier Customize/Inherit flows, ACP/Crucible switching and capability badges per tier, OpenRouter grouping and `(Configured)` fallback preservation, collapsible drawer summary chips and security-tier locking, dirty-state sticky bar (`Discard` / `Save`), and `CssArchitectureGuardrailTests`.
   - [ ] Run fast tests during development (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`) and run the full test suite including E2E (`HitlAndObservabilityE2ETests`) upon completion per [AGENTS.md](../../AGENTS.md).

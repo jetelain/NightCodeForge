@@ -90,19 +90,7 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
 
         if (profile != null && task.Difficulty != TaskDifficulty.Standard)
         {
-            AgentProfile? fallbackArchitectProfile = null;
-            if (profile.RequiresArchitectFallbackForDifficulty(task.Difficulty))
-            {
-                fallbackArchitectProfile = await _workspaceRepository.GetEffectiveAgentProfileAsync(
-                    workspace.Id,
-                    StandardStageIds.TaskReview,
-                    cancellationToken);
-
-                fallbackArchitectProfile ??= workspace.AgentProfiles?.FirstOrDefault(p =>
-                    p.MatchesStage(StandardStageIds.TaskReview, workspace.Id));
-            }
-
-            profile = profile.ResolveForDifficulty(task.Difficulty, fallbackArchitectProfile);
+            profile = profile.ResolveForDifficulty(task.Difficulty);
         }
 
         return profile;

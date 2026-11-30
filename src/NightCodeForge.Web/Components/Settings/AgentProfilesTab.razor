@@ -1,4 +1,5 @@
 @using System.Collections.Concurrent
+@using System.Globalization
 @using Microsoft.EntityFrameworkCore
 @using Microsoft.Extensions.DependencyInjection
 @using Microsoft.Extensions.Logging
@@ -15,8 +16,205 @@
 @inject ILlmContextWindowCache ContextWindowCache
 @inject IServiceProvider ServiceProvider
 @inject IOptions<LlmProviderOptions> LlmOptions
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
 @inject ToastService ToastService
 @inject ILogger<AgentProfilesTab> Logger
+
+@{
+    var modelCatalogView = GetModelCatalogViewState();
+    var orderedSections = AgentProfileSettingsPresentationHelper.OrderProfilesByLifecycle(_profiles);
+    var dirtyCount = _profiles.Count > 0 ? AgentProfileSettingsPresentationHelper.CountDirtyProfiles(_profiles, _baselineSnapshot) : 0;
+    var showProfilesContent = !_isLoading && !(Scope == ProfileScope.Workspace && !_hasDedicatedProfiles);
+    var allDrawersExpanded = showProfilesContent && AreAllDrawersExpanded(orderedSections.AllOrdered);
+    var acpBadge = AgentProfileAcpPresentationHelper.FormatAntigravityBadge(_acpStatus, _isLoadingAcp);
+    var acpModels = AgentProfileAcpPresentationHelper.GetEffectiveAcpModels(_acpStatus);
+    var showCatalogFilterToggle = _isOllamaOnline &&
+                                  modelCatalogView.IsOpenAiCompatible &&
+                                  (modelCatalogView.HasCapabilityMetadata || modelCatalogView.ShowCategoryFilter);
+
+    RenderFragment<AgentProfile> renderAdvancedDrawer = profile => @<text>
+        @{
+            var drawerSummary = AgentProfileSettingsPresentationHelper.BuildDrawerSummary(profile);
+            var isDrawerOpen = _expandedDrawers.Contains(profile.Id);
+        }
+        <div class="profile-drawer @(isDrawerOpen ? "is-open" : string.Empty)" data-drawer-profile-id="@profile.Id">
+            <button type="button"
+                    class="profile-drawer-toggle"
+                    aria-expanded="@isDrawerOpen"
+                    @onclick="() => ToggleDrawer(profile.Id)">
+                <span class="profile-drawer-heading">
+                    <span class="profile-drawer-chevron">@(isDrawerOpen ? "▾" : "▸")</span>
+                    <span>Behavior, Optimizations &amp; System Prompt</span>
+                </span>
+                <span class="profile-drawer-chips">
+                    <span class="forge-badge badge-gray drawer-chip">@drawerSummary.TurnsLabel</span>
+                    <span class="forge-badge badge-gray drawer-chip">@drawerSummary.TemperatureLabel</span>
+                    <span class="forge-badge @(drawerSummary.IsSecurityLockedByAcp ? "badge-indigo" : "badge-teal") drawer-chip">@drawerSummary.SecurityTierLabel</span>
+                    <span class="forge-badge @(drawerSummary.IsAllAcp ? "badge-indigo" : profile.OptimizationFlags == null ? "badge-teal" : "badge-purple") drawer-chip">@drawerSummary.OptimizationsLabel</span>
+                </span>
+            </button>
+
+            @if (isDrawerOpen)
+            {
+                <div class="profile-drawer-body">
+                    <div class="drawer-exec-grid">
+                        <div>
+                            <label class="forge-field-label">Max Turns Budget</label>
+                            <input type="number"
+                                   min="10"
+                                   max="2000"
+                                   step="25"
+                                   class="forge-input font-mono profile-control-full drawer-max-turns-input"
+                                   @bind="profile.MaxTurns" />
+                        </div>
+
+                        <div>
+                            <label class="forge-field-label">Temperature</label>
+                            <input type="number"
+                                   min="0.0"
+                                   max="2.0"
+                                   step="0.1"
+                                   class="forge-input font-mono profile-control-full drawer-temperature-input"
+                                   @bind="profile.Temperature"
+                                   placeholder="Model default" />
+                        </div>
+
+                        <div>
+                            <label class="forge-field-label">Security Tier</label>
+                            <select class="forge-input profile-control-full drawer-security-select"
+                                    @bind="profile.SecurityTier"
+                                    disabled="@drawerSummary.IsSecurityLockedByAcp"
+                                    title="@(drawerSummary.IsSecurityLockedByAcp ? "Antigravity ACP requires network access and host credential mounts (Standard Sandbox)." : null)">
+                                <option value="@SandboxSecurityTier.Standard">Standard (Full Sandbox)</option>
+                                @if (!drawerSummary.IsSecurityLockedByAcp)
+                                {
+                                    <option value="@SandboxSecurityTier.RestrictedReadOnly">Restricted Read-Only (Stage 0)</option>
+                                }
+                            </select>
+                            @if (drawerSummary.IsSecurityLockedByAcp)
+                            {
+                                <span class="field-hint drawer-security-hint">
+                                    Locked to Standard Sandbox because an active tier on this role uses Antigravity ACP.
+                                </span>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="drawer-optimizations-section">
+                        @if (drawerSummary.IsAllAcp)
+                        {
+                            <div class="drawer-acp-opt-note">
+                                <span class="forge-badge badge-indigo">🔌 ACP Managed</span>
+                                <span>All effective tiers on this role execute via Antigravity ACP; local Crucible runtime optimization switches do not apply.</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="drawer-opt-header">
+                                <div class="drawer-opt-status">
+                                    @if (profile.OptimizationFlags == null)
+                                    {
+                                        <span class="forge-badge badge-teal profile-card-opt-badge">⚡ Inheriting Global Optimizations</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="forge-badge badge-indigo profile-card-opt-badge">🔧 Custom Optimizations</span>
+                                    }
+                                    @if (drawerSummary.IsMixedHarness)
+                                    {
+                                        <span class="field-hint drawer-opt-mixed-hint">
+                                            Applied to Crucible tiers only (ACP tiers are managed externally).
+                                        </span>
+                                    }
+                                </div>
+
+                                @if (profile.OptimizationFlags == null)
+                                {
+                                    <button type="button" class="forge-btn forge-btn-outline profile-card-opt-btn" @onclick="() => CustomizeFlags(profile)">
+                                        Override
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="forge-btn forge-btn-outline profile-card-opt-btn" @onclick="() => RevertFlags(profile)">
+                                        Revert to Global
+                                    </button>
+                                }
+                            </div>
+
+                            @if (profile.OptimizationFlags != null)
+                            {
+                                <div class="profile-override-panel">
+                                    <div class="profile-override-header">
+                                        <div>
+                                            <h4 class="profile-override-title">⚡ Complete Profile Optimization Overrides</h4>
+                                            <p class="profile-override-desc">
+                                                Custom runtime samplers and compaction thresholds applied specifically to this reasoning profile.
+                                            </p>
+                                        </div>
+                                        <span class="forge-badge badge-indigo profile-override-badge">Active Override</span>
+                                    </div>
+
+                                    <div class="profile-switches-section">
+                                        <label class="profile-switches-heading">
+                                            Runtime Optimization &amp; Sampler Flags (5 Switches)
+                                        </label>
+                                        <div class="profile-switches-grid">
+                                            <label class="forge-checkbox-tile">
+                                                <input type="checkbox" @bind="profile.OptimizationFlags.GuidedGrammarDecoding" />
+                                                <div>
+                                                    <strong class="profile-switch-title">Guided Grammar Decoding</strong>
+                                                    <span class="profile-switch-desc">Constrains tool call outputs to strict JSON schemas</span>
+                                                </div>
+                                            </label>
+                                            <label class="forge-checkbox-tile">
+                                                <input type="checkbox" @bind="profile.OptimizationFlags.DeterministicSymbolMap" />
+                                                <div>
+                                                    <strong class="profile-switch-title">Deterministic Symbol Map</strong>
+                                                    <span class="profile-switch-desc">Caches exact workspace syntax tree references</span>
+                                                </div>
+                                            </label>
+                                            <label class="forge-checkbox-tile">
+                                                <input type="checkbox" @bind="profile.OptimizationFlags.SmartCliOutputFiltering" />
+                                                <div>
+                                                    <strong class="profile-switch-title">Smart CLI Output Filtering</strong>
+                                                    <span class="profile-switch-desc">Relativizes paths, prunes SDK noise, and offloads raw logs to /tmp</span>
+                                                </div>
+                                            </label>
+                                            <label class="forge-checkbox-tile">
+                                                <input type="checkbox" @bind="profile.OptimizationFlags.JitModelPreload" />
+                                                <div>
+                                                    <strong class="profile-switch-title">JIT Model Preload</strong>
+                                                    <span class="profile-switch-desc">Pre-warms weights in VRAM before turn starts</span>
+                                                </div>
+                                            </label>
+                                            <label class="forge-checkbox-tile">
+                                                <input type="checkbox" @bind="profile.OptimizationFlags.SyntheticConversationPriming" />
+                                                <div>
+                                                    <strong class="profile-switch-title">Synthetic Conversation Priming</strong>
+                                                    <span class="profile-switch-desc">Seeds ChatHistory with deterministic stage results</span>
+                                                </div>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    <div class="drawer-prompt-section">
+                        <label class="forge-field-label">System Prompt &amp; Persona Instructions</label>
+                        <textarea class="forge-input font-mono profile-prompt-textarea"
+                                  rows="6"
+                                  @bind="profile.SystemPrompt"
+                                  placeholder="Default persona and stage instructions..."></textarea>
+                    </div>
+                </div>
+            }
+        </div>
+    </text>;
+}
 
 <div class="forge-card mt-3 agent-profiles-card">
     <!-- Header with Scope Badge & Action Buttons -->
@@ -32,100 +230,137 @@
                 </span>
             </div>
             <p class="agent-profiles-subtitle">
-                @(Scope == ProfileScope.Global 
-                    ? "Base profiles inherited across all workspaces. Configured with generous turn limits (500 turns) for full agent autonomy."
+                @(Scope == ProfileScope.Global
+                    ? "Configure each role's baseline model and self-contained difficulty escalation (Standard → Difficult → Expert) in pipeline order."
                     : "Dedicated profiles overriding global defaults for this specific repository workspace.")
             </p>
         </div>
 
         <div class="agent-profiles-header-actions">
+            @if (showProfilesContent && _profiles.Count > 0)
+            {
+                <button type="button"
+                        id="btn-toggle-all-drawers"
+                        class="forge-btn forge-btn-outline agent-profiles-action-btn"
+                        @onclick="() => ToggleAllDrawers(orderedSections.AllOrdered)">
+                    @(allDrawersExpanded ? "Collapse all advanced drawers" : "Show all advanced drawers")
+                </button>
+            }
             @if (Scope == ProfileScope.Workspace)
             {
                 @if (_hasDedicatedProfiles)
                 {
-                    <button type="button" class="forge-btn forge-btn-outline agent-profiles-action-btn" @onclick="RevertToGlobalProfilesAsync" disabled="@_isSaving">
+                    <button type="button"
+                            id="btn-revert-global-profiles"
+                            class="forge-btn forge-btn-outline agent-profiles-action-btn"
+                            @onclick="RevertToGlobalProfilesAsync"
+                            disabled="@_isSaving">
                         ↺ Revert to Global Profiles
                     </button>
                 }
                 else
                 {
-                    <button type="button" class="forge-btn forge-btn-primary agent-profiles-action-btn" @onclick="CreateDedicatedProfilesAsync" disabled="@_isSaving">
+                    <button type="button"
+                            class="forge-btn forge-btn-primary agent-profiles-action-btn"
+                            @onclick="CreateDedicatedProfilesAsync"
+                            disabled="@_isSaving">
                         ⚡ Create Dedicated Workspace Profiles
                     </button>
                 }
             }
-            <button type="button" class="forge-btn forge-btn-primary agent-profiles-save-btn" @onclick="SaveProfilesAsync" disabled="@(_isSaving || _isLoading || (Scope == ProfileScope.Workspace && !_hasDedicatedProfiles))">
+            <button type="button"
+                    id="btn-save-profiles"
+                    class="forge-btn forge-btn-primary agent-profiles-save-btn"
+                    @onclick="SaveProfilesAsync"
+                    disabled="@(_isSaving || _isLoading || (Scope == ProfileScope.Workspace && !_hasDedicatedProfiles))">
                 @(_isSaving ? "Saving..." : "💾 Save Profiles")
             </button>
         </div>
     </div>
 
-    <!-- Provider Connection & Model Refresh Strip -->
-    @{
-        var modelCatalogView = GetModelCatalogViewState();
-    }
-    <div class="agent-provider-strip">
-        <div class="agent-provider-row">
-            <div class="agent-provider-status-group">
-                @if (_isLoadingModels)
-                {
-                    <span class="status-dot waiting"></span>
-                    <span class="agent-provider-status-text muted">
-                        Connecting to @GetProviderShortName(_providerType) and discovering models...
+    <!-- Compact Provider & ACP Health Strip -->
+    <div class="agent-health-bar">
+        <div class="agent-health-main-row">
+            <div class="agent-health-pills">
+                <div class="agent-health-pill">
+                    @if (_isLoadingModels)
+                    {
+                        <span class="status-dot waiting"></span>
+                        <span class="agent-provider-status-text muted">
+                            Connecting to @GetProviderShortName(_providerType)...
+                        </span>
+                    }
+                    else if (_isOllamaOnline)
+                    {
+                        <span class="status-dot running"></span>
+                        <span class="agent-provider-status-text">
+                            @AgentProfileModelCatalogHelper.FormatConnectionStatus(GetProviderTitle(_providerType), modelCatalogView)
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="status-dot blocked"></span>
+                        <span class="agent-provider-status-text">
+                            @($"Endpoint unreachable ({(string.IsNullOrWhiteSpace(LlmOptions.Value.EffectiveEndpoint) ? "configured endpoint" : LlmOptions.Value.EffectiveEndpoint)})")
+                        </span>
+                    }
+                </div>
+
+                <div class="agent-health-pill">
+                    <span class="status-dot @acpBadge.DotClass"></span>
+                    <span id="acp-status-badge" class="forge-badge @acpBadge.BadgeClass acp-status-badge">
+                        @acpBadge.Text
                     </span>
-                }
-                else if (_isOllamaOnline)
-                {
-                    <span class="status-dot running"></span>
-                    <span class="agent-provider-status-text">
-                        @AgentProfileModelCatalogHelper.FormatConnectionStatus(GetProviderTitle(_providerType), modelCatalogView)
-                    </span>
-                }
-                else
-                {
-                    <span class="status-dot blocked"></span>
-                    <span class="agent-provider-status-text">
-                        @($"Inference endpoint unreachable at {(string.IsNullOrWhiteSpace(LlmOptions.Value.EffectiveEndpoint) ? "configured endpoint" : LlmOptions.Value.EffectiveEndpoint)} - fallback to manual model entry")
-                    </span>
-                }
+                </div>
             </div>
+
             <div class="agent-provider-btn-group">
-                <button type="button" class="forge-btn forge-btn-outline agent-provider-btn" @onclick="DetectProviderAsync" disabled="@(_isDetecting || _isLoadingModels)">
+                @if (showCatalogFilterToggle)
+                {
+                    <button type="button"
+                            id="btn-toggle-catalog-filters"
+                            class="forge-btn forge-btn-outline agent-provider-btn"
+                            @onclick="ToggleCatalogFilters">
+                        @(_showCatalogFilters ? "🔽 Hide Filters" : "🎛️ Model Catalog Filters")
+                    </button>
+                }
+                <button type="button"
+                        id="btn-auto-detect-provider"
+                        class="forge-btn forge-btn-outline agent-provider-btn"
+                        @onclick="DetectProviderAsync"
+                        disabled="@(_isDetecting || _isLoadingModels)">
                     @(_isDetecting ? "Detecting..." : "🔍 Auto-Detect")
                 </button>
-                <button type="button" class="forge-btn forge-btn-outline agent-provider-btn" @onclick="RefreshOllamaModelsAsync" disabled="@_isLoadingModels">
+                <button type="button"
+                        id="btn-refresh-models"
+                        class="forge-btn forge-btn-outline agent-provider-btn"
+                        @onclick="RefreshOllamaModelsAsync"
+                        disabled="@_isLoadingModels">
                     @(_isLoadingModels ? "Refreshing..." : "🔄 Refresh Models")
+                </button>
+                <button type="button"
+                        id="btn-refresh-acp"
+                        class="forge-btn forge-btn-outline agent-provider-btn"
+                        @onclick="() => RefreshAcpStatusAsync(forceRefresh: true)"
+                        disabled="@_isLoadingAcp">
+                    @(_isLoadingAcp ? "Probing ACP..." : "🔄 Refresh ACP")
+                </button>
+                <button type="button"
+                        id="btn-acp-login-hints"
+                        class="forge-btn forge-btn-outline agent-provider-btn"
+                        @onclick="ToggleAcpLoginModal">
+                    🔑 Login Hints / Test
                 </button>
             </div>
         </div>
 
-        @if (_isOllamaOnline)
+        @if (_isOllamaOnline && _showCatalogFilters)
         {
             <ModelCatalogFilterBar ViewState="modelCatalogView"
                                    InlineDivider="true"
                                    ShowOnlyCompatibleModelsChanged="OnCompatibleModelsChanged"
                                    SelectedCategoryKeyChanged="OnModelCategoryChanged" />
         }
-
-        @{
-            var acpBadge = AgentProfileAcpPresentationHelper.FormatAntigravityBadge(_acpStatus, _isLoadingAcp);
-        }
-        <div class="agent-provider-row agent-provider-row-divider">
-            <div class="agent-provider-status-group">
-                <span class="status-dot @acpBadge.DotClass"></span>
-                <span id="acp-status-badge" class="forge-badge @acpBadge.BadgeClass acp-status-badge">
-                    @acpBadge.Text
-                </span>
-            </div>
-            <div class="agent-provider-btn-group">
-                <button type="button" id="btn-refresh-acp" class="forge-btn forge-btn-outline agent-provider-btn" @onclick="() => RefreshAcpStatusAsync(forceRefresh: true)" disabled="@_isLoadingAcp">
-                    @(_isLoadingAcp ? "Probing ACP..." : "🔄 Refresh ACP Status & Models")
-                </button>
-                <button type="button" id="btn-acp-login-hints" class="forge-btn forge-btn-outline agent-provider-btn" @onclick="ToggleAcpLoginModal">
-                    🔑 Login Hints / Test Connection
-                </button>
-            </div>
-        </div>
 
         @if (_showAcpLoginModal)
         {
@@ -183,489 +418,474 @@
             Loading agent profiles...
         </div>
     }
-    else
+    else if (_profiles.Count > 0)
     {
-        @if (_profiles.Count > 0)
-        {
-            var crucibleModelIds = modelCatalogView.DisplayedModels.Select(m => m.ModelId).ToList();
-            var acpModels = AgentProfileAcpPresentationHelper.GetEffectiveAcpModels(_acpStatus);
+        <!-- Horizontally Scrollable Role Jump Strip -->
+        <nav id="role-jump-strip" class="role-jump-strip" aria-label="Agent Role Quick Jump">
+            @foreach (var item in orderedSections.PipelineRoles)
+            {
+                var itemDirty = AgentProfileSettingsPresentationHelper.IsProfileDirty(item.Profile, _baselineSnapshot);
+                <a href="@AgentProfileSettingsPresentationHelper.BuildJumpHref(NavigationManager.Uri, item.AnchorId)"
+                   @onclick="() => ScrollToRoleCardAsync(item.AnchorId)"
+                   @onclick:preventDefault="true"
+                   class="role-jump-link @(itemDirty ? "is-dirty" : string.Empty)"
+                   data-jump-stage="@item.BaseStageId">
+                    <span class="role-jump-step">@item.StepNumber.</span>
+                    <span>@item.JumpLabel</span>
+                </a>
+            }
+            @if (orderedSections.PipelineRoles.Count > 0 && orderedSections.PrePipelineRoles.Count > 0)
+            {
+                <span class="role-jump-divider" aria-hidden="true">|</span>
+            }
+            @foreach (var item in orderedSections.PrePipelineRoles)
+            {
+                var itemDirty = AgentProfileSettingsPresentationHelper.IsProfileDirty(item.Profile, _baselineSnapshot);
+                <a href="@AgentProfileSettingsPresentationHelper.BuildJumpHref(NavigationManager.Uri, item.AnchorId)"
+                   @onclick="() => ScrollToRoleCardAsync(item.AnchorId)"
+                   @onclick:preventDefault="true"
+                   class="role-jump-link @(itemDirty ? "is-dirty" : string.Empty)"
+                   data-jump-stage="@item.BaseStageId">
+                    <span class="role-jump-step">@item.StepNumber.</span>
+                    <span>@item.JumpLabel</span>
+                </a>
+            }
+        </nav>
 
-            <!-- Role-Based Task Difficulty Escalation Matrix -->
-            <div id="difficulty-escalation-matrix" class="forge-subcard matrix-card">
-                <div class="matrix-header">
-                    <div>
-                        <h4 class="matrix-title">
-                            ⚡ Role-Based Task Difficulty Escalation Matrix
-                        </h4>
-                        <p class="matrix-subtitle">
-                            Configure automatic model &amp; harness escalation by task complexity. Architecture &amp; Review drives Task Review + Code Review Fix; Coder drives Implementation.
-                        </p>
-                    </div>
+        <!-- Section 1: Task Execution Pipeline Roles -->
+        @if (orderedSections.PipelineRoles.Count > 0)
+        {
+            <section class="role-section" data-role-section="pipeline">
+                <div class="role-section-header">
+                    <h4 class="role-section-title">@AgentProfileSettingsPresentationHelper.PipelineSectionTitle</h4>
+                    <span class="role-section-subtitle">Self-contained difficulty escalation per role (Standard → Difficult → Expert) with Crucible or Antigravity ACP harness selection.</span>
                 </div>
 
-                <div class="matrix-tier-stack">
-                    @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
+                <div class="profile-cards-stack">
+                    @foreach (var item in orderedSections.PipelineRoles)
                     {
-                        var isStandardTier = difficulty == TaskDifficulty.Standard;
-                        var isSameAsArch = !isStandardTier && AgentProfileDifficultyMatrixHelper.IsCoderSameAsArchitect(_profiles, difficulty);
+                        var profile = item.Profile;
+                        var isDirty = AgentProfileSettingsPresentationHelper.IsProfileDirty(profile, _baselineSnapshot);
+                        var overrideCount = AgentProfileSettingsPresentationHelper.GetActiveOverrideCount(profile);
+                        var tierStates = AgentProfileSettingsPresentationHelper.BuildTierViewStates(profile, _providerType);
 
-                        <div class="matrix-tier-row" data-difficulty="@difficulty">
-                            <div class="matrix-tier-header">
-                                <div class="matrix-tier-badges">
-                                    <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(difficulty)" style="@TaskDifficultyPresentationHelper.GetBadgeStyle(difficulty)">
-                                        @TaskDifficultyPresentationHelper.GetDisplayLabel(difficulty)
+                        <div @key="item.Profile.Id"
+                             id="@item.AnchorId"
+                             class="forge-subcard profile-card @(isDirty ? "is-dirty" : string.Empty)"
+                             data-profile-id="@profile.Id"
+                             data-base-stage="@item.BaseStageId">
+                            <div class="profile-card-header">
+                                <div class="profile-card-title-group">
+                                    <span class="profile-step-indicator">@item.StepNumber</span>
+                                    <strong class="profile-card-name">@profile.Name</strong>
+                                    <code class="forge-badge badge-indigo profile-card-meta-badge">@profile.Id</code>
+                                    <span class="forge-badge badge-teal profile-card-meta-badge">@profile.Mode</span>
+                                </div>
+                                <div class="profile-card-status-group">
+                                    <span class="forge-badge @(overrideCount > 0 ? "badge-purple" : "badge-gray") profile-card-meta-badge profile-override-count-badge">
+                                        @(overrideCount == 1 ? "1 active override" : $"{overrideCount} active overrides")
                                     </span>
-                                    <span class="matrix-tier-desc">
-                                        @TaskDifficultyPresentationHelper.GetShortDescription(difficulty)
-                                    </span>
+                                    @if (isDirty)
+                                    {
+                                        <span class="forge-badge badge-amber profile-modified-badge">Modified</span>
+                                    }
                                 </div>
                             </div>
 
-                            <div class="matrix-roles-grid">
-                                @foreach (var role in AgentProfileDifficultyMatrixHelper.AllRoles)
+                            <!-- 3-Row Stacked Difficulty Layout -->
+                            <div class="tier-stack">
+                                @foreach (var tier in tierStates)
                                 {
-                                    var cell = AgentProfileDifficultyMatrixHelper.BuildCell(_profiles, difficulty, role, crucibleModelIds, _acpStatus);
-                                    var cellIsAcp = string.Equals(cell.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase);
-                                    var cellCustomMode = IsMatrixCellCustomModel(difficulty, role, cell);
+                                    var isExpanded = tier.IsBaseline || tier.HasExplicitOverride;
+                                    var tierCustomMode = IsTierCustomModel(profile.Id, tier.Difficulty, tier.ModelName);
 
-                                    <div class="matrix-role-cell" data-difficulty="@difficulty" data-matrix-role="@role">
-                                        <div class="matrix-role-header">
-                                            <div>
-                                                <div class="matrix-role-title">
-                                                    @AgentProfileDifficultyMatrixHelper.GetRoleTitle(role)
+                                    <div @key="tier.Difficulty"
+                                         class="tier-row @(tier.IsBaseline ? "tier-row-baseline" : tier.HasExplicitOverride ? "tier-row-customized" : "tier-row-inherited")"
+                                         data-tier="@tier.Difficulty"
+                                         data-tier-state="@(tier.IsBaseline ? "baseline" : tier.HasExplicitOverride ? "customized" : "inherited")">
+                                        @if (!isExpanded)
+                                        {
+                                            <div class="tier-inherited-bar">
+                                                <div class="tier-inherited-info">
+                                                    <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(tier.Difficulty) tier-badge">
+                                                        @TaskDifficultyPresentationHelper.GetDisplayLabel(tier.Difficulty)
+                                                    </span>
+                                                    <span class="tier-inherit-source">@tier.InheritedSourceLabel</span>
+                                                    <span class="tier-effective-summary font-mono">@tier.SummaryText</span>
                                                 </div>
-                                                <div class="matrix-role-hint">
-                                                    @AgentProfileDifficultyMatrixHelper.GetRoleStageHint(role)
-                                                </div>
-                                            </div>
-                                            @if (!isStandardTier && role == EscalationMatrixRole.CoderImplementation)
-                                            {
                                                 <button type="button"
-                                                        class="forge-btn forge-btn-secondary forge-btn-xs matrix-copy-arch-btn"
-                                                        @onclick="() => CopyMatrixArchitectToCoder(difficulty)"
-                                                        disabled="@isSameAsArch"
-                                                        title="Copy Architecture &amp; Review settings for @difficulty">
-                                                    @(isSameAsArch ? "✓ Same as Architecture & Review" : "Same as Architecture & Review")
+                                                        class="forge-btn forge-btn-outline tier-customize-btn"
+                                                        @onclick="() => CustomizeTier(profile, tier.Difficulty)">
+                                                    + Customize Override
                                                 </button>
-                                            }
-                                        </div>
-
-                                        <div class="matrix-harness-model-grid">
-                                            <div>
-                                                <label class="forge-field-label matrix-field-label">Harness</label>
-                                                <select class="forge-input matrix-harness-select matrix-control-select"
-                                                        value="@cell.HarnessId"
-                                                        @onchange="(e) => OnMatrixHarnessChangedAsync(difficulty, role, e.Value?.ToString())">
-                                                    <option value="@StandardHarnessIds.Crucible">Crucible</option>
-                                                    <option value="@StandardHarnessIds.Acp">Antigravity ACP</option>
-                                                </select>
                                             </div>
-                                            <div>
-                                                <div class="matrix-model-label-row">
-                                                    <label class="forge-field-label matrix-field-label">Model</label>
-                                                    @if ((cellIsAcp && acpModels.Count > 0) || (!cellIsAcp && _availableModels.Count > 0))
+                                        }
+                                        else
+                                        {
+                                            <div class="tier-expanded-header">
+                                                <div class="tier-expanded-title-group">
+                                                    <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(tier.Difficulty) tier-badge">
+                                                        @TaskDifficultyPresentationHelper.GetDisplayLabel(tier.Difficulty)
+                                                    </span>
+                                                    @if (tier.IsBaseline)
                                                     {
-                                                        <button type="button"
-                                                                class="forge-btn forge-btn-secondary forge-btn-xs matrix-custom-toggle-btn"
-                                                                @onclick="() => ToggleMatrixCustomModel(difficulty, role, cell)">
-                                                            @(cellCustomMode ? "List" : "Custom")
-                                                        </button>
+                                                        <span class="tier-role-tag">Baseline</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="tier-role-tag tier-role-tag-custom">Custom Override</span>
                                                     }
                                                 </div>
-                                                @if (cellIsAcp)
+                                                @if (!tier.IsBaseline)
                                                 {
-                                                    @if (acpModels.Count > 0 && !cellCustomMode)
-                                                    {
-                                                        <select class="forge-input matrix-model-select matrix-control-mono"
-                                                                value="@cell.ModelName"
-                                                                @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())">
-                                                            @if (!string.IsNullOrWhiteSpace(cell.ModelName) && !acpModels.Any(m => string.Equals(m.ModelId, cell.ModelName, StringComparison.OrdinalIgnoreCase)))
-                                                            {
-                                                                <option value="@cell.ModelName">@cell.ModelName (Configured)</option>
-                                                            }
-                                                            @foreach (var m in acpModels)
-                                                            {
-                                                                <option value="@m.ModelId">@m.DisplayName (@m.ModelId)</option>
-                                                            }
-                                                        </select>
-                                                    }
-                                                    else
-                                                    {
-                                                        <input type="text"
-                                                               class="forge-input matrix-model-input matrix-control-mono"
-                                                               value="@cell.ModelName"
-                                                               @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())"
-                                                               placeholder="e.g. gemini-4-argon" />
-                                                    }
-                                                }
-                                                else
-                                                {
-                                                    @if (_availableModels.Count > 0 && !cellCustomMode)
-                                                    {
-                                                        <select class="forge-input matrix-model-select matrix-control-mono"
-                                                                value="@cell.ModelName"
-                                                                @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())">
-                                                            <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@cell.ModelName" />
-                                                        </select>
-                                                    }
-                                                    else
-                                                    {
-                                                        <input type="text"
-                                                               class="forge-input matrix-model-input matrix-control-mono"
-                                                               value="@cell.ModelName"
-                                                               @onchange="(e) => OnMatrixModelChangedAsync(difficulty, role, e.Value?.ToString())"
-                                                               placeholder="e.g. qwen3.5:35b-a3b" />
-                                                    }
-                                                    @if (GetVisionBadge(cell.ModelName) is { Length: > 0 } matrixVisionBadge)
-                                                    {
-                                                        <span class="forge-badge badge-teal vision-capability-badge matrix-vision-badge">
-                                                            @matrixVisionBadge
-                                                        </span>
-                                                    }
+                                                    <button type="button"
+                                                            class="forge-btn forge-btn-outline tier-inherit-btn"
+                                                            @onclick="() => InheritTier(profile, tier.Difficulty)">
+                                                        ↺ Inherit
+                                                    </button>
                                                 }
                                             </div>
-                                        </div>
 
-                                        <div class="matrix-effort-grid @(!cellIsAcp && _providerType == LlmProviderType.OllamaRouter ? "two-col" : "")">
-                                            <div>
-                                                <label class="forge-field-label matrix-field-label">Thinking Effort</label>
-                                                <select class="forge-input matrix-thinking-select matrix-control-select"
-                                                        value="@cell.ThinkingEffort"
-                                                        @onchange="(e) => OnMatrixThinkingEffortChanged(difficulty, role, e.Value?.ToString())">
-                                                    @if (cellIsAcp)
-                                                    {
-                                                        @foreach (var opt in AgentProfileAcpPresentationHelper.GetSupportedAcpThinkingEfforts(_acpStatus, cell.ModelName))
+                                            <div class="tier-controls-grid">
+                                                <!-- Harness -->
+                                                <div>
+                                                    <label class="forge-field-label tier-field-label">Execution Harness</label>
+                                                    <select class="forge-input harness-select tier-harness-select profile-control-full"
+                                                            value="@tier.HarnessId"
+                                                            @onchange="(e) => OnTierHarnessChangedAsync(profile, tier.Difficulty, e.Value?.ToString())">
+                                                        <option value="@StandardHarnessIds.Crucible">@AgentProfileAcpPresentationHelper.CrucibleHarnessDisplayLabel</option>
+                                                        <option value="@StandardHarnessIds.Acp">@AgentProfileAcpPresentationHelper.AcpHarnessDisplayLabel</option>
+                                                    </select>
+                                                </div>
+
+                                                <!-- Model -->
+                                                <div>
+                                                    <div class="profile-model-label-row">
+                                                        <label class="forge-field-label profile-field-label-tight">Inference Model</label>
+                                                        @if ((tier.IsAcp && acpModels.Count > 0) || (!tier.IsAcp && _availableModels.Count > 0))
                                                         {
-                                                            <option value="@opt.Effort">@opt.DisplayLabel</option>
+                                                            <button type="button"
+                                                                    class="forge-btn forge-btn-outline profile-custom-btn tier-custom-btn"
+                                                                    @onclick="() => ToggleTierCustomModel(profile, tier.Difficulty, tier.ModelName)">
+                                                                @(tierCustomMode ? "List" : "Custom")
+                                                            </button>
+                                                        }
+                                                    </div>
+
+                                                    @if (tier.IsAcp)
+                                                    {
+                                                        @if (acpModels.Count > 0 && !tierCustomMode)
+                                                        {
+                                                            <select class="forge-input font-mono tier-model-select profile-control-full"
+                                                                    value="@tier.ModelName"
+                                                                    @onchange="(e) => OnTierModelChangedAsync(profile, tier.Difficulty, e.Value?.ToString())">
+                                                                @if (!string.IsNullOrWhiteSpace(tier.ModelName) &&
+                                                                     !acpModels.Any(m => string.Equals(m.ModelId, tier.ModelName, StringComparison.OrdinalIgnoreCase)))
+                                                                {
+                                                                    <option value="@tier.ModelName">@tier.ModelName (Configured)</option>
+                                                                }
+                                                                @foreach (var m in acpModels)
+                                                                {
+                                                                    <option value="@m.ModelId">@m.DisplayName (@m.ModelId)</option>
+                                                                }
+                                                            </select>
+                                                        }
+                                                        else
+                                                        {
+                                                            <input type="text"
+                                                                   class="forge-input font-mono tier-model-input profile-control-full"
+                                                                   value="@tier.ModelName"
+                                                                   @onchange="(e) => OnTierModelChangedAsync(profile, tier.Difficulty, e.Value?.ToString())"
+                                                                   placeholder="e.g. gemini-4-argon" />
                                                         }
                                                     }
                                                     else
                                                     {
-                                                        <option value="@ThinkingEffort.None">None (Instant)</option>
-                                                        <option value="@ThinkingEffort.Low">Low (~1k tokens)</option>
-                                                        <option value="@ThinkingEffort.Medium">Medium (~4k tokens)</option>
-                                                        <option value="@ThinkingEffort.High">High (~8k tokens)</option>
-                                                        <option value="@ThinkingEffort.CustomBudget">Custom Token Budget</option>
-                                                    }
-                                                </select>
-                                            </div>
+                                                        @if (_availableModels.Count > 0 && !tierCustomMode)
+                                                        {
+                                                            <select class="forge-input font-mono tier-model-select profile-control-full"
+                                                                    value="@tier.ModelName"
+                                                                    @onchange="(e) => OnTierModelChangedAsync(profile, tier.Difficulty, e.Value?.ToString())">
+                                                                <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@tier.ModelName" />
+                                                            </select>
+                                                        }
+                                                        else
+                                                        {
+                                                            <input type="text"
+                                                                   class="forge-input font-mono tier-model-input profile-control-full"
+                                                                   value="@tier.ModelName"
+                                                                   @onchange="(e) => OnTierModelChangedAsync(profile, tier.Difficulty, e.Value?.ToString())"
+                                                                   placeholder="e.g. qwen2.5-coder:32b" />
+                                                        }
 
-                                            @if (!cellIsAcp && _providerType == LlmProviderType.OllamaRouter)
-                                            {
+                                                        @if (!string.IsNullOrWhiteSpace(tier.ModelName))
+                                                        {
+                                                            <div class="tier-capability-badges">
+                                                                @if (_discoveredContextWindows.TryGetValue(tier.ModelName, out var pTokens))
+                                                                {
+                                                                    <span class="forge-badge badge-teal profile-capability-badge">
+                                                                        ⚡ @pTokens.ToString("N0") tokens discovered
+                                                                    </span>
+                                                                }
+                                                                @if (GetThinkingBadge(tier.ModelName) is { Length: > 0 } thinkingBadge)
+                                                                {
+                                                                    <span class="forge-badge badge-indigo profile-capability-badge">
+                                                                        @thinkingBadge
+                                                                    </span>
+                                                                }
+                                                                @if (GetVisionBadge(tier.ModelName) is { Length: > 0 } visionBadge)
+                                                                {
+                                                                    <span class="forge-badge badge-teal vision-capability-badge profile-capability-badge">
+                                                                        @visionBadge
+                                                                    </span>
+                                                                }
+                                                            </div>
+                                                        }
+                                                    }
+                                                </div>
+
+                                                <!-- Thinking Effort -->
                                                 <div>
-                                                    <label class="forge-field-label matrix-field-label">OllamaRouter Target</label>
-                                                    <select class="forge-input matrix-routing-select matrix-control-select"
-                                                            value="@cell.RoutingTarget"
-                                                            @onchange="(e) => OnMatrixRoutingTargetChanged(difficulty, role, e.Value?.ToString())">
-                                                        <option value="@OllamaRoutingTarget.Auto">Auto</option>
-                                                        <option value="@OllamaRoutingTarget.Local">Host GPU (Local)</option>
-                                                        <option value="@OllamaRoutingTarget.Remote">LAN GPU Server (Remote)</option>
-                                                        <option value="@OllamaRoutingTarget.Cloud">Cloud Overflow</option>
+                                                    <label class="forge-field-label tier-field-label">Thinking Effort</label>
+                                                    <select class="forge-input tier-thinking-select profile-control-full"
+                                                            value="@tier.ThinkingEffort"
+                                                            @onchange="(e) => OnTierThinkingEffortChanged(profile, tier.Difficulty, e.Value?.ToString())">
+                                                        @if (tier.IsAcp)
+                                                        {
+                                                            @foreach (var opt in AgentProfileAcpPresentationHelper.GetSupportedAcpThinkingEfforts(_acpStatus, tier.ModelName))
+                                                            {
+                                                                <option value="@opt.Effort">@opt.DisplayLabel</option>
+                                                            }
+                                                        }
+                                                        else
+                                                        {
+                                                            <option value="@ThinkingEffort.None">None (Instant)</option>
+                                                            <option value="@ThinkingEffort.Low">Low (~1k tokens)</option>
+                                                            <option value="@ThinkingEffort.Medium">Medium (~4k tokens)</option>
+                                                            <option value="@ThinkingEffort.High">High (~8k tokens)</option>
+                                                            <option value="@ThinkingEffort.CustomBudget">Custom Token Budget</option>
+                                                        }
                                                     </select>
                                                 </div>
-                                            }
-                                        </div>
 
-                                        @if (!cellIsAcp && cell.ThinkingEffort == ThinkingEffort.CustomBudget)
-                                        {
-                                            <div>
-                                                <label class="forge-field-label matrix-field-label">Custom Thinking Token Budget</label>
-                                                <input type="number"
-                                                       min="100"
-                                                       max="64000"
-                                                       step="500"
-                                                       class="forge-input matrix-budget-input matrix-control-mono"
-                                                       value="@cell.ThinkingTokenBudget"
-                                                       @onchange="(e) => OnMatrixThinkingBudgetChanged(difficulty, role, e.Value?.ToString())"
-                                                       placeholder="e.g. 8192" />
+                                                <!-- Custom Thinking Token Budget -->
+                                                @if (!tier.IsAcp && tier.ThinkingEffort == ThinkingEffort.CustomBudget)
+                                                {
+                                                    <div>
+                                                        <label class="forge-field-label tier-field-label">Custom Thinking Token Budget</label>
+                                                        <input type="number"
+                                                               min="100"
+                                                               max="64000"
+                                                               step="500"
+                                                               class="forge-input font-mono tier-budget-input profile-control-full"
+                                                               value="@tier.ThinkingTokenBudget"
+                                                               @onchange="(e) => OnTierThinkingBudgetChanged(profile, tier.Difficulty, e.Value?.ToString())"
+                                                               placeholder="e.g. 8192" />
+                                                    </div>
+                                                }
+
+                                                <!-- OllamaRouter Target -->
+                                                @if (!tier.IsAcp && _providerType == LlmProviderType.OllamaRouter)
+                                                {
+                                                    <div>
+                                                        <label class="forge-field-label tier-field-label">OllamaRouter Target</label>
+                                                        <select class="forge-input tier-routing-select profile-control-full"
+                                                                value="@tier.RoutingTarget"
+                                                                @onchange="(e) => OnTierRoutingTargetChanged(profile, tier.Difficulty, e.Value?.ToString())">
+                                                            <option value="@OllamaRoutingTarget.Auto">Auto (Dynamic VRAM &amp; Context Routing)</option>
+                                                            <option value="@OllamaRoutingTarget.Local">Host GPU (Local Workstation - On-Premise)</option>
+                                                            <option value="@OllamaRoutingTarget.Remote">LAN GPU Server (Remote - Dedicated High-VRAM, ~95% Workloads)</option>
+                                                            <option value="@OllamaRoutingTarget.Cloud">Cloud Overflow (Optional External / Zero Local VRAM)</option>
+                                                        </select>
+                                                    </div>
+                                                }
                                             </div>
                                         }
                                     </div>
                                 }
                             </div>
+
+                            @renderAdvancedDrawer(profile)
                         </div>
                     }
+                </div>
+            </section>
+        }
+
+        <!-- Section 2: Pre-Pipeline & Interactive Roles -->
+        @if (orderedSections.PrePipelineRoles.Count > 0)
+        {
+            <section class="role-section" data-role-section="pre-pipeline">
+                <div class="role-section-header">
+                    <h4 class="role-section-title">@AgentProfileSettingsPresentationHelper.PrePipelineSectionTitle</h4>
+                    <span class="role-section-subtitle">Pinned to the Crucible sandbox with a single baseline configuration (no difficulty escalation tiers).</span>
+                </div>
+
+                <div class="profile-cards-stack">
+                    @foreach (var item in orderedSections.PrePipelineRoles)
+                    {
+                        var profile = item.Profile;
+                        var isDirty = AgentProfileSettingsPresentationHelper.IsProfileDirty(profile, _baselineSnapshot);
+                        var tierCustomMode = IsTierCustomModel(profile.Id, TaskDifficulty.Standard, profile.ModelName);
+
+                        <div @key="item.Profile.Id"
+                             id="@item.AnchorId"
+                             class="forge-subcard profile-card profile-card-pinned @(isDirty ? "is-dirty" : string.Empty)"
+                             data-profile-id="@profile.Id"
+                             data-base-stage="@item.BaseStageId">
+                            <div class="profile-card-header">
+                                <div class="profile-card-title-group">
+                                    <span class="profile-step-indicator">@item.StepNumber</span>
+                                    <strong class="profile-card-name">@profile.Name</strong>
+                                    <code class="forge-badge badge-indigo profile-card-meta-badge">@profile.Id</code>
+                                    <span class="forge-badge badge-teal profile-card-meta-badge">@profile.Mode</span>
+                                    <span class="forge-badge badge-amber profile-card-meta-badge"
+                                          title="@AgentProfileAcpPresentationHelper.GetPinnedHarnessReason(profile.Id)">
+                                        Pinned: Crucible
+                                    </span>
+                                </div>
+                                <div class="profile-card-status-group">
+                                    @if (isDirty)
+                                    {
+                                        <span class="forge-badge badge-amber profile-modified-badge">Modified</span>
+                                    }
+                                </div>
+                            </div>
+
+                            <div class="tier-row tier-row-baseline" data-tier="@TaskDifficulty.Standard" data-tier-state="baseline">
+                                <div class="pinned-baseline-grid">
+                                    <div>
+                                        <div class="profile-model-label-row">
+                                            <label class="forge-field-label profile-field-label-tight">Inference Model</label>
+                                            @if (_availableModels.Count > 0)
+                                            {
+                                                <button type="button"
+                                                        class="forge-btn forge-btn-outline profile-custom-btn tier-custom-btn"
+                                                        @onclick="() => ToggleTierCustomModel(profile, TaskDifficulty.Standard, profile.ModelName)">
+                                                    @(tierCustomMode ? "List" : "Custom")
+                                                </button>
+                                            }
+                                        </div>
+
+                                        @if (_availableModels.Count > 0 && !tierCustomMode)
+                                        {
+                                            <select class="forge-input font-mono tier-model-select profile-control-full"
+                                                    value="@profile.ModelName"
+                                                    @onchange="(e) => OnTierModelChangedAsync(profile, TaskDifficulty.Standard, e.Value?.ToString())">
+                                                <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@profile.ModelName" />
+                                            </select>
+                                        }
+                                        else
+                                        {
+                                            <input type="text"
+                                                   class="forge-input font-mono tier-model-input profile-control-full"
+                                                   value="@profile.ModelName"
+                                                   @onchange="(e) => OnTierModelChangedAsync(profile, TaskDifficulty.Standard, e.Value?.ToString())"
+                                                   placeholder="e.g. qwen2.5-coder:32b" />
+                                        }
+
+                                        @if (!string.IsNullOrWhiteSpace(profile.ModelName))
+                                        {
+                                            <div class="tier-capability-badges">
+                                                @if (_discoveredContextWindows.TryGetValue(profile.ModelName, out var pTokens))
+                                                {
+                                                    <span class="forge-badge badge-teal profile-capability-badge">
+                                                        ⚡ @pTokens.ToString("N0") tokens discovered
+                                                    </span>
+                                                }
+                                                @if (GetThinkingBadge(profile.ModelName) is { Length: > 0 } thinkingBadge)
+                                                {
+                                                    <span class="forge-badge badge-indigo profile-capability-badge">
+                                                        @thinkingBadge
+                                                    </span>
+                                                }
+                                                @if (GetVisionBadge(profile.ModelName) is { Length: > 0 } visionBadge)
+                                                {
+                                                    <span class="forge-badge badge-teal vision-capability-badge profile-capability-badge">
+                                                        @visionBadge
+                                                    </span>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+
+                                    <div>
+                                        <label class="forge-field-label tier-field-label">Thinking Effort</label>
+                                        <select class="forge-input tier-thinking-select profile-control-full"
+                                                value="@profile.ThinkingEffort"
+                                                @onchange="(e) => OnTierThinkingEffortChanged(profile, TaskDifficulty.Standard, e.Value?.ToString())">
+                                            <option value="@ThinkingEffort.None">None (Instant)</option>
+                                            <option value="@ThinkingEffort.Low">Low (~1k tokens)</option>
+                                            <option value="@ThinkingEffort.Medium">Medium (~4k tokens)</option>
+                                            <option value="@ThinkingEffort.High">High (~8k tokens)</option>
+                                            <option value="@ThinkingEffort.CustomBudget">Custom Token Budget</option>
+                                        </select>
+                                    </div>
+
+                                    @if (profile.ThinkingEffort == ThinkingEffort.CustomBudget)
+                                    {
+                                        <div>
+                                            <label class="forge-field-label tier-field-label">Custom Thinking Token Budget</label>
+                                            <input type="number"
+                                                   min="100"
+                                                   max="64000"
+                                                   step="500"
+                                                   class="forge-input font-mono tier-budget-input profile-control-full"
+                                                   value="@profile.ThinkingTokenBudget"
+                                                   @onchange="(e) => OnTierThinkingBudgetChanged(profile, TaskDifficulty.Standard, e.Value?.ToString())"
+                                                   placeholder="e.g. 8192" />
+                                        </div>
+                                    }
+
+                                    @if (_providerType == LlmProviderType.OllamaRouter)
+                                    {
+                                        <div>
+                                            <label class="forge-field-label tier-field-label">OllamaRouter Target</label>
+                                            <select class="forge-input tier-routing-select profile-control-full"
+                                                    value="@profile.RoutingTarget"
+                                                    @onchange="(e) => OnTierRoutingTargetChanged(profile, TaskDifficulty.Standard, e.Value?.ToString())">
+                                                <option value="@OllamaRoutingTarget.Auto">Auto (Dynamic VRAM &amp; Context Routing)</option>
+                                                <option value="@OllamaRoutingTarget.Local">Host GPU (Local Workstation - On-Premise)</option>
+                                                <option value="@OllamaRoutingTarget.Remote">LAN GPU Server (Remote - Dedicated High-VRAM, ~95% Workloads)</option>
+                                                <option value="@OllamaRoutingTarget.Cloud">Cloud Overflow (Optional External / Zero Local VRAM)</option>
+                                            </select>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+
+                            @renderAdvancedDrawer(profile)
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (dirtyCount > 0)
+        {
+            <div id="unsaved-changes-bar" class="unsaved-changes-bar" role="status">
+                <div class="unsaved-changes-summary">
+                    <span class="forge-badge badge-amber">Unsaved Changes</span>
+                    <span>@dirtyCount modified @(dirtyCount == 1 ? "role" : "roles")</span>
+                </div>
+                <div class="unsaved-changes-actions">
+                    <button type="button"
+                            id="btn-discard-profiles"
+                            class="forge-btn forge-btn-outline"
+                            @onclick="DiscardChanges"
+                            disabled="@_isSaving">
+                        ↺ Discard
+                    </button>
+                    <button type="button"
+                            id="btn-sticky-save-profiles"
+                            class="forge-btn forge-btn-primary"
+                            @onclick="SaveProfilesAsync"
+                            disabled="@_isSaving">
+                        @(_isSaving ? "Saving..." : "💾 Save Changes")
+                    </button>
                 </div>
             </div>
         }
-
-        <!-- Profile Cards List -->
-        <div class="profile-cards-stack">
-            @foreach (var profile in _profiles)
-            {
-                var isAcp = AgentProfileAcpPresentationHelper.IsAcpProfile(profile);
-                var isHarnessSelectable = AgentProfileAcpPresentationHelper.IsStageHarnessSelectable(profile.Id);
-                var acpModels = AgentProfileAcpPresentationHelper.GetEffectiveAcpModels(_acpStatus);
-
-                <div class="forge-subcard profile-card" data-profile-id="@profile.Id">
-                    <!-- Profile Header -->
-                    <div class="profile-card-header">
-                        <div class="profile-card-title-group">
-                            <strong class="profile-card-name">@profile.Name</strong>
-                            <code class="forge-badge badge-indigo profile-card-meta-badge">@profile.Id</code>
-                            <span class="forge-badge badge-teal profile-card-meta-badge">@profile.Mode</span>
-                            @if (!isHarnessSelectable)
-                            {
-                                <span class="forge-badge badge-amber profile-card-meta-badge" title="@AgentProfileAcpPresentationHelper.GetPinnedHarnessReason(profile.Id)">
-                                    Harness: @profile.HarnessId (Pinned)
-                                </span>
-                            }
-                        </div>
-                        <div class="profile-card-opt-group">
-                            @if (!isAcp)
-                            {
-                                @if (profile.OptimizationFlags == null)
-                                {
-                                    <span class="forge-badge badge-teal profile-card-opt-badge">⚡ Inheriting Global Optimizations</span>
-                                    <button type="button" class="forge-btn forge-btn-outline profile-card-opt-btn" @onclick="() => CustomizeFlags(profile)">
-                                        Override
-                                    </button>
-                                }
-                                else
-                                {
-                                    <span class="forge-badge badge-indigo profile-card-opt-badge">🔧 Custom Optimizations</span>
-                                    <button type="button" class="forge-btn forge-btn-outline profile-card-opt-btn" @onclick="() => RevertFlags(profile)">
-                                        Revert to Global
-                                    </button>
-                                }
-                            }
-                            else
-                            {
-                                <span class="forge-badge badge-indigo profile-card-opt-badge">
-                                    🔌 External Antigravity ACP
-                                </span>
-                            }
-                        </div>
-                    </div>
-
-                    <!-- Core Parameters Grid -->
-                    <div class="profile-params-grid">
-                        <!-- 0. Harness Selector (Pipeline stages) or Pinned Info -->
-                        @if (isHarnessSelectable)
-                        {
-                            <div>
-                                <label class="forge-field-label">Execution Harness</label>
-                                <select class="forge-input harness-select profile-control-full" value="@profile.HarnessId" @onchange="(e) => OnHarnessChangedAsync(profile, e.Value?.ToString())">
-                                    <option value="@StandardHarnessIds.Crucible">@AgentProfileAcpPresentationHelper.CrucibleHarnessDisplayLabel</option>
-                                    <option value="@StandardHarnessIds.Acp">@AgentProfileAcpPresentationHelper.AcpHarnessDisplayLabel</option>
-                                </select>
-                            </div>
-                        }
-
-                        <!-- 1. Inference Model Dropdown -->
-                        <div>
-                            <div class="profile-model-label-row">
-                                <label class="forge-field-label profile-field-label-tight">Inference Model</label>
-                                @if ((isAcp && acpModels.Count > 0) || (!isAcp && _availableModels.Count > 0))
-                                {
-                                    <button type="button" class="forge-btn forge-btn-outline profile-custom-btn"
-                                            @onclick="() => ToggleCustomModel(profile.Id)">
-                                        @(IsCustomModel(profile.Id) ? "Select from list" : "Enter custom name")
-                                    </button>
-                                }
-                            </div>
-                            @if (isAcp)
-                            {
-                                @if (acpModels.Count > 0 && !IsCustomModel(profile.Id))
-                                {
-                                    <select class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)">
-                                        @if (!string.IsNullOrWhiteSpace(profile.ModelName) && !acpModels.Any(m => string.Equals(m.ModelId, profile.ModelName, StringComparison.OrdinalIgnoreCase)))
-                                        {
-                                            <option value="@profile.ModelName">@profile.ModelName (Configured)</option>
-                                        }
-                                        @foreach (var m in acpModels)
-                                        {
-                                            <option value="@m.ModelId">@m.DisplayName (@m.ModelId)</option>
-                                        }
-                                    </select>
-                                }
-                                else
-                                {
-                                    <input type="text" class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)" placeholder="e.g. gemini-4-argon" />
-                                }
-                            }
-                            else
-                            {
-                                @if (_availableModels.Count > 0 && !IsCustomModel(profile.Id))
-                                {
-                                    <select class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)">
-                                        <ModelCatalogOptions ViewState="modelCatalogView" ConfiguredModelId="@profile.ModelName" />
-                                    </select>
-                                }
-                                 else
-                                 {
-                                     <input type="text" class="forge-input font-mono profile-control-full" @bind="profile.ModelName" @bind:after="() => OnProfileModelChangedAsync(profile)" placeholder="e.g. qwen2.5-coder:32b" />
-                                 }
-
-                                 @if (!string.IsNullOrWhiteSpace(profile.ModelName) && _discoveredContextWindows.TryGetValue(profile.ModelName, out var pTokens))
-                                 {
-                                     <span class="forge-badge badge-teal profile-capability-badge">
-                                         ⚡ @pTokens.ToString("N0") tokens discovered
-                                     </span>
-                                 }
-                                 @if (GetThinkingBadge(profile.ModelName) is { Length: > 0 } thinkingBadge)
-                                 {
-                                     <span class="forge-badge badge-indigo profile-capability-badge profile-capability-badge-gap">
-                                         @thinkingBadge
-                                     </span>
-                                 }
-                                 @if (GetVisionBadge(profile.ModelName) is { Length: > 0 } visionBadge)
-                                 {
-                                     <span class="forge-badge badge-teal vision-capability-badge profile-capability-badge profile-capability-badge-gap">
-                                         @visionBadge
-                                     </span>
-                                 }
-                            }
-                        </div>
-
-                        <!-- 2. OllamaRouter Target Pinning (Suppressed in Standalone Ollama, OpenAI, and ACP modes) -->
-                        @if (!isAcp && _providerType == LlmProviderType.OllamaRouter)
-                        {
-                            <div>
-                                <label class="forge-field-label">OllamaRouter Target</label>
-                                <select class="forge-input profile-control-full" @bind="profile.RoutingTarget">
-                                    <option value="@OllamaRoutingTarget.Auto">Auto (Dynamic VRAM &amp; Context Routing)</option>
-                                    <option value="@OllamaRoutingTarget.Local">Host GPU (Local Workstation - On-Premise)</option>
-                                    <option value="@OllamaRoutingTarget.Remote">LAN GPU Server (Remote - Dedicated High-VRAM, ~95% Workloads)</option>
-                                    <option value="@OllamaRoutingTarget.Cloud">Cloud Overflow (Optional External / Zero Local VRAM)</option>
-                                </select>
-                                <span class="field-hint profile-field-hint">
-                                    Host GPU and LAN Server are both 100% private local workloads.
-                                </span>
-                            </div>
-                        }
-
-                        <!-- 3. Thinking Effort -->
-                        <div>
-                            <label class="forge-field-label">Thinking Effort</label>
-                            @if (isAcp)
-                            {
-                                <select class="forge-input profile-control-full" @bind="profile.ThinkingEffort">
-                                    @foreach (var opt in AgentProfileAcpPresentationHelper.GetSupportedAcpThinkingEfforts(_acpStatus, profile.ModelName))
-                                    {
-                                        <option value="@opt.Effort">@opt.DisplayLabel</option>
-                                    }
-                                </select>
-                            }
-                            else
-                            {
-                                <select class="forge-input profile-control-full" @bind="profile.ThinkingEffort">
-                                    <option value="@ThinkingEffort.None">None (Instant)</option>
-                                    <option value="@ThinkingEffort.Low">Low (~1k tokens)</option>
-                                    <option value="@ThinkingEffort.Medium">Medium (~4k tokens)</option>
-                                    <option value="@ThinkingEffort.High">High (~8k tokens)</option>
-                                    <option value="@ThinkingEffort.CustomBudget">Custom Token Budget</option>
-                                </select>
-                            }
-                        </div>
-
-                        @if (!isAcp && profile.ThinkingEffort == ThinkingEffort.CustomBudget)
-                        {
-                            <div>
-                                <label class="forge-field-label">Custom Thinking Token Budget</label>
-                                <input type="number" min="100" max="64000" step="500" class="forge-input font-mono profile-control-full" @bind="profile.ThinkingTokenBudget" placeholder="e.g. 8192" />
-                            </div>
-                        }
-
-                        <!-- 4. Max Turns Budget (Generous for Full Autonomy) -->
-                        <div>
-                            <label class="forge-field-label">Max Turns Budget</label>
-                            <input type="number" min="10" max="2000" step="25" class="forge-input font-mono profile-control-full" @bind="profile.MaxTurns" />
-                        </div>
-
-                        <!-- 5. Temperature -->
-                        <div>
-                            <label class="forge-field-label">Temperature</label>
-                            <input type="number" min="0.0" max="2.0" step="0.1" class="forge-input font-mono profile-control-full" @bind="profile.Temperature" placeholder="Model default" />
-                        </div>
-
-                        <!-- 6. Sandbox Security Tier -->
-                        <div>
-                            <label class="forge-field-label">Security Tier</label>
-                            <select class="forge-input profile-control-full" @bind="profile.SecurityTier" disabled="@isAcp" title="@(isAcp ? "Antigravity ACP requires network access and host credential mounts (Standard Sandbox)." : null)">
-                                <option value="@SandboxSecurityTier.Standard">Standard (Full Sandbox)</option>
-                                @if (!isAcp)
-                                {
-                                    <option value="@SandboxSecurityTier.RestrictedReadOnly">Restricted Read-Only (Stage 0)</option>
-                                }
-                            </select>
-                        </div>
-                    </div>
-
-                    <!-- Complete Optimization Override Section (Crucible only) -->
-                    @if (!isAcp && profile.OptimizationFlags != null)
-                    {
-                        <div class="profile-override-panel">
-                            <div class="profile-override-header">
-                                <div>
-                                    <h4 class="profile-override-title">
-                                        ⚡ Complete Profile Optimization Overrides
-                                    </h4>
-                                    <p class="profile-override-desc">
-                                        Custom runtime samplers and compaction thresholds applied specifically to this reasoning profile.
-                                    </p>
-                                </div>
-                                <span class="forge-badge badge-indigo profile-override-badge">Active Override</span>
-                            </div>
-
-                            <!-- Section A: 5 Boolean Switches -->
-                            <div class="profile-switches-section">
-                                <label class="profile-switches-heading">
-                                    Runtime Optimization &amp; Sampler Flags (5 Switches)
-                                </label>
-                                <div class="profile-switches-grid">
-                                    <label class="forge-checkbox-tile">
-                                        <input type="checkbox" @bind="profile.OptimizationFlags.GuidedGrammarDecoding" />
-                                        <div>
-                                            <strong class="profile-switch-title">Guided Grammar Decoding</strong>
-                                            <span class="profile-switch-desc">Constrains tool call outputs to strict JSON schemas</span>
-                                        </div>
-                                    </label>
-                                    <label class="forge-checkbox-tile">
-                                        <input type="checkbox" @bind="profile.OptimizationFlags.DeterministicSymbolMap" />
-                                        <div>
-                                            <strong class="profile-switch-title">Deterministic Symbol Map</strong>
-                                            <span class="profile-switch-desc">Caches exact workspace syntax tree references</span>
-                                        </div>
-                                    </label>
-                                    <label class="forge-checkbox-tile">
-                                        <input type="checkbox" @bind="profile.OptimizationFlags.SmartCliOutputFiltering" />
-                                        <div>
-                                            <strong class="profile-switch-title">Smart CLI Output Filtering</strong>
-                                            <span class="profile-switch-desc">Relativizes paths, prunes SDK noise, and offloads raw logs to /tmp</span>
-                                        </div>
-                                    </label>
-                                    <label class="forge-checkbox-tile">
-                                        <input type="checkbox" @bind="profile.OptimizationFlags.JitModelPreload" />
-                                        <div>
-                                            <strong class="profile-switch-title">JIT Model Preload</strong>
-                                            <span class="profile-switch-desc">Pre-warms weights in VRAM before turn starts</span>
-                                        </div>
-                                    </label>
-                                    <label class="forge-checkbox-tile">
-                                        <input type="checkbox" @bind="profile.OptimizationFlags.SyntheticConversationPriming" />
-                                        <div>
-                                            <strong class="profile-switch-title">Synthetic Conversation Priming</strong>
-                                            <span class="profile-switch-desc">Seeds ChatHistory with deterministic stage results</span>
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-                    }
-
-                    <!-- Expandable System Prompt -->
-                    <details class="profile-prompt-details">
-                        <summary class="profile-prompt-summary">
-                            System Prompt &amp; Persona Instructions
-                        </summary>
-                        <div class="profile-prompt-body">
-                            <textarea class="forge-input font-mono profile-prompt-textarea" rows="6" @bind="profile.SystemPrompt" placeholder="Default persona and stage instructions..."></textarea>
-                        </div>
-                    </details>
-                </div>
-            }
-        </div>
     }
 </div>
 
@@ -677,9 +897,13 @@
     [Parameter] public string? WorkspaceName { get; set; }
 
     private List<AgentProfile> _profiles = new();
+    private Dictionary<string, AgentProfile> _baselineSnapshot = new(StringComparer.OrdinalIgnoreCase);
     private List<AvailableModelInfo> _availableModels = new();
-    private ConcurrentDictionary<string, int> _discoveredContextWindows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _discoveredContextWindows = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _discoveredVisionCapabilities = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _expandedDrawers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(string ProfileId, TaskDifficulty Difficulty)> _customTierModels = new();
+
     private LlmProviderType _providerType = LlmProviderType.OllamaRouter;
     private AcpCatalogProviderStatus? _acpStatus;
 
@@ -689,6 +913,7 @@
     private bool _isLoadingModels = true;
     private bool _isLoadingAcp = true;
     private bool _showAcpLoginModal;
+    private bool _showCatalogFilters = true;
     private readonly ModelCatalogFilterState _modelFilterState = new();
     private bool _isSaving;
     private bool _isDetecting;
@@ -701,10 +926,23 @@
         {
             _lastLoadedScope = Scope;
             _lastLoadedWorkspaceId = WorkspaceId;
+            _expandedDrawers.Clear();
             _providerType = GatewayService.ProviderType;
             await RefreshOllamaModelsAsync();
             await RefreshAcpStatusAsync(forceRefresh: false);
             await LoadProfilesAsync();
+        }
+    }
+
+    private async Task ScrollToRoleCardAsync(string anchorId)
+    {
+        try
+        {
+            await JSRuntime.InvokeVoidAsync(AgentProfileSettingsPresentationHelper.ScrollToElementJsFunction, anchorId);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "Non-fatal scroll failure jumping to profile card '{AnchorId}'.", anchorId);
         }
     }
 
@@ -713,7 +951,7 @@
         _isLoadingAcp = true;
         try
         {
-            _acpStatus = await AgentProfileDifficultyMatrixHelper.TryGetAcpStatusAsync(ServiceProvider, forceRefresh);
+            _acpStatus = await AgentProfileAcpPresentationHelper.TryGetAcpStatusAsync(ServiceProvider, forceRefresh);
         }
         catch (Exception ex)
         {
@@ -727,6 +965,7 @@
     }
 
     private void ToggleAcpLoginModal() => _showAcpLoginModal = !_showAcpLoginModal;
+    private void ToggleCatalogFilters() => _showCatalogFilters = !_showCatalogFilters;
 
     private AgentProfileModelCatalogViewState GetModelCatalogViewState() =>
         _modelFilterState.BuildViewState(_availableModels, _providerType);
@@ -736,6 +975,31 @@
 
     private void OnModelCategoryChanged(string categoryKey) =>
         _modelFilterState.SetSelectedCategoryKey(categoryKey);
+
+    private void ToggleDrawer(string profileId)
+    {
+        if (!_expandedDrawers.Remove(profileId))
+        {
+            _expandedDrawers.Add(profileId);
+        }
+    }
+
+    private bool AreAllDrawersExpanded(IReadOnlyList<OrderedAgentProfileItem> allItems) =>
+        allItems.Count > 0 && allItems.All(item => _expandedDrawers.Contains(item.Profile.Id));
+
+    private void ToggleAllDrawers(IReadOnlyList<OrderedAgentProfileItem> allItems)
+    {
+        if (AreAllDrawersExpanded(allItems))
+        {
+            _expandedDrawers.Clear();
+            return;
+        }
+
+        foreach (var item in allItems)
+        {
+            _expandedDrawers.Add(item.Profile.Id);
+        }
+    }
 
     private async Task TestAcpConnectionAsync()
     {
@@ -754,22 +1018,125 @@
         }
     }
 
-    private async Task OnHarnessChangedAsync(AgentProfile profile, string? selectedHarnessId)
+    private void CustomizeTier(AgentProfile profile, TaskDifficulty difficulty)
+    {
+        AgentProfileSettingsPresentationHelper.CustomizeTier(profile, difficulty, _acpStatus);
+        _customTierModels.Remove((profile.Id, difficulty));
+    }
+
+    private void InheritTier(AgentProfile profile, TaskDifficulty difficulty)
+    {
+        AgentProfileSettingsPresentationHelper.InheritTier(profile, difficulty);
+        _customTierModels.Remove((profile.Id, difficulty));
+    }
+
+    private async Task OnTierHarnessChangedAsync(AgentProfile profile, TaskDifficulty difficulty, string? selectedHarnessId)
     {
         var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
             GetModelCatalogViewState(),
             _availableModels,
             LlmOptions.Value.DefaultModelId);
-        AgentProfileAcpPresentationHelper.ApplyHarnessChange(profile, selectedHarnessId, _acpStatus, fallbackCrucibleModel);
-        _customModelProfiles.Remove(profile.Id);
 
-        if (!AgentProfileAcpPresentationHelper.IsAcpProfile(profile) &&
-            !string.IsNullOrWhiteSpace(profile.ModelName))
+        AgentProfileSettingsPresentationHelper.ApplyTierHarnessChange(
+            profile,
+            difficulty,
+            selectedHarnessId,
+            fallbackCrucibleModel,
+            _providerType,
+            _discoveredContextWindows,
+            _acpStatus);
+        _customTierModels.Remove((profile.Id, difficulty));
+
+        var updatedTier = AgentProfileSettingsPresentationHelper.BuildTierViewStates(profile, _providerType)
+            .First(t => t.Difficulty == difficulty);
+
+        if (!updatedTier.IsAcp && !string.IsNullOrWhiteSpace(updatedTier.ModelName))
         {
-            await ResolveModelContextWindowAsync(profile.ModelName);
-            profile.ContextWindowTokens = _discoveredContextWindows.TryGetValue(profile.ModelName, out var ctxTokens)
-                ? ctxTokens
-                : null;
+            var modelToProbe = updatedTier.ModelName;
+            await ResolveModelContextWindowAsync(modelToProbe);
+            if (_profiles.Contains(profile))
+            {
+                AgentProfileSettingsPresentationHelper.ApplyDiscoveredContextWindowIfUnchanged(
+                    profile,
+                    difficulty,
+                    modelToProbe,
+                    _discoveredContextWindows);
+            }
+        }
+    }
+
+    private async Task OnTierModelChangedAsync(AgentProfile profile, TaskDifficulty difficulty, string? selectedModel)
+    {
+        AgentProfileSettingsPresentationHelper.ApplyTierModelChange(
+            profile,
+            difficulty,
+            selectedModel,
+            _discoveredContextWindows,
+            _acpStatus);
+
+        var updatedTier = AgentProfileSettingsPresentationHelper.BuildTierViewStates(profile, _providerType)
+            .First(t => t.Difficulty == difficulty);
+
+        if (!updatedTier.IsAcp && !string.IsNullOrWhiteSpace(updatedTier.ModelName))
+        {
+            var modelToProbe = updatedTier.ModelName;
+            await ResolveModelContextWindowAsync(modelToProbe);
+            if (_profiles.Contains(profile))
+            {
+                AgentProfileSettingsPresentationHelper.ApplyDiscoveredContextWindowIfUnchanged(
+                    profile,
+                    difficulty,
+                    modelToProbe,
+                    _discoveredContextWindows);
+            }
+        }
+    }
+
+    private void OnTierThinkingEffortChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawEffort)
+    {
+        if (!Enum.TryParse<ThinkingEffort>(rawEffort, ignoreCase: true, out var effort))
+        {
+            return;
+        }
+
+        AgentProfileSettingsPresentationHelper.ApplyTierThinkingEffortChange(profile, difficulty, effort, _acpStatus);
+    }
+
+    private void OnTierThinkingBudgetChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawBudget)
+    {
+        var parsed = int.TryParse(rawBudget, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : (int?)null;
+        AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(profile, difficulty, parsed);
+    }
+
+    private void OnTierRoutingTargetChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawTarget)
+    {
+        if (!Enum.TryParse<OllamaRoutingTarget>(rawTarget, ignoreCase: true, out var target))
+        {
+            return;
+        }
+
+        AgentProfileSettingsPresentationHelper.ApplyTierRoutingTargetChange(profile, difficulty, target, _providerType);
+    }
+
+    private bool IsTierCustomModel(string profileId, TaskDifficulty difficulty, string? modelName) =>
+        _customTierModels.Contains((profileId, difficulty)) ||
+        string.Equals(modelName, AgentProfileAcpPresentationHelper.CustomModelSentinel, StringComparison.Ordinal);
+
+    private void ToggleTierCustomModel(AgentProfile profile, TaskDifficulty difficulty, string? currentModelName)
+    {
+        var key = (profile.Id, difficulty);
+        if (!_customTierModels.Remove(key))
+        {
+            _customTierModels.Add(key);
+            if (string.Equals(currentModelName, AgentProfileAcpPresentationHelper.CustomModelSentinel, StringComparison.Ordinal))
+            {
+                AgentProfileSettingsPresentationHelper.ApplyTierModelChange(
+                    profile,
+                    difficulty,
+                    string.Empty,
+                    _discoveredContextWindows,
+                    _acpStatus);
+            }
         }
     }
 
@@ -804,77 +1171,61 @@
 
     private async Task ResolveModelContextWindowAsync(string modelName)
     {
-        if (!string.IsNullOrWhiteSpace(modelName))
+        if (string.IsNullOrWhiteSpace(modelName))
         {
-            if (ContextWindowCache.TryGetContextWindow(modelName, out var cached))
-            {
-                _discoveredContextWindows[modelName] = cached;
-            }
-            else if (!_discoveredContextWindows.ContainsKey(modelName))
-            {
-                try
-                {
-                    var tokens = await GatewayService.ResolveContextWindowAsync(modelName);
-                    if (tokens > 0)
-                    {
-                        _discoveredContextWindows[modelName] = tokens;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogDebug(ex, "Non-fatal probe failure resolving context window for '{Model}'.", modelName);
-                }
-            }
-
-            if (!ContextWindowCache.TryGetThinkingCapability(modelName, out _))
-            {
-                try
-                {
-                    await GatewayService.ResolveThinkingCapabilityAsync(modelName);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogDebug(ex, "Non-fatal probe failure resolving thinking capability for '{Model}'.", modelName);
-                }
-            }
-
-            if (!ContextWindowCache.TryGetVisionCapability(modelName, out _))
-            {
-                try
-                {
-                    var supportsVision = await GatewayService.ResolveVisionCapabilityAsync(modelName);
-                    _discoveredVisionCapabilities[modelName] = supportsVision;
-                    if (GatewayService.ProviderType == LlmProviderType.OpenAiCompatible)
-                    {
-                        ContextWindowCache.SetVisionCapability(modelName, supportsVision);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogDebug(ex, "Non-fatal probe failure resolving vision capability for '{Model}'.", modelName);
-                }
-            }
-
-            await InvokeAsync(StateHasChanged);
-        }
-    }
-
-    private async Task OnProfileModelChangedAsync(AgentProfile profile)
-    {
-        profile.ContextWindowTokens = null;
-
-        if (AgentProfileAcpPresentationHelper.IsAcpProfile(profile))
-        {
-            AgentProfileAcpPresentationHelper.NormalizeAcpProfileSettings(profile, _acpStatus);
             return;
         }
 
-        await ResolveModelContextWindowAsync(profile.ModelName);
-        if (!string.IsNullOrWhiteSpace(profile.ModelName) &&
-            _discoveredContextWindows.TryGetValue(profile.ModelName, out var ctxTokens))
+        if (ContextWindowCache.TryGetContextWindow(modelName, out var cached))
         {
-            profile.ContextWindowTokens = ctxTokens;
+            _discoveredContextWindows[modelName] = cached;
         }
+        else if (!_discoveredContextWindows.ContainsKey(modelName))
+        {
+            try
+            {
+                var tokens = await GatewayService.ResolveContextWindowAsync(modelName);
+                if (tokens > 0)
+                {
+                    _discoveredContextWindows[modelName] = tokens;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "Non-fatal probe failure resolving context window for '{Model}'.", modelName);
+            }
+        }
+
+        if (!ContextWindowCache.TryGetThinkingCapability(modelName, out _))
+        {
+            try
+            {
+                await GatewayService.ResolveThinkingCapabilityAsync(modelName);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "Non-fatal probe failure resolving thinking capability for '{Model}'.", modelName);
+            }
+        }
+
+        if (!ContextWindowCache.TryGetVisionCapability(modelName, out _))
+        {
+            try
+            {
+                var supportsVision = await GatewayService.ResolveVisionCapabilityAsync(modelName);
+                _discoveredVisionCapabilities[modelName] = supportsVision;
+                if (GatewayService.ProviderType == LlmProviderType.OpenAiCompatible)
+                {
+                    ContextWindowCache.SetVisionCapability(modelName, supportsVision);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "Non-fatal probe failure resolving vision capability for '{Model}'.", modelName);
+            }
+        }
+
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task RefreshOllamaModelsAsync()
@@ -893,17 +1244,19 @@
                     _discoveredContextWindows[m.ModelId] = m.ContextWindowTokens.Value;
                     ContextWindowCache.SetContextWindow(m.ModelId, m.ContextWindowTokens.Value);
                 }
+
                 if (m.ThinkingCapability != null)
                 {
                     ContextWindowCache.SetThinkingCapability(m.ModelId, m.ThinkingCapability);
                 }
+
                 ContextWindowCache.SetVisionCapability(m.ModelId, m.SupportsVision);
                 _discoveredVisionCapabilities[m.ModelId] = m.SupportsVision;
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Non-fatal probe failure: LLM provider is offline or unreachable
+            Logger.LogDebug(ex, "Non-fatal probe failure refreshing model catalog.");
             _isOllamaOnline = false;
         }
         finally
@@ -928,21 +1281,20 @@
             {
                 var dedicated = await db.AgentProfiles.Where(p => p.WorkspaceId == WorkspaceId.Value).OrderBy(p => p.Id).ToListAsync();
                 _hasDedicatedProfiles = dedicated.Count > 0;
-                _profiles = _hasDedicatedProfiles 
-                    ? dedicated 
+                _profiles = _hasDedicatedProfiles
+                    ? dedicated
                     : await db.AgentProfiles.Where(p => p.WorkspaceId == null).OrderBy(p => p.Id).ToListAsync();
             }
 
             foreach (var p in _profiles)
             {
-                if (AgentProfileAcpPresentationHelper.IsAcpProfile(p))
-                {
-                    AgentProfileAcpPresentationHelper.NormalizeAcpProfileSettings(p, _acpStatus);
-                }
+                AgentProfileSettingsPresentationHelper.NormalizeLoadedProfile(p, _acpStatus);
             }
 
-            var distinctModels = AgentProfileDifficultyMatrixHelper.GetDistinctCrucibleModelNames(_profiles);
+            _baselineSnapshot = AgentProfileSettingsPresentationHelper.CreateSnapshot(_profiles);
+            _customTierModels.Clear();
 
+            var distinctModels = AgentProfileSettingsPresentationHelper.GetDistinctCrucibleModelNames(_profiles);
             var probeTasks = new List<Task>();
             foreach (var modelName in distinctModels)
             {
@@ -1026,7 +1378,8 @@
                 await db.SaveChangesAsync();
             }
 
-            ToastService.Show("Reverted to Global Profiles", $"Dedicated profiles removed. Workspace now inherits global system profiles.", ToastLevel.Success);
+            ToastService.Show("Reverted to Global Profiles", "Dedicated profiles removed. Workspace now inherits global system profiles.", ToastLevel.Success);
+            _expandedDrawers.Clear();
             await LoadProfilesAsync();
         }
         catch (Exception ex)
@@ -1037,6 +1390,12 @@
         {
             _isSaving = false;
         }
+    }
+
+    private void DiscardChanges()
+    {
+        _profiles = AgentProfileSettingsPresentationHelper.RestoreFromSnapshot(_profiles, _baselineSnapshot);
+        _customTierModels.Clear();
     }
 
     private async Task SaveProfilesAsync()
@@ -1065,6 +1424,7 @@
             }
 
             await db.SaveChangesAsync();
+            _baselineSnapshot = AgentProfileSettingsPresentationHelper.CreateSnapshot(_profiles);
             ToastService.Show("Profiles Saved", "Agent reasoning profiles successfully updated.", ToastLevel.Success);
         }
         catch (Exception ex)
@@ -1074,134 +1434,6 @@
         finally
         {
             _isSaving = false;
-        }
-    }
-
-    private readonly HashSet<string> _customModelProfiles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<(TaskDifficulty, EscalationMatrixRole)> _customMatrixCells = new();
-
-    private bool IsMatrixCellCustomModel(
-        TaskDifficulty difficulty,
-        EscalationMatrixRole role,
-        DifficultyMatrixCellModel cell)
-    {
-        if (_customMatrixCells.Contains((difficulty, role)) || cell.ModelName == AgentProfileAcpPresentationHelper.CustomModelSentinel)
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    private void ToggleMatrixCustomModel(TaskDifficulty difficulty, EscalationMatrixRole role, DifficultyMatrixCellModel cell)
-    {
-        var key = (difficulty, role);
-        if (!_customMatrixCells.Remove(key) && cell.ModelName != AgentProfileAcpPresentationHelper.CustomModelSentinel)
-        {
-            _customMatrixCells.Add(key);
-        }
-        else if (cell.ModelName == AgentProfileAcpPresentationHelper.CustomModelSentinel)
-        {
-            cell.ModelName = string.Empty;
-            ApplyMatrixCell(cell);
-        }
-    }
-
-    private DifficultyMatrixCellModel BuildCurrentMatrixCell(TaskDifficulty difficulty, EscalationMatrixRole role)
-    {
-        var crucibleModelIds = GetModelCatalogViewState().DisplayedModels.Select(m => m.ModelId).ToList();
-        return AgentProfileDifficultyMatrixHelper.BuildCell(_profiles, difficulty, role, crucibleModelIds, _acpStatus);
-    }
-
-    private void ApplyMatrixCell(DifficultyMatrixCellModel cell) =>
-        AgentProfileDifficultyMatrixHelper.ApplyCellToProfiles(_profiles, cell, _providerType, _discoveredContextWindows, _acpStatus);
-
-    private async Task OnMatrixHarnessChangedAsync(TaskDifficulty difficulty, EscalationMatrixRole role, string? selectedHarnessId)
-    {
-        var cell = BuildCurrentMatrixCell(difficulty, role);
-        var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
-            GetModelCatalogViewState(),
-            _availableModels,
-            LlmOptions.Value.DefaultModelId);
-        AgentProfileDifficultyMatrixHelper.ApplyHarnessSwitch(cell, selectedHarnessId, fallbackCrucibleModel, _acpStatus);
-        _customMatrixCells.Remove((difficulty, role));
-        ApplyMatrixCell(cell);
-        if (!string.Equals(cell.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(cell.ModelName))
-        {
-            await ResolveModelContextWindowAsync(cell.ModelName);
-            ApplyMatrixCell(cell);
-        }
-    }
-
-    private async Task OnMatrixModelChangedAsync(TaskDifficulty difficulty, EscalationMatrixRole role, string? selectedModel)
-    {
-        var cell = BuildCurrentMatrixCell(difficulty, role);
-        cell.ModelName = selectedModel ?? string.Empty;
-        cell.ContextWindowTokens = null;
-        ApplyMatrixCell(cell);
-        if (!string.Equals(cell.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(cell.ModelName))
-        {
-            await ResolveModelContextWindowAsync(cell.ModelName);
-            ApplyMatrixCell(cell);
-        }
-    }
-
-    private void OnMatrixThinkingEffortChanged(TaskDifficulty difficulty, EscalationMatrixRole role, string? rawEffort)
-    {
-        if (!Enum.TryParse<ThinkingEffort>(rawEffort, ignoreCase: true, out var effort))
-        {
-            return;
-        }
-
-        var cell = BuildCurrentMatrixCell(difficulty, role);
-        cell.ThinkingEffort = effort;
-        ApplyMatrixCell(cell);
-    }
-
-    private void OnMatrixThinkingBudgetChanged(TaskDifficulty difficulty, EscalationMatrixRole role, string? rawBudget)
-    {
-        var cell = BuildCurrentMatrixCell(difficulty, role);
-        cell.ThinkingTokenBudget = int.TryParse(rawBudget, out var parsed) ? parsed : null;
-        ApplyMatrixCell(cell);
-    }
-
-    private void OnMatrixRoutingTargetChanged(TaskDifficulty difficulty, EscalationMatrixRole role, string? rawTarget)
-    {
-        if (!Enum.TryParse<OllamaRoutingTarget>(rawTarget, ignoreCase: true, out var target))
-        {
-            return;
-        }
-
-        var cell = BuildCurrentMatrixCell(difficulty, role);
-        cell.RoutingTarget = target;
-        ApplyMatrixCell(cell);
-    }
-
-    private void CopyMatrixArchitectToCoder(TaskDifficulty difficulty)
-    {
-        AgentProfileDifficultyMatrixHelper.CopyArchitectToCoder(_profiles, difficulty, _providerType, _discoveredContextWindows, _acpStatus);
-        _customMatrixCells.Remove((difficulty, EscalationMatrixRole.CoderImplementation));
-    }
-
-    private bool IsCustomModel(string profileId)
-    {
-        if (_customModelProfiles.Contains(profileId)) return true;
-        var p = _profiles.FirstOrDefault(x => x.Id == profileId);
-        return p != null && p.ModelName == AgentProfileAcpPresentationHelper.CustomModelSentinel;
-    }
-
-    private void ToggleCustomModel(string profileId)
-    {
-        if (!_customModelProfiles.Remove(profileId))
-        {
-            _customModelProfiles.Add(profileId);
-            var p = _profiles.FirstOrDefault(x => x.Id == profileId);
-            if (p != null && p.ModelName == AgentProfileAcpPresentationHelper.CustomModelSentinel)
-            {
-                p.ModelName = string.Empty;
-            }
         }
     }
 

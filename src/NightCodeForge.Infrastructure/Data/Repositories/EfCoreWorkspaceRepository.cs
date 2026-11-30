@@ -186,11 +186,7 @@ public class EfCoreWorkspaceRepository : IWorkspaceRepository
             return baseProfile;
         }
 
-        AgentProfile? fallbackArchitect = baseProfile.RequiresArchitectFallbackForDifficulty(difficulty)
-            ? await GetEffectiveAgentProfileAsync(workspaceId, StandardStageIds.TaskReview, cancellationToken)
-            : null;
-
-        return baseProfile.ResolveForDifficulty(difficulty, fallbackArchitect);
+        return baseProfile.ResolveForDifficulty(difficulty);
     }
 
     public async Task<IReadOnlyList<AgentProfile>> GetGlobalAgentProfilesAsync(CancellationToken cancellationToken = default)

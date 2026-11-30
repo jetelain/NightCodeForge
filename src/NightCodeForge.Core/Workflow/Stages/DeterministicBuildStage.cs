@@ -164,34 +164,9 @@ public partial class DeterministicBuildStage : IWorkflowStage
 
             var baseEffectiveProfile = nextProfile ?? context.CurrentProfile;
             var taskDifficulty = context.ForgeTask?.Difficulty ?? TaskDifficulty.Standard;
-            var effectiveProfile = baseEffectiveProfile;
-            if (baseEffectiveProfile != null && taskDifficulty != TaskDifficulty.Standard)
-            {
-                AgentProfile? fallbackArchitect = null;
-                if (baseEffectiveProfile.RequiresArchitectFallbackForDifficulty(taskDifficulty))
-                {
-                    fallbackArchitect = context.Workspace?.AgentProfiles?.FirstOrDefault(p =>
-                        p.MatchesStage(StandardStageIds.TaskReview, context.Workspace?.Id) ||
-                        string.Equals(p.Name, StandardStageIds.TaskReview, StringComparison.OrdinalIgnoreCase));
-
-                    if (fallbackArchitect == null && _workspaceRepository != null && context.Workspace != null)
-                    {
-                        try
-                        {
-                            fallbackArchitect = await _workspaceRepository.GetEffectiveAgentProfileAsync(
-                                context.Workspace.Id,
-                                StandardStageIds.TaskReview,
-                                cancellationToken).ConfigureAwait(false);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogDebug(ex, "Failed resolving architect fallback profile for difficulty escalation via workspace repository.");
-                        }
-                    }
-                }
-
-                effectiveProfile = baseEffectiveProfile.ResolveForDifficulty(taskDifficulty, fallbackArchitect);
-            }
+            var effectiveProfile = baseEffectiveProfile != null && taskDifficulty != TaskDifficulty.Standard
+                ? baseEffectiveProfile.ResolveForDifficulty(taskDifficulty)
+                : baseEffectiveProfile;
 
             var effectiveOptimizationFlags = effectiveProfile?.OptimizationFlags
                 ?? bag.Get<LocalOptimizationFlags>(PipelineDataBagKeys.OptimizationFlags)

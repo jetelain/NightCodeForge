@@ -1451,7 +1451,11 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.Contains("LAN GPU Server", cut.Markup);
         Assert.Contains("Cloud Overflow", cut.Markup);
 
-        // Verify Temperature is empty by default with Model default placeholder
+        // Verify Temperature is empty by default with Model default summary chip and placeholder once drawer is expanded
+        Assert.Contains("500 turns", cut.Find("[data-profile-id='implementation'] .profile-drawer-chips").TextContent);
+        Assert.Contains("Temp: model default", cut.Find("[data-profile-id='implementation'] .profile-drawer-chips").TextContent);
+
+        cut.Find("#btn-toggle-all-drawers").Click();
         var tempInputs = cut.FindAll("input[type=number]")
             .Where(i => i.GetAttribute("placeholder") == "Model default")
             .ToList();
@@ -1470,7 +1474,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         // Initial state: Inheriting global
         Assert.Contains("Global System Profiles", cut.Markup);
-        var customizeBtn = cut.Find("button.forge-btn-primary");
+        var customizeBtn = cut.Find("button.agent-inherit-cta");
         await cut.InvokeAsync(() => customizeBtn.Click());
 
         // After creation: dedicated profiles created
@@ -1485,7 +1489,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         cut.WaitForAssertion(() => Assert.Contains("Revert to Global Profiles", cut.Markup));
 
         // Click revert
-        var revertBtn = cut.Find("button.forge-btn-outline");
+        var revertBtn = cut.Find("#btn-revert-global-profiles");
         await cut.InvokeAsync(() => revertBtn.Click());
 
         // After revert: dedicated profiles deleted
@@ -1502,8 +1506,9 @@ public class SettingsComponentTests : BunitContext, IDisposable
     {
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        // Click Override on the first profile
-        var overrideBtn = cut.FindAll("button.forge-btn-outline").First(b => b.TextContent.Contains("Override"));
+        // Expand advanced drawer on task-review and click Override
+        cut.Find("[data-profile-id='task-review'] button.profile-drawer-toggle").Click();
+        var overrideBtn = cut.FindAll("[data-profile-id='task-review'] button.profile-card-opt-btn").First(b => b.TextContent.Contains("Override"));
         overrideBtn.Click();
 
         // Verify boolean switches appear
@@ -1521,13 +1526,12 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
         // Find "Save Profiles" button
-        var saveBtn = cut.FindAll("button").FirstOrDefault(b => b.TextContent.Contains("Save Profiles"));
-        Assert.NotNull(saveBtn);
+        var saveBtn = cut.Find("#btn-save-profiles");
         Assert.False(saveBtn.HasAttribute("disabled"), "Save Profiles button must be enabled in Global scope");
 
-        // Find a MaxTurns input
-        var maxTurnsInput = cut.Find("input[type='number']");
-        Assert.NotNull(maxTurnsInput);
+        // Expand drawer and update MaxTurns on task-review
+        cut.Find("[data-profile-id='task-review'] button.profile-drawer-toggle").Click();
+        var maxTurnsInput = cut.Find("[data-profile-id='task-review'] input.drawer-max-turns-input");
         maxTurnsInput.Change(750);
 
         // Click Save Profiles
@@ -1535,9 +1539,9 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         // Verify in DB that MaxTurns was persisted
         using var db = new AppDbContext(_dbOptions);
-        var updatedProfile = db.AgentProfiles.FirstOrDefault(p => p.WorkspaceId == null);
+        var updatedProfile = db.AgentProfiles.FirstOrDefault(p => p.WorkspaceId == null && p.Id == StandardStageIds.TaskReview);
         Assert.NotNull(updatedProfile);
-        Assert.Equal(750, updatedProfile.MaxTurns);
+        Assert.Equal(750, updatedProfile!.MaxTurns);
     }
 
     [Fact]
@@ -1551,15 +1555,17 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        // Find "Enter custom name" button
-        var customBtn = cut.FindAll("button").FirstOrDefault(b => b.TextContent.Contains("Enter custom name"));
-        Assert.NotNull(customBtn);
+        // Find compact "Custom" button on implementation Standard row
+        var customBtn = cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] button.tier-custom-btn");
+        Assert.Contains("Custom", customBtn.TextContent);
 
         // Click it to switch to manual input
         customBtn.Click();
 
-        // Verify button text changed to "Select from list"
-        Assert.Contains("Select from list", cut.Markup);
+        // Verify button text changed to "List" and text input is rendered
+        var toggledBtn = cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] button.tier-custom-btn");
+        Assert.Contains("List", toggledBtn.TextContent);
+        Assert.NotNull(cut.Find("[data-profile-id='implementation'] [data-tier='Standard'] input.tier-model-input"));
     }
 
     [Fact]
@@ -1573,10 +1579,9 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        var modelSelect = cut.Find("select.font-mono");
+        var modelSelect = cut.Find("[data-profile-id='code-review-fix'] [data-tier='Standard'] select.tier-model-select");
         modelSelect.Change("model-b:latest");
-        var saveBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Save Profiles"));
-        saveBtn.Click();
+        cut.Find("#btn-save-profiles").Click();
 
         cut.WaitForAssertion(() =>
         {
@@ -1716,30 +1721,29 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
         var triageCard = cut.Find("[data-profile-id='triage']");
-        Assert.Contains("Harness: crucible (Pinned)", triageCard.TextContent);
+        Assert.Contains("Pinned: Crucible", triageCard.TextContent);
         Assert.Empty(triageCard.QuerySelectorAll("select.harness-select"));
 
         var ideationCard = cut.Find("[data-profile-id='ideation']");
-        Assert.Contains("Harness: crucible (Pinned)", ideationCard.TextContent);
+        Assert.Contains("Pinned: Crucible", ideationCard.TextContent);
         Assert.Empty(ideationCard.QuerySelectorAll("select.harness-select"));
 
-        var implCard = cut.Find("[data-profile-id='implementation']");
-        var harnessSelect = implCard.QuerySelector("select.harness-select");
+        var implStdRow = cut.Find("[data-profile-id='implementation'] [data-tier='Standard']");
+        var harnessSelect = implStdRow.QuerySelector("select.tier-harness-select");
         Assert.NotNull(harnessSelect);
 
         harnessSelect!.Change(StandardHarnessIds.Acp);
 
-        var updatedImplCard = cut.Find("[data-profile-id='implementation']");
-        Assert.Contains("External Antigravity ACP", updatedImplCard.TextContent);
-        Assert.Contains("gemini-4-argon", updatedImplCard.InnerHtml);
-        Assert.DoesNotContain("OllamaRouter Target", updatedImplCard.TextContent);
+        var updatedImplStdRow = cut.Find("[data-profile-id='implementation'] [data-tier='Standard']");
+        Assert.Contains("gemini-4-argon", updatedImplStdRow.InnerHtml);
+        Assert.DoesNotContain("OllamaRouter Target", updatedImplStdRow.TextContent);
 
-        var thinkingSelect = updatedImplCard.QuerySelectorAll("select")
-            .First(s => s.InnerHtml.Contains("thought_level: high"));
+        var thinkingSelect = updatedImplStdRow.QuerySelector("select.tier-thinking-select");
+        Assert.NotNull(thinkingSelect);
+        Assert.Contains("thought_level: high", thinkingSelect!.InnerHtml);
         thinkingSelect.Change(nameof(ThinkingEffort.High));
 
-        var saveBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Save Profiles"));
-        saveBtn.Click();
+        cut.Find("#btn-save-profiles").Click();
 
         using var db = new AppDbContext(_dbOptions);
         var implAfter = db.AgentProfiles.First(p => p.WorkspaceId == null && p.Id == StandardStageIds.Implementation);
@@ -1778,31 +1782,38 @@ public class SettingsComponentTests : BunitContext, IDisposable
     {
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        var taskReviewCard = cut.Find("[data-profile-id='task-review']");
-        var harnessSelect = taskReviewCard.QuerySelector("select.harness-select");
+        var taskReviewStd = cut.Find("[data-profile-id='task-review'] [data-tier='Standard']");
+        var harnessSelect = taskReviewStd.QuerySelector("select.tier-harness-select");
         Assert.NotNull(harnessSelect);
 
         harnessSelect!.Change(StandardHarnessIds.Acp);
 
-        var updatedCard = cut.Find("[data-profile-id='task-review']");
-        var modelSelect = updatedCard.QuerySelector("select.font-mono");
+        var updatedStd = cut.Find("[data-profile-id='task-review'] [data-tier='Standard']");
+        var modelSelect = updatedStd.QuerySelector("select.tier-model-select");
         Assert.NotNull(modelSelect);
         modelSelect!.Change("gpt-oss-120b-medium");
 
-        var refreshedCard = cut.Find("[data-profile-id='task-review']");
-        var thinkingSelect = refreshedCard.QuerySelectorAll("select")
-            .First(s => s.InnerHtml.Contains("thought_level:"));
+        var refreshedStd = cut.Find("[data-profile-id='task-review'] [data-tier='Standard']");
+        var thinkingSelect = refreshedStd.QuerySelector("select.tier-thinking-select");
+        Assert.NotNull(thinkingSelect);
+        Assert.Contains("thought_level:", thinkingSelect!.InnerHtml);
         var thinkingOptions = thinkingSelect.QuerySelectorAll("option");
         Assert.Single(thinkingOptions);
         Assert.Equal(nameof(ThinkingEffort.Medium), thinkingOptions[0].GetAttribute("value"));
 
-        var securitySelect = refreshedCard.QuerySelectorAll("select")
-            .First(s => s.InnerHtml.Contains("Standard (Full Sandbox)"));
+        // Expand drawer to inspect locked Security Tier
+        cut.Find("[data-profile-id='task-review'] button.profile-drawer-toggle").Click();
+        var securitySelect = cut.Find("[data-profile-id='task-review'] select.drawer-security-select");
         Assert.True(securitySelect.HasAttribute("disabled"));
         Assert.Empty(securitySelect.QuerySelectorAll("option[value='RestrictedReadOnly']"));
 
-        var saveBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Save Profiles"));
-        saveBtn.Click();
+        // Switching only an escalated tier (Expert) on code-review-fix to ACP also locks Security Tier
+        cut.Find("[data-profile-id='code-review-fix'] [data-tier='Expert'] select.tier-harness-select").Change(StandardHarnessIds.Acp);
+        cut.Find("[data-profile-id='code-review-fix'] button.profile-drawer-toggle").Click();
+        var codeReviewSecuritySelect = cut.Find("[data-profile-id='code-review-fix'] select.drawer-security-select");
+        Assert.True(codeReviewSecuritySelect.HasAttribute("disabled"));
+
+        cut.Find("#btn-save-profiles").Click();
 
         using var db = new AppDbContext(_dbOptions);
         var saved = db.AgentProfiles.First(p => p.WorkspaceId == null && p.Id == StandardStageIds.TaskReview);

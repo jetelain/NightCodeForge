@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -112,51 +113,77 @@ public class Step125BDifficultyUiTests : BunitContext
     }
 
     [Fact]
-    public void AgentProfileDifficultyMatrixHelper_MapsRolesAndCopiesArchitectToCoderCleanly()
+    public void AgentProfileSettingsPresentationHelper_OrdersLifecycle_ManagesSelfContainedTiers_AndTracksDirtyState()
     {
         var profiles = AgentProfile.CreateStandardGlobalProfiles("qwen3.5:35b").ToList();
-        var acpCell = new DifficultyMatrixCellModel
+        profiles.Add(new AgentProfile
         {
-            Difficulty = TaskDifficulty.Expert,
-            Role = EscalationMatrixRole.ArchitectureAndReview,
-            HarnessId = StandardHarnessIds.Acp,
-            ModelName = "claude-opus-5-5",
-            ThinkingEffort = ThinkingEffort.High,
-            RoutingTarget = OllamaRoutingTarget.Local
-        };
+            Id = "custom-stage",
+            Name = "Custom Stage",
+            HarnessId = StandardHarnessIds.Crucible,
+            ModelName = "qwen3.5:35b"
+        });
 
-        AgentProfileDifficultyMatrixHelper.ApplyCellToProfiles(
-            profiles,
-            acpCell,
-            LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
-            acpStatus: null);
+        var ordered = AgentProfileSettingsPresentationHelper.OrderProfilesByLifecycle(profiles);
+        Assert.Equal(
+            [StandardStageIds.TaskReview, StandardStageIds.Implementation, StandardStageIds.CodeReviewAndFix, "custom-stage"],
+            ordered.PipelineRoles.Select(r => r.BaseStageId).ToArray());
+        Assert.Equal(
+            [StandardStageIds.Triage, StandardStageIds.Ideation],
+            ordered.PrePipelineRoles.Select(r => r.BaseStageId).ToArray());
+        Assert.Equal([1, 2, 3, 4, 5, 6], ordered.AllOrdered.Select(r => r.StepNumber).ToArray());
 
+        var impl = profiles.Single(p => p.Id == StandardStageIds.Implementation);
         var review = profiles.Single(p => p.Id == StandardStageIds.TaskReview);
         var codeReview = profiles.Single(p => p.Id == StandardStageIds.CodeReviewAndFix);
-        var impl = profiles.Single(p => p.Id == StandardStageIds.Implementation);
 
-        Assert.Equal(StandardHarnessIds.Acp, review.DifficultyOverrides![TaskDifficulty.Expert].HarnessId);
-        Assert.Equal("claude-opus-5-5", review.DifficultyOverrides[TaskDifficulty.Expert].ModelName);
-        Assert.Equal(OllamaRoutingTarget.Auto, review.DifficultyOverrides[TaskDifficulty.Expert].RoutingTarget);
-        Assert.Equal("claude-opus-5-5", codeReview.DifficultyOverrides![TaskDifficulty.Expert].ModelName);
+        var snapshot = AgentProfileSettingsPresentationHelper.CreateSnapshot(profiles);
+        Assert.Equal(0, AgentProfileSettingsPresentationHelper.CountDirtyProfiles(profiles, snapshot));
 
-        Assert.False(AgentProfileDifficultyMatrixHelper.IsCoderSameAsArchitect(profiles, TaskDifficulty.Expert));
+        // Inherit Expert on impl -> inherits Difficult ("Same as Difficult")
+        AgentProfileSettingsPresentationHelper.InheritTier(impl, TaskDifficulty.Expert);
+        var implTiersAfterExpertInherit = AgentProfileSettingsPresentationHelper.BuildTierViewStates(impl, LlmProviderType.OllamaRouter);
+        var expertInherited = implTiersAfterExpertInherit.Single(t => t.Difficulty == TaskDifficulty.Expert);
+        Assert.False(expertInherited.HasExplicitOverride);
+        Assert.Equal("Same as Difficult", expertInherited.InheritedSourceLabel);
+        Assert.Equal(impl.DifficultyOverrides![TaskDifficulty.Difficult].ModelName, expertInherited.ModelName);
 
-        AgentProfileDifficultyMatrixHelper.CopyArchitectToCoder(
-            profiles,
+        // Inherit Difficult as well -> Expert now inherits Standard ("Same as Standard")
+        AgentProfileSettingsPresentationHelper.InheritTier(impl, TaskDifficulty.Difficult);
+        Assert.Null(impl.DifficultyOverrides);
+        var implTiersAllInherited = AgentProfileSettingsPresentationHelper.BuildTierViewStates(impl, LlmProviderType.OllamaRouter);
+        Assert.Equal("Same as Standard", implTiersAllInherited.Single(t => t.Difficulty == TaskDifficulty.Difficult).InheritedSourceLabel);
+        Assert.Equal("Same as Standard", implTiersAllInherited.Single(t => t.Difficulty == TaskDifficulty.Expert).InheritedSourceLabel);
+        Assert.Equal("qwen3.5:35b", implTiersAllInherited.Single(t => t.Difficulty == TaskDifficulty.Expert).ModelName);
+
+        // Customize Expert on task-review -> pre-populates and does NOT affect code-review-fix or implementation
+        AgentProfileSettingsPresentationHelper.ApplyTierHarnessChange(
+            review,
             TaskDifficulty.Expert,
+            StandardHarnessIds.Acp,
+            "qwen3.5:35b",
             LlmProviderType.OllamaRouter,
             new Dictionary<string, int>(),
             acpStatus: null);
 
-        Assert.True(AgentProfileDifficultyMatrixHelper.IsCoderSameAsArchitect(profiles, TaskDifficulty.Expert));
-        Assert.Equal(StandardHarnessIds.Acp, impl.DifficultyOverrides![TaskDifficulty.Expert].HarnessId);
-        Assert.Equal("claude-opus-5-5", impl.DifficultyOverrides[TaskDifficulty.Expert].ModelName);
+        Assert.Equal(StandardHarnessIds.Acp, review.DifficultyOverrides![TaskDifficulty.Expert].HarnessId);
+        Assert.Equal(SandboxSecurityTier.Standard, review.SecurityTier);
+        Assert.NotEqual(StandardHarnessIds.Acp, codeReview.DifficultyOverrides![TaskDifficulty.Expert].HarnessId);
+        Assert.Equal(2, AgentProfileSettingsPresentationHelper.CountDirtyProfiles(profiles, snapshot));
+
+        var drawerSummary = AgentProfileSettingsPresentationHelper.BuildDrawerSummary(review);
+        Assert.True(drawerSummary.IsSecurityLockedByAcp);
+        Assert.True(drawerSummary.IsMixedHarness);
+        Assert.False(drawerSummary.IsAllAcp);
+        Assert.Equal("Global Optimizations", drawerSummary.OptimizationsLabel);
+
+        // Restore from snapshot discards dirty edits
+        var restored = AgentProfileSettingsPresentationHelper.RestoreFromSnapshot(profiles, snapshot);
+        Assert.Equal(0, AgentProfileSettingsPresentationHelper.CountDirtyProfiles(restored, snapshot));
     }
 
     [Fact]
-    public async Task AgentProfilesTab_RendersDifficultyEscalationMatrix_AndAppliesHarnessChangesWithoutBreakingSelectors()
+    public async Task AgentProfilesTab_RendersLifecycleSections_ThreeRowPerRoleTiers_AndDirtyStateBar_WithoutEscalationMatrix()
     {
         using var conn = new SqliteConnection("DataSource=:memory:");
         await conn.OpenAsync();
@@ -196,33 +223,77 @@ public class Step125BDifficultyUiTests : BunitContext
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        var matrix = cut.Find("#difficulty-escalation-matrix");
-        Assert.NotNull(matrix);
-        Assert.Contains("Role-Based Task Difficulty Escalation Matrix", matrix.TextContent);
+        // Matrix and cross-role copy action are completely removed
+        Assert.Empty(cut.FindAll("#difficulty-escalation-matrix"));
+        Assert.DoesNotContain("Same as Architecture & Review", cut.Markup);
+        Assert.DoesNotContain("Copy tiers from", cut.Markup);
 
-        var tierRows = matrix.QuerySelectorAll(".matrix-tier-row");
-        Assert.Equal(3, tierRows.Length);
+        // Lifecycle section grouping and jump strip ordering
+        var pipelineCards = cut.FindAll("[data-role-section='pipeline'] .profile-card")
+            .Select(c => c.GetAttribute("data-profile-id") ?? string.Empty)
+            .ToArray();
+        Assert.Equal([StandardStageIds.TaskReview, StandardStageIds.Implementation, StandardStageIds.CodeReviewAndFix], pipelineCards);
 
-        var expertArchCell = matrix.QuerySelector(".matrix-role-cell[data-difficulty='Expert'][data-matrix-role='ArchitectureAndReview']");
-        Assert.NotNull(expertArchCell);
+        var prePipelineCards = cut.FindAll("[data-role-section='pre-pipeline'] .profile-card")
+            .Select(c => c.GetAttribute("data-profile-id") ?? string.Empty)
+            .ToArray();
+        Assert.Equal([StandardStageIds.Triage, StandardStageIds.Ideation], prePipelineCards);
 
-        var expertHarnessSelect = expertArchCell!.QuerySelector("select.matrix-harness-select");
-        Assert.NotNull(expertHarnessSelect);
-        expertHarnessSelect!.Change(StandardHarnessIds.Acp);
+        var jumpLinks = cut.FindAll("#role-jump-strip .role-jump-link");
+        Assert.Equal(5, jumpLinks.Count);
+        Assert.Contains("Task Review", jumpLinks[0].TextContent);
+        Assert.Contains("Ideation", jumpLinks[4].TextContent);
 
-        var refreshedExpertArchCell = cut.Find(".matrix-role-cell[data-difficulty='Expert'][data-matrix-role='ArchitectureAndReview']");
-        var expertModelSelect = refreshedExpertArchCell.QuerySelector("select.matrix-model-select");
+        // Advanced drawers start collapsed with live summary chips and bulk toggle expands all
+        Assert.Empty(cut.FindAll(".profile-drawer-body"));
+        Assert.Contains("500 turns", cut.Find("[data-profile-id='implementation'] .profile-drawer-chips").TextContent);
+        cut.Find("#btn-toggle-all-drawers").Click();
+        Assert.Equal(5, cut.FindAll(".profile-drawer-body").Count);
+        cut.Find("#btn-toggle-all-drawers").Click();
+        Assert.Empty(cut.FindAll(".profile-drawer-body"));
+
+        // Inherit Expert & Difficult on implementation -> collapses to single-line inherited summary
+        cut.Find("[data-profile-id='implementation'] [data-tier='Expert'] button.tier-inherit-btn").Click();
+        cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] button.tier-inherit-btn").Click();
+
+        var implExpertInherited = cut.Find("[data-profile-id='implementation'] [data-tier='Expert']");
+        Assert.Equal("inherited", implExpertInherited.GetAttribute("data-tier-state"));
+        Assert.Contains("Same as Standard", implExpertInherited.TextContent);
+
+        // Dirty-state badge and sticky unsaved-changes bar appear
+        Assert.Contains("Modified", cut.Find("[data-profile-id='implementation'] .profile-modified-badge").TextContent);
+        var unsavedBar = cut.Find("#unsaved-changes-bar");
+        Assert.Contains("1 modified role", unsavedBar.TextContent);
+
+        // Customize Expert -> pre-populates and switches harness to ACP without touching code-review-fix
+        cut.Find("[data-profile-id='implementation'] [data-tier='Expert'] button.tier-customize-btn").Click();
+        var implExpertCustom = cut.Find("[data-profile-id='implementation'] [data-tier='Expert']");
+        Assert.Equal("customized", implExpertCustom.GetAttribute("data-tier-state"));
+        implExpertCustom.QuerySelector("select.tier-harness-select")!.Change(StandardHarnessIds.Acp);
+
+        var refreshedImplExpert = cut.Find("[data-profile-id='implementation'] [data-tier='Expert']");
+        var expertModelSelect = refreshedImplExpert.QuerySelector("select.tier-model-select");
         Assert.NotNull(expertModelSelect);
-        Assert.DoesNotContain("font-mono", expertModelSelect!.ClassList);
+        Assert.Equal(StandardHarnessIds.Acp, refreshedImplExpert.QuerySelector("select.tier-harness-select")!.GetAttribute("value"));
 
-        var copyBtn = cut.Find(".matrix-role-cell[data-difficulty='Expert'][data-matrix-role='CoderImplementation'] button.matrix-copy-arch-btn");
-        copyBtn.Click();
+        // code-review-fix Expert remains on Crucible (no cross-role coupling)
+        var codeReviewExpertHarness = cut.Find("[data-profile-id='code-review-fix'] [data-tier='Expert'] select.tier-harness-select");
+        Assert.Equal(StandardHarnessIds.Crucible, codeReviewExpertHarness.GetAttribute("value"));
 
-        await cut.WaitForAssertionAsync(() =>
-        {
-            var refreshedBtn = cut.Find(".matrix-role-cell[data-difficulty='Expert'][data-matrix-role='CoderImplementation'] button.matrix-copy-arch-btn");
-            Assert.Contains("Same as Architecture & Review", refreshedBtn.TextContent);
-        });
+        // Discard restores original baseline and hides sticky bar
+        cut.Find("#btn-discard-profiles").Click();
+        Assert.Empty(cut.FindAll("#unsaved-changes-bar"));
+        Assert.Equal("customized", cut.Find("[data-profile-id='implementation'] [data-tier='Expert']").GetAttribute("data-tier-state"));
+
+        // Make an edit and save via sticky bar -> persists and clears dirty state
+        cut.Find("[data-profile-id='implementation'] [data-tier='Expert'] button.tier-inherit-btn").Click();
+        cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] button.tier-inherit-btn").Click();
+        await cut.InvokeAsync(() => cut.Find("#btn-sticky-save-profiles").Click());
+
+        Assert.Empty(cut.FindAll("#unsaved-changes-bar"));
+        await using var verifyDb = new AppDbContext(dbOptions);
+        var savedImpl = await verifyDb.AgentProfiles.FindAsync(StandardStageIds.Implementation);
+        Assert.Null(savedImpl!.DifficultyOverrides);
     }
 
     [Fact]
@@ -304,7 +375,7 @@ public class Step125BDifficultyUiTests : BunitContext
     }
 
     [Fact]
-    public void AgentProfileDifficultyMatrixHelper_StripsPreTaskOverrides_AndCollectsCrucibleModelsAcrossOverrides()
+    public void AgentProfileSettingsPresentationHelper_StripsPreTaskOverrides_AndCollectsCrucibleModelsAcrossOverrides()
     {
         var triage = new AgentProfile
         {
@@ -339,17 +410,17 @@ public class Step125BDifficultyUiTests : BunitContext
             }
         };
 
-        AgentProfileDifficultyMatrixHelper.NormalizeDifficultyOverridesForSave(
+        AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             triage,
             LlmProviderType.OllamaRouter,
             new Dictionary<string, int>(),
             acpStatus: null);
-        AgentProfileDifficultyMatrixHelper.NormalizeDifficultyOverridesForSave(
+        AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             wsIdeation,
             LlmProviderType.OllamaRouter,
             new Dictionary<string, int>(),
             acpStatus: null);
-        AgentProfileDifficultyMatrixHelper.NormalizeDifficultyOverridesForSave(
+        AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             impl,
             LlmProviderType.OllamaRouter,
             new Dictionary<string, int>(),
@@ -359,7 +430,7 @@ public class Step125BDifficultyUiTests : BunitContext
         Assert.Null(wsIdeation.DifficultyOverrides);
         Assert.NotNull(impl.DifficultyOverrides);
 
-        var distinctCrucibleModels = AgentProfileDifficultyMatrixHelper.GetDistinctCrucibleModelNames([triage, wsIdeation, impl]);
+        var distinctCrucibleModels = AgentProfileSettingsPresentationHelper.GetDistinctCrucibleModelNames([triage, wsIdeation, impl]);
         Assert.Contains("triage-model", distinctCrucibleModels);
         Assert.Contains("ideation-model", distinctCrucibleModels);
         Assert.Contains("coder-32b", distinctCrucibleModels);
@@ -435,7 +506,7 @@ public class Step125BDifficultyUiTests : BunitContext
     }
 
     [Fact]
-    public void AcpAndMatrixHelpers_ClearStaleContextWindowTokens_PreserveNullConfigJson_AndCopyAllowNoTests()
+    public void AcpAndTierHelpers_ClearStaleContextWindowTokens_PreserveNullConfigJson_AndCopyAllowNoTests()
     {
         var profile = new AgentProfile
         {
@@ -454,22 +525,20 @@ public class Step125BDifficultyUiTests : BunitContext
         AgentProfileAcpPresentationHelper.ApplyHarnessChange(profile, StandardHarnessIds.Acp, acpStatus: null, fallbackCrucibleModel: "qwen3.5:35b");
         Assert.Null(profile.ContextWindowTokens);
 
-        // Matrix Standard cell preserves null HarnessConfigurationJson and clears ContextWindowTokens for ACP
+        // Tier editing preserves null HarnessConfigurationJson and clears ContextWindowTokens for ACP
         var profiles = AgentProfile.CreateStandardGlobalProfiles("qwen3.5:35b").ToList();
-        var stdCell = new DifficultyMatrixCellModel
-        {
-            Difficulty = TaskDifficulty.Standard,
-            Role = EscalationMatrixRole.CoderImplementation,
-            HarnessId = StandardHarnessIds.Crucible,
-            ModelName = "qwen3.5:35b",
-            ContextWindowTokens = 65536,
-            HarnessConfigurationJson = null
-        };
-        AgentProfileDifficultyMatrixHelper.ApplyCellToProfiles(profiles, stdCell, LlmProviderType.OllamaRouter, new Dictionary<string, int>(), null);
-        Assert.Null(profiles.Single(p => p.Id == StandardStageIds.Implementation).HarnessConfigurationJson);
-
-        AgentProfileDifficultyMatrixHelper.ApplyHarnessSwitch(stdCell, StandardHarnessIds.Acp, "qwen3.5:35b", null);
-        Assert.Null(stdCell.ContextWindowTokens);
+        var impl = profiles.Single(p => p.Id == StandardStageIds.Implementation);
+        impl.HarnessConfigurationJson = null;
+        AgentProfileSettingsPresentationHelper.ApplyTierHarnessChange(
+            impl,
+            TaskDifficulty.Difficult,
+            StandardHarnessIds.Acp,
+            "qwen3.5:35b",
+            LlmProviderType.OllamaRouter,
+            new Dictionary<string, int>(),
+            acpStatus: null);
+        Assert.Null(impl.HarnessConfigurationJson);
+        Assert.Null(impl.DifficultyOverrides![TaskDifficulty.Difficult].ContextWindowTokens);
     }
 
     [Fact]
@@ -520,12 +589,12 @@ public class Step125BDifficultyUiTests : BunitContext
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
-        var stdCoderCell = cut.Find(".matrix-role-cell[data-difficulty='Standard'][data-matrix-role='CoderImplementation']");
-        var modelSelect = stdCoderCell.QuerySelector("select.matrix-model-select");
+        var stdImplRow = cut.Find("[data-profile-id='implementation'] [data-tier='Standard']");
+        var modelSelect = stdImplRow.QuerySelector("select.tier-model-select");
         Assert.NotNull(modelSelect);
         await cut.InvokeAsync(() => modelSelect!.Change("unprobed-custom:70b"));
 
-        var saveBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Save Profiles", StringComparison.Ordinal));
+        var saveBtn = cut.Find("#btn-save-profiles");
         await cut.InvokeAsync(() => saveBtn.Click());
 
         await using var verifyDb = new AppDbContext(dbOptions);
@@ -594,5 +663,446 @@ public class Step125BDifficultyUiTests : BunitContext
         };
         var standardProposalCut = Render<TriageTaskProposalCard>(p => p.Add(x => x.Task, standardProposal));
         Assert.Empty(standardProposalCut.FindAll(".difficulty-badge"));
+    }
+
+    private void ConfigureAgentProfilesTestServices(
+        SqliteConnection conn,
+        IReadOnlyList<AvailableModelInfo> availableModels,
+        Action<Mock<ILlmGatewayService>>? configureGateway = null)
+    {
+        Services.AddDbContextFactory<AppDbContext>(opts => opts.UseSqlite(conn));
+        Services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
+        Services.AddScoped<IWorkspaceRepository, EfCoreWorkspaceRepository>();
+        Services.AddScoped<IWorkflowRepository, EfCoreWorkflowRepository>();
+        Services.AddSingleton(new WorkspaceStateService());
+        Services.AddSingleton(TestServices.CreateToastService());
+        Services.AddSingleton<IGlobalOptimizationSettingsService>(new Mock<IGlobalOptimizationSettingsService>().Object);
+        Services.AddSingleton<IWebSearchSettingsService>(new Mock<IWebSearchSettingsService>().Object);
+        Services.AddSingleton<IWebSearchService>(new MockWebSearchService());
+
+        var modelCatalog = new Mock<ILlmModelCatalogService>();
+        modelCatalog.Setup(m => m.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(availableModels);
+        Services.AddSingleton(modelCatalog.Object);
+
+        var gateway = new Mock<ILlmGatewayService>();
+        gateway.SetupGet(g => g.ProviderType).Returns(LlmProviderType.OllamaRouter);
+        configureGateway?.Invoke(gateway);
+        Services.AddSingleton(gateway.Object);
+
+        Services.AddSingleton<IWslMetadataService>(new Mock<IWslMetadataService>().Object);
+        Services.AddSingleton<IGitMirrorSyncService>(new Mock<IGitMirrorSyncService>().Object);
+        Services.AddMemoryCache();
+        Services.AddSingleton<ILlmContextWindowCache, LlmContextWindowCache>();
+        Services.AddSingleton<ILlmConfigurationWriter>(new Mock<ILlmConfigurationWriter>().Object);
+        Services.AddSingleton(Options.Create(new LlmProviderOptions { DefaultModelId = "qwen3.5:35b" }));
+        Services.AddSingleton(Options.Create(new SecurityOptions()));
+        Services.AddSingleton(new Mock<IAcpHarnessCatalogService>().Object);
+    }
+
+    [Fact]
+    public void AgentProfileSettingsPresentationHelper_BuildJumpHref_PreservesCurrentPathAndQuery_AndReplacesFragment()
+    {
+        Assert.Equal(
+            "/settings#profile-card-task-review",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("http://localhost/settings", "profile-card-task-review"));
+
+        Assert.Equal(
+            "/w/42/settings?tab=profiles#profile-card-implementation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("https://forge.local/w/42/settings?tab=profiles#old-anchor", "profile-card-implementation"));
+
+        Assert.Equal(
+            "/w/7/settings#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("/w/7/settings#stale", "profile-card-ideation"));
+
+        Assert.Equal(
+            "#profile-card-triage",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref(null, "profile-card-triage"));
+
+        Assert.Equal(
+            "#",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("http://localhost/settings", ""));
+    }
+
+    [Fact]
+    public async Task AgentProfilesTab_RoleJumpStrip_EmitsPathQualifiedHrefs_AndScrollsViaJsInteropWithoutNavigatingAway()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).Options;
+        await using (var initDb = new AppDbContext(dbOptions))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            await initDb.EnsureDefaultGlobalAgentProfilesAsync("qwen3.5:35b");
+        }
+
+        ConfigureAgentProfilesTestServices(conn, [new AvailableModelInfo("qwen3.5:35b", "qwen3.5:35b")]);
+
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("http://localhost/w/42/settings");
+        JSInterop.SetupVoid(AgentProfileSettingsPresentationHelper.ScrollToElementJsFunction, "profile-card-code-review-fix");
+
+        var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
+
+        var taskReviewLink = cut.Find("#role-jump-strip a[data-jump-stage='task-review']");
+        Assert.Equal("/w/42/settings#profile-card-task-review", taskReviewLink.GetAttribute("href"));
+
+        var codeReviewLink = cut.Find("#role-jump-strip a[data-jump-stage='code-review-fix']");
+        Assert.Equal("/w/42/settings#profile-card-code-review-fix", codeReviewLink.GetAttribute("href"));
+
+        await cut.InvokeAsync(() => codeReviewLink.Click());
+
+        JSInterop.VerifyInvoke(AgentProfileSettingsPresentationHelper.ScrollToElementJsFunction, 1);
+        Assert.Equal("http://localhost/w/42/settings", nav.Uri);
+    }
+
+    [Fact]
+    public async Task AgentProfilesTab_InFlightModelProbe_DoesNotResurrectInheritedOverrideOrOverwriteNewerModel()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).Options;
+        await using (var initDb = new AppDbContext(dbOptions))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            await initDb.EnsureDefaultGlobalAgentProfilesAsync("qwen3.5:35b");
+        }
+
+        var slowProbe1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowProbe1Result = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowProbe2Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowProbe2Result = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        ConfigureAgentProfilesTestServices(
+            conn,
+            [
+                new AvailableModelInfo("qwen3.5:35b", "qwen3.5:35b", ContextWindowTokens: 65536),
+                new AvailableModelInfo("probe-slow-1:32b", "probe-slow-1:32b", ContextWindowTokens: null),
+                new AvailableModelInfo("probe-slow-2:32b", "probe-slow-2:32b", ContextWindowTokens: null),
+                new AvailableModelInfo("probe-fast:70b", "probe-fast:70b", ContextWindowTokens: null)
+            ],
+            gateway =>
+            {
+                gateway.Setup(g => g.ResolveContextWindowAsync("probe-slow-1:32b", It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        slowProbe1Started.TrySetResult();
+                        return slowProbe1Result.Task;
+                    });
+                gateway.Setup(g => g.ResolveContextWindowAsync("probe-slow-2:32b", It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        slowProbe2Started.TrySetResult();
+                        return slowProbe2Result.Task;
+                    });
+                gateway.Setup(g => g.ResolveContextWindowAsync("probe-fast:70b", It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(131_072);
+            });
+
+        var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
+
+        // 1. Start probing probe-slow-1:32b on Difficult, then click Inherit before probe resolves
+        var diffSelect1 = cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] select.tier-model-select");
+        var pendingProbe1 = cut.InvokeAsync(() => diffSelect1.ChangeAsync(new ChangeEventArgs { Value = "probe-slow-1:32b" }));
+        await slowProbe1Started.Task;
+
+        await cut.InvokeAsync(() =>
+            cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] button.tier-inherit-btn")
+                .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+
+        slowProbe1Result.SetResult(98_304);
+        await pendingProbe1;
+
+        var diffAfterInherit = cut.Find("[data-profile-id='implementation'] [data-tier='Difficult']");
+        Assert.Equal("inherited", diffAfterInherit.GetAttribute("data-tier-state"));
+
+        // 2. Customize Difficult again, start probing probe-slow-2:32b, then switch to probe-fast:70b before probe-slow-2 resolves
+        await cut.InvokeAsync(() =>
+            cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] button.tier-customize-btn")
+                .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs()));
+
+        var diffSelect2 = cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] select.tier-model-select");
+        var pendingProbe2 = cut.InvokeAsync(() => diffSelect2.ChangeAsync(new ChangeEventArgs { Value = "probe-slow-2:32b" }));
+        await slowProbe2Started.Task;
+
+        var diffSelectFast = cut.Find("[data-profile-id='implementation'] [data-tier='Difficult'] select.tier-model-select");
+        await cut.InvokeAsync(() => diffSelectFast.ChangeAsync(new ChangeEventArgs { Value = "probe-fast:70b" }));
+
+        slowProbe2Result.SetResult(64_000);
+        await pendingProbe2;
+
+        var refreshedDiff = cut.Find("[data-profile-id='implementation'] [data-tier='Difficult']");
+        Assert.Equal("probe-fast:70b", refreshedDiff.QuerySelector("select.tier-model-select")!.GetAttribute("value"));
+        Assert.Contains("131", refreshedDiff.TextContent);
+        Assert.DoesNotContain("64,000", refreshedDiff.TextContent);
+        Assert.DoesNotContain("64\u00A0000", refreshedDiff.TextContent);
+
+        await cut.InvokeAsync(() => cut.Find("#btn-save-profiles").Click());
+        await using var verifyDb = new AppDbContext(dbOptions);
+        var savedImpl = await verifyDb.AgentProfiles.FindAsync(StandardStageIds.Implementation);
+        Assert.NotNull(savedImpl?.DifficultyOverrides);
+        Assert.Equal("probe-fast:70b", savedImpl!.DifficultyOverrides![TaskDifficulty.Difficult].ModelName);
+        Assert.Equal(131_072, savedImpl.DifficultyOverrides[TaskDifficulty.Difficult].ContextWindowTokens);
+    }
+
+    [Fact]
+    public void AgentProfileSettingsPresentationHelper_EnforcesHarnessInvariants_OnInheritTierAndApplyTierModelChange()
+    {
+        // InheritTier collapsing a mixed-harness profile back to all-ACP clears OptimizationFlags and dirty state
+        var acpBaseline = new AgentProfile
+        {
+            Id = StandardStageIds.TaskReview,
+            Name = "Task Review",
+            HarnessId = StandardHarnessIds.Acp,
+            ModelName = "gemini-4-argon",
+            ThinkingEffort = ThinkingEffort.High,
+            SecurityTier = SandboxSecurityTier.Standard,
+            OptimizationFlags = null
+        };
+
+        var snapshot = AgentProfileSettingsPresentationHelper.CreateSnapshot([acpBaseline]);
+
+        AgentProfileSettingsPresentationHelper.ApplyTierHarnessChange(
+            acpBaseline,
+            TaskDifficulty.Difficult,
+            StandardHarnessIds.Crucible,
+            "qwen3.5:35b",
+            LlmProviderType.OllamaRouter,
+            new Dictionary<string, int>(),
+            acpStatus: null);
+        acpBaseline.OptimizationFlags = new LocalOptimizationFlags { GuidedGrammarDecoding = false };
+
+        Assert.True(AgentProfileSettingsPresentationHelper.IsProfileDirty(acpBaseline, snapshot));
+
+        AgentProfileSettingsPresentationHelper.InheritTier(acpBaseline, TaskDifficulty.Difficult);
+
+        Assert.Null(acpBaseline.DifficultyOverrides);
+        Assert.Null(acpBaseline.OptimizationFlags);
+        Assert.False(AgentProfileSettingsPresentationHelper.IsProfileDirty(acpBaseline, snapshot));
+
+        // ApplyTierModelChange enforces SecurityTier = Standard when an ACP profile or override is modified
+        var restrictedProfile = new AgentProfile
+        {
+            Id = StandardStageIds.Implementation,
+            Name = "Implementation",
+            HarnessId = StandardHarnessIds.Crucible,
+            ModelName = "qwen3.5:35b",
+            SecurityTier = SandboxSecurityTier.RestrictedReadOnly,
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Expert] = new()
+                {
+                    HarnessId = StandardHarnessIds.Acp,
+                    ModelName = string.Empty,
+                    ThinkingEffort = ThinkingEffort.High
+                }
+            }
+        };
+
+        AgentProfileSettingsPresentationHelper.ApplyTierModelChange(
+            restrictedProfile,
+            TaskDifficulty.Expert,
+            "  gemini-4-argon  ",
+            new Dictionary<string, int>(),
+            acpStatus: null);
+
+        Assert.Equal("gemini-4-argon", restrictedProfile.DifficultyOverrides![TaskDifficulty.Expert].ModelName);
+        Assert.Equal(SandboxSecurityTier.Standard, restrictedProfile.SecurityTier);
+    }
+
+    [Fact]
+    public void AgentProfileSettingsPresentationHelper_NonSelectableProfilesAndAcpTiers_HandleMutatorsSafelyWithoutThrowing()
+    {
+        var triage = AgentProfile.CreateStandardGlobalProfiles("qwen3.5:35b").Single(p => p.Id == StandardStageIds.Triage);
+        var ideation = AgentProfile.CreateDefaultIdeationProfile(null, "qwen3.5:35b");
+
+        foreach (var pinned in new[] { triage, ideation })
+        {
+            AgentProfileSettingsPresentationHelper.ApplyTierModelChange(
+                pinned, TaskDifficulty.Difficult, "other-model:70b", new Dictionary<string, int>(), acpStatus: null);
+            AgentProfileSettingsPresentationHelper.ApplyTierThinkingEffortChange(
+                pinned, TaskDifficulty.Expert, ThinkingEffort.High, acpStatus: null);
+            AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(
+                pinned, TaskDifficulty.Difficult, 4096);
+            AgentProfileSettingsPresentationHelper.ApplyTierRoutingTargetChange(
+                pinned, TaskDifficulty.Expert, OllamaRoutingTarget.Remote, LlmProviderType.OllamaRouter);
+
+            Assert.Null(pinned.DifficultyOverrides);
+            Assert.Equal(StandardHarnessIds.Crucible, pinned.HarnessId);
+        }
+
+        // ApplyTierThinkingBudgetChange must not assign a token budget onto an ACP baseline or override tier
+        var acpProfile = new AgentProfile
+        {
+            Id = StandardStageIds.Implementation,
+            HarnessId = StandardHarnessIds.Acp,
+            ModelName = "gemini-4-argon",
+            ThinkingEffort = ThinkingEffort.High,
+            ThinkingTokenBudget = null,
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Expert] = new()
+                {
+                    HarnessId = string.Empty, // inherits base ACP harness
+                    ModelName = "claude-opus-5-5",
+                    ThinkingEffort = ThinkingEffort.High,
+                    ThinkingTokenBudget = null
+                }
+            }
+        };
+
+        AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(acpProfile, TaskDifficulty.Standard, 8192);
+        AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(acpProfile, TaskDifficulty.Expert, 8192);
+
+        Assert.Null(acpProfile.ThinkingTokenBudget);
+        Assert.Null(acpProfile.DifficultyOverrides![TaskDifficulty.Expert].ThinkingTokenBudget);
+    }
+
+    [Fact]
+    public void AgentProfileSettingsPresentationHelper_NormalizeLoadedProfile_AndDirtyComparison_HandleBlankOverrideHarnessAndInvalidEntries()
+    {
+        var loaded = new AgentProfile
+        {
+            Id = StandardStageIds.TaskReview,
+            HarnessId = StandardHarnessIds.Crucible,
+            ModelName = "qwen3.5:35b",
+            OptimizationFlags = new LocalOptimizationFlags(),
+            SecurityTier = SandboxSecurityTier.RestrictedReadOnly,
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Standard] = new() { HarnessId = StandardHarnessIds.Crucible, ModelName = "stray-std" },
+                [TaskDifficulty.Difficult] = new() { HarnessId = string.Empty, ModelName = "qwen3.5:122b", ThinkingEffort = ThinkingEffort.High },
+                [TaskDifficulty.Expert] = new() { HarnessId = StandardHarnessIds.Acp, ModelName = "   " }
+            }
+        };
+
+        AgentProfileSettingsPresentationHelper.NormalizeLoadedProfile(loaded, acpStatus: null);
+
+        Assert.NotNull(loaded.DifficultyOverrides);
+        Assert.False(loaded.DifficultyOverrides!.ContainsKey(TaskDifficulty.Standard));
+        Assert.False(loaded.DifficultyOverrides.ContainsKey(TaskDifficulty.Expert));
+        Assert.True(loaded.DifficultyOverrides.ContainsKey(TaskDifficulty.Difficult));
+        Assert.Equal(StandardHarnessIds.Crucible, loaded.DifficultyOverrides[TaskDifficulty.Difficult].HarnessId);
+
+        // Switching Standard to ACP must not hijack Difficult's Crucible harness
+        AgentProfileSettingsPresentationHelper.ApplyTierHarnessChange(
+            loaded,
+            TaskDifficulty.Standard,
+            StandardHarnessIds.Acp,
+            "qwen3.5:35b",
+            LlmProviderType.OllamaRouter,
+            new Dictionary<string, int>(),
+            acpStatus: null);
+        Assert.Equal(StandardHarnessIds.Crucible, loaded.DifficultyOverrides[TaskDifficulty.Difficult].HarnessId);
+
+        // Dirty comparison accounts for inherited override harness against baseline ACP harness
+        var baselineAcp = new AgentProfile
+        {
+            Id = StandardStageIds.Implementation,
+            HarnessId = StandardHarnessIds.Acp,
+            ModelName = "gemini-4-argon",
+            ThinkingEffort = ThinkingEffort.High,
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Difficult] = new()
+                {
+                    HarnessId = string.Empty,
+                    ModelName = "claude-opus-5-5",
+                    ThinkingEffort = ThinkingEffort.High
+                }
+            }
+        };
+        var currentExplicitAcp = AgentProfileSettingsPresentationHelper.CloneProfileForSnapshot(baselineAcp);
+        currentExplicitAcp.DifficultyOverrides![TaskDifficulty.Difficult].HarnessId = StandardHarnessIds.Acp;
+
+        var snapshot = AgentProfileSettingsPresentationHelper.CreateSnapshot([baselineAcp]);
+        Assert.False(AgentProfileSettingsPresentationHelper.IsProfileDirty(currentExplicitAcp, snapshot));
+    }
+
+    [Fact]
+    public void AgentProfileAcpPresentationHelper_TrimsStandardModelName_ClonesOptimizationFlagsOnSave_AndStripsPinnedOverridesOnClone()
+    {
+        var globalTriage = new AgentProfile
+        {
+            Id = StandardStageIds.Triage,
+            Name = "Triage",
+            HarnessId = StandardHarnessIds.Acp,
+            ModelName = "triage-model",
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Difficult] = new() { HarnessId = StandardHarnessIds.Acp, ModelName = "stale-override" }
+            }
+        };
+
+        var clonedTriage = AgentProfileAcpPresentationHelper.CloneToDedicatedProfile(globalTriage, 7, "WS7");
+        Assert.Equal(StandardHarnessIds.Crucible, clonedTriage.HarnessId);
+        Assert.Null(clonedTriage.DifficultyOverrides);
+
+        var source = new AgentProfile
+        {
+            Id = StandardStageIds.Implementation,
+            Name = "Implementation",
+            HarnessId = StandardHarnessIds.Crucible,
+            ModelName = "  qwen3.5:35b  ",
+            OptimizationFlags = new LocalOptimizationFlags { JitModelPreload = false }
+        };
+        var existing = new AgentProfile
+        {
+            Id = StandardStageIds.Implementation,
+            Name = "Implementation",
+            HarnessId = StandardHarnessIds.Crucible,
+            ModelName = "old-model"
+        };
+
+        AgentProfileAcpPresentationHelper.SynchronizeProfileForSave(
+            existing,
+            source,
+            LlmProviderType.OllamaRouter,
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["qwen3.5:35b"] = 65_536 },
+            acpStatus: null);
+
+        Assert.Equal("qwen3.5:35b", source.ModelName);
+        Assert.Equal("qwen3.5:35b", existing.ModelName);
+        Assert.Equal(65_536, existing.ContextWindowTokens);
+        Assert.NotNull(existing.OptimizationFlags);
+        Assert.NotSame(source.OptimizationFlags, existing.OptimizationFlags);
+        Assert.False(existing.OptimizationFlags!.JitModelPreload);
+    }
+
+    [Fact]
+    public async Task AgentProfilesTab_SwitchingScopeOrWorkspace_ClearsExpandedDrawers()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).Options;
+        await using (var initDb = new AppDbContext(dbOptions))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            await initDb.EnsureDefaultGlobalAgentProfilesAsync("qwen3.5:35b");
+            var ws = new Workspace { Id = 12, Name = "ScopedWS", RepositoryPath = "/scoped" };
+            initDb.Workspaces.Add(ws);
+            var globalProfiles = await initDb.AgentProfiles.Where(p => p.WorkspaceId == null).ToListAsync();
+            foreach (var g in globalProfiles)
+            {
+                initDb.AgentProfiles.Add(AgentProfileAcpPresentationHelper.CloneToDedicatedProfile(g, ws.Id, ws.Name));
+            }
+
+            await initDb.SaveChangesAsync();
+        }
+
+        ConfigureAgentProfilesTestServices(conn, [new AvailableModelInfo("qwen3.5:35b", "qwen3.5:35b", ContextWindowTokens: 65536)]);
+
+        var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
+
+        cut.Find("#btn-toggle-all-drawers").Click();
+        Assert.Equal(5, cut.FindAll(".profile-drawer-body").Count);
+
+        cut.Render(p => p
+            .Add(x => x.Scope, AgentProfilesTab.ProfileScope.Workspace)
+            .Add(x => x.WorkspaceId, 12)
+            .Add(x => x.WorkspaceName, "ScopedWS"));
+
+        Assert.NotEmpty(cut.FindAll("[data-profile-id='ws-12:implementation']"));
+        Assert.Empty(cut.FindAll(".profile-drawer-body"));
     }
 }
