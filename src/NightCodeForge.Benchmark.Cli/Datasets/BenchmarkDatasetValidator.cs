@@ -95,6 +95,11 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 var statusTag = result.Passed ? BenchmarkDatasetConstants.StatusPass : BenchmarkDatasetConstants.StatusFail;
                 var detail = result.Passed ? result.Summary : result.ErrorMessage;
                 ReportProgress($"[{statusTag}] {result.InstanceId} ({result.Category}, {result.Language}, {result.DurationMs} ms): {detail}");
+                foreach (var warning in result.Warnings)
+                {
+                    _logger.LogWarning("Dataset hygiene warning for '{InstanceId}': {Warning}", result.InstanceId, warning);
+                    ReportProgress($"[{BenchmarkDatasetConstants.StatusWarn}] {result.InstanceId}: {warning}");
+                }
             }
             finally
             {
@@ -161,6 +166,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
+        var warnings = CollectHygieneWarnings(instance, category);
         BenchmarkWorkspaceHandle? handle = null;
 
         try
@@ -178,7 +184,8 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                     Language = instance.Language,
                     Passed = false,
                     ErrorMessage = preflightError,
-                    DurationMs = sw.ElapsedMilliseconds
+                    DurationMs = sw.ElapsedMilliseconds,
+                    Warnings = warnings
                 };
             }
 
@@ -201,7 +208,8 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 Passed = passed,
                 Summary = summary,
                 ErrorMessage = error,
-                DurationMs = sw.ElapsedMilliseconds
+                DurationMs = sw.ElapsedMilliseconds,
+                Warnings = warnings
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -219,7 +227,8 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 Language = instance.Language,
                 Passed = false,
                 ErrorMessage = ex.Message,
-                DurationMs = sw.ElapsedMilliseconds
+                DurationMs = sw.ElapsedMilliseconds,
+                Warnings = warnings
             };
         }
         finally
@@ -578,5 +587,30 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
         }
 
         return (true, $"Valid BaseCommit checkout and task markdown frontmatter at '{workspace.TaskMarkdownPath}'.", null);
+    }
+
+    private static IReadOnlyList<string> CollectHygieneWarnings(
+        BenchmarkInstance instance,
+        BenchmarkProblemCategory category)
+    {
+        var warnings = new List<string>();
+
+        if (ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(instance.ProblemStatement))
+        {
+            warnings.Add("problem_statement contains verbatim duplicated text.");
+        }
+
+        var imageCount = ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(instance.ProblemStatement);
+        if (imageCount > 0)
+        {
+            warnings.Add($"problem_statement references {imageCount} external markdown image URL(s) (unresolvable offline / invisible to non-vision models).");
+        }
+
+        if (category == BenchmarkProblemCategory.Implementation && instance.PassToPass.Count == 0)
+        {
+            warnings.Add("Implementation instance has zero pass_to_pass regression tests.");
+        }
+
+        return warnings.Count == 0 ? Array.Empty<string>() : warnings;
     }
 }

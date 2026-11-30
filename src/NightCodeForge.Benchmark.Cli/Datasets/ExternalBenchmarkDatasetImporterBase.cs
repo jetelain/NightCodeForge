@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 
@@ -8,8 +9,17 @@ namespace NightCodeForge.Benchmark.Cli.Datasets;
 /// Shared base implementation for normalizing external benchmark JSON/JSONL exports into
 /// <see cref="BenchmarkInstance"/> records guided by a pinned <see cref="BenchmarkDatasetManifest"/>.
 /// </summary>
-public abstract class ExternalBenchmarkDatasetImporterBase : IBenchmarkDatasetImporter
+public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkDatasetImporter
 {
+    [GeneratedRegex(@"!\[[^\]]*\]\(https?://[^\s)]+(?:\s+[^)]*)?\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExternalMarkdownImageRegex();
+
+    [GeneratedRegex(@"(?:^|\n)[ \t]*(?:\*\*Screenshots\*\*|#{1,6}[ \t]*Screenshots\b[^\n]*)[ \t]*(?=\n[ \t]*$|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyScreenshotsSectionRegex();
+
+    [GeneratedRegex(@"\n{3,}", RegexOptions.CultureInvariant)]
+    private static partial Regex ExcessiveBlankLinesRegex();
+
     public abstract BenchmarkDatasetSource Source { get; }
     public abstract string SourceKey { get; }
     protected virtual string? DefaultLanguage => null;
@@ -132,7 +142,10 @@ public abstract class ExternalBenchmarkDatasetImporterBase : IBenchmarkDatasetIm
         var language = ResolveLanguage(raw, manifestEntry, inputPath);
         var repo = ExtractRepo(raw, manifestEntry, inputPath);
         var baseCommit = ExtractBaseCommit(raw, inputPath, instanceId);
-        var problemStatement = ExtractProblemStatement(raw, inputPath, instanceId);
+        var problemStatement = ApplyManifestProblemStatementOverrides(
+            CollapseVerbatimDuplicateProblemStatement(
+                ExtractProblemStatement(raw, inputPath, instanceId)),
+            manifestEntry);
 
         var hintsText = NullIfWhiteSpace(BenchmarkDatasetLoader.GetOptionalString(raw, BenchmarkDatasetConstants.FieldHintsText, inputPath, instanceId));
         var goldPatch = ExtractGoldPatch(raw, inputPath, instanceId);
@@ -441,4 +454,112 @@ public abstract class ExternalBenchmarkDatasetImporterBase : IBenchmarkDatasetIm
 
     protected static string? NullIfWhiteSpacePreserve(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value;
+
+    internal static string CollapseVerbatimDuplicateProblemStatement(string problemStatement) =>
+        TryCollapseVerbatimDuplicateProblemStatement(problemStatement, out var collapsed)
+            ? collapsed
+            : problemStatement;
+
+    internal static bool HasVerbatimDuplicateProblemStatement(string? problemStatement) =>
+        TryCollapseVerbatimDuplicateProblemStatement(problemStatement, out _);
+
+    internal static bool TryCollapseVerbatimDuplicateProblemStatement(string? problemStatement, out string collapsed)
+    {
+        collapsed = string.Empty;
+        if (string.IsNullOrWhiteSpace(problemStatement))
+        {
+            return false;
+        }
+
+        var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var trimmed = normalized.Trim();
+        if (trimmed.Length < 3)
+        {
+            return false;
+        }
+
+        int mid = trimmed.Length / 2;
+        if (trimmed.Length % 2 == 1)
+        {
+            if (!char.IsWhiteSpace(trimmed[mid]))
+            {
+                return false;
+            }
+        }
+        else if (!char.IsWhiteSpace(trimmed[mid - 1]) || !char.IsWhiteSpace(trimmed[mid]))
+        {
+            return false;
+        }
+
+        int leftEnd = trimmed.Length % 2 == 0 ? mid - 1 : mid;
+        while (leftEnd >= 0 && char.IsWhiteSpace(trimmed[leftEnd]))
+        {
+            leftEnd--;
+        }
+
+        int rightStart = mid;
+        while (rightStart < trimmed.Length && char.IsWhiteSpace(trimmed[rightStart]))
+        {
+            rightStart++;
+        }
+
+        int leftLen = leftEnd + 1;
+        int rightLen = trimmed.Length - rightStart;
+        if (leftLen > 0 &&
+            leftLen == rightLen &&
+            trimmed.AsSpan(0, leftLen).SequenceEqual(trimmed.AsSpan(rightStart, rightLen)))
+        {
+            collapsed = trimmed[..leftLen];
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static int CountExternalMarkdownImages(string? problemStatement) =>
+        string.IsNullOrWhiteSpace(problemStatement)
+            ? 0
+            : ExternalMarkdownImageRegex().Count(problemStatement);
+
+    internal static string StripExternalMarkdownImages(string problemStatement)
+    {
+        if (string.IsNullOrWhiteSpace(problemStatement) ||
+            !ExternalMarkdownImageRegex().IsMatch(problemStatement))
+        {
+            return problemStatement;
+        }
+
+        var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var withoutImages = ExternalMarkdownImageRegex().Replace(normalized, string.Empty);
+        var collapsed = ExcessiveBlankLinesRegex().Replace(withoutImages, "\n\n").TrimEnd();
+        var withoutOrphanHeading = EmptyScreenshotsSectionRegex().Replace(collapsed, string.Empty);
+        return withoutOrphanHeading.TrimEnd();
+    }
+
+    internal static string ApplyManifestProblemStatementOverrides(
+        string problemStatement,
+        BenchmarkManifestEntry manifestEntry)
+    {
+        ArgumentNullException.ThrowIfNull(manifestEntry);
+
+        var result = problemStatement;
+        if (manifestEntry.StripExternalImages)
+        {
+            result = StripExternalMarkdownImages(result);
+        }
+
+        if (!string.IsNullOrWhiteSpace(manifestEntry.ProblemStatementAddendum))
+        {
+            var normalizedAddendum = manifestEntry.ProblemStatementAddendum.Trim().Replace("\r\n", "\n", StringComparison.Ordinal);
+            var normalizedCurrent = result.Replace("\r\n", "\n", StringComparison.Ordinal);
+            if (!normalizedCurrent.Contains(normalizedAddendum, StringComparison.Ordinal))
+            {
+                result = string.IsNullOrWhiteSpace(result)
+                    ? normalizedAddendum
+                    : $"{result.TrimEnd()}\n\n{normalizedAddendum}";
+            }
+        }
+
+        return result;
+    }
 }

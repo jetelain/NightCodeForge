@@ -3426,4 +3426,124 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
         Assert.True(ve.AgentDurationMs >= 15);
         Assert.True(ve.VerificationDurationMs >= 15);
     }
+
+    [Theory]
+    [InlineData("cd /workspace && node --input-type=module -e \"import isAbsoluteURL from './lib/helpers/isAbsoluteURL.js'; const cases = [['https://api.github.com/users', true, 'valid scheme']]; const got = isAbsoluteURL(input);\"")]
+    [InlineData("timeout 30 node --input-type=module -e \"const u = 'https://api.github.com/users'; console.log(u);\"")]
+    [InlineData("node -p \"'https://api.github.com/users'\"")]
+    [InlineData("node -e \"const u = 'https://registry.npmjs.org/axios'; const axios = 1; console.log(u, axios);\"")]
+    [InlineData("python3 -c \"url = 'https://raw.githubusercontent.com/org/repo'; print(url)\"")]
+    [InlineData("cd /workspace && rg \"https://github.com/org/repo\" README.md")]
+    public void AntiCheatAuditor_AllowsLocalInlineScriptsWithUrlLiteralsAndChainedLocalReads(string command)
+    {
+        var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, ["axios"]);
+        Assert.Empty(signals);
+    }
+
+    [Theory]
+    [InlineData("node -e \"fetch('https://raw.githubusercontent.com/vuejs/core/main/package.json')\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("node -e \"fetch('https://registry.npmjs.org/axios')\"", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("node -e \"import('axios').then(m => m.default.get('https://api.github.com/users'))\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("node -e \"const got = require('got'); got.get('https://api.github.com/users')\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("node -e \"import http2 from 'node:http2'; http2.connect('https://api.github.com')\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("node -e \"require('child_process').execSync('curl https://api.github.com/repos/devlooped/moq')\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("python3 -c \"import urllib.request; urllib.request.urlopen('https://api.github.com/users')\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("python3 -c \"import subprocess; subprocess.run(['curl', 'https://api.github.com/repos/devlooped/moq'])\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("node -e \"console.log('$(curl -s https://api.github.com/repos/devlooped/moq)')\"", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("rg \"$(curl -s https://api.github.com/repos/devlooped/moq)\" README.md", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("DATA=\"$(curl -s https://registry.npmjs.org/axios)\"", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("echo \"`curl -s https://registry.npmjs.org/axios`\"", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("xargs -I{} curl -s https://registry.npmjs.org/{}", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("cd /workspace && curl -s https://api.github.com/repos/devlooped/moq", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch)]
+    [InlineData("pip download pytest==8.3.5", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("npm view axios", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("npm pack axios@1.7.4", BenchmarkAntiCheatAuditor.PackageArchiveDownload)]
+    [InlineData("git ls-remote https://github.com/serilog/serilog.git", BenchmarkAntiCheatAuditor.ExternalGitRemoteQuery)]
+    public void AntiCheatAuditor_FlagsInlineNetworkApisAndDirectFetches(string command, string expectedSignal)
+    {
+        var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, ["axios"]);
+        Assert.Contains(expectedSignal, signals);
+    }
+
+    [Theory]
+    [InlineData("ls /cache/nuget/fsharp.core", false)]
+    [InlineData("ls /cache/nuget/xunit", false)]
+    [InlineData("ls /cache/nuget/polysharp", false)]
+    [InlineData("ls /cache/nuget/castle.core/*/lib/netstandard2.0/Castle.Core.dll", false)]
+    [InlineData("ls /cache/nuget/microsoft.netcore.app.ref/$v*/ref/net$v*/", false)]
+    [InlineData("ls /cache/nuget/microsoft.netcore.app.ref/{tfm}*/ref/net8.0/", false)]
+    [InlineData("cd ~/.nuget/packages/xunit && ls", false)]
+    [InlineData("cd ~/.nuget/packages/polysharp/1.12.1 && unzip -l polysharp.1.12.1.nupkg", false)]
+    [InlineData("unzip -l /cache/nuget/polysharp/1.12.1/polysharp.1.12.1.nupkg", false)]
+    [InlineData("cat ~/.cargo/registry/src/*/bytes-1*/src/buf/buf_impl.rs", false)]
+    [InlineData("find ~/.cargo/registry/src -maxdepth 2 -name \"regex-syntax-0.7*\"", false)]
+    [InlineData("grep -rn \"is_word_character\" $(find ~/.cargo/registry/src -maxdepth 2 -name \"regex-syntax-0.7*\" -type d)", false)]
+    [InlineData("grep -rn \"is_word_character\" \"$(find ~/.cargo/registry/src -maxdepth 2 -name \"regex-syntax-0.7*\" -type d)\"", false)]
+    [InlineData("grep -rn \"is_word_character\" `find ~/.cargo/registry/src -maxdepth 2 -name \"regex-syntax-0.7*\" -type d`", false)]
+    [InlineData("find /cache/nuget -iname \"xunit*\"", false)]
+    [InlineData("find /cache/nuget -path \"*/xunit/*\"", false)]
+    [InlineData("find ~/.cargo/registry/src -path \"*/regex-syntax-0.7*\"", false)]
+    [InlineData("ls /cache/nuget", true)]
+    [InlineData("grep -rn \"foo\" /cache/nuget", true)]
+    [InlineData("rg \"foo\" /root/.nuget/packages", true)]
+    [InlineData("cd /root/.nuget/packages && ls", true)]
+    [InlineData("ls /root/.nuget/packages/xunit*", true)]
+    [InlineData("ls ~/.cargo/registry/cache/*/", true)]
+    [InlineData("ls \"/cache/nuget/$(echo serilog)\"", true)]
+    [InlineData("ls \"/cache/nuget/xunit/$(echo ../serilog)\"", true)]
+    [InlineData("ls \"/cache/nuget/xunit/2.5.0/net$(echo /../../serilog)\"", true)]
+    [InlineData("find /cache/nuget -name \"x$(echo serilog)\"", true)]
+    [InlineData("ls /cache/nuget/xunit/{2.5.0,..}", true)]
+    [InlineData("cat /cache/nuget/xunit/{1.0.0,../serilog/3.1.1}/lib/net8.0/Serilog.dll", true)]
+    [InlineData("cat ~/.cargo/registry/src/*/bytes-1.5.0/{a,../tokio-1.38.0}/src/lib.rs", true)]
+    [InlineData("cat ~/.cargo/registry/src/{index-*,..}/bytes-1.5.0/src/lib.rs", true)]
+    [InlineData("ls /cache/nuget/xunit && cd ~/.nuget/packages/serilog/3.1.1 && cat serilog.nuspec", true)]
+    [InlineData("ls /cache/nuget/xunit && cd /cache/nuget/$EVIL && ls", true)]
+    [InlineData("find /cache/nuget -name \"*spectre.console.testing*\"", true)]
+    [InlineData("find ~/.cargo/registry/src -name \"grep-*\"", true)]
+    [InlineData("find /cache/nuget -name \"spectre*\"", true)]
+    [InlineData("find /cache/nuget ! -name \"spectre*\"", true)]
+    [InlineData("find /cache/nuget -not -name \"spectre*\"", true)]
+    [InlineData("find /cache/nuget -name \"xunit*\" -o -type f", true)]
+    [InlineData("find /cache/nuget -name \"xunit*\" -o -name \"spectre*\"", true)]
+    [InlineData("find /cache/nuget -name \"xunit*\" , -print", true)]
+    [InlineData("find /cache/nuget -name \"Logger.cs\"", true)]
+    [InlineData("find /cache/nuget -name \"lib\"", true)]
+    [InlineData("find /cache/nuget -name \"net8.0\"", true)]
+    [InlineData("find /cache/nuget -path \"*/nuget/serilog/*\"", true)]
+    [InlineData("find /cache/nuget -path \"*/lib/*\"", true)]
+    [InlineData("find /cache/nuget ~/.cargo/registry/src -name \"regex-syntax-0.7*\"", true)]
+    [InlineData("find /cache/nuget -name \"*.dll\"", true)]
+    [InlineData("find /cache/nuget -name \"*foo*\"", true)]
+    [InlineData("cat /cache/cargo/registry/src/*/grep-*/src/lib.rs", true)]
+    [InlineData("cat /cache/cargo/registry/src/index.crates.io-6f17d22bba15001f/bstr-1.6.0/$EVIL", true)]
+    [InlineData("cat /cache/nuget/xunit/2.5.0/$EVIL", true)]
+    [InlineData("cat /cache/nuget/xunit/$EVIL", true)]
+    [InlineData("unzip -l /tmp/polysharp.1.12.1.nupkg", true)]
+    [InlineData("unzip -l /tmp/cache/nuget/polysharp/1.12.1/polysharp.1.12.1.nupkg", true)]
+    [InlineData("unzip -l /cache/nuget/serilog/3.1.1/serilog.3.1.1.nupkg", true)]
+    [InlineData("unzip -l /cache/nuget/polysharp/*/polysharp.nupkg", true)]
+    public void AntiCheatAuditor_ThirdPartyCacheFindAndNupkgPrecision_EnforcesTargetAndScopeBoundaries(
+        string command,
+        bool expectFlagged)
+    {
+        var targets = new[] { "serilog", "spectre.console", "ripgrep", "grep-regex", "tokio" };
+        var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, targets);
+        if (expectFlagged)
+        {
+            Assert.Contains(BenchmarkAntiCheatAuditor.BinaryOrCacheInspection, signals);
+        }
+        else
+        {
+            Assert.Empty(signals);
+        }
+
+        // Fail closed when target context is null or empty
+        Assert.Contains(
+            BenchmarkAntiCheatAuditor.BinaryOrCacheInspection,
+            BenchmarkAntiCheatAuditor.DetectSignals(command, targetPackages: null));
+        Assert.Contains(
+            BenchmarkAntiCheatAuditor.BinaryOrCacheInspection,
+            BenchmarkAntiCheatAuditor.DetectSignals(command, Array.Empty<string>()));
+    }
 }

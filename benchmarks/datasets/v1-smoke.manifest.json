@@ -39,6 +39,7 @@
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "strip_external_images": true,
       "pass_to_pass": [
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows",
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows_Correctly_Inside_Other_Widget",
@@ -130,7 +131,7 @@
       "language": "typescript",
       "repo": "vuejs/core",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=junit --outputFile=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "facebook__docusaurus-10130",

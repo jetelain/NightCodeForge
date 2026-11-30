@@ -757,7 +757,7 @@ internal static partial class BenchmarkTestCommandResolver
             {
                 var unitConfig = ResolveVitestUnitConfig(workspacePath);
                 var configFlag = unitConfig != null ? $"-c {unitConfig} " : string.Empty;
-                return $"npx vitest run {configFlag}--reporter=junit --outputFile={resultsDir}/{BenchmarkPaths.JUnitFileName}";
+                return $"npx vitest run {configFlag}--reporter=default --reporter=junit --outputFile.junit={resultsDir}/{BenchmarkPaths.JUnitFileName}";
             }
 
             if (content.Contains("jest", StringComparison.OrdinalIgnoreCase))
@@ -1300,7 +1300,8 @@ internal static partial class BenchmarkTestCommandResolver
                     }
                 }
 
-                if (IsFlagWithValue(token, "--outputFile", out var hasOutputFileInline, out _, StringComparison.OrdinalIgnoreCase))
+                if (IsFlagWithValue(token, "--outputFile", out var hasOutputFileInline, out _, StringComparison.OrdinalIgnoreCase) ||
+                    IsPrefixedFlagWithValue(token, "--outputFile.", out hasOutputFileInline, StringComparison.OrdinalIgnoreCase))
                 {
                     if (!hasOutputFileInline && i + 1 < tokens.Count && !IsShellOperatorToken(tokens[i + 1]))
                     {
@@ -1373,6 +1374,32 @@ internal static partial class BenchmarkTestCommandResolver
 
         hasInlineValue = false;
         inlineValue = string.Empty;
+        return false;
+    }
+
+    private static bool IsPrefixedFlagWithValue(
+        string token,
+        string flagPrefix,
+        out bool hasInlineValue,
+        StringComparison comparison = StringComparison.Ordinal)
+    {
+        if (token.Length > flagPrefix.Length && token.StartsWith(flagPrefix, comparison))
+        {
+            var sepIdx = token.IndexOfAny(['=', ':'], flagPrefix.Length);
+            if (sepIdx > flagPrefix.Length)
+            {
+                hasInlineValue = true;
+                return true;
+            }
+
+            if (sepIdx < 0)
+            {
+                hasInlineValue = false;
+                return true;
+            }
+        }
+
+        hasInlineValue = false;
         return false;
     }
 

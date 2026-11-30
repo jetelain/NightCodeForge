@@ -1214,7 +1214,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             ProblemStatement = "Fix"
         };
         var vitestDefaultCmd = BenchmarkVerifier.ResolveTestCommand(vitestDefaultInstance, vueWorkspace, ExecutionMode.ContainerSandbox);
-        Assert.Contains("npx vitest run -c vitest.unit.config.ts --reporter=junit", vitestDefaultCmd);
+        Assert.Contains("npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml", vitestDefaultCmd);
 
         var vitestCustomInstance = vitestDefaultInstance with
         {
@@ -3372,6 +3372,221 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.Contains("[WARNING]", revertedResult.VerificationLog);
         Assert.Contains("edit/write/bash", revertedResult.VerificationLog);
         Assert.Contains("src/Serilog/Formatting/Json/JsonFormatter.cs", revertedResult.VerificationLog);
+    }
+
+    [Fact]
+    public void Step1171_VitestDualReporterResolutionAndPerReporterOutputFileStripping()
+    {
+        var vueDir = Path.Combine(_tempDir, "wks-vue-1171");
+        Directory.CreateDirectory(vueDir);
+        File.WriteAllText(Path.Combine(vueDir, "package.json"), "{\"devDependencies\":{\"vitest\":\"^2.1.0\"}}");
+        File.WriteAllText(Path.Combine(vueDir, "vitest.unit.config.ts"), "export default {}");
+
+        var defaultInst = new BenchmarkInstance
+        {
+            InstanceId = "vue-default",
+            Language = BenchmarkLanguages.TypeScript,
+            Repo = "vuejs/core",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix"
+        };
+
+        var resolvedDefault = BenchmarkTestCommandResolver.ResolveTestCommand(defaultInst, vueDir, ExecutionMode.ContainerSandbox);
+        Assert.Equal(
+            "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml",
+            resolvedDefault);
+
+        var customInst = defaultInst with
+        {
+            CustomTestCommand = "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
+        };
+        Assert.Equal(
+            "npx vitest run -c vitest.unit.config.ts --reporter=default",
+            BenchmarkTestCommandResolver.ResolveAgentTestCommand(customInst, vueDir));
+
+        var spaceSeparated = BenchmarkTestCommandResolver.StripVerifierReportingFlags(
+            "npx vitest run --reporter default --reporter junit --outputFile.junit /workspace/.ncf-bench-results/junit.xml -- packages/runtime-core/__tests__/renderer.spec.ts",
+            BenchmarkLanguages.TypeScript);
+        Assert.Equal(
+            "npx vitest run --reporter default -- packages/runtime-core/__tests__/renderer.spec.ts",
+            spaceSeparated);
+
+        var trailingDash = BenchmarkTestCommandResolver.StripVerifierReportingFlags(
+            "npm run test:unit -- --reporter=junit --outputFile.junit=/tmp/junit.xml",
+            BenchmarkLanguages.TypeScript);
+        Assert.Equal("npm run test:unit", trailingDash);
+    }
+
+    [Fact]
+    public async Task Step1171_ZeroResultFailureSummary_PrioritizesDeduplicatedErrorsOverTrailingWarnings_AndFallsBackToRawTail()
+    {
+        var workspaceDir = Path.Combine(_tempDir, "wks-msbuild-errors");
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        var msbuildStdout = string.Join("\n",
+            [
+                "  Determining projects to restore...",
+                "  /src/Foo.cs(12,5): error CS0246: The type or namespace name 'MissingType' could not be found [/workspace/test/Polly.Core.Tests/Polly.Core.Tests.csproj::TargetFramework=net6.0]",
+                "  /src/Foo.cs(12,5): error CS0246: The type or namespace name 'MissingType' could not be found [/workspace/test/Polly.Core.Tests/Polly.Core.Tests.csproj::TargetFramework=net7.0]",
+                "  /src/Foo.cs(12,5): error CS0246: The type or namespace name 'MissingType' could not be found [/workspace/test/Polly.Core.Tests/Polly.Core.Tests.csproj::TargetFramework=net8.0]",
+                .. Enumerable.Range(1, 25).Select(i => $"  /src/Bar.cs({i},1): warning IDE0028: Collection initialization can be simplified [/workspace/test/Polly.Core.Tests/Polly.Core.Tests.csproj::TargetFramework=net8.0]"),
+                "  /workspace/test/Polly.Core.Tests/Polly.Core.Tests.csproj : warning NETSDK1210: This version of .NET SDK is newer.",
+                "    26 Warning(s)",
+                "    1 Error(s)"
+            ]);
+
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(1, msbuildStdout, string.Empty, TimeSpan.FromSeconds(1)));
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "polly-compile-fail",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.CSharp,
+            Repo = "App-vNext/Polly",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            TestResultFormat = TestResultFormat.Trx,
+            FailToPass = ["Polly.Core.Tests.FooTests.Bar"]
+        };
+
+        var result = await verifier.VerifyAsync(
+            instance,
+            new BenchmarkWorkspaceHandle { InstanceId = "polly-compile-fail", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = workspaceDir, BaseCommit = "abc" },
+            new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" },
+            ExecutionMode.BareHost,
+            verifyWithTests: true,
+            judgeConfig: null);
+
+        Assert.False(result.Passed);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Output tail:", result.ErrorMessage);
+        Assert.Contains("error CS0246: The type or namespace name 'MissingType' could not be found", result.ErrorMessage);
+        Assert.Contains("| Failed tests: Polly.Core.Tests.FooTests.Bar", result.ErrorMessage);
+        Assert.DoesNotContain("warning IDE0028", result.ErrorMessage);
+        Assert.DoesNotContain("warning NETSDK1210", result.ErrorMessage);
+        Assert.DoesNotContain("net7.0", result.ErrorMessage);
+        Assert.DoesNotContain("net8.0", result.ErrorMessage);
+        Assert.DoesNotContain("\r", result.ErrorMessage);
+        Assert.DoesNotContain("\n", result.ErrorMessage);
+
+        // Verify Rust, TypeScript, Python error prioritization, end truncation, and raw-tail fallback
+        var rustSummary = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "   Compiling app v0.1.0\nerror[E0433]: failed to resolve: use of undeclared crate\nwarning: unused import\nnote: more details");
+        Assert.StartsWith("error[E0433]: failed to resolve", rustSummary);
+        Assert.DoesNotContain("unused import", rustSummary);
+
+        var tsSummary = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "src/index.ts(10,3): error TS2304: Cannot find name 'Foo'.\nDone in 1.2s.");
+        Assert.Contains("error TS2304: Cannot find name 'Foo'.", tsSummary);
+
+        var pySummary = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "Traceback (most recent call last):\nImportError: cannot import name 'Missing'\n=== 1 error ===");
+        Assert.Contains("ImportError: cannot import name 'Missing'", pySummary);
+
+        var pytestSummary = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "ERROR collecting tests/test_foo.py\nE   ModuleNotFoundError: No module named 'foo'\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.12s");
+        Assert.Contains("ERROR collecting tests/test_foo.py", pytestSummary);
+        Assert.Contains("E ModuleNotFoundError: No module named 'foo'", pytestSummary);
+        Assert.DoesNotContain("1 error in 0.12s", pytestSummary);
+
+        var nodeErrSummary = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vitest' imported from /workspace/vitest.config.ts\n    at packageResolve\nExit code 1");
+        Assert.Contains("Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vitest'", nodeErrSummary);
+        Assert.DoesNotContain("at packageResolve", nodeErrSummary);
+
+        var longRootError = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "src/A.cs(1,1): error CS0103: First root cause diagnostic " + new string('x', 500) + "\nsrc/B.cs(2,2): error CS0246: Second error",
+            maxChars: 120);
+        Assert.StartsWith("src/A.cs(1,1): error CS0103: First root cause diagnostic", longRootError);
+        Assert.EndsWith("...", longRootError);
+        Assert.Equal(120, longRootError.Length);
+
+        var rawFallback = BenchmarkVerifier.FormatCommandOutputTailForError(
+            "line 1\nline 2\nwarning: benign\ncollecting 90 items\nfatal crash without error prefix " + new string('z', 420),
+            maxChars: 100);
+        Assert.StartsWith("...", rawFallback);
+        Assert.EndsWith("zzzzzzzzzz", rawFallback);
+    }
+
+    [Fact]
+    public async Task Step1171_ZeroResultFailureAfterSingleNodeRetry_SummarizesFinalAttemptOutputOnly()
+    {
+        var workspaceDir = Path.Combine(_tempDir, "wks-msb4166-then-cs-err");
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        int callCount = 0;
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                if (callCount == 1)
+                {
+                    return new CommandResult(1, "MSBUILD : error MSB4166: Child node \"2\" exited prematurely.", string.Empty, TimeSpan.FromSeconds(1));
+                }
+
+                return new CommandResult(1, "src/App.cs(5,9): error CS0103: The name 'ActualRetryFailure' does not exist\nwarning IDE0055: Fix formatting", string.Empty, TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "cs-retry-err",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.CSharp,
+            Repo = "App-vNext/Polly",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            TestResultFormat = TestResultFormat.Trx,
+            FailToPass = ["Polly.Tests.Sample"]
+        };
+
+        var result = await verifier.VerifyAsync(
+            instance,
+            new BenchmarkWorkspaceHandle { InstanceId = "cs-retry-err", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = workspaceDir, BaseCommit = "abc" },
+            new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" },
+            ExecutionMode.BareHost,
+            verifyWithTests: true,
+            judgeConfig: null);
+
+        Assert.False(result.Passed);
+        Assert.False(result.IsInfrastructureError);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("ActualRetryFailure", result.ErrorMessage);
+        Assert.DoesNotContain("MSB4166", result.ErrorMessage);
+        Assert.DoesNotContain("IDE0055", result.ErrorMessage);
+        Assert.Contains("[Attempt 1 - MSBuild node crash detected", result.VerificationLog);
     }
 
     private static string RunGit(string workingDir, params string[] args)

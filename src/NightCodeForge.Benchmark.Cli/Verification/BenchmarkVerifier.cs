@@ -55,6 +55,12 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex WhitespaceCollapseRegex();
 
+    [GeneratedRegex(@"(?::\s*error\s+[A-Z]+\d+\s*:|^\s*MSBUILD\s*:\s*error\b|^\s*error(?:\[E\d+\])?\s*:|\berror\s+TS\d+\s*:|^\s*(?:E\s+)?(?:Traceback \(most recent call last\):|ERROR\s+collecting\b|(?:[A-Za-z_][A-Za-z0-9_.]*)?(?:Error|Exception)(?:\s*\[[A-Z0-9_]+\])?\s*:))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HighSignalErrorLineRegex();
+
+    [GeneratedRegex(@"\s*\[[^\]]+\.(?:csproj|fsproj|vbproj|sln|slnx|props|targets)(?:::TargetFramework=[^\]]+)?\]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MsBuildProjectBracketSuffixRegex();
+
     private readonly IBenchmarkWorkspaceManager _workspaceManager;
     private readonly IContainerEnvironmentFactory _containerFactory;
     private readonly IExecutionEnvironmentProvider _envProvider;
@@ -461,20 +467,20 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             VerificationLog = combinedOutput,
             ErrorMessage = eval.AllPassed
                 ? null
-                : BuildAssertionFailureMessage(cmdResult.ExitCode, parsedOutcomes.Count, combinedOutput, eval.FailedTests)
+                : BuildAssertionFailureMessage(cmdResult.ExitCode, parsedOutcomes.Count, finalAttemptOutput, eval.FailedTests)
         };
     }
 
     private static string BuildAssertionFailureMessage(
         int exitCode,
         int parsedOutcomeCount,
-        string combinedOutput,
+        string output,
         IReadOnlyList<string> failedTests)
     {
         var failedList = string.Join(", ", failedTests);
         if (parsedOutcomeCount == 0 && exitCode != 0)
         {
-            var outputTail = FormatCommandOutputTailForError(combinedOutput);
+            var outputTail = FormatCommandOutputTailForError(output);
             return string.IsNullOrEmpty(outputTail)
                 ? $"Test command exited with code {exitCode} and produced no parsed test results. Failed tests: {failedList}"
                 : $"Test command exited with code {exitCode} and produced no parsed test results. Output tail: {outputTail} | Failed tests: {failedList}";
@@ -483,25 +489,66 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         return $"Failed tests: {failedList}";
     }
 
-    private static string FormatCommandOutputTailForError(string? combinedOutput, int maxChars = MaxZeroResultOutputTailChars)
+    internal static string FormatCommandOutputTailForError(string? combinedOutput, int maxChars = MaxZeroResultOutputTailChars)
     {
         if (string.IsNullOrWhiteSpace(combinedOutput) || maxChars <= 0)
         {
             return string.Empty;
         }
 
-        var tailLines = combinedOutput
+        var lines = combinedOutput
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(l => !string.Equals(l, "[STDERR]", StringComparison.Ordinal))
-            .TakeLast(MaxZeroResultOutputTailLines);
+            .ToList();
 
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        const string ellipsis = "...";
+        var seenErrorKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var errorLines = new List<string>(MaxZeroResultOutputTailLines);
+
+        foreach (var line in lines)
+        {
+            if (!HighSignalErrorLineRegex().IsMatch(line))
+            {
+                continue;
+            }
+
+            var normalized = WhitespaceCollapseRegex().Replace(line, " ").Trim();
+            var dedupKey = MsBuildProjectBracketSuffixRegex().Replace(normalized, string.Empty).Trim();
+            if (seenErrorKeys.Add(dedupKey))
+            {
+                errorLines.Add(normalized);
+                if (errorLines.Count >= MaxZeroResultOutputTailLines)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (errorLines.Count > 0)
+        {
+            var collapsedErrors = string.Join(" ", errorLines);
+            if (collapsedErrors.Length <= maxChars)
+            {
+                return collapsedErrors;
+            }
+
+            return maxChars > ellipsis.Length
+                ? collapsedErrors[..(maxChars - ellipsis.Length)] + ellipsis
+                : collapsedErrors[..maxChars];
+        }
+
+        var tailLines = lines.TakeLast(MaxZeroResultOutputTailLines);
         var collapsed = WhitespaceCollapseRegex().Replace(string.Join(" ", tailLines), " ").Trim();
         if (collapsed.Length <= maxChars)
         {
             return collapsed;
         }
 
-        const string ellipsis = "...";
         return maxChars > ellipsis.Length
             ? ellipsis + collapsed[^((maxChars - ellipsis.Length))..]
             : collapsed[^maxChars..];

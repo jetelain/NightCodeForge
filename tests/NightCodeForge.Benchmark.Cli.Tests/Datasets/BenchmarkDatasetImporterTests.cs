@@ -703,4 +703,147 @@ public sealed class BenchmarkDatasetImporterTests : IDisposable
         var requests = Assert.Single(imported, i => i.InstanceId == "psf__requests-5414");
         Assert.Equal(["MarkupSafe<2.1", "Werkzeug<2.1"], requests.PipConstraints);
     }
+
+    [Fact]
+    public async Task Importers_CollapseVerbatimDuplicateProblemStatements_WhilePreservingNonIdenticalTitleAndBody()
+    {
+        var baseManifest = new BenchmarkDatasetManifest
+        {
+            SuiteName = "dup-test",
+            Version = "1.0.0",
+            Entries =
+            [
+                new BenchmarkManifestEntry { InstanceId = "dup-lf", Source = BenchmarkDatasetConstants.SourceSweSharpBench, Language = BenchmarkLanguages.CSharp },
+                new BenchmarkManifestEntry { InstanceId = "dup-crlf", Source = BenchmarkDatasetConstants.SourceSweSharpBench, Language = BenchmarkLanguages.CSharp },
+                new BenchmarkManifestEntry { InstanceId = "title-body", Source = BenchmarkDatasetConstants.SourceSweSharpBench, Language = BenchmarkLanguages.CSharp }
+            ]
+        };
+
+        var dupBody = "Issue title\n\nDetailed description of the bug.";
+        var sharpInput = Path.Combine(_tempDir, "dup-sharp.jsonl");
+        await File.WriteAllLinesAsync(sharpInput,
+        [
+            JsonSerializer.Serialize(new { instance_id = "dup-lf", repo = "o/r", base_commit = "abc", problem_statement = $"{dupBody}\n\n{dupBody}", patch = "diff" }),
+            JsonSerializer.Serialize(new { instance_id = "dup-crlf", repo = "o/r", base_commit = "abc", problem_statement = $"Line1\r\nLine2\r\n\r\nLine1\r\nLine2", patch = "diff" }),
+            JsonSerializer.Serialize(new { instance_id = "title-body", repo = "o/r", base_commit = "abc", problem_statement = "Fix bug in Foo\nFix bug in Foo\nAdditional context and repro steps.", patch = "diff" })
+        ]);
+
+        var sharpImported = await new SweSharpBenchImporter().ImportAsync(sharpInput, baseManifest);
+        Assert.Equal(dupBody, Assert.Single(sharpImported, i => i.InstanceId == "dup-lf").ProblemStatement);
+        Assert.Equal("Line1\nLine2", Assert.Single(sharpImported, i => i.InstanceId == "dup-crlf").ProblemStatement);
+        Assert.Equal("Fix bug in Foo\nFix bug in Foo\nAdditional context and repro steps.", Assert.Single(sharpImported, i => i.InstanceId == "title-body").ProblemStatement);
+
+        var multiManifest = new BenchmarkDatasetManifest
+        {
+            SuiteName = "dup-multi",
+            Version = "1.0.0",
+            Entries =
+            [
+                new BenchmarkManifestEntry { InstanceId = "multi-direct", Language = BenchmarkLanguages.Rust },
+                new BenchmarkManifestEntry { InstanceId = "multi-issues", Language = BenchmarkLanguages.Rust }
+            ]
+        };
+
+        var multiInput = Path.Combine(_tempDir, "dup-multi.jsonl");
+        await File.WriteAllLinesAsync(multiInput,
+        [
+            JsonSerializer.Serialize(new { instance_id = "multi-direct", org = "org", repo = "repo", @base = new { sha = "1234" }, problem_statement = "Rust bug\r\n\r\nRust bug", fix_patch = "diff" }),
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "multi-issues",
+                org = "org",
+                repo = "repo",
+                @base = new { sha = "5678" },
+                resolved_issues = new[] { new { title = "Exact title", body = "Exact title" } },
+                fix_patch = "diff"
+            })
+        ]);
+
+        var multiImported = await new MultiSweBenchImporter().ImportAsync(multiInput, multiManifest);
+        Assert.Equal("Rust bug", Assert.Single(multiImported, i => i.InstanceId == "multi-direct").ProblemStatement);
+        Assert.Equal("Exact title", Assert.Single(multiImported, i => i.InstanceId == "multi-issues").ProblemStatement);
+    }
+
+    [Fact]
+    public async Task ManifestStripExternalImagesAndAddendum_SanitizeOnImportAndApplyIdempotently()
+    {
+        var manifestPath = Path.Combine(_tempDir, "sanitize.manifest.json");
+        await File.WriteAllTextAsync(manifestPath, """
+            {
+              "suite_name": "sanitize-test",
+              "version": "1.0.0",
+              "entries": [
+                {
+                  "instance_id": "img-with-heading",
+                  "source": "swe-sharp-bench",
+                  "language": "csharp",
+                  "strip_external_images": true
+                },
+                {
+                  "instance_id": "img-with-addendum",
+                  "source": "swe-sharp-bench",
+                  "language": "typescript",
+                  "strip_external_images": true,
+                  "problem_statement_addendum": "Inline reproduction:\n- OrderedSet(['a']).hashCode()"
+                }
+              ]
+            }
+            """);
+
+        var manifest = await BenchmarkDatasetManifestLoader.LoadAsync(manifestPath);
+        var inputPath = Path.Combine(_tempDir, "sanitize-input.jsonl");
+        await File.WriteAllLinesAsync(inputPath,
+        [
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "img-with-heading",
+                repo = "spectreconsole/spectre.console",
+                base_commit = "abc",
+                problem_statement = "Panel sizing bug\n\n```csharp\nnew Panel(\"hi\");\n```\n\n**Screenshots**\n\n![image](https://github.com/org/repo/assets/1/2.png)\n",
+                patch = "diff"
+            }),
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "img-with-addendum",
+                repo = "immutable-js/immutable-js",
+                base_commit = "def",
+                problem_statement = "Hash bug\n\n### How to reproduce\n\n![shot](https://user-images.githubusercontent.com/1/2.png)\n",
+                patch = "diff"
+            })
+        ]);
+
+        var imported = await new SweSharpBenchImporter().ImportAsync(inputPath, manifest);
+        var headingInst = Assert.Single(imported, i => i.InstanceId == "img-with-heading");
+        Assert.Equal("Panel sizing bug\n\n```csharp\nnew Panel(\"hi\");\n```", headingInst.ProblemStatement);
+        Assert.DoesNotContain("Screenshots", headingInst.ProblemStatement, StringComparison.Ordinal);
+        Assert.Equal(0, ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(headingInst.ProblemStatement));
+
+        var addendumInst = Assert.Single(imported, i => i.InstanceId == "img-with-addendum");
+        Assert.Equal("Hash bug\n\n### How to reproduce\n\nInline reproduction:\n- OrderedSet(['a']).hashCode()", addendumInst.ProblemStatement);
+        Assert.Equal(0, ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(addendumInst.ProblemStatement));
+
+        // Applying manifest overrides again at load time must be strictly idempotent
+        var addendumEntry = Assert.Single(manifest.Entries, e => e.InstanceId == "img-with-addendum");
+        var overlaid = BenchmarkDatasetLoader.ApplyManifestEntryOverrides(addendumInst, addendumEntry);
+        Assert.Equal(addendumInst.ProblemStatement, overlaid.ProblemStatement);
+
+        // Invalid non-boolean strip_external_images fails fast
+        var invalidManifestPath = Path.Combine(_tempDir, "invalid-strip.manifest.json");
+        await File.WriteAllTextAsync(invalidManifestPath, """
+            {
+              "suite_name": "invalid",
+              "version": "1.0.0",
+              "entries": [
+                {
+                  "instance_id": "bad-strip",
+                  "language": "csharp",
+                  "strip_external_images": "yes"
+                }
+              ]
+            }
+            """);
+
+        await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
+            BenchmarkDatasetManifestLoader.LoadAsync(invalidManifestPath));
+    }
 }

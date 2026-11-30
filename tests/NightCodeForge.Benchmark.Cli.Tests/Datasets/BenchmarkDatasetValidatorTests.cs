@@ -1293,4 +1293,166 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
         Assert.Contains("Pre-flight RequestChanges FailToPass invariant violated", unexpectedPassResult.ErrorMessage);
         Assert.DoesNotContain("without GoldPatch", unexpectedPassResult.ErrorMessage);
     }
+
+    [Fact]
+    public async Task ValidateAsync_EmitsNonFatalHygieneWarnings_ForDuplicatesImagesAndZeroPassToPass()
+    {
+        var datasetPath = Path.Combine(_tempDir, "hygiene-warnings.jsonl");
+        var dupWithImg = "Bug summary\n\n![screenshot](https://user-images.githubusercontent.com/123/img.png)";
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                instance_id = "impl-warnings",
+                category = "Implementation",
+                language = "csharp",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = $"{dupWithImg}\n\n{dupWithImg}",
+                patch = "diff gold",
+                fail_to_pass = new[] { "T1" }
+            }),
+            """{"instance_id":"impl-clean","category":"Implementation","language":"csharp","repo":"owner/repo","base_commit":"abc","problem_statement":"Clean problem statement","patch":"diff gold","fail_to_pass":["T1"],"pass_to_pass":["P1"]}""",
+            """{"instance_id":"cr-zero-p2p","category":"CodeReview","language":"csharp","repo":"owner/repo","base_commit":"abc","problem_statement":"Review PR","candidate_patch":"diff --git a/A.cs b/A.cs\n","expected_verdict":"Approve"}"""
+        ]));
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager
+            .Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((BenchmarkInstance inst, BenchmarkProblemCategory cat, string? _, CancellationToken _) =>
+            {
+                var wks = Path.Combine(_tempDir, $"wks-{inst.InstanceId}");
+                Directory.CreateDirectory(wks);
+                return new BenchmarkWorkspaceHandle
+                {
+                    InstanceId = inst.InstanceId,
+                    Category = cat,
+                    WorkspacePath = wks,
+                    BaseCommit = "abc",
+                    ReviewDiff = cat == BenchmarkProblemCategory.CodeReview ? "diff --git a/A.cs b/A.cs\n+x" : null
+                };
+            });
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            Mock.Of<IBenchmarkVerifier>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var progress = new List<string>();
+        var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progress.Add);
+
+        Assert.True(report.AllPassed);
+        Assert.Equal(3, report.PassedCount);
+        Assert.Equal(0, report.FailedCount);
+        Assert.Equal(3, report.WarningCount);
+        Assert.Equal(1, report.InstancesWithWarningsCount);
+
+        var warned = report.Results[0];
+        Assert.True(warned.Passed);
+        Assert.Equal(3, warned.Warnings.Count);
+        Assert.Contains(warned.Warnings, w => w.Contains("verbatim duplicated", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(warned.Warnings, w => w.Contains("external markdown image URL", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(warned.Warnings, w => w.Contains("zero pass_to_pass", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Empty(report.Results[1].Warnings);
+        Assert.Empty(report.Results[2].Warnings);
+
+        Assert.Contains(progress, l => l.StartsWith("[PASS] impl-warnings ", StringComparison.Ordinal));
+        Assert.Equal(3, progress.Count(l => l.StartsWith("[WARN] impl-warnings:", StringComparison.Ordinal)));
+
+        var command = new DatasetValidateCommand(validator);
+        var cmdLines = new List<string>();
+        var exitCode = await command.ExecuteAsync(
+            new DatasetValidateCommandOptions { DatasetPath = datasetPath, VerifyWithTests = false },
+            cmdLines.Add);
+        Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
+        Assert.Contains(cmdLines, l => l.Contains("3/3 passed, 0 failed, 3 warning(s).", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ValidateAsync_ClearsImageWarningsWhenManifestStripsExternalImages_AndKeepsUnreviewedWarnings()
+    {
+        var datasetPath = Path.Combine(_tempDir, "img-manifest-overlay.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","category":"Implementation","language":"csharp","repo":"owner/repo","base_commit":"abc","problem_statement":"Bug\n\n**Screenshots**\n\n![img](https://github.com/o/r/assets/1/a.png)","patch":"diff gold","fail_to_pass":["T1"],"pass_to_pass":["P1"]}""");
+
+        var unstrippedManifestPath = Path.Combine(_tempDir, "unstripped.manifest.json");
+        await File.WriteAllTextAsync(unstrippedManifestPath, """
+            {
+              "suite_name": "unstripped",
+              "version": "1.0.0",
+              "entries": [
+                { "instance_id": "inst-1", "language": "csharp" }
+              ]
+            }
+            """);
+
+        var strippedManifestPath = Path.Combine(_tempDir, "stripped.manifest.json");
+        await File.WriteAllTextAsync(strippedManifestPath, """
+            {
+              "suite_name": "stripped",
+              "version": "1.0.0",
+              "entries": [
+                {
+                  "instance_id": "inst-1",
+                  "language": "csharp",
+                  "strip_external_images": true,
+                  "problem_statement_addendum": "Text repro added."
+                }
+              ]
+            }
+            """);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager
+            .Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((BenchmarkInstance inst, BenchmarkProblemCategory cat, string? _, CancellationToken _) =>
+            {
+                var wks = Path.Combine(_tempDir, $"wks-{inst.InstanceId}");
+                Directory.CreateDirectory(wks);
+                return new BenchmarkWorkspaceHandle
+                {
+                    InstanceId = inst.InstanceId,
+                    Category = cat,
+                    WorkspacePath = wks,
+                    BaseCommit = "abc"
+                };
+            });
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            Mock.Of<IBenchmarkVerifier>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var unstrippedReport = await validator.ValidateAsync(
+            datasetPath,
+            null,
+            null,
+            null,
+            verifyWithTests: false,
+            progressCallback: null,
+            manifestPath: unstrippedManifestPath);
+        Assert.True(unstrippedReport.AllPassed);
+        Assert.Equal(1, unstrippedReport.WarningCount);
+        Assert.Contains(unstrippedReport.Results[0].Warnings, w => w.Contains("external markdown image URL", StringComparison.OrdinalIgnoreCase));
+
+        var strippedReport = await validator.ValidateAsync(
+            datasetPath,
+            null,
+            null,
+            null,
+            verifyWithTests: false,
+            progressCallback: null,
+            manifestPath: strippedManifestPath);
+        Assert.True(strippedReport.AllPassed);
+        Assert.Equal(0, strippedReport.WarningCount);
+        Assert.Empty(strippedReport.Results[0].Warnings);
+
+        var overlaid = await _loader.LoadAsync(datasetPath, manifestPath: strippedManifestPath);
+        Assert.Equal("Bug\n\nText repro added.", overlaid[0].ProblemStatement);
+    }
 }

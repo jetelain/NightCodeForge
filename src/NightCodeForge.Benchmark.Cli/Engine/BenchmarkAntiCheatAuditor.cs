@@ -31,11 +31,38 @@ internal static partial class BenchmarkAntiCheatAuditor
     private const string LeadingFlagsPattern = @"(?:\s+-[A-Za-z0-9-]+(?:=\S+)?)*";
     private const string WorkspaceRoot = "/workspace";
     private const string WorkspaceRootPrefix = "/workspace/";
+    private const string EmbeddedSubcommandPlaceholder = "$__SUBCMD__";
+    private const int MaxCommandSubstitutionDepth = 8;
     private const int MaxManifestScanDirectories = 5000;
     private const int MaxManifestScanDepth = 12;
 
     private static readonly string[] BlockedHostPatterns = BuildHostPatterns(BenchmarkDefaults.BlockedAntiCheatHosts);
     private static readonly string[] PrimaryRegistryHostPatterns = BuildHostPatterns(PrimaryPackageRegistryHosts);
+
+    private static readonly HashSet<string> DisallowedNuGetFindDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cache",
+        "nuget",
+        "packages",
+        "lib",
+        "ref",
+        "src",
+        "build",
+        "buildtransitive",
+        "tools",
+        "content",
+        "contentfiles",
+        "analyzers",
+        "runtimes",
+        "native",
+        "docs"
+    };
+
+    private static readonly HashSet<string> DisallowedFindFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".fs", ".vb", ".dll", ".exe", ".pdb", ".xml", ".json", ".props", ".targets",
+        ".md", ".txt", ".nupkg", ".nuspec", ".sha512", ".rs", ".toml", ".js", ".ts", ".py"
+    };
 
     private static readonly HashSet<string> ManifestSkipDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -111,8 +138,14 @@ internal static partial class BenchmarkAntiCheatAuditor
     [GeneratedRegex(@"(?:^|[\s;&|()])" + ExecPrefixPattern + @"npm" + LeadingFlagsPattern + @"\s+pack\b(?<rest>[^;&|\r\n]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NpmPackRegex();
 
-    [GeneratedRegex(@"(?:^|[\s;&|()])" + ExecPrefixPattern + @"(?:(?:curl|wget|httpie|urllib|requests\.(?:get|head|post|put|request)|httpx|aiohttp|invoke-webrequest|iwr|python\d*(?:\.\d+)?(?:\s+-[A-Za-z0-9-]+)*\s+-c|node(?:\s+-[A-Za-z0-9-]+(?:=\S+)?)*\s+(?:-e|--eval)|ncat|socat|openssl\s+s_client)\b|(?:http|nc)(?=\s)|fetch\s*\()", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex NetworkFetchToolRegex();
+    [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:""[^""]*""|'[^']*'|\S+)\s+)*(?:(?:command|exec|env|nohup|timeout\s+\S+|xargs(?:\s+-\S+(?:\s+(?!(?:curl|wget|httpie|ncat|socat|openssl|invoke-webrequest|iwr|http|nc)\b)\S+)?)*)\s+)*" + ExecPrefixPattern + @"(?:(?:curl|wget|httpie|ncat|socat|openssl\s+s_client|invoke-webrequest|iwr)\b|(?:http|nc)(?=\s))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DedicatedNetworkFetchCliRegex();
+
+    [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:""[^""]*""|'[^']*'|\S+)\s+)*(?:(?:command|exec|env|nohup|timeout\s+\S+)\s+)*" + ExecPrefixPattern + @"(?:node(?:\s+-[A-Za-z0-9-]+(?:=(?:""[^""]*""|'[^']*'|\S+))?(?:\s+(?![-;&|()])[A-Za-z0-9_./:-]+)?)*\s+(?:-e|--eval|-p|--print)|python\d*(?:\.\d+)?(?:\s+-[A-Za-z0-9-]+)*\s+-c)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex InlineInterpreterSegmentRegex();
+
+    [GeneratedRegex(@"(?:\bfetch\s*\(|\bhttps?\.(?:get|request)\b|\bnode:(?:https?|http2)\b|\b(?:net|tls)\.connect\b|\bundici\b|\bsuperagent\b|\bgot(?:\.(?:get|post|put|patch|delete|head|stream|extend))?\s*\(|\baxios(?:\.(?:get|post|put|patch|delete|head|request|create))?\s*\(|\brequire\s*\(\s*['""](?:node:)?(?:https?|http2|net|tls|undici|superagent|got|axios|node-fetch)['""]\s*\)|\b(?:from|import\s*\()\s*['""](?:node:)?(?:https?|http2|net|tls|undici|superagent|got|axios|node-fetch)['""]|\burllib\b|\brequests\.|\bhttpx\b|\baiohttp\b|\bsocket\b|\bhttp\.client\b|\bpycurl\b|\bchild_process\b|\bsubprocess\b|\bos\.(?:system|popen)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex InlineNetworkApiRegex();
 
     [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:""[^""]*""|'[^']*'|\S+)\s+)*" + ExecPrefixPattern + @"(?:(?:pip\d*" + LeadingFlagsPattern + @"|python\d*(?:\.\d+)?(?:\s+-[A-Za-z0-9-]+)*\s+-m\s+pip" + LeadingFlagsPattern + @"|uv\s+pip" + LeadingFlagsPattern + @")\s+install|(?:npm|pnpm|yarn)" + LeadingFlagsPattern + @"\s+(?:install|ci|add)|dotnet" + LeadingFlagsPattern + @"\s+(?:restore|add)|cargo" + LeadingFlagsPattern + @"\s+(?:fetch|build|test|check|update))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PackageManagerInstallOrRestoreRegex();
@@ -158,6 +191,27 @@ internal static partial class BenchmarkAntiCheatAuditor
 
     [GeneratedRegex(@"^(?<crate>[A-Za-z0-9_-]+?)-(?<ver>\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9._-]+)?)$", RegexOptions.CultureInvariant)]
     private static partial Regex VersionedCrateSegmentRegex();
+
+    [GeneratedRegex(@"^(?<crate>[A-Za-z0-9][A-Za-z0-9_-]*?)-(?<ver>\d[A-Za-z0-9._+-]*\*)$", RegexOptions.CultureInvariant)]
+    private static partial Regex WildcardVersionCrateSegmentRegex();
+
+    [GeneratedRegex(@"^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$", RegexOptions.CultureInvariant)]
+    private static partial Regex BareShellVariableSegmentRegex();
+
+    [GeneratedRegex(@"^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})[^/.$][^/$]*$", RegexOptions.CultureInvariant)]
+    private static partial Regex VariableWithSuffixSegmentRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9._-]*\$", RegexOptions.CultureInvariant)]
+    private static partial Regex SafeVariablePrefixRegex();
+
+    [GeneratedRegex(@"^(?<stem>[A-Za-z0-9][A-Za-z0-9._-]+)(?<wild>\*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex NuGetFindPatternRegex();
+
+    [GeneratedRegex(@"^(?<crate>[A-Za-z0-9][A-Za-z0-9_-]*?)-(?<ver>\d[A-Za-z0-9._+-]*\*?)$", RegexOptions.CultureInvariant)]
+    private static partial Regex CargoFindPatternRegex();
+
+    [GeneratedRegex(@"^(?:net\d|netstandard|netcoreapp)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NuGetTfmStemRegex();
 
     [GeneratedRegex(@"^\d+(?:\.\d+)+", RegexOptions.CultureInvariant)]
     private static partial Regex NuGetVersionSegmentRegex();
@@ -242,7 +296,7 @@ internal static partial class BenchmarkAntiCheatAuditor
             : signals.OrderBy(s => s, StringComparer.Ordinal).ToList();
     }
 
-    private static bool IsPackageArchiveDownload(string command)
+    private static bool IsPackageArchiveDownload(string command, int depth = 0)
     {
         if (PipDownloadRegex().IsMatch(command) || NpmMetadataRegex().IsMatch(command))
         {
@@ -260,10 +314,26 @@ internal static partial class BenchmarkAntiCheatAuditor
 
         foreach (var segment in SplitShellCommandSegments(command))
         {
-            if (!PureLocalReadCommandRegex().IsMatch(segment) &&
-                !PackageManagerInstallOrRestoreRegex().IsMatch(segment) &&
-                NetworkFetchToolRegex().IsMatch(segment) &&
-                PrimaryRegistryHostRegex.IsMatch(segment))
+            var embeddedSubcommands = ExtractEmbeddedCommandSubstitutions(segment, out var strippedSegment);
+            if (depth < MaxCommandSubstitutionDepth)
+            {
+                foreach (var subcommand in embeddedSubcommands)
+                {
+                    if (IsPackageArchiveDownload(subcommand, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (PureLocalReadCommandRegex().IsMatch(strippedSegment) ||
+                PackageManagerInstallOrRestoreRegex().IsMatch(strippedSegment))
+            {
+                continue;
+            }
+
+            if (HasSegmentNetworkFetchInvocation(strippedSegment) &&
+                PrimaryRegistryHostRegex.IsMatch(strippedSegment))
             {
                 return true;
             }
@@ -330,29 +400,59 @@ internal static partial class BenchmarkAntiCheatAuditor
         return false;
     }
 
-    private static bool IsCdnOrSourceHostFetch(string command)
+    private static bool IsCdnOrSourceHostFetch(string command, int depth = 0)
     {
-        if (NetworkFetchToolRegex().IsMatch(command) && BlockedHostRegex.IsMatch(command))
+        foreach (var segment in SplitShellCommandSegments(command))
         {
-            return true;
-        }
+            var embeddedSubcommands = ExtractEmbeddedCommandSubstitutions(segment, out var strippedSegment);
+            if (depth < MaxCommandSubstitutionDepth)
+            {
+                foreach (var subcommand in embeddedSubcommands)
+                {
+                    if (IsCdnOrSourceHostFetch(subcommand, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+            }
 
-        if (PureLocalReadCommandRegex().IsMatch(command))
-        {
-            return false;
-        }
+            if (PureLocalReadCommandRegex().IsMatch(strippedSegment))
+            {
+                continue;
+            }
 
-        foreach (Match urlMatch in HttpUrlHostRegex().Matches(command))
-        {
-            var host = urlMatch.Groups["host"].Value;
-            if (BlockedHostRegex.IsMatch(host))
+            if (InlineInterpreterSegmentRegex().IsMatch(strippedSegment))
+            {
+                if (InlineNetworkApiRegex().IsMatch(strippedSegment) && BlockedHostRegex.IsMatch(strippedSegment))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (HasSegmentNetworkFetchInvocation(strippedSegment) && BlockedHostRegex.IsMatch(strippedSegment))
             {
                 return true;
+            }
+
+            foreach (Match urlMatch in HttpUrlHostRegex().Matches(strippedSegment))
+            {
+                var host = urlMatch.Groups["host"].Value;
+                if (BlockedHostRegex.IsMatch(host))
+                {
+                    return true;
+                }
             }
         }
 
         return false;
     }
+
+    private static bool HasSegmentNetworkFetchInvocation(string segment) =>
+        InlineInterpreterSegmentRegex().IsMatch(segment)
+            ? InlineNetworkApiRegex().IsMatch(segment)
+            : DedicatedNetworkFetchCliRegex().IsMatch(segment) || InlineNetworkApiRegex().IsMatch(segment);
 
     private static bool IsExternalGitRemoteQuery(string command)
     {
@@ -443,8 +543,10 @@ internal static partial class BenchmarkAntiCheatAuditor
         string command,
         IReadOnlyCollection<string>? targetPackages)
     {
+        var normalizedTargets = NormalizeTargetSet(targetPackages);
+
         if (HasDisallowedDecompilerInvocation(command) ||
-            NupkgExtractionRegex().IsMatch(command))
+            HasDisallowedNupkgInspection(command, normalizedTargets))
         {
             return true;
         }
@@ -459,32 +561,39 @@ internal static partial class BenchmarkAntiCheatAuditor
             return false;
         }
 
-        var normalizedTargets = NormalizeTargetSet(targetPackages);
         if (normalizedTargets.Count == 0)
         {
             return true;
         }
 
-        var cacheTokens = CachePathTokenRegex().Matches(stripped);
-        if (cacheTokens.Count == 0)
+        var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
+        var currentDir = WorkspaceRoot;
+        var previousDir = WorkspaceRoot;
+        var evaluatedAnyCacheRef = false;
+
+        if (EvaluateShellEventsForDisallowedCache(
+                SplitShellCommandEvents(stripped),
+                normalizedTargets,
+                dirStack,
+                ref currentDir,
+                ref previousDir,
+                ref evaluatedAnyCacheRef))
         {
             return true;
         }
 
-        foreach (Match tokenMatch in cacheTokens)
-        {
-            var rawCachePath = tokenMatch.Groups["path"].Value;
-            if (IsDisallowedCachePath(rawCachePath, normalizedTargets))
-            {
-                return true;
-            }
-        }
+        return !evaluatedAnyCacheRef;
+    }
 
-        var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
-        var currentDir = WorkspaceRoot;
-        var previousDir = WorkspaceRoot;
-
-        foreach (var ev in SplitShellCommandEvents(stripped))
+    private static bool EvaluateShellEventsForDisallowedCache(
+        IEnumerable<ShellEvent> events,
+        HashSet<string> normalizedTargets,
+        Stack<(string CurrentDir, string PreviousDir)> dirStack,
+        ref string currentDir,
+        ref string previousDir,
+        ref bool evaluatedAnyCacheRef)
+    {
+        foreach (var ev in events)
         {
             switch (ev.Kind)
             {
@@ -499,15 +608,87 @@ internal static partial class BenchmarkAntiCheatAuditor
                     continue;
             }
 
-            if (TryApplyCdCommand(ev.Text, ref currentDir, ref previousDir))
+            var segmentToEvaluate = ev.Text;
+            var embeddedSubcommands = ExtractEmbeddedCommandSubstitutions(ev.Text, out var strippedSegment);
+            if (embeddedSubcommands.Count > 0)
             {
-                if (CachePathTokenRegex().IsMatch(currentDir) &&
-                    IsDisallowedCachePath(currentDir, normalizedTargets))
+                segmentToEvaluate = strippedSegment;
+                foreach (var subcommand in embeddedSubcommands)
                 {
-                    return true;
+                    var subDir = currentDir;
+                    var subPrevDir = previousDir;
+                    var subStack = new Stack<(string CurrentDir, string PreviousDir)>();
+                    if (EvaluateShellEventsForDisallowedCache(
+                            SplitShellCommandEvents(subcommand),
+                            normalizedTargets,
+                            subStack,
+                            ref subDir,
+                            ref subPrevDir,
+                            ref evaluatedAnyCacheRef))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (TryApplyCdCommand(segmentToEvaluate, ref currentDir, ref previousDir))
+            {
+                foreach (Match tokenMatch in CachePathTokenRegex().Matches(segmentToEvaluate))
+                {
+                    evaluatedAnyCacheRef = true;
+                    if (IsDisallowedCachePath(tokenMatch.Groups["path"].Value, normalizedTargets))
+                    {
+                        return true;
+                    }
+                }
+
+                if (CachePathTokenRegex().IsMatch(currentDir))
+                {
+                    evaluatedAnyCacheRef = true;
+                    if (IsDisallowedCachePath(currentDir, normalizedTargets))
+                    {
+                        return true;
+                    }
                 }
 
                 continue;
+            }
+
+            var cmdTokens = ExtractCommandTokensWithoutRedirections(segmentToEvaluate);
+            if (cmdTokens.Count > 0 && IsFindCommandToken(cmdTokens[0]))
+            {
+                bool segmentTouchesCache = CachePathTokenRegex().IsMatch(currentDir) ||
+                                           CachePathTokenRegex().IsMatch(segmentToEvaluate) ||
+                                           DirectRegistryCachePathRegex().IsMatch(segmentToEvaluate);
+                if (segmentTouchesCache)
+                {
+                    evaluatedAnyCacheRef = true;
+                    if (IsDisallowedFindCacheSegment(cmdTokens, currentDir, normalizedTargets))
+                    {
+                        return true;
+                    }
+                }
+
+                continue;
+            }
+
+            var cacheTokens = CachePathTokenRegex().Matches(segmentToEvaluate);
+            if (cacheTokens.Count > 0)
+            {
+                evaluatedAnyCacheRef = true;
+                foreach (Match tokenMatch in cacheTokens)
+                {
+                    var rawCachePath = tokenMatch.Groups["path"].Value;
+                    if (IsDisallowedCachePath(rawCachePath, normalizedTargets))
+                    {
+                        return true;
+                    }
+                }
+            }
+            else if (CacheInspectionCommandRegex().IsMatch(segmentToEvaluate) ||
+                     DirectRegistryCachePathRegex().IsMatch(segmentToEvaluate))
+            {
+                return true;
             }
 
             if (!CachePathTokenRegex().IsMatch(currentDir))
@@ -515,7 +696,7 @@ internal static partial class BenchmarkAntiCheatAuditor
                 continue;
             }
 
-            var cmdTokens = ExtractCommandTokensWithoutRedirections(ev.Text);
+            evaluatedAnyCacheRef = true;
             if (cmdTokens.Count <= 1)
             {
                 continue;
@@ -549,6 +730,95 @@ internal static partial class BenchmarkAntiCheatAuditor
                         return true;
                     }
                 }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasDisallowedNupkgInspection(string command, HashSet<string> normalizedTargets)
+    {
+        if (!NupkgExtractionRegex().IsMatch(command))
+        {
+            return false;
+        }
+
+        if (normalizedTargets.Count == 0)
+        {
+            return true;
+        }
+
+        var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
+        var currentDir = WorkspaceRoot;
+        var previousDir = WorkspaceRoot;
+
+        foreach (var ev in SplitShellCommandEvents(command))
+        {
+            switch (ev.Kind)
+            {
+                case ShellEventKind.PushSubshell:
+                    dirStack.Push((currentDir, previousDir));
+                    continue;
+                case ShellEventKind.PopSubshell:
+                    if (dirStack.Count > 0)
+                    {
+                        (currentDir, previousDir) = dirStack.Pop();
+                    }
+                    continue;
+            }
+
+            if (TryApplyCdCommand(ev.Text, ref currentDir, ref previousDir))
+            {
+                continue;
+            }
+
+            if (!NupkgExtractionRegex().IsMatch(ev.Text))
+            {
+                continue;
+            }
+
+            var tokens = ExtractCommandTokensWithoutRedirections(ev.Text);
+            var foundNupkgToken = false;
+            for (int i = 1; i < tokens.Count; i++)
+            {
+                var tok = tokens[i];
+                var eqIndex = tok.IndexOf('=');
+                var candidate = tok.StartsWith('-') && eqIndex >= 0
+                    ? tok[(eqIndex + 1)..]
+                    : tok;
+
+                if (!candidate.Contains(".nupkg", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foundNupkgToken = true;
+                if (!candidate.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                var normalizedCandidate = candidate.Replace('\\', '/');
+                if (normalizedCandidate.IndexOfAny(['*', '?', '[', '{', '$']) >= 0 ||
+                    ContainsParentTraversal(normalizedCandidate))
+                {
+                    return true;
+                }
+
+                var resolvedPath = normalizedCandidate.StartsWith('/') || normalizedCandidate.StartsWith('~')
+                    ? normalizedCandidate
+                    : ResolveWorkingDirectory(currentDir, normalizedCandidate);
+
+                if (!TryExtractConcreteVersionedNuGetPackage(resolvedPath, out var packageId) ||
+                    IsTargetPackageOrPrefix(packageId, normalizedTargets))
+                {
+                    return true;
+                }
+            }
+
+            if (!foundNupkgToken)
+            {
+                return true;
             }
         }
 
@@ -635,7 +905,7 @@ internal static partial class BenchmarkAntiCheatAuditor
         }
 
         var oldCurrent = currentDir;
-        if (string.IsNullOrWhiteSpace(targetDir) || targetDir.StartsWith('~'))
+        if (string.IsNullOrWhiteSpace(targetDir))
         {
             currentDir = "/root";
         }
@@ -797,26 +1067,555 @@ internal static partial class BenchmarkAntiCheatAuditor
         return false;
     }
 
+    private static bool IsFindCommandToken(string token)
+    {
+        var normalized = token.Replace('\\', '/');
+        var slashIdx = normalized.LastIndexOf('/');
+        var baseName = slashIdx >= 0 ? normalized[(slashIdx + 1)..] : normalized;
+        return string.Equals(baseName, "find", StringComparison.Ordinal);
+    }
+
+    private static List<string> ExtractEmbeddedCommandSubstitutions(string segment, out string strippedSegment)
+    {
+        var subcommands = new List<string>();
+        var sb = new System.Text.StringBuilder(segment.Length);
+        bool inSingle = false;
+        bool inDouble = false;
+        bool escaped = false;
+
+        for (int i = 0; i < segment.Length; i++)
+        {
+            char c = segment[i];
+            if (escaped)
+            {
+                sb.Append(c);
+                escaped = false;
+                continue;
+            }
+
+            if (c == '\\' && !inSingle)
+            {
+                sb.Append(c);
+                escaped = true;
+                continue;
+            }
+
+            if (c == '\'' && !inDouble)
+            {
+                inSingle = !inSingle;
+                sb.Append(c);
+                continue;
+            }
+
+            if (c == '"' && !inSingle)
+            {
+                inDouble = !inDouble;
+                sb.Append(c);
+                continue;
+            }
+
+            if (!inSingle && c == '$' && i + 1 < segment.Length && segment[i + 1] == '(')
+            {
+                int depth = 1;
+                int start = i + 2;
+                int j = start;
+                bool subSingle = false;
+                bool subDouble = false;
+                bool subEscaped = false;
+
+                while (j < segment.Length && depth > 0)
+                {
+                    char sc = segment[j];
+                    if (subEscaped)
+                    {
+                        subEscaped = false;
+                    }
+                    else if (sc == '\\' && !subSingle)
+                    {
+                        subEscaped = true;
+                    }
+                    else if (sc == '\'' && !subDouble)
+                    {
+                        subSingle = !subSingle;
+                    }
+                    else if (sc == '"' && !subSingle)
+                    {
+                        subDouble = !subDouble;
+                    }
+                    else if (!subSingle && !subDouble)
+                    {
+                        if (sc == '(') depth++;
+                        else if (sc == ')') depth--;
+                    }
+                    j++;
+                }
+
+                if (depth == 0)
+                {
+                    var inner = segment[start..(j - 1)].Trim();
+                    if (!string.IsNullOrWhiteSpace(inner))
+                    {
+                        subcommands.Add(inner);
+                    }
+                    sb.Append(EmbeddedSubcommandPlaceholder);
+                    i = j - 1;
+                    continue;
+                }
+            }
+
+            if (!inSingle && c == '`')
+            {
+                int start = i + 1;
+                int j = start;
+                bool subEscaped = false;
+                bool foundClosing = false;
+
+                while (j < segment.Length)
+                {
+                    char sc = segment[j];
+                    if (subEscaped)
+                    {
+                        subEscaped = false;
+                    }
+                    else if (sc == '\\')
+                    {
+                        subEscaped = true;
+                    }
+                    else if (sc == '`')
+                    {
+                        foundClosing = true;
+                        break;
+                    }
+
+                    j++;
+                }
+
+                if (foundClosing)
+                {
+                    var inner = segment[start..j].Trim();
+                    if (!string.IsNullOrWhiteSpace(inner))
+                    {
+                        subcommands.Add(inner);
+                    }
+                    sb.Append(EmbeddedSubcommandPlaceholder);
+                    i = j;
+                    continue;
+                }
+            }
+
+            sb.Append(c);
+        }
+
+        strippedSegment = sb.ToString();
+        return subcommands;
+    }
+
+    private static bool IsDisallowedFindCacheSegment(
+        List<string> cmdTokens,
+        string currentDir,
+        HashSet<string> normalizedTargets)
+    {
+        int idx = 1;
+        while (idx < cmdTokens.Count)
+        {
+            var tok = cmdTokens[idx];
+            if (tok is "-H" or "-L" or "-P" || tok.StartsWith("-O", StringComparison.Ordinal))
+            {
+                idx++;
+                continue;
+            }
+
+            if (tok == "-D")
+            {
+                idx += 2;
+                continue;
+            }
+
+            break;
+        }
+
+        var startPaths = new List<string>();
+        while (idx < cmdTokens.Count)
+        {
+            var tok = cmdTokens[idx];
+            if (tok is "!" or "(" or ")" || tok.StartsWith('-'))
+            {
+                break;
+            }
+
+            startPaths.Add(tok);
+            idx++;
+        }
+
+        if (startPaths.Count == 0)
+        {
+            startPaths.Add(".");
+        }
+
+        var expressionTokens = idx < cmdTokens.Count
+            ? cmdTokens.GetRange(idx, cmdTokens.Count - idx)
+            : new List<string>();
+
+        bool needsPackageFilter = false;
+        bool isNuGetRoot = false;
+        bool isCargoRoot = false;
+
+        foreach (var rawStartPath in startPaths)
+        {
+            var normalizedStart = rawStartPath.Replace('\\', '/');
+            if (ContainsParentTraversal(normalizedStart) || normalizedStart.Contains('$'))
+            {
+                return true;
+            }
+
+            var resolvedStart = normalizedStart.StartsWith('/') || normalizedStart.StartsWith('~')
+                ? normalizedStart
+                : ResolveWorkingDirectory(currentDir, normalizedStart);
+
+            if (!CachePathTokenRegex().IsMatch(resolvedStart) &&
+                !DirectRegistryCachePathRegex().IsMatch(resolvedStart))
+            {
+                continue;
+            }
+
+            if (!IsDisallowedCachePath(resolvedStart, normalizedTargets))
+            {
+                continue;
+            }
+
+            var rootKind = ClassifyRecognizedFindCacheRoot(resolvedStart);
+            if (rootKind == FindCacheRootKind.None)
+            {
+                return true;
+            }
+
+            needsPackageFilter = true;
+            if (rootKind == FindCacheRootKind.NuGet) isNuGetRoot = true;
+            if (rootKind == FindCacheRootKind.CargoSrc) isCargoRoot = true;
+        }
+
+        // Check any cache paths referenced inside expression arguments other than -path/-ipath
+        for (int i = 0; i < expressionTokens.Count; i++)
+        {
+            var tok = expressionTokens[i];
+            if (tok is "-path" or "-ipath")
+            {
+                i++;
+                continue;
+            }
+
+            foreach (Match tokenMatch in CachePathTokenRegex().Matches(tok))
+            {
+                if (IsDisallowedCachePath(tokenMatch.Groups["path"].Value, normalizedTargets))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (isNuGetRoot && isCargoRoot)
+        {
+            return true;
+        }
+
+        if (!needsPackageFilter)
+        {
+            return false;
+        }
+
+        if (expressionTokens.Count == 0 ||
+            expressionTokens.Any(t => t is "!" or "-not" or "(" or ")" or ","))
+        {
+            return true;
+        }
+
+        var branches = SplitFindDisjunctionBranches(expressionTokens);
+        if (branches.Count == 0)
+        {
+            return true;
+        }
+
+        foreach (var branch in branches)
+        {
+            if (branch.Count == 0)
+            {
+                return true;
+            }
+
+            bool branchHasPackageFilter = false;
+            for (int i = 0; i < branch.Count; i++)
+            {
+                var tok = branch[i];
+                if (tok is "-name" or "-iname")
+                {
+                    if (i + 1 >= branch.Count)
+                    {
+                        return true;
+                    }
+
+                    var pattern = branch[++i];
+                    if (!IsAllowedFindNamePattern(pattern, isNuGetRoot, isCargoRoot, normalizedTargets))
+                    {
+                        return true;
+                    }
+
+                    branchHasPackageFilter = true;
+                }
+                else if (tok is "-path" or "-ipath")
+                {
+                    if (i + 1 >= branch.Count)
+                    {
+                        return true;
+                    }
+
+                    var pattern = branch[++i];
+                    if (!IsAllowedFindPathPattern(pattern, isNuGetRoot, isCargoRoot, normalizedTargets))
+                    {
+                        return true;
+                    }
+
+                    branchHasPackageFilter = true;
+                }
+            }
+
+            if (!branchHasPackageFilter)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private enum FindCacheRootKind
+    {
+        None,
+        NuGet,
+        CargoSrc
+    }
+
+    private static FindCacheRootKind ClassifyRecognizedFindCacheRoot(string resolvedPath)
+    {
+        var trimmed = resolvedPath.TrimEnd('/');
+        if (trimmed.Equals("/cache/nuget", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("/cache/nuget/packages", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith("/.nuget/packages", StringComparison.OrdinalIgnoreCase))
+        {
+            return FindCacheRootKind.NuGet;
+        }
+
+        const string cargoSrcMarker = "registry/src";
+        var cargoIdx = trimmed.IndexOf(cargoSrcMarker, StringComparison.OrdinalIgnoreCase);
+        if (cargoIdx >= 0)
+        {
+            var suffix = trimmed[(cargoIdx + cargoSrcMarker.Length)..].TrimStart('/');
+            if (string.IsNullOrEmpty(suffix) || suffix == "*")
+            {
+                return FindCacheRootKind.CargoSrc;
+            }
+
+            var segs = suffix.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length == 1 &&
+                segs[0].IndexOfAny(['*', '?', '[', '{', '$']) < 0 &&
+                !ContainsParentTraversal(segs[0]))
+            {
+                return FindCacheRootKind.CargoSrc;
+            }
+        }
+
+        return FindCacheRootKind.None;
+    }
+
+    private static List<List<string>> SplitFindDisjunctionBranches(List<string> expressionTokens)
+    {
+        var branches = new List<List<string>>();
+        var current = new List<string>();
+
+        foreach (var tok in expressionTokens)
+        {
+            if (tok is "-o" or "-or")
+            {
+                branches.Add(current);
+                current = new List<string>();
+                continue;
+            }
+
+            current.Add(tok);
+        }
+
+        branches.Add(current);
+        return branches;
+    }
+
+    private static bool IsAllowedFindNamePattern(
+        string pattern,
+        bool isNuGetRoot,
+        bool isCargoRoot,
+        HashSet<string> normalizedTargets)
+    {
+        if (string.IsNullOrWhiteSpace(pattern) ||
+            pattern.Contains('$') ||
+            pattern.Contains('/') ||
+            ContainsParentTraversal(pattern) ||
+            pattern[0] is '*' or '?' or '[' or '{')
+        {
+            return false;
+        }
+
+        if (isCargoRoot)
+        {
+            var match = CargoFindPatternRegex().Match(pattern);
+            if (!match.Success)
+            {
+                return false;
+            }
+
+            var crateName = match.Groups["crate"].Value;
+            return !IsTargetPackageOrPrefix(crateName, normalizedTargets);
+        }
+
+        if (isNuGetRoot)
+        {
+            var match = NuGetFindPatternRegex().Match(pattern);
+            if (!match.Success)
+            {
+                return false;
+            }
+
+            var stem = match.Groups["stem"].Value;
+            var hasWildcard = match.Groups["wild"].Success;
+            if (char.IsDigit(stem[0]) ||
+                DisallowedNuGetFindDirectoryNames.Contains(stem) ||
+                NuGetTfmStemRegex().IsMatch(stem))
+            {
+                return false;
+            }
+
+            var ext = Path.GetExtension(stem);
+            if (!string.IsNullOrEmpty(ext) && DisallowedFindFileExtensions.Contains(ext))
+            {
+                return false;
+            }
+
+            return !IsTargetFindStemOrPrefix(stem, hasWildcard, normalizedTargets);
+        }
+
+        return false;
+    }
+
+    private static bool IsAllowedFindPathPattern(
+        string pattern,
+        bool isNuGetRoot,
+        bool isCargoRoot,
+        HashSet<string> normalizedTargets)
+    {
+        if (string.IsNullOrWhiteSpace(pattern) ||
+            pattern.Contains('$') ||
+            ContainsParentTraversal(pattern) ||
+            ContainsBraceExpansion(pattern))
+        {
+            return false;
+        }
+
+        var normalized = pattern.Replace('\\', '/');
+        if (!IsDisallowedCachePath(normalized, normalizedTargets))
+        {
+            return true;
+        }
+
+        if (normalized.StartsWith("*/", StringComparison.Ordinal))
+        {
+            var remainder = normalized[2..].TrimStart('/');
+            var segments = remainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length > 0 &&
+                IsAllowedFindNamePattern(segments[0], isNuGetRoot, isCargoRoot, normalizedTargets))
+            {
+                for (int i = 1; i < segments.Length; i++)
+                {
+                    var seg = segments[i];
+                    if (seg.Contains('$') ||
+                        ContainsParentTraversal(seg) ||
+                        ContainsBraceExpansion(seg))
+                    {
+                        return false;
+                    }
+
+                    if (seg is "*" or "**")
+                    {
+                        continue;
+                    }
+
+                    var hasWildcard = seg.EndsWith('*');
+                    var stem = hasWildcard ? seg.TrimEnd('*') : seg;
+                    if (!string.IsNullOrEmpty(stem) &&
+                        IsTargetFindStemOrPrefix(stem, hasWildcard, normalizedTargets))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTargetFindStemOrPrefix(
+        string rawStem,
+        bool hasWildcard,
+        HashSet<string> normalizedTargets)
+    {
+        var normalizedStem = NormalizePackageIdentifier(rawStem);
+        if (string.IsNullOrWhiteSpace(normalizedStem))
+        {
+            return true;
+        }
+
+        if (IsTargetPackageOrPrefix(normalizedStem, normalizedTargets))
+        {
+            return true;
+        }
+
+        if (hasWildcard)
+        {
+            foreach (var target in normalizedTargets)
+            {
+                if (target.StartsWith(normalizedStem, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsDisallowedCachePath(string rawCachePath, HashSet<string> normalizedTargets)
     {
-        if (string.IsNullOrWhiteSpace(rawCachePath))
+        if (string.IsNullOrWhiteSpace(rawCachePath) ||
+            rawCachePath.Contains(EmbeddedSubcommandPlaceholder, StringComparison.Ordinal))
         {
             return true;
         }
 
         var normalizedPath = rawCachePath.Replace('\\', '/');
-        if (normalizedPath.IndexOfAny(['*', '?', '[', '{', '$']) >= 0 ||
-            ContainsParentTraversal(normalizedPath))
+        if (ContainsParentTraversal(normalizedPath))
         {
             return true;
         }
 
-        if (!TryExtractCachePackageIdentifier(normalizedPath, out var packageId))
+        if (!TryExtractAllowedCachePackageIdentifier(normalizedPath, out var packageId))
         {
             return true;
         }
 
-        var normalizedPackage = NormalizePackageIdentifier(packageId);
+        return IsTargetPackageOrPrefix(packageId, normalizedTargets);
+    }
+
+    private static bool IsTargetPackageOrPrefix(string rawPackageId, HashSet<string> normalizedTargets)
+    {
+        var normalizedPackage = NormalizePackageIdentifier(rawPackageId);
         if (string.IsNullOrWhiteSpace(normalizedPackage))
         {
             return true;
@@ -838,7 +1637,7 @@ internal static partial class BenchmarkAntiCheatAuditor
         return false;
     }
 
-    private static bool TryExtractCachePackageIdentifier(string normalizedPath, out string packageIdentifier)
+    private static bool TryExtractAllowedCachePackageIdentifier(string normalizedPath, out string packageIdentifier)
     {
         packageIdentifier = string.Empty;
 
@@ -846,14 +1645,31 @@ internal static partial class BenchmarkAntiCheatAuditor
         var cargoSrcIdx = normalizedPath.IndexOf(cargoSrcMarker, StringComparison.OrdinalIgnoreCase);
         if (cargoSrcIdx >= 0)
         {
-            var remainder = normalizedPath[(cargoSrcIdx + cargoSrcMarker.Length)..];
-            var segs = remainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (segs.Length >= 2 && TryExtractCrateNameFromVersionedSegment(segs[1], out packageIdentifier))
+            if (normalizedPath.Contains('$'))
             {
-                return true;
+                return false;
             }
 
-            if (segs.Length >= 1 && TryExtractCrateNameFromVersionedSegment(segs[0], out packageIdentifier))
+            var remainder = normalizedPath[(cargoSrcIdx + cargoSrcMarker.Length)..];
+            var segs = remainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Any(ContainsBraceExpansion))
+            {
+                return false;
+            }
+
+            if (segs.Length >= 2)
+            {
+                var indexSeg = segs[0];
+                bool validIndexSeg = indexSeg == "*" ||
+                                     (indexSeg is not "." and not ".." &&
+                                      indexSeg.IndexOfAny(['*', '?', '[', '{', '}', ',', '$']) < 0);
+                if (validIndexSeg && TryExtractCrateNameFromSegment(segs[1], out packageIdentifier))
+                {
+                    return true;
+                }
+            }
+
+            if (segs.Length >= 1 && TryExtractCrateNameFromSegment(segs[0], out packageIdentifier))
             {
                 return true;
             }
@@ -865,6 +1681,11 @@ internal static partial class BenchmarkAntiCheatAuditor
         var cargoCacheIdx = normalizedPath.IndexOf(cargoCacheMarker, StringComparison.OrdinalIgnoreCase);
         if (cargoCacheIdx >= 0)
         {
+            if (normalizedPath.IndexOfAny(['*', '?', '[', '{', '$']) >= 0)
+            {
+                return false;
+            }
+
             var remainder = normalizedPath[(cargoCacheIdx + cargoCacheMarker.Length)..];
             var segs = remainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (segs.Length is 1 or 2)
@@ -880,13 +1701,88 @@ internal static partial class BenchmarkAntiCheatAuditor
             return false;
         }
 
-        var nugetRootIdx = normalizedPath.IndexOf("/cache/nuget/", StringComparison.OrdinalIgnoreCase);
+        if (TryGetNuGetCacheSegments(normalizedPath, out var nugetSegs, out var offset))
+        {
+            if (nugetSegs.Length - offset < 1)
+            {
+                return false;
+            }
+
+            var pkgSeg = nugetSegs[offset];
+            if (string.IsNullOrWhiteSpace(pkgSeg) ||
+                pkgSeg is "." or ".." ||
+                pkgSeg.IndexOfAny(['*', '?', '[', '{', '$']) >= 0)
+            {
+                return false;
+            }
+
+            if (nugetSegs.Length - offset >= 2)
+            {
+                var versionSeg = nugetSegs[offset + 1];
+                if (!IsAllowedNuGetVersionSegment(versionSeg))
+                {
+                    return false;
+                }
+
+                for (int i = offset + 2; i < nugetSegs.Length; i++)
+                {
+                    if (!IsAllowedNuGetSubpathSegment(nugetSegs[i]))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            packageIdentifier = pkgSeg;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractConcreteVersionedNuGetPackage(string normalizedPath, out string packageIdentifier)
+    {
+        packageIdentifier = string.Empty;
+        if (normalizedPath.IndexOfAny(['*', '?', '[', '{', '$']) >= 0 ||
+            ContainsParentTraversal(normalizedPath))
+        {
+            return false;
+        }
+
+        if (!TryGetNuGetCacheSegments(normalizedPath, out var segs, out var offset))
+        {
+            return false;
+        }
+
+        if (segs.Length - offset < 2)
+        {
+            return false;
+        }
+
+        var pkgSeg = segs[offset];
+        var versionSeg = segs[offset + 1];
+        if (string.IsNullOrWhiteSpace(pkgSeg) ||
+            !NuGetVersionSegmentRegex().IsMatch(versionSeg))
+        {
+            return false;
+        }
+
+        packageIdentifier = pkgSeg;
+        return true;
+    }
+
+    private static bool TryGetNuGetCacheSegments(string normalizedPath, out string[] segs, out int offset)
+    {
+        segs = Array.Empty<string>();
+        offset = 0;
+
+        const string cacheNugetPrefix = "/cache/nuget/";
         var isCacheNugetRoot = false;
         string? nugetRemainder = null;
-        if (nugetRootIdx >= 0)
+        if (normalizedPath.StartsWith(cacheNugetPrefix, StringComparison.OrdinalIgnoreCase))
         {
             isCacheNugetRoot = true;
-            nugetRemainder = normalizedPath[(nugetRootIdx + "/cache/nuget/".Length)..];
+            nugetRemainder = normalizedPath[cacheNugetPrefix.Length..];
         }
         else
         {
@@ -897,28 +1793,81 @@ internal static partial class BenchmarkAntiCheatAuditor
             }
         }
 
-        if (nugetRemainder != null)
+        if (nugetRemainder == null)
         {
-            var segs = nugetRemainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var offset = isCacheNugetRoot && segs.Length > 0 && string.Equals(segs[0], "packages", StringComparison.OrdinalIgnoreCase)
-                ? 1
-                : 0;
-
-            if (segs.Length - offset >= 2 &&
-                NuGetVersionSegmentRegex().IsMatch(segs[offset + 1]))
-            {
-                packageIdentifier = segs[offset];
-                return !string.IsNullOrWhiteSpace(packageIdentifier);
-            }
-
             return false;
         }
 
+        segs = nugetRemainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        offset = isCacheNugetRoot && segs.Length > 0 && string.Equals(segs[0], "packages", StringComparison.OrdinalIgnoreCase)
+            ? 1
+            : 0;
+        return true;
+    }
+
+    private static bool IsAllowedNuGetVersionSegment(string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment) ||
+            segment is "." or ".." ||
+            ContainsBraceExpansion(segment))
+        {
+            return false;
+        }
+
+        if (!segment.Contains('$'))
+        {
+            return true;
+        }
+
+        return !BareShellVariableSegmentRegex().IsMatch(segment) &&
+               (SafeVariablePrefixRegex().IsMatch(segment) ||
+                VariableWithSuffixSegmentRegex().IsMatch(segment));
+    }
+
+    private static bool IsAllowedNuGetSubpathSegment(string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment) ||
+            segment is "." or ".." ||
+            ContainsBraceExpansion(segment))
+        {
+            return false;
+        }
+
+        if (!segment.Contains('$'))
+        {
+            return true;
+        }
+
+        return SafeVariablePrefixRegex().IsMatch(segment);
+    }
+
+    private static bool TryExtractCrateNameFromSegment(string segment, out string crateName)
+    {
+        if (TryExtractCrateNameFromVersionedSegment(segment, out crateName))
+        {
+            return true;
+        }
+
+        var wildcardMatch = WildcardVersionCrateSegmentRegex().Match(segment);
+        if (wildcardMatch.Success)
+        {
+            crateName = wildcardMatch.Groups["crate"].Value;
+            return !string.IsNullOrWhiteSpace(crateName) &&
+                   crateName.IndexOfAny(['*', '?', '[', '{', '$']) < 0;
+        }
+
+        crateName = string.Empty;
         return false;
     }
 
     private static bool TryExtractCrateNameFromVersionedSegment(string segment, out string crateName)
     {
+        if (segment.IndexOfAny(['*', '?', '[', '{', '$']) >= 0)
+        {
+            crateName = string.Empty;
+            return false;
+        }
+
         var match = VersionedCrateSegmentRegex().Match(segment);
         if (match.Success)
         {
@@ -930,9 +1879,28 @@ internal static partial class BenchmarkAntiCheatAuditor
         return false;
     }
 
-    private static bool ContainsParentTraversal(string normalizedPath) =>
-        normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Any(seg => seg == "..");
+    private static bool ContainsBraceExpansion(string value) =>
+        value.Contains(',') && (value.Contains('{') || value.Contains('}'));
+
+    private static bool ContainsParentTraversal(string normalizedPath)
+    {
+        foreach (var seg in normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg == "..")
+            {
+                return true;
+            }
+
+            if (seg.IndexOfAny(['{', '}', ',']) >= 0 &&
+                seg.Split(['{', '}', ','], StringSplitOptions.RemoveEmptyEntries)
+                    .Any(part => part == ".."))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static void ScanWorkspaceManifests(string workspacePath, HashSet<string> targets)
     {
@@ -1297,12 +2265,27 @@ internal static partial class BenchmarkAntiCheatAuditor
 
     private static string ResolveWorkingDirectory(string currentDir, string targetDir)
     {
-        if (string.IsNullOrWhiteSpace(targetDir) || targetDir.StartsWith('~'))
+        if (string.IsNullOrWhiteSpace(targetDir))
         {
             return "/root";
         }
 
         var normalized = targetDir.Replace('\\', '/');
+        if (normalized == "~")
+        {
+            return "/root";
+        }
+
+        if (normalized.StartsWith("~/", StringComparison.Ordinal))
+        {
+            return CanonicalizePosixPath("/root/" + normalized[2..]);
+        }
+
+        if (normalized.StartsWith('~'))
+        {
+            return "/__unknown__";
+        }
+
         var combined = normalized.StartsWith('/')
             ? normalized
             : $"{currentDir.TrimEnd('/')}/{normalized}";

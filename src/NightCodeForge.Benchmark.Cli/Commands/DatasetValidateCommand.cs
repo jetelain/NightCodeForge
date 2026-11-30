@@ -44,7 +44,10 @@ public sealed class DatasetValidateCommand
             options.Concurrency,
             cancellationToken).ConfigureAwait(false);
 
-        writeLine($"[{BenchmarkCliConstants.ToolName}] Validation complete: {report.PassedCount}/{report.TotalCount} passed, {report.FailedCount} failed.");
+        var warningSuffix = report.WarningCount > 0
+            ? $", {report.WarningCount} warning(s)"
+            : string.Empty;
+        writeLine($"[{BenchmarkCliConstants.ToolName}] Validation complete: {report.PassedCount}/{report.TotalCount} passed, {report.FailedCount} failed{warningSuffix}.");
         return report.AllPassed ? BenchmarkCliConstants.ExitSuccess : BenchmarkCliConstants.ExitFailure;
     }
 }

@@ -496,6 +496,14 @@ public sealed class BenchmarkDatasetLoader : IBenchmarkDatasetLoader
             updated = updated with { Repo = entry.Repo };
         }
 
+        var effectiveProblemStatement = ExternalBenchmarkDatasetImporterBase.ApplyManifestProblemStatementOverrides(
+            updated.ProblemStatement,
+            entry);
+        if (!string.Equals(updated.ProblemStatement, effectiveProblemStatement, StringComparison.Ordinal))
+        {
+            updated = updated with { ProblemStatement = effectiveProblemStatement };
+        }
+
         return updated;
     }
 

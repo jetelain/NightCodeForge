@@ -39,6 +39,7 @@
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "strip_external_images": true,
       "pass_to_pass": [
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows",
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows_Correctly_Inside_Other_Widget",
@@ -113,7 +114,7 @@
       "language": "typescript",
       "repo": "vuejs/core",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=junit --outputFile=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "facebook__docusaurus-10130",
@@ -216,7 +217,13 @@
       "language": "csharp",
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Spectre.Console.Cli.Tests/Spectre.Console.Cli.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Spectre.Console.Cli.Tests/Spectre.Console.Cli.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Root_Correctly",
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Root_Command_Correctly",
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Skip_Hidden_Commands",
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Branch_Correctly"
+      ]
     },
     {
       "instance_id": "spectreconsole__spectre-console-1513",
@@ -225,7 +232,14 @@
       "language": "csharp",
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "strip_external_images": true,
+      "pass_to_pass": [
+        "Spectre.Console.Tests.Unit.TableTests.Should_Render_Table_With_Row_Separators_Correctly",
+        "Spectre.Console.Tests.Unit.TableTests.Should_Render_Table_Correctly",
+        "Spectre.Console.Tests.Unit.TableTests.Should_Render_Table_With_Footers_Correctly",
+        "Spectre.Console.Tests.Unit.TableTests.Should_Render_Table_Without_Rows"
+      ]
     },
     {
       "instance_id": "spectreconsole__spectre-console-1308",
@@ -234,7 +248,14 @@
       "language": "csharp",
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "Spectre.Console.Tests.Unit.TextPathTests.Should_Use_Last_Segments_If_Less_Than_Three",
+        "Spectre.Console.Tests.Unit.TextPathTests.Should_Render_Full_Path_If_Possible",
+        "Spectre.Console.Tests.Unit.TextPathTests.Should_Pop_Segments_From_Left",
+        "Spectre.Console.Tests.Unit.TextPathTests.Should_Right_Align_Correctly",
+        "Spectre.Console.Tests.Unit.TextPathTests.Should_Center_Align_Correctly"
+      ]
     },
     {
       "instance_id": "spectreconsole__spectre-console-1503",
@@ -243,16 +264,23 @@
       "language": "csharp",
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Spectre.Console.Cli.Tests/Spectre.Console.Cli.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Spectre.Console.Cli.Tests/Spectre.Console.Cli.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Root_Correctly",
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Root_Command_Correctly",
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Skip_Hidden_Commands",
+        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Branch_Correctly"
+      ]
     },
     {
-      "instance_id": "polly-1898",
+      "instance_id": "autofac__autofac-1362",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
-      "repo": "App-vNext/Polly",
+      "repo": "autofac/Autofac",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Polly.Core.Tests/Polly.Core.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Autofac.Test/Autofac.Test.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "notes": "Replaces underspecified polly-1898 whose gold test_patch coupled to unmentioned constructor signatures."
     },
     {
       "instance_id": "polly-2164",
@@ -282,13 +310,20 @@
       "custom_test_command": "dotnet test test/Polly.Core.Tests/Polly.Core.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
     },
     {
-      "instance_id": "polly-1579",
+      "instance_id": "devlooped__moq-1079",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
-      "repo": "App-vNext/Polly",
+      "repo": "devlooped/moq",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Polly.Core.Tests/Polly.Core.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test tests/Moq.Tests/Moq.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "Moq.Tests.StubExtensionsFixture.SetupProperty_retains_value_of_derived_read_write_property_that_overrides_only_setter",
+        "Moq.Tests.StubExtensionsFixture.ShouldStubPropertyWithoutInitialValue",
+        "Moq.Tests.StubExtensionsFixture.ShouldStubPropertyWithInitialValue",
+        "Moq.Tests.StubExtensionsFixture.StubsAllProperties"
+      ],
+      "notes": "Replaces underspecified polly-1579 whose gold test_patch referenced unmentioned internal ExecutionTrackingComponent."
     },
     {
       "instance_id": "restsharp__restsharp-2021",
@@ -314,8 +349,8 @@
       "language": "csharp",
       "repo": "restsharp/RestSharp",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/RestSharp.Tests.Integrated/RestSharp.Tests.Integrated.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
-      "notes": "Replaces restsharp__restsharp-2020 whose SimpleServer fixture races HttpListener.Start() asynchronously on Linux/.NET 10."
+      "custom_test_command": "dotnet test test/RestSharp.Tests.Integrated/RestSharp.Tests.Integrated.csproj --nologo --filter FullyQualifiedName~DownloadFileTests --logger trx --results-directory /workspace/.ncf-bench-results -- xunit.parallelizeTestCollections=false",
+      "notes": "Replaces restsharp__restsharp-2020 whose SimpleServer fixture races HttpListener.Start() asynchronously on Linux/.NET 10; scoped to DownloadFileTests without parallel test collections."
     },
     {
       "instance_id": "messagepack-csharp__messagepack-csharp-2022",
@@ -341,7 +376,13 @@
       "language": "csharp",
       "repo": "serilog/serilog",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Serilog.Tests/Serilog.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Serilog.Tests/Serilog.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "Serilog.Tests.Formatting.Display.MessageTemplateTextFormatterTests.UsesFormatProvider",
+        "Serilog.Tests.Formatting.Display.MessageTemplateTextFormatterTests.MessageTemplatesContainingFormatStringPropertiesRenderCorrectly",
+        "Serilog.Tests.Formatting.Json.JsonFormatterTests.JsonFormattedEventsIncludeTimestamp",
+        "Serilog.Tests.Formatting.Json.JsonFormatterTests.AnIntegerPropertySerializesAsIntegerValue"
+      ]
     },
     {
       "instance_id": "polly-2068",
@@ -400,7 +441,13 @@
       "language": "csharp",
       "repo": "autofac/Autofac",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Autofac.Specification.Test/Autofac.Specification.Test.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Autofac.Specification.Test/Autofac.Specification.Test.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "Autofac.Specification.Test.Features.StartableTests.AutoActivate_CanBeAddedToChildLifetimeScope",
+        "Autofac.Specification.Test.Features.StartableTests.AutoActivate_MultipleAutoStartFlagsOnlyStartTheComponentOnce",
+        "Autofac.Specification.Test.Features.StartableTests.AutoActivate_ResolvesComponentsAutomatically",
+        "Autofac.Specification.Test.Features.StartableTests.Startable_WhenChildScopeBegins_NewStartableComponentsAreStarted"
+      ]
     },
     {
       "instance_id": "devlooped__moq-1076",
@@ -435,13 +482,20 @@
       "notes": "Reclassify Issue1054.String_variable from fail_to_pass to pass_to_pass (captured MemberExpression vs MemberExpression already passes on BaseCommit)."
     },
     {
-      "instance_id": "ardalis__cleanarchitecture-546",
+      "instance_id": "messagepack-csharp__messagepack-csharp-2023",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
-      "repo": "ardalis/CleanArchitecture",
+      "repo": "MessagePack-CSharp/MessagePack-CSharp",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test tests/Clean.Architecture.FunctionalTests/Clean.Architecture.FunctionalTests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test tests/MessagePack.SourceGenerator.Tests/MessagePack.SourceGenerator.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "pass_to_pass": [
+        "MsgPack00xAnalyzerTests.NoMessagePackReference",
+        "MsgPack00xAnalyzerTests.MessageFormatterAttribute",
+        "MsgPack00xAnalyzerTests.InvalidMessageFormatterType",
+        "MsgPack00xAnalyzerTests.AddAttributesToMembers"
+      ],
+      "notes": "Replaces ardalis__cleanarchitecture-546 whose problem statement depended on external screenshots and unmentioned constructor signatures."
     },
     {
       "instance_id": "vuejs__core-11870",
@@ -450,7 +504,7 @@
       "language": "typescript",
       "repo": "vuejs/core",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=junit --outputFile=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "vuejs__core-11589",
@@ -459,7 +513,7 @@
       "language": "typescript",
       "repo": "vuejs/core",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=junit --outputFile=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "facebook__docusaurus-10309",
@@ -486,7 +540,7 @@
       "language": "typescript",
       "repo": "vuejs/core",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=junit --outputFile=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "axios__axios-6539",
@@ -495,7 +549,13 @@
       "language": "javascript",
       "repo": "axios/axios",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "MOCHA_FILE=/workspace/.ncf-bench-results/junit.xml npm run test:mocha -- --reporter mocha-junit-reporter"
+      "custom_test_command": "MOCHA_FILE=/workspace/.ncf-bench-results/junit.xml npm run test:mocha -- --reporter mocha-junit-reporter",
+      "pass_to_pass": [
+        "AxiosHeaders should support headers argument",
+        "AxiosHeaders set should support adding a single header",
+        "AxiosHeaders set should support adding multiple headers",
+        "AxiosHeaders set should support adding multiple headers from raw headers string"
+      ]
     },
     {
       "instance_id": "axios__axios-5085",
@@ -513,7 +573,9 @@
       "language": "typescript",
       "repo": "immutable-js/immutable-js",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "JEST_JUNIT_OUTPUT_DIR=/workspace/.ncf-bench-results JEST_JUNIT_OUTPUT_NAME=junit.xml npx jest --ci --reporters=default --reporters=jest-junit"
+      "custom_test_command": "JEST_JUNIT_OUTPUT_DIR=/workspace/.ncf-bench-results JEST_JUNIT_OUTPUT_NAME=junit.xml npx jest --ci --reporters=default --reporters=jest-junit",
+      "strip_external_images": true,
+      "problem_statement_addendum": "Inline reproduction (transcribed from the linked JSFiddle and screenshots):\n- `OrderedSet(['hello']).hashCode()` differs from `OrderedSet(['goodbye', 'hello']).remove('goodbye').hashCode()` even though both contain the same elements in the same order.\n- Similarly, `OrderedMap({ b: 'b' }).hashCode()` differs from `OrderedMap({ a: 'a', b: 'b' }).remove('a').hashCode()` and `OrderedMap({ b: 'b' }).remove('b').set('b', 'b').hashCode()`.\n- Unordered `Set` and `Map` return matching `hashCode()` values in the same scenarios."
     },
     {
       "instance_id": "sympy__sympy-24661",
@@ -642,7 +704,13 @@
       "language": "rust",
       "repo": "tokio-rs/axum",
       "test_result_format": "CargoTest",
-      "custom_test_command": "cargo test --no-fail-fast"
+      "custom_test_command": "cargo test --no-fail-fast",
+      "pass_to_pass": [
+        "routing::tests::nest::nesting_apps",
+        "routing::tests::nest::nested_url_extractor",
+        "routing::tests::nest::nested_service_sees_stripped_uri",
+        "routing::tests::nest::nested_multiple_routes"
+      ]
     },
     {
       "instance_id": "ncf-cr-csharp-001",

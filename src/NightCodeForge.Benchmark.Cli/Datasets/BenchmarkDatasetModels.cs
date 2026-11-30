@@ -76,6 +76,7 @@ public static class BenchmarkDatasetConstants
 
     public const string StatusPass = "PASS";
     public const string StatusFail = "FAIL";
+    public const string StatusWarn = "WARN";
 
     public const string ManifestSuiteName = "suite_name";
     public const string ManifestVersion = "version";
@@ -83,6 +84,8 @@ public static class BenchmarkDatasetConstants
     public const string ManifestEntries = "entries";
     public const string ManifestSource = "source";
     public const string ManifestNotes = "notes";
+    public const string ManifestStripExternalImages = "strip_external_images";
+    public const string ManifestProblemStatementAddendum = "problem_statement_addendum";
 }
 
 /// <summary>
@@ -102,6 +105,8 @@ public sealed record BenchmarkManifestEntry
     public IReadOnlyList<string>? FailToPass { get; init; }
     public IReadOnlyList<string>? PassToPass { get; init; }
     public string? Notes { get; init; }
+    public bool StripExternalImages { get; init; }
+    public string? ProblemStatementAddendum { get; init; }
 }
 
 /// <summary>
@@ -127,6 +132,7 @@ public sealed record BenchmarkInstanceValidationResult
     public string? Summary { get; init; }
     public string? ErrorMessage { get; init; }
     public long DurationMs { get; init; }
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -140,5 +146,7 @@ public sealed record BenchmarkDatasetValidationReport
     public int TotalCount => Results.Count;
     public int PassedCount => Results.Count(r => r.Passed);
     public int FailedCount => Results.Count(r => !r.Passed);
+    public int WarningCount => Results.Sum(r => r.Warnings.Count);
+    public int InstancesWithWarningsCount => Results.Count(r => r.Warnings.Count > 0);
     public bool AllPassed => Results.Count > 0 && Results.All(r => r.Passed);
 }

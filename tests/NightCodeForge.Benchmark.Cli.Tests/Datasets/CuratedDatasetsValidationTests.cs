@@ -61,6 +61,8 @@ public sealed partial class CuratedDatasetsValidationTests
             Assert.Equal(fullEntry.PipConstraints ?? [], smokeEntry.PipConstraints ?? []);
             Assert.Equal(fullEntry.FailToPass ?? [], smokeEntry.FailToPass ?? []);
             Assert.Equal(fullEntry.PassToPass ?? [], smokeEntry.PassToPass ?? []);
+            Assert.Equal(fullEntry.StripExternalImages, smokeEntry.StripExternalImages);
+            Assert.Equal(fullEntry.ProblemStatementAddendum, smokeEntry.ProblemStatementAddendum);
         }
 
         var trPy1Smoke = Assert.Single(smoke.Entries, e => e.InstanceId == "ncf-tr-py-001");
@@ -179,6 +181,57 @@ public sealed partial class CuratedDatasetsValidationTests
         var axum1934 = Assert.Single(full.Entries, e => e.InstanceId == "tokio-rs__axum-1934");
         Assert.Equal("tokio-rs/axum", axum1934.Repo);
         Assert.Contains("cargo test -p axum --lib", axum1934.CustomTestCommand);
+
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "polly-1579");
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "polly-1898");
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "ardalis__cleanarchitecture-546");
+
+        var autofac1362 = Assert.Single(full.Entries, e => e.InstanceId == "autofac__autofac-1362");
+        Assert.Equal("autofac/Autofac", autofac1362.Repo);
+        Assert.Contains("Autofac.Test.csproj", autofac1362.CustomTestCommand);
+
+        var moq1079 = Assert.Single(full.Entries, e => e.InstanceId == "devlooped__moq-1079");
+        Assert.Equal("devlooped/moq", moq1079.Repo);
+        Assert.NotEmpty(moq1079.PassToPass ?? []);
+
+        var mp2023 = Assert.Single(full.Entries, e => e.InstanceId == "messagepack-csharp__messagepack-csharp-2023");
+        Assert.Equal("MessagePack-CSharp/MessagePack-CSharp", mp2023.Repo);
+        Assert.NotEmpty(mp2023.PassToPass ?? []);
+
+        Assert.Contains("--filter FullyQualifiedName~DownloadFileTests", restSharp1962.CustomTestCommand);
+        Assert.Contains("xunit.parallelizeTestCollections=false", restSharp1962.CustomTestCommand);
+
+        foreach (var backfilledId in new[]
+                 {
+                     "spectreconsole__spectre-console-1308",
+                     "spectreconsole__spectre-console-1503",
+                     "spectreconsole__spectre-console-1513",
+                     "spectreconsole__spectre-console-1552",
+                     "serilog__serilog-1955",
+                     "autofac__autofac-1451",
+                     "axios__axios-6539",
+                     "tokio-rs__axum-691"
+                 })
+        {
+            var entry = Assert.Single(full.Entries, e => e.InstanceId == backfilledId);
+            Assert.NotEmpty(entry.PassToPass ?? []);
+        }
+
+        foreach (var vueEntry in smoke.Entries.Concat(full.Entries).Where(e => string.Equals(e.Repo, "vuejs/core", StringComparison.OrdinalIgnoreCase) && e.Category == BenchmarkProblemCategory.Implementation))
+        {
+            Assert.Contains("--reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml", vueEntry.CustomTestCommand);
+        }
+
+        var spectre1338Smoke = Assert.Single(smoke.Entries, e => e.InstanceId == "spectreconsole__spectre-console-1338");
+        var spectre1338Full = Assert.Single(full.Entries, e => e.InstanceId == "spectreconsole__spectre-console-1338");
+        var spectre1513Full = Assert.Single(full.Entries, e => e.InstanceId == "spectreconsole__spectre-console-1513");
+        var immutable2005Full = Assert.Single(full.Entries, e => e.InstanceId == "immutable-js__immutable-js-2005");
+        Assert.True(spectre1338Smoke.StripExternalImages);
+        Assert.True(spectre1338Full.StripExternalImages);
+        Assert.True(spectre1513Full.StripExternalImages);
+        Assert.True(immutable2005Full.StripExternalImages);
+        Assert.False(string.IsNullOrWhiteSpace(immutable2005Full.ProblemStatementAddendum));
+        Assert.Contains("OrderedSet", immutable2005Full.ProblemStatementAddendum, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -262,6 +315,13 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Equal("MinorFix", crRust1.ExpectedVerdict);
         Assert.Contains("r2574", crRust1.TaskSpecification, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("line-terminator", crRust1.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+
+        var crJs2 = Assert.Single(crDataset, i => i.InstanceId == "ncf-cr-js-002");
+        Assert.Equal("MinorFix", crJs2.ExpectedVerdict);
+        Assert.Contains("content-encoding", crJs2.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("lowercase", crJs2.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("HEAD", crJs2.TaskSpecification, StringComparison.Ordinal);
+        Assert.DoesNotContain("204", crJs2.TaskSpecification, StringComparison.Ordinal);
     }
 
     [Fact]

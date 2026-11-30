@@ -143,6 +143,27 @@ public static class BenchmarkDatasetManifestLoader
                 var passToPass = BenchmarkDatasetLoader.ParseOptionalStringArrayOrJsonString(item, BenchmarkDatasetConstants.FieldPassToPass, manifestPath, instanceId);
                 var notes = BenchmarkDatasetLoader.GetOptionalString(item, BenchmarkDatasetConstants.ManifestNotes, manifestPath, instanceId)?.Trim();
 
+                var stripExternalImages = false;
+                if (BenchmarkDatasetLoader.TryGetPropertyIgnoreCase(item, BenchmarkDatasetConstants.ManifestStripExternalImages, out var stripElem) &&
+                    stripElem.ValueKind != JsonValueKind.Null)
+                {
+                    stripExternalImages = stripElem.ValueKind switch
+                    {
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        _ => throw new BenchmarkDatasetException(
+                            $"Manifest entry '{instanceId}' in '{manifestPath}' has invalid boolean value for '{BenchmarkDatasetConstants.ManifestStripExternalImages}'.",
+                            manifestPath,
+                            instanceId)
+                    };
+                }
+
+                var problemStatementAddendum = BenchmarkDatasetLoader.GetOptionalString(
+                    item,
+                    BenchmarkDatasetConstants.ManifestProblemStatementAddendum,
+                    manifestPath,
+                    instanceId)?.Trim();
+
                 entries.Add(new BenchmarkManifestEntry
                 {
                     InstanceId = instanceId,
@@ -156,7 +177,9 @@ public static class BenchmarkDatasetManifestLoader
                     PipConstraints = pipConstraints,
                     FailToPass = failToPass,
                     PassToPass = passToPass,
-                    Notes = string.IsNullOrWhiteSpace(notes) ? null : notes
+                    Notes = string.IsNullOrWhiteSpace(notes) ? null : notes,
+                    StripExternalImages = stripExternalImages,
+                    ProblemStatementAddendum = string.IsNullOrWhiteSpace(problemStatementAddendum) ? null : problemStatementAddendum
                 });
                 index++;
             }
