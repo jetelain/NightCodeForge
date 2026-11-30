@@ -3,7 +3,7 @@
 > **Phase 12 Implementation Step (Extend Features - Marketing, Documentation & Demo Ergonomics)**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
 > *Companion Step:* [Step 12.51B: Live Showcase Snapshot Curator & Automated Playwright Screenshot Pipeline](STEP_12_51B_SHOWCASE_SNAPSHOT_CURATOR_AND_PLAYWRIGHT_CAPTURE.md)  
-> *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests` | *Status:* Planned
+> *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests` | *Status:* Completed
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
@@ -144,16 +144,26 @@ All timestamps in the overlay may be specified as ISO-8601 UTC timestamps or rel
 
 ## 6. Verification & Acceptance Criteria
 
-- **Startup Guard & Isolation Tests (`NightCodeForge.Web.Tests`):**
+- [x] **Startup Guard & Isolation Tests (`NightCodeForge.Web.Tests`, `NightCodeForge.Infrastructure.Tests`):**
   - Enabling showcase mode while pointing at the default live `nightcodeforge.db` or `nightcodeforge_hangfire.db` path fails fast at startup with a descriptive error and does not open or modify the live files.
   - Booting `NightCodeForge.Web --showcase --showcase-dir <tempBundle>` ignores `<ContentRoot>/config/config.json`, isolates logs/lifecycle/default-key files outside the live host directory, and succeeds with zero Hangfire server registrations (`monitoring.Servers()` is empty), no Ollama/OllamaRouter endpoint running, no Docker daemon, no WSL2 distribution, and non-existent workspace `RepositoryPath` values.
-- **State Preservation & Write Suppression Tests (`NightCodeForge.Core.Tests` / `NightCodeForge.Infrastructure.Tests` / `NightCodeForge.Web.Tests`):**
+- [x] **State Preservation & Write Suppression Tests (`NightCodeForge.Core.Tests` / `NightCodeForge.Infrastructure.Tests` / `NightCodeForge.Web.Tests`):**
   - Persisted `StageExecutionRecord` and `Conversation` rows in `StageExecutionStatus.Running` remain `Running` after showcase startup (never transitioned to `Interrupted`).
   - Persisted `docs/tasks/*.md` files on disk are not read to overwrite showcase DB tasks and are not written to during showcase startup or browsing.
   - Even when the cloned showcase DB contains `Operations.IsPaused = "true"` or `ForgeTask.IsDeferredByPause = true`, `IOperationsControlService.IsPaused` evaluates to `false`, `GetDeferredTaskCountAsync()` returns `0`, and no paused/deferred/showcase warning banner renders on `/`, `/backlog`, or `/monitoring`.
   - Guarded write adapters (`ITaskJobQueue` enqueue/delete, markdown disk sync, git mutation, `IGitHubPullRequestDeliveryService`, `IAttachmentIntakeService`, and `IIdeationConversationCoordinator` warmup/send) do not mutate external/DB state or throw unhandled silent failures; opening `/w/{workspaceId}/ideation` renders persisted ideation history read-only without invoking warmup or creating a new `Conversation`.
   - `DevQueueService` in showcase mode preserves persisted `Processing` jobs without invoking `TryDeleteStaleProcessingJob`.
-- **Hydration & UI Surface Tests (`NightCodeForge.Web.Tests`):**
+- [x] **Hydration & UI Surface Tests (`NightCodeForge.Web.Tests`):**
   - With `showcase-overlay.json`: `WorkerStateService` reports `Running` with expected active tasks; `/monitoring` renders connected gateway targets, resident models, active hero cards, and LLM/shell history streams; `/dev-queue` renders enqueued, processing, failed, and active-lock entries.
   - Without `showcase-overlay.json`: `Running` `TaskStage` DB stages/conversations populate `WorkerStateService` (while `ConversationType.Ideation` rows are excluded from active autonomous tasks), recent `ConversationTurn`/`ExecutionLog` rows still populate `/monitoring` history, and `ILlmGatewayService` still reports a connected offline-safe status.
   - `/review` renders snapshotted diffs from `PipelineDataBagKeys.ReviewFiles` even when workspace repo paths do not exist on disk, and bundled attachments in `<showcaseDir>/attachments/wks/{workspaceId}/...` preview/render via showcase `IWorkspacePathResolver` without WSL2.
+
+---
+
+## 7. Definition of Done (DoD) Checklist
+
+- [x] Opt-in `--showcase`, `--showcase-dir`, `--showcase-overlay`, and `--showcase-config` CLI/configuration isolation (`ShowcaseCommandLine`, `ShowcaseHostConfigurator`, `HostConfigurationSources`) with fail-fast live-DB protection (`ShowcaseLiveDatabaseGuard`) and isolated logs, lifecycle markers, and ephemeral API keys (`ShowcaseApiKeyStore`).
+- [x] Frozen background execution and side-effect suppression in `Program.cs` and `ShowcaseServiceCollectionExtensions` (no Hangfire servers, startup recovery, disk sync/watchers, GitHub sync, Tailscale serve, or live config/OS-keyring writes; offline/guarded adapters for `ITaskJobQueue`, `ITaskMarkdownSyncService`, `ITaskDiskSyncCoordinator`, `IGitWorkspaceManager`, `IGitSyncService`, `IGitHubPullRequestDeliveryService`, `IGitHubTokenStore`, `IApiKeySecretStore`, `IAttachmentIntakeService`, `IIdeationConversationCoordinator`, `ITaskOrchestrator`, `ILlmGatewayService`, `ILlmModelCatalogService`, `IOpenAiEndpointProbeService`, `ILlmModelPreloadService`, `ILlmConfigurationWriter`, `ITailscaleConfigurationWriter`, `ITailscaleServeService`, `IWorkspacePathResolver`, `IWslMetadataService`, and `IOperationsControlService`).
+- [x] Startup telemetry hydration (`ShowcaseTelemetryHydrator`, `ShowcaseOverlayLoader`, `ShowcaseTimestampParser`) supporting `showcase-overlay.json` and SQLite DB derivation while preserving worker badge and concurrency overrides across page refreshes (`WorkerStateService`).
+- [x] Frozen read-only `/dev-queue` visibility (`ShowcaseDevQueueService`, `DevQueueMappingHelper`, `ShowcaseWorkspaceLockProvider`) preserving persisted Hangfire processing jobs and overlay locks without purging stale processing records.
+- [x] All non-E2E unit, component, and host-process integration tests pass (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`, 7,087 passed, 0 failed).

@@ -165,6 +165,62 @@ public static class HostConfigurationSources
     }
 
     /// <summary>
+    /// Inserts <paramref name="source"/> immediately after the <c>appsettings.{environment}.json</c>
+    /// or <c>appsettings.json</c> anchor source so explicit environment variables and CLI arguments
+    /// retain higher precedence.
+    /// </summary>
+    public static void InsertAfterAppsettingsAnchor(
+        IConfigurationBuilder configuration,
+        IConfigurationSource source,
+        string? environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(source);
+        InsertAfterAppsettingsAnchor(configuration, [source], environment);
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="sourcesToInsert"/> in order immediately after the <c>appsettings.{environment}.json</c>
+    /// or <c>appsettings.json</c> anchor source so explicit environment variables and CLI arguments
+    /// retain higher precedence.
+    /// </summary>
+    public static void InsertAfterAppsettingsAnchor(
+        IConfigurationBuilder configuration,
+        IEnumerable<IConfigurationSource> sourcesToInsert,
+        string? environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(sourcesToInsert);
+
+        var items = sourcesToInsert.ToList();
+        foreach (var item in items)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+        }
+
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var sources = configuration.Sources;
+        var anchorIndex = FindAppsettingsAnchorIndex(sources, environment);
+        if (anchorIndex >= 0)
+        {
+            for (var offset = 0; offset < items.Count; offset++)
+            {
+                sources.Insert(anchorIndex + 1 + offset, items[offset]);
+            }
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            sources.Add(item);
+        }
+    }
+
+    /// <summary>
     /// Parses the file with the exact parser used by <see cref="JsonConfigurationProvider"/> so that
     /// anything accepted here can safely be handed to <c>Build()</c> (including non-object roots and
     /// case-insensitive duplicate keys, which plain <see cref="JsonDocument"/> parsing would accept).
@@ -215,6 +271,19 @@ public static class HostConfigurationSources
         string? environment)
     {
         var sources = configuration.Sources;
+        var anchorIndex = FindAppsettingsAnchorIndex(sources, environment);
+        if (anchorIndex >= 0)
+        {
+            sources.Insert(anchorIndex + 1, source);
+            return;
+        }
+
+        // No anchor found (non-Web hosts / unit tests): append the user source last.
+        sources.Add(source);
+    }
+
+    private static int FindAppsettingsAnchorIndex(IList<IConfigurationSource> sources, string? environment)
+    {
         // Prefer the environment-specific file (loaded after the base file); fall back to the base file.
         string[] anchorNames = string.IsNullOrEmpty(environment)
             ? [AppsettingsFileName]
@@ -227,14 +296,12 @@ public static class HostConfigurationSources
                 if (sources[i] is JsonConfigurationSource { Path: not null } jsonSource &&
                     string.Equals(Path.GetFileName(jsonSource.Path), anchorName, StringComparison.OrdinalIgnoreCase))
                 {
-                    sources.Insert(i + 1, source);
-                    return;
+                    return i;
                 }
             }
         }
 
-        // No anchor found (non-Web hosts / unit tests): append the user source last.
-        sources.Add(source);
+        return -1;
     }
 
     private sealed class ResilientJsonConfigurationSource : JsonConfigurationSource

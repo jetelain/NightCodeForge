@@ -62,15 +62,30 @@ public class WorkerStateService : IWorkerStateService, IDisposable
     private readonly Dictionary<int, string?> _lastTelemetryStageByTask = new();
     private WorkerStatusSnapshot _current;
     private int? _lastIdleTaskId;
+    private int? _pendingQuestionCountOverride;
+    private int? _pendingReviewCountOverride;
+    private int? _configuredWorkerCountOverride;
 
     public int? ActiveTaskId => Current.ActiveTaskId;
     public IReadOnlyList<int> ActiveTaskIds => Current.ActiveTasks.Select(t => t.TaskId).ToList();
     public IReadOnlyList<ActiveTaskSummary> ActiveTasks => Current.ActiveTasks;
     public int ActiveTaskCount => Current.ActiveTaskCount;
-    public int ConfiguredWorkerCount => Math.Clamp(
-        _llmOptions.Value?.MaxConcurrentInferenceTasks ?? LlmProviderOptions.MinConcurrentInferenceTasks,
-        LlmProviderOptions.MinConcurrentInferenceTasks,
-        LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
+    public int ConfiguredWorkerCount
+    {
+        get
+        {
+            int? overrideCount;
+            lock (_lock)
+            {
+                overrideCount = _configuredWorkerCountOverride;
+            }
+
+            return Math.Clamp(
+                overrideCount ?? _llmOptions.Value?.MaxConcurrentInferenceTasks ?? LlmProviderOptions.MinConcurrentInferenceTasks,
+                LlmProviderOptions.MinConcurrentInferenceTasks,
+                LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
+        }
+    }
     public bool IsRunning => Current.Status == WorkerExecutionStatus.Running;
     public ModelPreloadTelemetryRecord? LatestModelPreload => _telemetryService.GetLatestModelPreload();
 
@@ -532,11 +547,71 @@ public class WorkerStateService : IWorkerStateService, IDisposable
         }
     }
 
+    public void SetPendingCountOverrides(int? pendingQuestionCount, int? pendingReviewCount)
+    {
+        bool changed = false;
+        lock (_lock)
+        {
+            _pendingQuestionCountOverride = pendingQuestionCount;
+            _pendingReviewCountOverride = pendingReviewCount;
+
+            var effectiveQuestions = pendingQuestionCount ?? _current.PendingQuestionCount;
+            var effectiveReviews = pendingReviewCount ?? _current.PendingReviewCount;
+            if (_current.PendingQuestionCount != effectiveQuestions || _current.PendingReviewCount != effectiveReviews)
+            {
+                _current = _current with
+                {
+                    PendingQuestionCount = effectiveQuestions,
+                    PendingReviewCount = effectiveReviews
+                };
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            OnWorkerStateChanged?.Invoke();
+        }
+    }
+
+    public void SetConfiguredWorkerCountOverride(int? configuredWorkerCount)
+    {
+        bool changed = false;
+        lock (_lock)
+        {
+            _configuredWorkerCountOverride = configuredWorkerCount is > 0
+                ? Math.Clamp(
+                    configuredWorkerCount.Value,
+                    LlmProviderOptions.MinConcurrentInferenceTasks,
+                    LlmProviderOptions.MaxConcurrentInferenceTasksLimit)
+                : null;
+
+            var effectiveConfigured = ConfiguredWorkerCount;
+            if (_current.ConfiguredWorkerCount != effectiveConfigured)
+            {
+                _current = _current with { ConfiguredWorkerCount = effectiveConfigured };
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            OnWorkerStateChanged?.Invoke();
+        }
+    }
+
     public async Task RefreshCountsFromRepositoryAsync(ITaskRepository taskRepository, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(taskRepository);
         var (qCount, rCount) = await TaskBadgeCounter.ComputeCountsAsync(taskRepository, cancellationToken);
-        UpdatePendingCounts(qCount, rCount);
+
+        int effectiveQCount;
+        int effectiveRCount;
+        lock (_lock)
+        {
+            effectiveQCount = _pendingQuestionCountOverride ?? qCount;
+            effectiveRCount = _pendingReviewCountOverride ?? rCount;
+        }
+
+        UpdatePendingCounts(effectiveQCount, effectiveRCount);
     }
 
     public void HandleWorkerStatus(string status, int? activeTaskId, string? stageId, string hardwareTarget, string? taskTitle = null, string? branchName = null)

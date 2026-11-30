@@ -96,25 +96,25 @@ public class DevQueueService : IDevQueueService
             var activeServerIds = GetActiveServerIds(monitoring);
 
             var taskIds = new HashSet<int>();
-            ExtractTaskIds(rawUrgent, taskIds);
-            ExtractTaskIds(rawCodeReview, taskIds);
-            ExtractTaskIds(rawImplementation, taskIds);
-            ExtractTaskIds(rawTaskReview, taskIds);
-            ExtractTaskIds(rawInference, taskIds);
-            ExtractTaskIds(rawDefault, taskIds);
-            ExtractTaskIdsFromProcessing(rawProcessing, taskIds);
-            ExtractTaskIdsFromFailed(rawFailed, taskIds);
+            DevQueueMappingHelper.ExtractTaskIds(rawUrgent, taskIds);
+            DevQueueMappingHelper.ExtractTaskIds(rawCodeReview, taskIds);
+            DevQueueMappingHelper.ExtractTaskIds(rawImplementation, taskIds);
+            DevQueueMappingHelper.ExtractTaskIds(rawTaskReview, taskIds);
+            DevQueueMappingHelper.ExtractTaskIds(rawInference, taskIds);
+            DevQueueMappingHelper.ExtractTaskIds(rawDefault, taskIds);
+            DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawProcessing, taskIds);
+            DevQueueMappingHelper.ExtractTaskIdsFromFailed(rawFailed, taskIds);
 
             var taskLookup = await LoadTasksAsync(taskIds, cancellationToken);
 
-            urgentJobs.AddRange(MapEnqueued(rawUrgent, HangfireQueues.LlmUrgent, "Urgent", taskLookup));
-            codeReviewJobs.AddRange(MapEnqueued(rawCodeReview, HangfireQueues.LlmCodeReview, "Code Review", taskLookup));
-            implementationJobs.AddRange(MapEnqueued(rawImplementation, HangfireQueues.LlmImplementation, "Implementation", taskLookup));
-            taskReviewJobs.AddRange(MapEnqueued(rawTaskReview, HangfireQueues.LlmTaskReview, "Task Review", taskLookup));
-            inferenceJobs.AddRange(MapEnqueued(rawInference, HangfireQueues.LlmInference, "Queued", taskLookup));
-            utilityJobs.AddRange(MapEnqueued(rawDefault, HangfireQueues.Default, "Queued", taskLookup));
+            urgentJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawUrgent, HangfireQueues.LlmUrgent, "Urgent", taskLookup));
+            codeReviewJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawCodeReview, HangfireQueues.LlmCodeReview, "Code Review", taskLookup));
+            implementationJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawImplementation, HangfireQueues.LlmImplementation, "Implementation", taskLookup));
+            taskReviewJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawTaskReview, HangfireQueues.LlmTaskReview, "Task Review", taskLookup));
+            inferenceJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawInference, HangfireQueues.LlmInference, "Queued", taskLookup));
+            utilityJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawDefault, HangfireQueues.Default, "Queued", taskLookup));
             processingJobs.AddRange(MapProcessing(rawProcessing, taskLookup, activeServerIds));
-            failedJobs.AddRange(MapFailed(rawFailed, taskLookup));
+            failedJobs.AddRange(DevQueueMappingHelper.MapFailed(rawFailed, taskLookup));
 
             // Clean up any skipped jobs that are no longer present in Hangfire queues
             var currentEnqueuedJobIds = new HashSet<string>(
@@ -576,7 +576,7 @@ public class DevQueueService : IDevQueueService
                         continue;
                     }
 
-                    var (taskId, _, _) = ParseJobInfo(dto.Job);
+                    var (taskId, _, _) = DevQueueMappingHelper.ParseJobInfo(dto.Job);
                     if (taskId <= 0) continue;
 
                     allRawJobs.Add((q, key, dto));
@@ -600,7 +600,7 @@ public class DevQueueService : IDevQueueService
             {
                 foreach (var (currentQueue, jobId, dto) in allRawJobs)
                 {
-                    var (taskId, _, _) = ParseJobInfo(dto.Job);
+                    var (taskId, _, _) = DevQueueMappingHelper.ParseJobInfo(dto.Job);
                     if (!tasks.TryGetValue(taskId, out var task) || task == null)
                     {
                         _logger.LogCritical("Orphaned Hangfire job {JobId} in queue {Queue} references Task #{TaskId} which does not exist in the task repository; deleting orphaned job.", jobId, currentQueue, taskId);
@@ -770,52 +770,6 @@ public class DevQueueService : IDevQueueService
         }
     }
 
-    private static (int TaskId, string FallbackTitle, string FallbackStage) ParseJobInfo(Job? job)
-    {
-        if (job == null) return (0, "Background Job", "System");
-
-        int taskId = 0;
-        if (job.Args != null && job.Args.Count > 0 && job.Args[0] != null)
-        {
-            if (int.TryParse(job.Args[0].ToString(), out var parsedId))
-            {
-                taskId = parsedId;
-            }
-        }
-
-        var fallbackTitle = taskId > 0 ? $"ForgeTask #{taskId}" : job.Method.Name;
-        var fallbackStage = job.Type != null ? job.Type.Name : "Utility";
-        return (taskId, fallbackTitle, fallbackStage);
-    }
-
-    private static void ExtractTaskIds(JobList<EnqueuedJobDto> jobs, HashSet<int> taskIds)
-    {
-        foreach (var (_, jobDto) in jobs)
-        {
-            if (string.Equals(jobDto.State, "Deleted", StringComparison.OrdinalIgnoreCase)) continue;
-            var (taskId, _, _) = ParseJobInfo(jobDto.Job);
-            if (taskId > 0) taskIds.Add(taskId);
-        }
-    }
-
-    private static void ExtractTaskIdsFromProcessing(JobList<ProcessingJobDto> jobs, HashSet<int> taskIds)
-    {
-        foreach (var (_, jobDto) in jobs)
-        {
-            var (taskId, _, _) = ParseJobInfo(jobDto.Job);
-            if (taskId > 0) taskIds.Add(taskId);
-        }
-    }
-
-    private static void ExtractTaskIdsFromFailed(JobList<FailedJobDto> jobs, HashSet<int> taskIds)
-    {
-        foreach (var (_, jobDto) in jobs)
-        {
-            var (taskId, _, _) = ParseJobInfo(jobDto.Job);
-            if (taskId > 0) taskIds.Add(taskId);
-        }
-    }
-
     private async Task<Dictionary<int, ForgeTask>> LoadTasksAsync(IEnumerable<int> taskIds, CancellationToken cancellationToken)
     {
         var result = new Dictionary<int, ForgeTask>();
@@ -829,43 +783,6 @@ public class DevQueueService : IDevQueueService
         }
 
         return result;
-    }
-
-    private static IEnumerable<QueuedJobItem> MapEnqueued(
-        JobList<EnqueuedJobDto> jobs,
-        string queueName,
-        string status,
-        IReadOnlyDictionary<int, ForgeTask> tasks)
-    {
-        foreach (var (key, dto) in jobs)
-        {
-            if (string.Equals(dto.State, "Deleted", StringComparison.OrdinalIgnoreCase)) continue;
-            var (taskId, fallbackTitle, fallbackStage) = ParseJobInfo(dto.Job);
-            var title = fallbackTitle;
-            var stage = fallbackStage;
-            var priority = TaskPriority.Normal;
-
-            if (taskId > 0 && tasks.TryGetValue(taskId, out var task))
-            {
-                title = task.Title;
-                stage = !string.IsNullOrWhiteSpace(task.CurrentStageId) ? task.CurrentStageId : "Queued";
-                priority = task.Priority;
-            }
-            else if (queueName == HangfireQueues.LlmUrgent)
-            {
-                priority = TaskPriority.Critical;
-            }
-
-            yield return new QueuedJobItem(
-                key,
-                queueName,
-                taskId,
-                title,
-                stage,
-                dto.EnqueuedAt ?? DateTime.UtcNow,
-                status,
-                priority);
-        }
     }
 
     private static HashSet<string> GetActiveServerIds(IMonitoringApi monitoring)
@@ -892,7 +809,7 @@ public class DevQueueService : IDevQueueService
         }
 
         var procTaskIds = new HashSet<int>();
-        ExtractTaskIdsFromProcessing(rawProcessing, procTaskIds);
+        DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawProcessing, procTaskIds);
         var procTasks = await LoadTasksAsync(procTaskIds, cancellationToken);
         var activeServerIds = GetActiveServerIds(monitoring);
         _ = MapProcessing(rawProcessing, procTasks, activeServerIds).ToList();
@@ -911,7 +828,7 @@ public class DevQueueService : IDevQueueService
                 continue;
             }
 
-            var (taskId, fallbackTitle, fallbackStage) = ParseJobInfo(dto.Job);
+            var (taskId, fallbackTitle, fallbackStage) = DevQueueMappingHelper.ParseJobInfo(dto.Job);
             var isServerDead = activeServerIds.Count > 0
                 && !string.IsNullOrWhiteSpace(dto.ServerId)
                 && !activeServerIds.Contains(dto.ServerId);
@@ -1009,36 +926,6 @@ public class DevQueueService : IDevQueueService
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Best-effort cleanup of stale Hangfire Processing job {JobId} failed.", jobId);
-        }
-    }
-
-    private static IEnumerable<QueuedJobItem> MapFailed(
-        JobList<FailedJobDto> jobs,
-        IReadOnlyDictionary<int, ForgeTask> tasks)
-    {
-        foreach (var (key, dto) in jobs)
-        {
-            var (taskId, fallbackTitle, fallbackStage) = ParseJobInfo(dto.Job);
-            var title = fallbackTitle;
-            var stage = fallbackStage;
-            var priority = TaskPriority.Normal;
-
-            if (taskId > 0 && tasks.TryGetValue(taskId, out var task))
-            {
-                title = task.Title;
-                stage = !string.IsNullOrWhiteSpace(task.CurrentStageId) ? task.CurrentStageId : "Failed";
-                priority = task.Priority;
-            }
-
-            yield return new QueuedJobItem(
-                key,
-                "failed",
-                taskId,
-                title,
-                stage,
-                dto.FailedAt ?? DateTime.UtcNow,
-                "Failed",
-                priority);
         }
     }
 }
