@@ -20,7 +20,7 @@ public sealed class ShowcaseDevQueueService : IDevQueueService
     private const int EnqueuedJobsSnapshotLimit = 100;
     private const int ProcessingJobsSnapshotLimit = 50;
     private const int FailedJobsSnapshotLimit = 50;
-    private const string ProcessingQueueName = "processing";
+    private const string ProcessingQueueName = QueuedJobItem.ProcessingQueueName;
     private const string ProcessingFallbackStage = "Processing";
     private const string RunningJobStatus = "Running";
 

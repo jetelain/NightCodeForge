@@ -190,9 +190,11 @@
     <div class="proposal-card-footer">
         @if (Proposal.IsAdded)
         {
+            var linkedTask = WorkspaceTasks?.FirstOrDefault(t => t.Id == Proposal.CreatedTaskId);
+            var linkedStatusLabel = linkedTask?.Status.ToString() ?? nameof(TaskOverallStatus.Suggested);
             <div class="proposal-success-box">
                 <span class="success-icon">✅</span>
-                <span class="success-text">Added as ForgeTask #@Proposal.CreatedTaskId (Suggested)</span>
+                <span class="success-text">Added as ForgeTask #@Proposal.CreatedTaskId (@linkedStatusLabel)</span>
                 <a href="backlog" class="forge-btn forge-btn-outline font-mono backlog-link">View in Backlog ➔</a>
             </div>
         }

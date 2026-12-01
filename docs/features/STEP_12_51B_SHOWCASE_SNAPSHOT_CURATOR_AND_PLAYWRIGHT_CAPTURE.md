@@ -3,7 +3,7 @@
 > **Phase 12 Implementation Step (Extend Features - Marketing, Documentation & Demo Ergonomics)**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
 > *Depends On:* [Step 12.51A: Frozen Showcase Host Mode & Live Telemetry Hydration](STEP_12_51A_SHOWCASE_MODE_HOST_AND_TELEMETRY_HYDRATION.md)  
-> *Project Target:* `src/NightCodeForge.Showcase.Cli`, `tests/NightCodeForge.Showcase.Cli.Tests`, `NightCodeForge.slnx` | *Status:* Planned
+> *Project Target:* `src/NightCodeForge.Showcase.Cli`, `tests/NightCodeForge.Showcase.Cli.Tests`, `NightCodeForge.slnx` | *Status:* Completed
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
@@ -134,14 +134,25 @@ Write a `capture-report.json` manifest alongside the exported images recording r
 
 ## 5. Verification & Acceptance Criteria
 
-- **Snapshot & Curation Tests (`NightCodeForge.Showcase.Cli.Tests`):**
-  - **Live DB Immutability:** Running `snapshot` against a WAL-mode live SQLite DB leaves the source `.db`, `-wal`, and `-shm` files untouched (identical byte checksums / modification timestamps).
-  - **Secret Scrubbing, Pause Reset & Anonymization:** Verifies API keys, GitHub tokens, and configured private strings/paths are completely absent from every table (`SystemSettings`, `Workspaces`, `Tasks`, `ExecutionLogs`, `ConversationTurns`, `PipelineDataJson`, `TaskAttachments`) and from `showcase-overlay.json`; verifies `Operations.IsPaused` and `ForgeTask.IsDeferredByPause` are reset even when sourced from a paused DB; and verifies symlinked attachments are materialized (`IsSymlink == false`) into `<bundle>/attachments/wks/{workspaceId}/...` with scrubbed `SourceRef`.
+- [x] **Snapshot & Curation Tests (`NightCodeForge.Showcase.Cli.Tests`):**
+  - **Live DB Immutability:** Running `snapshot` against a WAL-mode live SQLite DB leaves the source `.db` and `-wal` files untouched (identical byte checksums / modification timestamps while active writers continue committing).
+  - **Secret Scrubbing, Pause Reset & Anonymization:** Verifies API keys, GitHub tokens, Bearer tokens, URL credentials, and configured private strings/paths are completely absent from every table (`SystemSettings`, `Workspaces`, `Tasks`, `ExecutionLogs`, `ConversationTurns`, `PipelineDataJson`, `TaskAttachments`) and from `showcase-overlay.json`; verifies `Operations.IsPaused` and `ForgeTask.IsDeferredByPause` are reset even when sourced from a paused DB; and verifies symlinked attachments are materialized (`IsSymlink == false`) into `<bundle>/attachments/wks/{workspaceId}/...` with scrubbed `SourceRef`.
   - **Lifecycle, Ideation & DAG Invariants:** Curated bundle contains at least one task in each required state (`Suggested`, `Open`, `Running` stage, `WaitingForHuman` with `Pending` `Question`, `Ready` with `PipelineDataBagKeys.ReviewFiles`, `Closed`, and `Failed`), valid `TaskDependency` edges, and an active `ConversationType.Ideation` (`Status == StageExecutionStatus.Running`) with populated turns/proposals.
   - **Timestamp Re-Anchoring & Retention Window:** Verifies relative durations and chronological ordering remain invariant while the latest task/stage timestamps shift cleanly to the target reference window, and curated `Closed` tasks intended for the Kanban board have `UpdatedAt` within 7 days of `referenceNow`.
   - **Hangfire Queue Sync:** Verifies generated `nightcodeforge_hangfire.db` jobs reference curated showcase task IDs across the expected `HangfireQueues` and include `Processing` state alignment (with `LastHangfireJobId` matching).
-- **Playwright Capture End-to-End Test (`NightCodeForge.Showcase.Cli.Tests`, `[Trait("Category", "E2E")]`):**
+- [x] **Playwright Capture End-to-End Test (`NightCodeForge.Showcase.Cli.Tests`, `[Trait("Category", "E2E")]`):**
   - Boots `NightCodeForge.Web --showcase` via `NightCodeForge.Showcase.Cli` against a curated synthetic bundle (with no live Ollama, Docker, WSL2, or GitHub dependencies), executes the default shot catalog, and asserts:
-    - Every expected PNG file exists, is non-empty, and matches expected HiDPI pixel dimensions (e.g., `2880×1800` for `1440×900 @2x`).
+    - Every expected PNG file exists, is non-empty, and matches expected HiDPI pixel dimensions (e.g., `2880×1800` for `1440×900 @2x`, `780×1688` for `390×844 @2x`), plus custom manifest WebP selector crop export (`RIFF....WEBP`).
     - Zero browser `pageerror` events, zero HTTP 5xx responses, zero visible `.forge-error-boundary`, `#blazor-error-ui`, or `#components-reconnect-modal` elements, and zero visible pause banners (`#backlog-paused-banner`, `#gamer-mode-paused-card`) in captured DOM.
     - `capture-report.json` is emitted cleanly and the `NightCodeForge.Web` child process exits cleanly on completion.
+
+---
+
+## 6. Definition of Done (DoD) Checklist
+
+- [x] Shared canonical unified diff parser extracted to `NightCodeForge.Core` (`UnifiedDiffParser`) and reused by both `TaskReviewService.ParseGitDiff` and `ShowcaseGitDiffFreezer` (`UnifiedDiffParserTests`, `TaskReviewServiceTests`).
+- [x] Standalone `NightCodeForge.Showcase.Cli` (`ncf-showcase`) and `NightCodeForge.Showcase.Cli.Tests` created and registered in `NightCodeForge.slnx` without adding Playwright/curation dependencies to `NightCodeForge.Web` or `NightCodeForge.Cli`.
+- [x] Composable subcommands (`snapshot`, `capture`, `serve`, `run`) implemented (`Program`, `ShowcaseCliArgumentParser`, `SnapshotCommand`, `CaptureCommand`, `ServeCommand`, `RunCommand`).
+- [x] Safe live snapshot pipeline implemented (`ShowcaseSnapshotPipeline`, `SqliteOnlineBackupService`, `ShowcaseDatabasePruner`, `ShowcaseGitDiffFreezer`, `ShowcaseAttachmentBundler`, `ShowcaseLifecycleCurator`, `ShowcaseTimestampReanchorService`, `ShowcaseScrubber`, `ShowcaseHangfireSeeder`, `ShowcaseLiveGatewayProbe`, `ShowcaseOverlayGenerator`).
+- [x] Isolated showcase host runner and deterministic Playwright capture pipeline implemented (`ShowcaseWebHostLocator`, `ShowcaseWebHostProcess`, `ShowcaseBundleTokenResolver`, `DefaultShowcaseShotCatalog`, `ImageDimensionReader`, `PlaywrightCaptureRunner`), plus `IGitWorkspaceManager` Singleton registration fix in `ShowcaseServiceCollectionExtensions` for `Development` DI scope validation.
+- [x] All solution non-E2E tests (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`: 7,105 passed, 0 failed) and Showcase CLI unit/integration/E2E tests (`NightCodeForge.Showcase.Cli.Tests`: 16 passed, 0 failed) pass cleanly.

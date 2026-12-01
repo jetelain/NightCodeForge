@@ -67,7 +67,7 @@ public static class ShowcaseServiceCollectionExtensions
         services.AddSingleton<ITaskMarkdownSyncService, ShowcaseTaskMarkdownSyncService>();
 
         services.RemoveAll<IGitWorkspaceManager>();
-        services.AddScoped<IGitWorkspaceManager, ShowcaseGitWorkspaceManager>();
+        services.AddSingleton<IGitWorkspaceManager, ShowcaseGitWorkspaceManager>();
 
         services.RemoveAll<IGitHubPullRequestDeliveryService>();
         services.AddScoped<IGitHubPullRequestDeliveryService, ShowcaseGitHubPullRequestDeliveryService>();

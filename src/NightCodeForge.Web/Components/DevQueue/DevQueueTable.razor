@@ -139,19 +139,21 @@
                                     <span class="text-muted">@job.StageId</span>
                                 </td>
                                 <td data-label="Enqueued" class="text-secondary">
-                                    <div>@job.EnqueuedAt.ToString("HH:mm:ss")</div>
                                     @{
-                                        var wait = DateTime.UtcNow - job.EnqueuedAt;
-                                        if (wait.TotalSeconds >= 1)
-                                        {
-                                            <div style="font-size: 0.75rem; color: var(--text-muted);">
-                                                @FormatAge(wait) wait
-                                            </div>
-                                        }
+                                        var enqueuedUtc = QueuedJobItem.NormalizeUtc(job.EnqueuedAt);
+                                        var wait = DateTime.UtcNow - enqueuedUtc;
+                                    }
+                                    <div>@QueuedJobItem.FormatLocalTime(job.EnqueuedAt)</div>
+                                    @if (wait.TotalSeconds >= 1)
+                                    {
+                                        <div style="font-size: 0.75rem; color: var(--text-muted);">
+                                            @FormatAge(wait) wait
+                                        </div>
                                     }
                                 </td>
                                 <td data-label="Actions" class="text-end">
-                                    @if (job.QueueName != HangfireQueues.LlmUrgent)
+                                    @if (job.QueueName != HangfireQueues.LlmUrgent &&
+                                         !string.Equals(job.QueueName, QueuedJobItem.ProcessingQueueName, StringComparison.OrdinalIgnoreCase))
                                     {
                                         <button class="forge-btn forge-btn-sm forge-btn-outline-danger me-2"
                                                 style="font-size: 0.8rem; padding: 0.25rem 0.65rem; border-radius: var(--radius-sm);"

@@ -173,6 +173,30 @@ public class IdeationProposalCardTests : BunitContext
     }
 
     [Fact]
+    public void WhenAdded_AndTaskPresentInWorkspaceTasks_DisplaysActualTaskStatus()
+    {
+        var proposal = new IdeationProposalViewModel
+        {
+            Title = "Track per-model cost",
+            IsAdded = true,
+            CreatedTaskId = 178
+        };
+
+        var workspaceTasks = new List<ForgeTask>
+        {
+            new() { Id = 178, Title = "Track per-model cost", Status = TaskOverallStatus.Open }
+        };
+
+        var cut = Render<IdeationProposalCard>(parameters => parameters
+            .Add(p => p.Proposal, proposal)
+            .Add(p => p.WorkspaceTasks, workspaceTasks));
+
+        var banner = cut.Find(".proposal-success-box");
+        Assert.Contains("Added as ForgeTask #178 (Open)", banner.TextContent);
+        Assert.DoesNotContain("(Suggested)", banner.TextContent);
+    }
+
+    [Fact]
     public void ClickDismiss_TriggersCallback()
     {
         var proposal = new IdeationProposalViewModel

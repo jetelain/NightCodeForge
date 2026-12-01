@@ -224,6 +224,7 @@ public class ShowcaseUiRenderingTests : BunitContext
         Assert.Contains("Gateway Connected", clusterCut.Markup);
         Assert.Contains("rtx-4090", clusterCut.Markup);
         Assert.Contains("qwen3-coder:32b", clusterCut.Markup);
+        Assert.Equal("OllamaRouter Cluster & VRAM Monitor", clusterCut.Find("h3.or-title").TextContent.Trim());
 
         var navCut = Render<TopNavBar>();
         Assert.Empty(navCut.FindAll("#nav-btn-retry-deferred"));

@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
@@ -22,7 +21,7 @@ public interface ITaskReviewService
     bool ShouldDisplayConflictResolvedBanner(TaskReviewSnapshot snapshot);
 }
 
-public partial class TaskReviewService : ITaskReviewService
+public class TaskReviewService : ITaskReviewService
 {
     private readonly ITaskRepository _taskRepository;
     private readonly IWorkspaceRepository _workspaceRepository;
@@ -32,9 +31,6 @@ public partial class TaskReviewService : ITaskReviewService
     private readonly ITaskOrchestrator _taskOrchestrator;
     private readonly ITaskMarkdownSyncService _markdownSyncService;
     private readonly ILogger<TaskReviewService> _logger;
-
-    [GeneratedRegex(@"^diff --git a/(?<oldPath>.+?) b/(?<newPath>.+?)\r?$", RegexOptions.Multiline)]
-    private static partial Regex DiffHeaderRegex();
 
     public TaskReviewService(
         ITaskRepository taskRepository,
@@ -315,76 +311,6 @@ public partial class TaskReviewService : ITaskReviewService
         }
     }
 
-    public static IReadOnlyList<FileDiffSummary> ParseGitDiff(string diffText)
-    {
-        var results = new List<FileDiffSummary>();
-        if (string.IsNullOrWhiteSpace(diffText)) return results;
-
-        diffText = diffText.Replace("\r\n", "\n").Replace('\r', '\n');
-
-        var fileSections = Regex.Split(diffText, @"(?=^diff --git )", RegexOptions.Multiline);
-
-        foreach (var section in fileSections)
-        {
-            if (string.IsNullOrWhiteSpace(section) || !section.StartsWith("diff --git")) continue;
-
-            var match = DiffHeaderRegex().Match(section);
-            var filePath = match.Success ? match.Groups["newPath"].Value.Trim() : "file.txt";
-
-            var isNewFile = section.Contains("new file mode");
-            var isDeletedFile = section.Contains("deleted file mode");
-            var isRenamedFile = section.Contains("rename to ") || section.Contains("similarity index ");
-
-            var changeType = isNewFile ? FileChangeType.Added
-                : isDeletedFile ? FileChangeType.Deleted
-                : isRenamedFile ? FileChangeType.Renamed
-                : FileChangeType.Modified;
-
-            var lines = section.Split('\n');
-            var oldBuilder = new System.Text.StringBuilder();
-            var newBuilder = new System.Text.StringBuilder();
-            int additions = 0;
-            int deletions = 0;
-
-            bool inHunk = false;
-            foreach (var rawLine in lines)
-            {
-                var line = rawLine.TrimEnd('\r');
-                if (line.StartsWith("@@"))
-                {
-                    inHunk = true;
-                    continue;
-                }
-
-                if (!inHunk) continue;
-
-                if (line.StartsWith("+") && !line.StartsWith("+++"))
-                {
-                    additions++;
-                    newBuilder.AppendLine(line.Length > 1 ? line[1..] : string.Empty);
-                }
-                else if (line.StartsWith("-") && !line.StartsWith("---"))
-                {
-                    deletions++;
-                    oldBuilder.AppendLine(line.Length > 1 ? line[1..] : string.Empty);
-                }
-                else if (line.StartsWith(" "))
-                {
-                    var content = line.Length > 1 ? line[1..] : string.Empty;
-                    oldBuilder.AppendLine(content);
-                    newBuilder.AppendLine(content);
-                }
-            }
-
-            results.Add(new FileDiffSummary(
-                Path: filePath,
-                ChangeType: changeType,
-                Additions: additions,
-                Deletions: deletions,
-                OldContent: oldBuilder.ToString().TrimEnd('\r', '\n'),
-                NewContent: newBuilder.ToString().TrimEnd('\r', '\n')));
-        }
-
-        return results;
-    }
+    public static IReadOnlyList<FileDiffSummary> ParseGitDiff(string diffText) =>
+        UnifiedDiffParser.Parse(diffText);
 }

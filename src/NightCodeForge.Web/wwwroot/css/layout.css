@@ -379,6 +379,15 @@
     border-color: var(--border-subtle);
 }
 
+.nav-new-task-btn {
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.82rem;
+}
+
 /* Main Content Canvas */
 .forge-main-content {
     grid-row: 2;
@@ -740,6 +749,8 @@
         flex: 1 1 auto;
         min-width: 0;
         min-height: 44px;
+        overflow: hidden;
+        padding: 0.25rem 0.45rem;
     }
 
     .workspace-dropdown {
@@ -806,7 +817,8 @@
 
 @media (max-width: 479.98px) {
     #nav-btn-new-task,
-    #nav-btn-retry-deferred {
+    #nav-btn-retry-deferred,
+    .workspace-select-wrapper .forge-btn-icon-addon {
         display: none;
     }
 }

@@ -29,7 +29,7 @@ public class DevQueueService : IDevQueueService
     private const int FailedJobsSnapshotLimit = 50;
     private const int StaleProcessingPurgeLimit = 100;
     private const int ReorderEnqueuedScanLimit = 1000;
-    private const string ProcessingQueueName = "processing";
+    private const string ProcessingQueueName = QueuedJobItem.ProcessingQueueName;
     private const string ProcessingFallbackStage = "Processing";
     private const string RunningJobStatus = "Running";
 
