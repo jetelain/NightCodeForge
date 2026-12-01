@@ -20,7 +20,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 | :--- | :--- | :--- | :--- |
 | **11.43C** | [⚡ Step 11.43C: `Pmad.AI` Opt-In SLM Delegating Chat Clients (`ToolCallHealing`, `ToolLoopCircuitBreaker`, `ThinkingTraceCompaction` & `ToolResultCompaction`)](STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) | Expose four opt-in (`default: false`) flags on `LocalOptimizationFlags` (`ToolCallHealing`, `ToolLoopCircuitBreaker`, `ThinkingTraceCompaction`, `ToolResultCompaction`) tailored for small local LLMs ($\le 8\text{B}$–$14\text{B}$), wiring `ToolCallHealingChatClient`, `ToolLoopCircuitBreakerChatClient`, `ThinkingTraceCompactionChatClient`, and `ToolResultCompactionChatClient` into the `IChatClient` pipeline (`MutateInPlace = false`) alongside Settings UI toggles and transcript frontmatter metadata. | Deferred (v0.2) |
 | **11.49B** | [🧹 Step 11.49B: Retire `CancellationAwareStream` Workaround Upon `OllamaSharp` PR #400 Upgrade](STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md) | Once upstream [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400) (passing `CancellationToken` to `StreamReader.ReadLineAsync` on `.NET 7+`) is released on NuGet, upgrade `OllamaSharp`, delete `CancellationAwareStream` / `CancellationAwareHttpContent`, remove ambient `CancellationToken` propagation from `StreamingCancellationScope`, and verify `StreamingIdleWatchdogIntegrationTests` pass natively. | Proposed (Blocked on upstream release) |
-| **11.70** | [🛡️ Step 11.70: Detect Empty Assistant Turns & `FinishReason.Length` + Drop `MaxOutputTokens` Generation](STEP_11_70_EMPTY_ASSISTANT_TURN_TRUNCATION_AND_DROP_MAX_OUTPUT_TOKENS.md) | Detect `ChatFinishReason.Length` and empty assistant passes across streaming/non-streaming Crucible paths (preventing silent `Completed` exits and `UsageContent`-only history pollution), and remove `MaxOutputTokens` / `max_tokens` / `num_predict` generation codebase-wide while preserving context compaction `ReserveTokens` headroom. | Ready for Implementation |
 
 ---
 
@@ -40,17 +39,10 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
   - [ ] Remove `docs/fixes/OLLAMASHARP_STREAMING_CANCELLATION_PR_SPEC.md`.
   - [ ] Verify all `StreamingIdleWatchdogIntegrationTests` and non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
-- [ ] **Step 11.70 (Detect Empty Assistant Turns & `FinishReason.Length` + Drop `MaxOutputTokens` Generation):**
-  - [ ] Track `FinishReason` across both streaming (`AgentResponseUpdate.FinishReason`) and non-streaming (`AgentResponse.FinishReason`) passes in `CrucibleAgentHarness`, scoped to the final model call of each pass.
-  - [ ] Detect empty assistant passes distinctly from prior `chatHistory` messages and trigger the continuation-nudge / fail-fast circuit-breaker flow in `CrucibleAgentHarness` and `InterruptedGenerationDetector`.
-  - [ ] Prevent `PerServiceCallChatHistoryPersistingChatClient` from persisting `UsageContent`-only / empty assistant messages and enforce clean chat history alternation before injecting `TruncationContinuationPrompt`.
-  - [ ] Remove `MaxOutputTokens` / `max_tokens` / `num_predict` generation and configuration across `Core`, `Agents`, `Infrastructure` (with forward EF Core migration), `Installer`, `Web`, and `Benchmark.Cli`, while keeping `CrucibleCompactionOptions.ReserveTokens` and `TriggerThresholdTokens` intact.
-  - [ ] Add/update unit and integration tests across affected test projects and verify all tests pass (including E2E).
-
 ---
 
 ## 4. Completed Fixes Archive
 
-All 61 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.66`) are archived in:
+All 62 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.70`) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)

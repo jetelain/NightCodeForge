@@ -3,7 +3,7 @@
 > **Feature Implementation Step (Part 1 of 2 — Read-Only Git Ref Tree & File Inspector Page)**  
 > *Parent Plan:* [Features & Integrations Roadmap](../../features/README.md)  
 > *Companion Step:* [Step 12.46B: Context-Aware Markdown Link Builder & Unified UI Integration](STEP_12_46B_CONTEXT_AWARE_MARKDOWN_LINK_BUILDER.md)  
-> *Related Steps:* [Step 12.41: Full-Page Agent Memory Explorer](STEP_12_41_WORKSPACE_MEMORY_PAGE_AND_IDEATION_CLEANUP_PROMPTS.md) *(Implemented)* | [Step 12.40: Tool Output & File Read Binary Content Guard](../../features/STEP_12_40_TOOL_OUTPUT_BINARY_CONTENT_GUARD.md) *(Planned)* | [Step 12.44: CSS Architecture Rationalization & Scoped Styles](../../features/STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) *(Planned)*  
+> *Related Steps:* [Step 12.41: Full-Page Agent Memory Explorer](STEP_12_41_WORKSPACE_MEMORY_PAGE_AND_IDEATION_CLEANUP_PROMPTS.md) *(Implemented)* | [Step 12.40: Tool Output & File Read Binary Content Guard](STEP_12_40_TOOL_OUTPUT_BINARY_CONTENT_GUARD.md) *(Completed)* | [Step 12.44: CSS Architecture Rationalization & Scoped Styles](STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) *(Completed)*  
 > *Target Components:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests` | *Status:* Completed | *Target Framework:* .NET 10 (C# 13)  
 > *Aligns With:* [AGENTS.md](../../../AGENTS.md), [docs/PLAN.md](../../PLAN.md)
 >
@@ -89,7 +89,7 @@ Provide a dedicated read-only repository browsing service backed exclusively by 
      - Check blob byte size via `git cat-file -s` (or the `ls-tree -l` size) before loading file bytes.
      - Enforce a named maximum preview byte threshold (consistent with UI preview budgets, e.g., 512 KB–1 MB). If the blob exceeds the limit, do not load its content into memory; return structured metadata indicating the file is oversized along with its exact byte size.
    - **Binary Content Detection (Shared Core Guard):**
-     - Inspect raw bytes returned by `git show <ref>:<path>` (via the binary-safe raw-byte Git capture path) for NUL bytes outside valid UTF-16/UTF-32 BOM-decoded text, non-printable ASCII control-character density, and invalid UTF-8 / `U+FFFD` replacement-character density (aligned with the heuristics specified in [Step 12.40](../../features/STEP_12_40_TOOL_OUTPUT_BINARY_CONTENT_GUARD.md), with zero false positives on empty files or valid multilingual UTF-8 text).
+     - Inspect raw bytes returned by `git show <ref>:<path>` (via the binary-safe raw-byte Git capture path) for NUL bytes outside valid UTF-16/UTF-32 BOM-decoded text, non-printable ASCII control-character density, and invalid UTF-8 / `U+FFFD` replacement-character density (aligned with the heuristics specified in [Step 12.40](STEP_12_40_TOOL_OUTPUT_BINARY_CONTENT_GUARD.md), with zero false positives on empty files or valid multilingual UTF-8 text).
      - Because Step 12.40 is still planned, place the reusable raw-byte binary detection helper in `NightCodeForge.Core` with unit tests in `NightCodeForge.Core.Tests` so Step 12.40 can build on or share it without duplication.
      - When binary content is detected, return a structured binary-file result (without decoded garbled text) so the UI displays a clear binary preview notice and metadata.
    - **Fail-Fast Domain Exceptions:**
@@ -137,7 +137,7 @@ Provide a dedicated read-only repository browsing service backed exclusively by 
      - When `path` is empty or targets a directory (`tree`), render a clean directory table showing entries (name, type icon, size) clickable to drill down.
      - Render clear, accessible inline notices for binary files, oversized files, symlinks, submodules, missing refs, or missing file paths while keeping the branch selector and directory tree functional.
    - **Styling Alignment:**
-     - Define viewer styles in [`wwwroot/css/app.css`](../../../src/NightCodeForge.Web/wwwroot/css/app.css) using tokens from [`wwwroot/css/theme.css`](../../../src/NightCodeForge.Web/wwwroot/css/theme.css) (consistent with the current non-isolated stylesheet architecture while [Step 12.44](../../features/STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) remains planned).
+     - Define viewer styles in [`wwwroot/css/app.css`](../../../src/NightCodeForge.Web/wwwroot/css/app.css) using tokens from [`wwwroot/css/theme.css`](../../../src/NightCodeForge.Web/wwwroot/css/theme.css) (consistent with the current non-isolated stylesheet architecture while [Step 12.44](STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) was planned).
 
 ### 3.3 UI & Presentation Separation & `AGENTS.md` Constraints
 

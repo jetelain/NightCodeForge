@@ -2,7 +2,7 @@
 
 > **Feature Implementation Step — Settings UX Rationalization & Self-Contained Difficulty Inheritance**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
-> *Related Steps:* [Step 12.5B: Task Difficulty & Role Escalation Matrix](../archive/phase-12/STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md) | [Step 12.44: CSS Architecture Rationalization & Scoped Styles](STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) | [Step 12.48: OpenRouter Model Grouping & Capability Filtering](STEP_12_48_INSTALLER_OPENROUTER_MODEL_GROUPING_AND_FILTERING.md) | [Step 12.49A: Hot-Swap LLM Provider & Live Options Reload](STEP_12_49A_HOT_SWAP_LLM_PROVIDER_AND_LIVE_OPTIONS_RELOAD.md)  
+> *Related Steps:* [Step 12.5B: Task Difficulty & Role Escalation Matrix](STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md) | [Step 12.44: CSS Architecture Rationalization & Scoped Styles](STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) | [Step 12.48: OpenRouter Model Grouping & Capability Filtering](STEP_12_48_INSTALLER_OPENROUTER_MODEL_GROUPING_AND_FILTERING.md) | [Step 12.49A: Hot-Swap LLM Provider & Live Options Reload](../../features/STEP_12_49A_HOT_SWAP_LLM_PROVIDER_AND_LIVE_OPTIONS_RELOAD.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md)  
 > *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests`  
 > *Status:* Implemented (Pending E2E Verification) | *Target Framework:* .NET 10 (C# 13)
