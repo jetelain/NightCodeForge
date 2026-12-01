@@ -112,44 +112,63 @@ public class Step125BDifficultyPersistenceTests : IDisposable
     }
 
     [Fact]
-    public async Task EnsureDefaultGlobalAgentProfilesAsync_BackfillsNullDifficultyOverridesOnExistingProfiles()
+    public async Task EnsureDefaultGlobalAgentProfilesAsync_PreservesClearedDifficultyOverridesAcrossRestarts()
     {
-        var triageTemplate = AgentProfile.CreateStandardGlobalProfiles("coder-32b").Single(p => p.Id == StandardStageIds.Triage);
-        var ideationTemplate = AgentProfile.CreateDefaultIdeationProfile(null, "coder-32b");
+        var factory = new AppDbContextFactory(_options);
+        var wsRepo = new EfCoreWorkspaceRepository(factory);
 
         await using (var db = new AppDbContext(_options))
         {
-            // Seed pre-12.5B profiles with DifficultyOverrides == null
-            db.AgentProfiles.AddRange(
-                triageTemplate,
-                ideationTemplate,
-                new AgentProfile { Id = StandardStageIds.TaskReview, WorkspaceId = null, Name = "Arch", ModelName = "arch-122b", ThinkingEffort = ThinkingEffort.High },
-                new AgentProfile { Id = StandardStageIds.Implementation, WorkspaceId = null, Name = "Coder", ModelName = "coder-32b", ThinkingEffort = ThinkingEffort.Medium },
-                new AgentProfile { Id = StandardStageIds.CodeReviewAndFix, WorkspaceId = null, Name = "Reviewer", ModelName = "arch-122b", ThinkingEffort = ThinkingEffort.High });
-            await db.SaveChangesAsync();
-        }
-
-        await using (var db2 = new AppDbContext(_options))
-        {
-            await db2.EnsureDefaultGlobalAgentProfilesAsync(new DefaultLlmProviderOptions(
+            await db.EnsureDefaultGlobalAgentProfilesAsync(new DefaultLlmProviderOptions(
                 DefaultModelId: "coder-32b",
                 ArchitectModelId: "arch-122b",
                 ExpertHarnessId: StandardHarnessIds.Acp,
                 ExpertModelId: "claude-opus-5-5"));
-
-            var impl = await db2.AgentProfiles.FindAsync(StandardStageIds.Implementation);
-            var triage = await db2.AgentProfiles.FindAsync(StandardStageIds.Triage);
-
-            Assert.NotNull(impl?.DifficultyOverrides);
-            Assert.Equal("arch-122b", impl!.DifficultyOverrides![TaskDifficulty.Difficult].ModelName);
-            Assert.Equal(StandardHarnessIds.Acp, impl.DifficultyOverrides[TaskDifficulty.Expert].HarnessId);
-            Assert.Equal("claude-opus-5-5", impl.DifficultyOverrides[TaskDifficulty.Expert].ModelName);
-            Assert.Null(triage?.DifficultyOverrides);
         }
+
+        // User clears all difficulty overrides on Implementation and TaskReview and saves
+        await using (var dbUpdate = new AppDbContext(_options))
+        {
+            var impl = await dbUpdate.AgentProfiles.FindAsync(StandardStageIds.Implementation);
+            var taskReview = await dbUpdate.AgentProfiles.FindAsync(StandardStageIds.TaskReview);
+            Assert.NotNull(impl?.DifficultyOverrides);
+            Assert.NotNull(taskReview?.DifficultyOverrides);
+
+            impl!.DifficultyOverrides = null;
+            taskReview!.DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>();
+            await dbUpdate.SaveChangesAsync();
+        }
+
+        // Simulate subsequent application restart running startup seed reconciliation
+        await using (var dbRestart = new AppDbContext(_options))
+        {
+            await dbRestart.EnsureDefaultGlobalAgentProfilesAsync(new DefaultLlmProviderOptions(
+                DefaultModelId: "coder-32b",
+                ArchitectModelId: "arch-122b",
+                ExpertHarnessId: StandardHarnessIds.Acp,
+                ExpertModelId: "claude-opus-5-5"));
+        }
+
+        await using (var dbVerify = new AppDbContext(_options))
+        {
+            var impl = await dbVerify.AgentProfiles.FindAsync(StandardStageIds.Implementation);
+            var taskReview = await dbVerify.AgentProfiles.FindAsync(StandardStageIds.TaskReview);
+            var codeReview = await dbVerify.AgentProfiles.FindAsync(StandardStageIds.CodeReviewAndFix);
+
+            Assert.Null(impl?.DifficultyOverrides);
+            Assert.True(taskReview?.DifficultyOverrides == null || taskReview.DifficultyOverrides.Count == 0);
+            Assert.NotNull(codeReview?.DifficultyOverrides);
+        }
+
+        var ws = await wsRepo.CreateAsync(new Workspace { Name = "ClearedOverridesWS", RepositoryPath = "/cleared" });
+        var effectiveImplExpert = await wsRepo.GetEffectiveAgentProfileAsync(ws.Id, StandardStageIds.Implementation, TaskDifficulty.Expert);
+        Assert.NotNull(effectiveImplExpert);
+        Assert.Equal("coder-32b", effectiveImplExpert!.ModelName);
+        Assert.Equal(StandardHarnessIds.Crucible, effectiveImplExpert.HarnessId);
     }
 
     [Fact]
-    public async Task EnsureDefaultGlobalAgentProfilesAsync_BackfillsFromCustomizedTaskReviewModel_AndNormalizesLegacyPiRpcOverrides()
+    public async Task EnsureDefaultGlobalAgentProfilesAsync_NormalizesLegacyPiRpcOverrides_WithoutBackfillingClearedProfiles()
     {
         var triageTemplate = AgentProfile.CreateStandardGlobalProfiles("coder-32b").Single(p => p.Id == StandardStageIds.Triage);
         var ideationTemplate = AgentProfile.CreateDefaultIdeationProfile(null, "coder-32b");
@@ -202,7 +221,6 @@ public class Step125BDifficultyPersistenceTests : IDisposable
 
         await using (var db2 = new AppDbContext(_options))
         {
-            // ArchitectModelId is unset -> must preserve stored TaskReview model ("deepseek-r1:70b") instead of downgrading to DefaultModelId ("coder-32b")
             await db2.EnsureDefaultGlobalAgentProfilesAsync(new DefaultLlmProviderOptions(
                 DefaultModelId: "coder-32b",
                 ArchitectModelId: null));
@@ -213,10 +231,7 @@ public class Step125BDifficultyPersistenceTests : IDisposable
             var impl = await db3.AgentProfiles.FindAsync(StandardStageIds.Implementation);
             var review = await db3.AgentProfiles.FindAsync(StandardStageIds.CodeReviewAndFix);
 
-            Assert.NotNull(impl?.DifficultyOverrides);
-            Assert.Equal("deepseek-r1:70b", impl!.DifficultyOverrides![TaskDifficulty.Difficult].ModelName);
-            Assert.Equal("deepseek-r1:70b", impl.DifficultyOverrides[TaskDifficulty.Expert].ModelName);
-
+            Assert.Null(impl?.DifficultyOverrides);
             Assert.NotNull(review);
             Assert.Equal(StandardHarnessIds.Crucible, review!.HarnessId);
             Assert.Equal(StandardHarnessIds.Crucible, review.DifficultyOverrides![TaskDifficulty.Difficult].HarnessId);

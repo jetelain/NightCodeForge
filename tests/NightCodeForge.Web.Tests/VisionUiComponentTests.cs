@@ -722,5 +722,7 @@ public class VisionUiComponentTests : BunitContext
         cut.WaitForState(() => cut.Markup.Contains(VisionConstants.VisionBadgeLabel, StringComparison.Ordinal));
 
         Assert.Contains(VisionConstants.VisionBadgeLabel, cut.Markup);
+        var difficultTierBadges = cut.FindAll("[data-profile-id='implementation'] [data-tier='Difficult'] .vision-capability-badge");
+        Assert.NotEmpty(difficultTierBadges);
     }
 }

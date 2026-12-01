@@ -143,6 +143,7 @@ public class RetryPolicyConfigurationBindingTests : IDisposable
         HostConfigurationSources.AddUserConfiguration(builder, _tempDirectory, environment: null, logger: null);
 
         var configuration = builder.Build();
+        using var configurationLifetime = configuration as IDisposable;
 
         var retryOptions = new RetryPolicyOptions();
         configuration.GetSection(RetryPolicyOptions.SectionName).Bind(retryOptions);
@@ -238,6 +239,7 @@ public class RetryPolicyConfigurationBindingTests : IDisposable
         HostConfigurationSources.AddUserConfiguration(builder, _tempDirectory, environment: null, logger: null);
 
         var configuration = builder.Build();
+        using var configurationLifetime = configuration as IDisposable;
 
         var retryOptions = new RetryPolicyOptions();
         configuration.GetSection(RetryPolicyOptions.SectionName).Bind(retryOptions);

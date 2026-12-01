@@ -96,25 +96,6 @@ public class AgentProfile
     }
 
     /// <summary>
-    /// Determines whether resolving this profile for <paramref name="difficulty"/> requires
-    /// falling back to the architect (<c>task-review</c>) profile when no explicit override exists.
-    /// </summary>
-    public bool RequiresArchitectFallbackForDifficulty(TaskDifficulty difficulty)
-    {
-        if (difficulty == TaskDifficulty.Standard)
-        {
-            return false;
-        }
-
-        if (TryGetEffectiveOverride(difficulty, out _))
-        {
-            return false;
-        }
-
-        return IsImplementationStageProfileId(Id);
-    }
-
-    /// <summary>
     /// Determines whether this profile targets <paramref name="stageId"/> by exact ID,
     /// workspace-scoped ID (<c>ws-{id}:{stageId}</c>), stage suffix (<c>:{stageId}</c>),
     /// or <see cref="StageDirectives"/> key.
@@ -146,10 +127,10 @@ public class AgentProfile
     }
 
     /// <summary>
-    /// Resolves the effective <see cref="AgentProfile"/> for the specified <paramref name="difficulty"/>,
-    /// applying configured <see cref="DifficultyOverrides"/> or legacy implementation-to-architect escalation fallback.
+    /// Resolves the effective <see cref="AgentProfile"/> for the specified <paramref name="difficulty"/>
+    /// using self-contained <c>Standard -&gt; Difficult -&gt; Expert</c> inheritance within this profile.
     /// </summary>
-    public AgentProfile ResolveForDifficulty(TaskDifficulty difficulty, AgentProfile? fallbackArchitectProfile = null)
+    public AgentProfile ResolveForDifficulty(TaskDifficulty difficulty)
     {
         if (difficulty == TaskDifficulty.Standard)
         {
@@ -169,24 +150,6 @@ public class AgentProfile
                 harnessConfigurationJson: ov.HarnessConfigurationJson ?? (sameHarness ? HarnessConfigurationJson : null),
                 contextWindowTokens: ov.ContextWindowTokens ?? (sameHarness ? ContextWindowTokens : null),
                 routingTarget: ov.RoutingTarget);
-        }
-
-        if (IsImplementationStageProfileId(Id) && fallbackArchitectProfile != null)
-        {
-            var effectiveArchitect = fallbackArchitectProfile.ResolveForDifficulty(difficulty);
-            var escalatedEffort = effectiveArchitect.ThinkingEffort == ThinkingEffort.CustomBudget ||
-                                  effectiveArchitect.ThinkingEffort >= ThinkingEffort.High
-                ? effectiveArchitect.ThinkingEffort
-                : ThinkingEffort.High;
-
-            return CloneWithExecutionSettings(
-                harnessId: effectiveArchitect.HarnessId,
-                modelName: effectiveArchitect.ModelName,
-                thinkingEffort: escalatedEffort,
-                thinkingTokenBudget: effectiveArchitect.ThinkingTokenBudget,
-                harnessConfigurationJson: effectiveArchitect.HarnessConfigurationJson,
-                contextWindowTokens: effectiveArchitect.ContextWindowTokens,
-                routingTarget: effectiveArchitect.RoutingTarget);
         }
 
         return this;
@@ -250,17 +213,6 @@ public class AgentProfile
         }
 
         return false;
-    }
-
-    private static bool IsImplementationStageProfileId(string? profileId)
-    {
-        if (string.IsNullOrWhiteSpace(profileId))
-        {
-            return false;
-        }
-
-        return string.Equals(profileId, StandardStageIds.Implementation, StringComparison.OrdinalIgnoreCase) ||
-               profileId.EndsWith($":{StandardStageIds.Implementation}", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

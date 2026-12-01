@@ -49,7 +49,7 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 * **Container Isolation (Available Now):** Agents run in `ContainerSandbox` (Docker/Podman on ext4) with explicit, declarative mount tables—no unrestricted access to your host filesystem. Untrusted external issue triage runs under `RestrictedReadOnly` (`:ro` mount, `--network none`, `--read-only`, `--cap-drop=ALL`).
 * **OS Keyring Secret Storage (Available Now):** API keys and GitHub tokens are stored in your OS keyring via `Pmad.KeySharp`.
 * **Strict Network Egress Filtering *(Planned `v0.2`)*:** Envoy egress proxy sidecar + `iptables` redirection for strict domain-level allowlisting (`12.21A/B`).
-* **DevSkim & DiffGuard Integration *(Planned `v0.2`)*:** Static SAST scanning (`DevSkim`, `12.7`) and AI-assisted diff security guardrails (`Pmad.AI.DiffGuard`, `12.28A/B`) to detect rogue agent behavior or unsafe changes and downgrade auto-merge to manual review.
+* **DevSkim & DiffGuard Integration *(Planned `v0.2`)*:** Static SAST scanning (`DevSkim`, `12.7`) and AI-assisted diff security guardrails (`Pmad.DiffGuard`, `12.28A/B`) to detect rogue agent behavior or unsafe changes and downgrade auto-merge to manual review.
 * **Secure Web UI Access *(Planned `v0.2`)*:** User authentication and session protection for the Blazor Web UI and SignalR hubs (`12.43`) when accessed over LAN or Tailscale Serve.
 
 ---

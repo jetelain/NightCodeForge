@@ -1,0 +1,16 @@
+{
+  "workspaceSelection": {
+    "maxWorkspaces": 2
+  },
+  "taskSelection": {
+    "maxTasksPerWorkspace": 20,
+    "autoFillRichTasks": true
+  },
+  "referenceNowBufferMinutes": 2,
+  "captureGitDiffs": true,
+  "anonymization": {
+    "normalizeHostPaths": true,
+    "workspaceRewrites": [],
+    "stringReplacements": []
+  }
+}

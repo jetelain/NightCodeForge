@@ -22,7 +22,26 @@ public record QueuedJobItem(
     string StageId,
     DateTime EnqueuedAt,
     string Status,
-    int Priority = TaskPriority.Normal);
+    int Priority = TaskPriority.Normal)
+{
+    public const string ProcessingQueueName = "processing";
+
+    /// <summary>
+    /// Normalizes a Hangfire/SQLite timestamp to UTC, treating <see cref="DateTimeKind.Unspecified"/> as UTC.
+    /// </summary>
+    public static DateTime NormalizeUtc(DateTime timestamp) => timestamp.Kind switch
+    {
+        DateTimeKind.Utc => timestamp,
+        DateTimeKind.Local => timestamp.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)
+    };
+
+    /// <summary>
+    /// Formats a UTC or unspecified-UTC timestamp in the host's local <c>HH:mm:ss</c> representation.
+    /// </summary>
+    public static string FormatLocalTime(DateTime timestamp) =>
+        NormalizeUtc(timestamp).ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+}
 
 /// <summary>
 /// Represents a job that was skipped during queue prioritization/reordering (e.g. unresolvable pipeline or stage).
@@ -86,7 +105,7 @@ public record DevQueueSnapshot(
     private static TimeSpan? GetOldestAge(IReadOnlyList<QueuedJobItem> jobs)
     {
         if (jobs == null || jobs.Count == 0) return null;
-        var oldest = jobs.Min(j => j.EnqueuedAt);
+        var oldest = jobs.Min(j => QueuedJobItem.NormalizeUtc(j.EnqueuedAt));
         var age = DateTime.UtcNow - oldest;
         return age > TimeSpan.Zero ? age : TimeSpan.Zero;
     }

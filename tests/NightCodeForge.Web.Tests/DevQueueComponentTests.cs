@@ -297,4 +297,38 @@ public class DevQueueComponentTests : BunitContext
                 $"Expected CSS selector '{selector}' to be defined in components.css");
         }
     }
+
+    [Fact]
+    public void DevQueueTable_HidesPromoteForProcessingQueue_AndNormalizesUnspecifiedUtcTimestamp()
+    {
+        var unspecifiedUtc = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(-5), DateTimeKind.Unspecified);
+        var expectedLocal = QueuedJobItem.FormatLocalTime(unspecifiedUtc);
+
+        var jobs = new List<QueuedJobItem>
+        {
+            new("proc-1", QueuedJobItem.ProcessingQueueName, 101, "Active Processing", "implementation", unspecifiedUtc, "Running", TaskPriority.Normal)
+        };
+
+        var cut = Render<DevQueueTable>(p => p.Add(x => x.Jobs, jobs));
+
+        Assert.Empty(cut.FindAll("#prioritize-btn-proc-1"));
+        Assert.Contains(expectedLocal, cut.Markup);
+        Assert.Contains("5m", cut.Markup);
+    }
+
+    [Fact]
+    public void FailedJobsTable_NormalizesUnspecifiedUtcTimestampToLocalTime()
+    {
+        var unspecifiedUtc = new DateTime(2026, 11, 30, 14, 15, 30, DateTimeKind.Unspecified);
+        var expectedLocal = DateTime.SpecifyKind(unspecifiedUtc, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+
+        var jobs = new List<QueuedJobItem>
+        {
+            new("fail-1", "failed", 202, "Failed Task", "post-gates", unspecifiedUtc, "Failed", TaskPriority.High)
+        };
+
+        var cut = Render<FailedJobsTable>(p => p.Add(x => x.FailedJobs, jobs));
+
+        Assert.Equal(expectedLocal, cut.Find("td[data-label='Failed At']").TextContent.Trim());
+    }
 }

@@ -149,11 +149,7 @@ public class InMemoryWorkspaceRepository : IWorkspaceRepository
             return baseProfile;
         }
 
-        AgentProfile? fallbackArchitect = baseProfile.RequiresArchitectFallbackForDifficulty(difficulty)
-            ? await GetEffectiveAgentProfileAsync(workspaceId, StandardStageIds.TaskReview, cancellationToken)
-            : null;
-
-        return baseProfile.ResolveForDifficulty(difficulty, fallbackArchitect);
+        return baseProfile.ResolveForDifficulty(difficulty);
     }
 
     public Task<IReadOnlyList<AgentProfile>> GetGlobalAgentProfilesAsync(CancellationToken cancellationToken = default)

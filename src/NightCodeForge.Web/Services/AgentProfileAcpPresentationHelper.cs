@@ -1,5 +1,7 @@
+using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Agents.Acp;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Web.Services;
 
@@ -18,6 +20,20 @@ public static class AgentProfileAcpPresentationHelper
     public sealed record AntigravityStatusBadge(string DotClass, string BadgeClass, string Text);
 
     public sealed record AcpThinkingEffortOption(ThinkingEffort Effort, string DisplayLabel);
+
+    public static async Task<AcpCatalogProviderStatus?> TryGetAcpStatusAsync(
+        IServiceProvider? serviceProvider,
+        bool forceRefresh = false,
+        CancellationToken cancellationToken = default)
+    {
+        var catalog = serviceProvider?.GetService<IAcpHarnessCatalogService>();
+        if (catalog == null)
+        {
+            return null;
+        }
+
+        return await catalog.ProbeProviderAsync(KnownAcpCatalogIds.Antigravity, forceRefresh, cancellationToken);
+    }
 
     public static string ExtractBaseStageId(string? profileId)
     {
@@ -109,19 +125,32 @@ public static class AgentProfileAcpPresentationHelper
             return;
         }
 
-        profile.OptimizationFlags = null;
+        if (AgentProfileSettingsPresentationHelper.GetTierHarnessSummary(profile).AllAcp)
+        {
+            profile.OptimizationFlags = null;
+        }
+
         profile.RoutingTarget = OllamaRoutingTarget.Auto;
         profile.SecurityTier = SandboxSecurityTier.Standard;
         profile.ThinkingTokenBudget = null;
         profile.ContextWindowTokens = null;
+        profile.ThinkingEffort = NormalizeAcpThinkingEffort(status, profile.ModelName, profile.ThinkingEffort);
+    }
 
-        var supported = GetSupportedAcpThinkingEfforts(status, profile.ModelName);
-        if (!supported.Any(o => o.Effort == profile.ThinkingEffort))
+    public static ThinkingEffort NormalizeAcpThinkingEffort(
+        AcpCatalogProviderStatus? acpStatus,
+        string? modelName,
+        ThinkingEffort requestedEffort)
+    {
+        var supported = GetSupportedAcpThinkingEfforts(acpStatus, modelName);
+        if (supported.Any(o => o.Effort == requestedEffort))
         {
-            profile.ThinkingEffort = supported.Any(o => o.Effort == ThinkingEffort.High)
-                ? ThinkingEffort.High
-                : supported[^1].Effort;
+            return requestedEffort;
         }
+
+        return supported.Any(o => o.Effort == ThinkingEffort.High)
+            ? ThinkingEffort.High
+            : supported[^1].Effort;
     }
 
     private static AcpThinkingEffortOption? MapThoughtLevelToEffort(string? level) =>
@@ -237,7 +266,7 @@ public static class AgentProfileAcpPresentationHelper
             MaxTurns = globalProfile.MaxTurns,
             AllowNoTests = globalProfile.AllowNoTests,
             OptimizationFlags = globalProfile.OptimizationFlags?.Clone(),
-            DifficultyOverrides = globalProfile.CloneDifficultyOverrides(),
+            DifficultyOverrides = IsStageHarnessSelectable(globalProfile.Id) ? globalProfile.CloneDifficultyOverrides() : null,
             ContextWindowTokens = globalProfile.ContextWindowTokens,
             SystemPrompt = globalProfile.SystemPrompt
         };
@@ -262,17 +291,29 @@ public static class AgentProfileAcpPresentationHelper
         ArgumentNullException.ThrowIfNull(discoveredContextWindows);
 
         var isSelectable = IsStageHarnessSelectable(source.Id);
-        var effectiveHarnessId = isSelectable ? source.HarnessId : StandardHarnessIds.Crucible;
+        var effectiveHarnessId = isSelectable
+            ? (string.Equals(source.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase)
+                ? StandardHarnessIds.Acp
+                : StandardHarnessIds.Crucible)
+            : StandardHarnessIds.Crucible;
         var isAcp = string.Equals(effectiveHarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase);
+
+        source.HarnessId = effectiveHarnessId;
+        source.ModelName = source.ModelName?.Trim() ?? string.Empty;
 
         if (isAcp || providerType != LlmProviderType.OllamaRouter)
         {
             source.RoutingTarget = OllamaRoutingTarget.Auto;
         }
 
+        AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
+            source,
+            providerType,
+            discoveredContextWindows,
+            acpStatus);
+
         if (isAcp)
         {
-            source.HarnessId = StandardHarnessIds.Acp;
             NormalizeAcpProfileSettings(source, acpStatus);
         }
         else if (!string.IsNullOrWhiteSpace(source.ModelName) &&
@@ -281,11 +322,16 @@ public static class AgentProfileAcpPresentationHelper
             source.ContextWindowTokens = ctxTokens;
         }
 
-        AgentProfileDifficultyMatrixHelper.NormalizeDifficultyOverridesForSave(
-            source,
-            providerType,
-            discoveredContextWindows,
-            acpStatus);
+        var harnessSummary = AgentProfileSettingsPresentationHelper.GetTierHarnessSummary(source);
+        if (harnessSummary.HasAnyAcp)
+        {
+            source.SecurityTier = SandboxSecurityTier.Standard;
+        }
+
+        if (harnessSummary.AllAcp)
+        {
+            source.OptimizationFlags = null;
+        }
 
         existing.HarnessId = effectiveHarnessId;
         existing.HarnessConfigurationJson = source.HarnessConfigurationJson;
@@ -297,7 +343,7 @@ public static class AgentProfileAcpPresentationHelper
         existing.MaxTurns = source.MaxTurns;
         existing.SecurityTier = source.SecurityTier;
         existing.SystemPrompt = source.SystemPrompt;
-        existing.OptimizationFlags = source.OptimizationFlags;
+        existing.OptimizationFlags = source.OptimizationFlags?.Clone();
         existing.DifficultyOverrides = source.CloneDifficultyOverrides();
         existing.ContextWindowTokens = source.ContextWindowTokens;
     }

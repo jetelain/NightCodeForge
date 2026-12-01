@@ -901,42 +901,6 @@ VALUES ('" + AddTaskAttachmentsAndLinksMigrationId + @"', '10.0.12');";
             AgentProfiles.AddRange(missingProfiles);
         }
 
-        var backfillOptions = options;
-        if (string.IsNullOrWhiteSpace(options.ArchitectModelId))
-        {
-            var existingArchitect = existingGlobalProfiles.FirstOrDefault(p =>
-                string.Equals(p.Id, StandardStageIds.TaskReview, StringComparison.OrdinalIgnoreCase));
-            if (existingArchitect != null &&
-                !string.Equals(existingArchitect.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(existingArchitect.ModelName))
-            {
-                backfillOptions = new DefaultLlmProviderOptions(
-                    DefaultModelId: options.DefaultModelId,
-                    DefaultThinkingEffort: options.DefaultThinkingEffort,
-                    CoderModelId: options.CoderModelId,
-                    CoderThinkingEffort: options.CoderThinkingEffort,
-                    ArchitectModelId: existingArchitect.ModelName.Trim(),
-                    ArchitectThinkingEffort: options.ArchitectThinkingEffort,
-                    ProviderType: options.ProviderType,
-                    MaxConcurrentInferenceTasks: options.MaxConcurrentInferenceTasks,
-                    ExpertHarnessId: options.ExpertHarnessId,
-                    ExpertModelId: options.ExpertModelId,
-                    ExpertThinkingEffort: options.ExpertThinkingEffort);
-            }
-        }
-
-        var standardById = AgentProfile.CreateStandardGlobalProfiles(backfillOptions)
-            .ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
-        foreach (var existing in existingGlobalProfiles)
-        {
-            if ((existing.DifficultyOverrides == null || existing.DifficultyOverrides.Count == 0) &&
-                standardById.TryGetValue(existing.Id, out var template) &&
-                template.DifficultyOverrides is { Count: > 0 })
-            {
-                existing.DifficultyOverrides = template.CloneDifficultyOverrides();
-            }
-        }
-
         await ReconcileIdeationProfilesAsync(cancellationToken);
         await ReconcileTriageProfilesAsync(cancellationToken);
         await NormalizeLegacyPiRpcProfilesAsync(cancellationToken);

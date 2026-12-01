@@ -2,17 +2,20 @@ using System.Runtime.InteropServices;
 using Hangfire;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NightCodeForge.Agents;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.BackgroundJobs;
 using NightCodeForge.Infrastructure.Configuration;
+using NightCodeForge.Infrastructure.Showcase;
 using NightCodeForge.Web.Components;
 using NightCodeForge.Web.Endpoints;
 using NightCodeForge.Web.Lifecycle;
 using NightCodeForge.Web.Middleware;
 using NightCodeForge.Web.Services;
+using NightCodeForge.Web.Showcase;
 using NightCodeForge.Web.Tailscale;
 using Pmad.LocalApi.Security;
 using Serilog;
@@ -28,18 +31,27 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 
 Microsoft.Extensions.Logging.ILogger? appLogger = null;
 
+// Frozen Showcase Host Mode: opt-in isolated configuration layer. Must run before user config/logging.
+var showcaseOverlayProvider = ShowcaseHostConfigurator.ConfigureShowcase(builder, args);
+
 // User-owned configuration layer (config/config.json next to the executable / content root), layered on top of
 // the read-only factory appsettings.json. Must run before any configuration is consumed.
 // Fail-open: an invalid user file is reported and ignored, never prevents startup.
-var userConfigStatus = HostConfigurationSources.AddUserConfiguration(
-    builder.Configuration,
-    builder.Environment.ContentRootPath,
-    builder.Environment.EnvironmentName,
-    logger: null,
-    loggerAccessor: () => appLogger);
+// Bypassed in showcase mode so live host settings cannot leak into frozen captures.
+var userConfigStatus = showcaseOverlayProvider.IsShowcaseEnabled
+    ? UserConfigLoadStatus.Absent
+    : HostConfigurationSources.AddUserConfiguration(
+        builder.Configuration,
+        builder.Environment.ContentRootPath,
+        builder.Environment.EnvironmentName,
+        logger: null,
+        loggerAccessor: () => appLogger);
 
-// --tailscale / --tailscale-service / --tailscale-port flags override every other configuration layer.
-builder.Configuration.AddInMemoryCollection(TailscaleCommandLine.ToConfiguration(args));
+// --tailscale / --tailscale-service / --tailscale-port flags override every other configuration layer (skipped in showcase mode).
+if (!showcaseOverlayProvider.IsShowcaseEnabled)
+{
+    builder.Configuration.AddInMemoryCollection(TailscaleCommandLine.ToConfiguration(args));
+}
 
 // Configure Serilog bootstrap logger & host lifecycle monitoring
 var logsDirectory = HostLoggingConfigurator.ResolveLogsDirectory(builder.Configuration, builder.Environment.ContentRootPath);
@@ -140,6 +152,22 @@ try
     var dbConnection = NormalizeSqliteConnectionString(defaultConnStr, baseDbDir);
     var hangfireConnection = NormalizeSqliteConnectionString(hangfireConnStr, baseDbDir);
 
+    if (showcaseOverlayProvider.IsShowcaseEnabled)
+    {
+        var liveHostDirectories = new List<string>
+        {
+            AppContext.BaseDirectory,
+            builder.Environment.ContentRootPath
+        };
+        var webProjectDir = FindWebProjectDirectory(AppContext.BaseDirectory);
+        if (!string.IsNullOrWhiteSpace(webProjectDir))
+        {
+            liveHostDirectories.Add(webProjectDir);
+        }
+
+        ShowcaseLiveDatabaseGuard.EnsureNotLiveDatabase(dbConnection, hangfireConnection, liveHostDirectories);
+    }
+
     EnsureSqliteDirectoryExists(dbConnection);
     EnsureSqliteDirectoryExists(hangfireConnection);
 
@@ -161,7 +189,10 @@ try
     builder.Services.AddNightCodeForgeInference(llmProviderType);
     builder.Services.AddNightCodeForgeAgents(llmProviderType);
     builder.Services.AddNightCodeForgeHangfire(hangfireConnection);
-    builder.Services.AddNightCodeForgeHangfireServers(llmInferenceWorkerCount);
+    if (!showcaseOverlayProvider.IsShowcaseEnabled)
+    {
+        builder.Services.AddNightCodeForgeHangfireServers(llmInferenceWorkerCount);
+    }
 
     // Configure host shutdown timeout to give background services adequate time for graceful shutdown
     builder.Services.Configure<HostOptions>(options =>
@@ -172,10 +203,18 @@ try
     // Tailscale: private remote access via `tailscale serve`, plus forwarded headers for requests coming through the local proxy.
     builder.Services.Configure<TailscaleOptions>(builder.Configuration.GetSection(TailscaleOptions.SectionName));
     builder.Services.AddSingleton<ITailscaleCliRunner, TailscaleCliRunner>();
-    builder.Services.AddSingleton<ITailscaleConfigurationWriter, TailscaleConfigurationWriter>();
-    builder.Services.AddSingleton<TailscaleServeHostedService>();
-    builder.Services.AddSingleton<ITailscaleServeService>(sp => sp.GetRequiredService<TailscaleServeHostedService>());
-    builder.Services.AddHostedService(sp => sp.GetRequiredService<TailscaleServeHostedService>());
+    if (showcaseOverlayProvider.IsShowcaseEnabled)
+    {
+        builder.Services.AddSingleton<ITailscaleConfigurationWriter, ShowcaseTailscaleConfigurationWriter>();
+        builder.Services.AddSingleton<ITailscaleServeService, ShowcaseTailscaleServeService>();
+    }
+    else
+    {
+        builder.Services.AddSingleton<ITailscaleConfigurationWriter, TailscaleConfigurationWriter>();
+        builder.Services.AddSingleton<TailscaleServeHostedService>();
+        builder.Services.AddSingleton<ITailscaleServeService>(sp => sp.GetRequiredService<TailscaleServeHostedService>());
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<TailscaleServeHostedService>());
+    }
     // The only proxy is the local Tailscale daemon; trust forwarded headers from loopback only.
     builder.Services.Configure<ForwardedHeadersOptions>(ForwardedHeadersConfiguration.ApplyLoopbackTrust);
 
@@ -188,6 +227,18 @@ try
     builder.Services.AddScoped<MemoryUpdateTracker>();
     builder.Services.AddScoped<WebNotificationService>(sp => (WebNotificationService)sp.GetRequiredService<IWebNotificationService>());
 
+    if (showcaseOverlayProvider.IsShowcaseEnabled)
+    {
+        builder.Services.AddNightCodeForgeShowcaseInfrastructure(showcaseOverlayProvider);
+        builder.Services.RemoveAll<IDevQueueService>();
+        builder.Services.AddScoped<IDevQueueService, ShowcaseDevQueueService>();
+        builder.Services.RemoveAll<ITaskDiskSyncCoordinator>();
+        builder.Services.AddScoped<ITaskDiskSyncCoordinator, ShowcaseTaskDiskSyncCoordinator>();
+        builder.Services.RemoveAll<IGitSyncService>();
+        builder.Services.AddScoped<IGitSyncService, ShowcaseGitSyncService>();
+        builder.Services.AddScoped<IShowcaseTelemetryHydrator, ShowcaseTelemetryHydrator>();
+    }
+
     var app = builder.Build();
     appLogger = app.Logger;
 
@@ -198,8 +249,11 @@ try
 
     LegacyPlaintextSecretDetector.DetectAndWarnConfigurationSecrets(builder.Configuration, app.Logger);
 
-    // Ensure default companion API key file (<ContentRoot>/config/default-key.dat) exists at startup.
-    app.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();
+    // Ensure default companion API key file (<ContentRoot>/config/default-key.dat) exists at startup (skipped in showcase mode).
+    if (!showcaseOverlayProvider.IsShowcaseEnabled)
+    {
+        app.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();
+    }
 
     // Run startup DB initialization, recovery, crash reconciliation, and start markdown watchers
     using (var scope = app.Services.CreateScope())
@@ -207,81 +261,94 @@ try
         var dbContext = scope.ServiceProvider.GetRequiredService<NightCodeForge.Infrastructure.Data.AppDbContext>();
         await dbContext.EnsureDatabaseCreatedAndWalAsync();
 
-        var configSeed = builder.Configuration[NightCodeForge.Infrastructure.Data.AppDbContext.WorkspaceIdSeedEnvironmentVariable]
-            ?? builder.Configuration["WorkspaceIdSeed"];
-        if (int.TryParse(configSeed, out var nextWsId) && nextWsId > 1)
-        {
-            await dbContext.SeedWorkspaceIdSequenceAsync(nextWsId);
-        }
-
-        var llmOptions = builder.Configuration.GetSection(NightCodeForge.Agents.Inference.LlmProviderOptions.SectionName)
-            .Get<NightCodeForge.Agents.Inference.LlmProviderOptions>() ?? new NightCodeForge.Agents.Inference.LlmProviderOptions();
-
-        if (string.IsNullOrWhiteSpace(llmOptions.DefaultModelId))
-        {
-            var catalogService = scope.ServiceProvider.GetService<NightCodeForge.Core.Interfaces.ILlmModelCatalogService>();
-            if (catalogService != null)
-            {
-                try
-                {
-                    var detectedModel = await catalogService.GetDefaultModelAsync();
-                    if (detectedModel != null && !string.IsNullOrWhiteSpace(detectedModel.ModelId))
-                    {
-                        llmOptions.DefaultModelId = detectedModel.ModelId;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-                    logger.LogWarning(ex, "Failed to resolve default model from catalog during startup seeding; falling back to configured or baseline model.");
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(llmOptions.DefaultModelId) &&
-                llmOptions.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible &&
-                llmOptions.OpenAiCompatible?.AllowedModels is { Count: > 0 } allowedModels)
-            {
-                var fallback = allowedModels.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m?.ModelId));
-                if (fallback != null)
-                {
-                    llmOptions.DefaultModelId = fallback.ModelId.Trim();
-                }
-            }
-        }
-
-        await dbContext.EnsureDefaultGlobalAgentProfilesAsync(llmOptions);
-        await dbContext.EnsureDefaultWorkflowsAsync();
-
         var globalOptSettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IGlobalOptimizationSettingsService>();
         await globalOptSettings.LoadFlagsAsync();
 
         var webSearchSettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IWebSearchSettingsService>();
         await webSearchSettings.LoadSettingsAsync();
 
-        var gitPreflight = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IGitWorkspaceManager>();
-        await gitPreflight.ValidateGitVersionAsync();
-
-        var recoveryService = scope.ServiceProvider.GetRequiredService<IStartupRecoveryService>();
-        await recoveryService.ReconcileWorkspacesAsync();
-
-        var devQueueService = scope.ServiceProvider.GetRequiredService<IDevQueueService>();
-        try
+        if (showcaseOverlayProvider.IsShowcaseEnabled)
         {
-            await devQueueService.ReorderInferenceQueueByPriorityAsync();
-        }
-        catch (AggregateException ex)
-        {
-            app.Logger.LogError(ex, "Failed to reorder and migrate inference queues during startup: {Message}", ex.Message);
-            throw;
-        }
+            app.Logger.LogInformation(
+                "Frozen Showcase Host Mode active (Directory: {Directory}, Overlay: {Overlay}). Skipping startup recovery, disk sync, GitHub sync, and Hangfire workers.",
+                showcaseOverlayProvider.ShowcaseDirectory ?? "(none)",
+                showcaseOverlayProvider.OverlayPath ?? "(none)");
 
-        var workspaceRepo = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Repositories.IWorkspaceRepository>();
-        var markdownSync = scope.ServiceProvider.GetRequiredService<ITaskMarkdownSyncService>();
-        var workspaces = await workspaceRepo.GetAllAsync();
-        await TaskDiskSyncCoordinator.SynchronizeWorkspacesOnStartupAsync(workspaces, app.Services, markdownSync, app.Logger);
-        var recurringJobManager = scope.ServiceProvider.GetRequiredService<Hangfire.IRecurringJobManager>();
-        await NightCodeForge.Infrastructure.GitHub.GitHubIssueSyncService.SynchronizeAllRecurringJobsAsync(recurringJobManager, workspaces);
-        await NightCodeForge.Infrastructure.GitHub.GitHubTaskMirrorService.SynchronizeAllPrMergeRecurringJobsAsync(recurringJobManager, workspaces);
+            var hydrator = scope.ServiceProvider.GetRequiredService<IShowcaseTelemetryHydrator>();
+            await hydrator.HydrateAsync();
+        }
+        else
+        {
+            var configSeed = builder.Configuration[NightCodeForge.Infrastructure.Data.AppDbContext.WorkspaceIdSeedEnvironmentVariable]
+                ?? builder.Configuration["WorkspaceIdSeed"];
+            if (int.TryParse(configSeed, out var nextWsId) && nextWsId > 1)
+            {
+                await dbContext.SeedWorkspaceIdSequenceAsync(nextWsId);
+            }
+
+            var llmOptions = builder.Configuration.GetSection(NightCodeForge.Agents.Inference.LlmProviderOptions.SectionName)
+                .Get<NightCodeForge.Agents.Inference.LlmProviderOptions>() ?? new NightCodeForge.Agents.Inference.LlmProviderOptions();
+
+            if (string.IsNullOrWhiteSpace(llmOptions.DefaultModelId))
+            {
+                var catalogService = scope.ServiceProvider.GetService<NightCodeForge.Core.Interfaces.ILlmModelCatalogService>();
+                if (catalogService != null)
+                {
+                    try
+                    {
+                        var detectedModel = await catalogService.GetDefaultModelAsync();
+                        if (detectedModel != null && !string.IsNullOrWhiteSpace(detectedModel.ModelId))
+                        {
+                            llmOptions.DefaultModelId = detectedModel.ModelId;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+                        logger.LogWarning(ex, "Failed to resolve default model from catalog during startup seeding; falling back to configured or baseline model.");
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(llmOptions.DefaultModelId) &&
+                    llmOptions.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible &&
+                    llmOptions.OpenAiCompatible?.AllowedModels is { Count: > 0 } allowedModels)
+                {
+                    var fallback = allowedModels.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m?.ModelId));
+                    if (fallback != null)
+                    {
+                        llmOptions.DefaultModelId = fallback.ModelId.Trim();
+                    }
+                }
+            }
+
+            await dbContext.EnsureDefaultGlobalAgentProfilesAsync(llmOptions);
+            await dbContext.EnsureDefaultWorkflowsAsync();
+
+            var gitPreflight = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IGitWorkspaceManager>();
+            await gitPreflight.ValidateGitVersionAsync();
+
+            var recoveryService = scope.ServiceProvider.GetRequiredService<IStartupRecoveryService>();
+            await recoveryService.ReconcileWorkspacesAsync();
+
+            var devQueueService = scope.ServiceProvider.GetRequiredService<IDevQueueService>();
+            try
+            {
+                await devQueueService.ReorderInferenceQueueByPriorityAsync();
+            }
+            catch (AggregateException ex)
+            {
+                app.Logger.LogError(ex, "Failed to reorder and migrate inference queues during startup: {Message}", ex.Message);
+                throw;
+            }
+
+            var workspaceRepo = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Repositories.IWorkspaceRepository>();
+            var markdownSync = scope.ServiceProvider.GetRequiredService<ITaskMarkdownSyncService>();
+            var workspaces = await workspaceRepo.GetAllAsync();
+            await TaskDiskSyncCoordinator.SynchronizeWorkspacesOnStartupAsync(workspaces, app.Services, markdownSync, app.Logger);
+            var recurringJobManager = scope.ServiceProvider.GetRequiredService<Hangfire.IRecurringJobManager>();
+            await NightCodeForge.Infrastructure.GitHub.GitHubIssueSyncService.SynchronizeAllRecurringJobsAsync(recurringJobManager, workspaces);
+            await NightCodeForge.Infrastructure.GitHub.GitHubTaskMirrorService.SynchronizeAllPrMergeRecurringJobsAsync(recurringJobManager, workspaces);
+        }
     }
 
     // Configure the HTTP request pipeline.

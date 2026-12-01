@@ -38,7 +38,9 @@
                                     <span class="text-secondary">@job.TaskTitle</span>
                                 }
                             </td>
-                            <td data-label="Failed At" class="text-secondary">@job.EnqueuedAt.ToString("HH:mm:ss")</td>
+                            <td data-label="Failed At" class="text-secondary">
+                                @QueuedJobItem.FormatLocalTime(job.EnqueuedAt)
+                            </td>
                             <td data-label="Actions" class="text-end">
                                 <button class="forge-btn forge-btn-sm forge-btn-outline-warning me-2"
                                         style="font-size: 0.8rem; padding: 0.25rem 0.65rem;"

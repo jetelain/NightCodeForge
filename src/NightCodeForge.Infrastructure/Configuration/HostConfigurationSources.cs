@@ -43,8 +43,9 @@ public enum UserConfigLoadStatus
 /// invalid user file would make the provider throw out of
 /// <c>ConfigurationBuilder.Build()</c> and brick startup. An invalid file is therefore simply
 /// ignored with a prominent error; a botched hand-edit or a truncated write must never take the
-/// application down. Invalid edits made while the application is running are logged and the
-/// reload failure is swallowed (see <see cref="JsonConfigurationSource.OnLoadException"/>).
+/// application down. Invalid edits made while the application is running preserve the previous
+/// valid settings in memory while logging the reload failure (see <see cref="JsonConfigurationSource.OnLoadException"/>
+/// and the resilient reload provider).
 /// </para>
 /// <para>
 /// Effective precedence after wiring:
@@ -142,13 +143,15 @@ public static class HostConfigurationSources
         // AddJsonFile("appsettings.json", ...): in a Web host the base path is the content root,
         // so the provider resolves "config/config.json" next to the executable. (Unit tests
         // must therefore SetBasePath to their isolated content root, as Web hosts do.)
-        var source = new JsonConfigurationSource
+        var source = new ResilientJsonConfigurationSource
         {
             Path = UserConfigRelativePath,
             Optional = false,
             ReloadOnChange = true,
-            // An invalid hot edit must not crash the process, but must never be silent either:
-            // the provider retains its previous valid data on a failed reload, and we log the error prominently.
+            // An invalid hot edit must not crash the process, and must keep the previous valid
+            // settings in memory while logging the error prominently.
+            OnReloadFailed = ex => ReportFailure(ReloadFailedMessageTemplate, fullPath, logger, loggerAccessor, ex),
+            // Initial-load safety net (before _hasLoaded becomes true).
             OnLoadException = context =>
             {
                 context.Ignore = true;
@@ -159,6 +162,62 @@ public static class HostConfigurationSources
 
         logger?.LogInformation(LoadedMessageTemplate, fullPath);
         return UserConfigLoadStatus.Loaded;
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="source"/> immediately after the <c>appsettings.{environment}.json</c>
+    /// or <c>appsettings.json</c> anchor source so explicit environment variables and CLI arguments
+    /// retain higher precedence.
+    /// </summary>
+    public static void InsertAfterAppsettingsAnchor(
+        IConfigurationBuilder configuration,
+        IConfigurationSource source,
+        string? environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(source);
+        InsertAfterAppsettingsAnchor(configuration, [source], environment);
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="sourcesToInsert"/> in order immediately after the <c>appsettings.{environment}.json</c>
+    /// or <c>appsettings.json</c> anchor source so explicit environment variables and CLI arguments
+    /// retain higher precedence.
+    /// </summary>
+    public static void InsertAfterAppsettingsAnchor(
+        IConfigurationBuilder configuration,
+        IEnumerable<IConfigurationSource> sourcesToInsert,
+        string? environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(sourcesToInsert);
+
+        var items = sourcesToInsert.ToList();
+        foreach (var item in items)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+        }
+
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var sources = configuration.Sources;
+        var anchorIndex = FindAppsettingsAnchorIndex(sources, environment);
+        if (anchorIndex >= 0)
+        {
+            for (var offset = 0; offset < items.Count; offset++)
+            {
+                sources.Insert(anchorIndex + 1 + offset, items[offset]);
+            }
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            sources.Add(item);
+        }
     }
 
     /// <summary>
@@ -212,6 +271,19 @@ public static class HostConfigurationSources
         string? environment)
     {
         var sources = configuration.Sources;
+        var anchorIndex = FindAppsettingsAnchorIndex(sources, environment);
+        if (anchorIndex >= 0)
+        {
+            sources.Insert(anchorIndex + 1, source);
+            return;
+        }
+
+        // No anchor found (non-Web hosts / unit tests): append the user source last.
+        sources.Add(source);
+    }
+
+    private static int FindAppsettingsAnchorIndex(IList<IConfigurationSource> sources, string? environment)
+    {
         // Prefer the environment-specific file (loaded after the base file); fall back to the base file.
         string[] anchorNames = string.IsNullOrEmpty(environment)
             ? [AppsettingsFileName]
@@ -224,13 +296,49 @@ public static class HostConfigurationSources
                 if (sources[i] is JsonConfigurationSource { Path: not null } jsonSource &&
                     string.Equals(Path.GetFileName(jsonSource.Path), anchorName, StringComparison.OrdinalIgnoreCase))
                 {
-                    sources.Insert(i + 1, source);
-                    return;
+                    return i;
                 }
             }
         }
 
-        // No anchor found (non-Web hosts / unit tests): append the user source last.
-        sources.Add(source);
+        return -1;
+    }
+
+    private sealed class ResilientJsonConfigurationSource : JsonConfigurationSource
+    {
+        public Action<Exception>? OnReloadFailed { get; init; }
+
+        public override IConfigurationProvider Build(IConfigurationBuilder builder)
+        {
+            EnsureDefaults(builder);
+            return new ResilientJsonConfigurationProvider(this);
+        }
+    }
+
+    private sealed class ResilientJsonConfigurationProvider : JsonConfigurationProvider
+    {
+        private volatile bool _hasLoaded;
+
+        public ResilientJsonConfigurationProvider(ResilientJsonConfigurationSource source)
+            : base(source)
+        {
+        }
+
+        public override void Load(Stream stream)
+        {
+            var previousData = Data;
+            try
+            {
+                base.Load(stream);
+                _hasLoaded = true;
+            }
+            catch (Exception ex) when (_hasLoaded && ex is FormatException or JsonException or IOException)
+            {
+                // Keep previous valid settings intact instead of letting FileConfigurationProvider
+                // wipe Data to an empty dictionary on reload failure.
+                Data = previousData;
+                ((ResilientJsonConfigurationSource)Source).OnReloadFailed?.Invoke(ex);
+            }
+        }
     }
 }

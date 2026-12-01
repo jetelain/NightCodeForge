@@ -199,18 +199,9 @@ public class Step125BTaskDifficultyTests : IDisposable
     }
 
     [Fact]
-    public void ResolveForDifficulty_ReturnsBaseForStandard_AndAppliesOverrideOrArchitectFallbackForHigherTiers()
+    public void ResolveForDifficulty_UsesStrictlySelfContainedInheritanceChain_WithoutCrossRoleFallback()
     {
-        var archProfile = new AgentProfile
-        {
-            Id = StandardStageIds.TaskReview,
-            HarnessId = StandardHarnessIds.Crucible,
-            ModelName = "arch-large",
-            ThinkingEffort = ThinkingEffort.High,
-            RoutingTarget = OllamaRoutingTarget.Remote
-        };
-
-        var implProfile = new AgentProfile
+        var implWithoutDifficult = new AgentProfile
         {
             Id = StandardStageIds.Implementation,
             HarnessId = StandardHarnessIds.Crucible,
@@ -230,26 +221,52 @@ public class Step125BTaskDifficultyTests : IDisposable
             }
         };
 
-        var stdResolved = implProfile.ResolveForDifficulty(TaskDifficulty.Standard, archProfile);
+        var stdResolved = implWithoutDifficult.ResolveForDifficulty(TaskDifficulty.Standard);
         Assert.Equal("coder-fast", stdResolved.ModelName);
         Assert.Equal(StandardHarnessIds.Crucible, stdResolved.HarnessId);
         Assert.Equal(OllamaRoutingTarget.Local, stdResolved.RoutingTarget);
 
-        // Difficult has no explicit override on implProfile -> falls back to archProfile
-        Assert.True(implProfile.RequiresArchitectFallbackForDifficulty(TaskDifficulty.Difficult));
-        var diffResolved = implProfile.ResolveForDifficulty(TaskDifficulty.Difficult, archProfile);
-        Assert.Equal("arch-large", diffResolved.ModelName);
-        Assert.Equal(ThinkingEffort.High, diffResolved.ThinkingEffort);
-        Assert.Equal(OllamaRoutingTarget.Remote, diffResolved.RoutingTarget);
+        // Difficult has no explicit override on implProfile -> inherits its own Standard, NOT task-review
+        var diffResolved = implWithoutDifficult.ResolveForDifficulty(TaskDifficulty.Difficult);
+        Assert.Equal("coder-fast", diffResolved.ModelName);
+        Assert.Equal(ThinkingEffort.Medium, diffResolved.ThinkingEffort);
+        Assert.Equal(OllamaRoutingTarget.Local, diffResolved.RoutingTarget);
 
         // Expert has explicit ACP override -> applies ACP without modifying base implProfile
-        Assert.False(implProfile.RequiresArchitectFallbackForDifficulty(TaskDifficulty.Expert));
-        var expResolved = implProfile.ResolveForDifficulty(TaskDifficulty.Expert, archProfile);
+        var expResolved = implWithoutDifficult.ResolveForDifficulty(TaskDifficulty.Expert);
         Assert.Equal(StandardHarnessIds.Acp, expResolved.HarnessId);
         Assert.Equal("gemini-4-argon", expResolved.ModelName);
         Assert.Equal(ThinkingEffort.High, expResolved.ThinkingEffort);
         Assert.Equal(200_000, expResolved.ContextWindowTokens);
-        Assert.Equal("coder-fast", implProfile.ModelName);
+        Assert.Equal("coder-fast", implWithoutDifficult.ModelName);
+
+        // Difficult override without Expert override -> Expert inherits Difficult (Standard -> Difficult -> Expert)
+        var implWithDifficultOnly = new AgentProfile
+        {
+            Id = StandardStageIds.Implementation,
+            HarnessId = StandardHarnessIds.Crucible,
+            ModelName = "coder-fast",
+            ThinkingEffort = ThinkingEffort.Medium,
+            RoutingTarget = OllamaRoutingTarget.Local,
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Difficult] = new()
+                {
+                    HarnessId = StandardHarnessIds.Crucible,
+                    ModelName = "coder-strong",
+                    ThinkingEffort = ThinkingEffort.High,
+                    RoutingTarget = OllamaRoutingTarget.Remote,
+                    ContextWindowTokens = 131_072
+                }
+            }
+        };
+
+        var expertInheritedFromDifficult = implWithDifficultOnly.ResolveForDifficulty(TaskDifficulty.Expert);
+        Assert.Equal(StandardHarnessIds.Crucible, expertInheritedFromDifficult.HarnessId);
+        Assert.Equal("coder-strong", expertInheritedFromDifficult.ModelName);
+        Assert.Equal(ThinkingEffort.High, expertInheritedFromDifficult.ThinkingEffort);
+        Assert.Equal(OllamaRoutingTarget.Remote, expertInheritedFromDifficult.RoutingTarget);
+        Assert.Equal(131_072, expertInheritedFromDifficult.ContextWindowTokens);
     }
 
     [Fact]
@@ -560,45 +577,48 @@ public class Step125BTaskDifficultyTests : IDisposable
     }
 
     [Fact]
-    public void ResolveForDifficulty_ArchitectFallback_AppliesArchitectOverrideForRequestedDifficulty()
+    public async Task ResolveForDifficulty_ImplementationWithoutOverrides_DoesNotFallbackToTaskReviewInRepository()
     {
-        var archProfile = new AgentProfile
-        {
-            Id = StandardStageIds.TaskReview,
-            HarnessId = StandardHarnessIds.Crucible,
-            ModelName = "arch-standard",
-            ThinkingEffort = ThinkingEffort.High,
-            RoutingTarget = OllamaRoutingTarget.Local,
-            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        workspaceRepo.SeedGlobalProfiles(
+        [
+            new AgentProfile
             {
-                [TaskDifficulty.Expert] = new()
+                Id = StandardStageIds.TaskReview,
+                HarnessId = StandardHarnessIds.Crucible,
+                ModelName = "arch-standard",
+                ThinkingEffort = ThinkingEffort.High,
+                RoutingTarget = OllamaRoutingTarget.Local,
+                DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
                 {
-                    HarnessId = StandardHarnessIds.Acp,
-                    ModelName = "gemini-4-argon",
-                    ThinkingEffort = ThinkingEffort.High,
-                    RoutingTarget = OllamaRoutingTarget.Auto,
-                    ContextWindowTokens = 1_000_000
+                    [TaskDifficulty.Expert] = new()
+                    {
+                        HarnessId = StandardHarnessIds.Acp,
+                        ModelName = "gemini-4-argon",
+                        ThinkingEffort = ThinkingEffort.High,
+                        RoutingTarget = OllamaRoutingTarget.Auto,
+                        ContextWindowTokens = 1_000_000
+                    }
                 }
+            },
+            new AgentProfile
+            {
+                Id = StandardStageIds.Implementation,
+                HarnessId = StandardHarnessIds.Crucible,
+                ModelName = "coder-fast",
+                ThinkingEffort = ThinkingEffort.Medium,
+                RoutingTarget = OllamaRoutingTarget.Local
             }
-        };
+        ]);
 
-        var implProfile = new AgentProfile
-        {
-            Id = StandardStageIds.Implementation,
-            HarnessId = StandardHarnessIds.Crucible,
-            ModelName = "coder-fast",
-            ThinkingEffort = ThinkingEffort.Medium,
-            RoutingTarget = OllamaRoutingTarget.Local
-        };
+        var ws = await workspaceRepo.CreateAsync(new Workspace { Id = 1, Name = "SelfContainedWS", RepositoryPath = _tempWorkspaceDir });
 
-        Assert.True(implProfile.RequiresArchitectFallbackForDifficulty(TaskDifficulty.Expert));
-        var resolved = implProfile.ResolveForDifficulty(TaskDifficulty.Expert, archProfile);
-
-        Assert.Equal(StandardHarnessIds.Acp, resolved.HarnessId);
-        Assert.Equal("gemini-4-argon", resolved.ModelName);
-        Assert.Equal(ThinkingEffort.High, resolved.ThinkingEffort);
-        Assert.Equal(OllamaRoutingTarget.Auto, resolved.RoutingTarget);
-        Assert.Equal(1_000_000, resolved.ContextWindowTokens);
+        var effectiveImplExpert = await workspaceRepo.GetEffectiveAgentProfileAsync(ws.Id, StandardStageIds.Implementation, TaskDifficulty.Expert);
+        Assert.NotNull(effectiveImplExpert);
+        Assert.Equal(StandardHarnessIds.Crucible, effectiveImplExpert!.HarnessId);
+        Assert.Equal("coder-fast", effectiveImplExpert.ModelName);
+        Assert.Equal(ThinkingEffort.Medium, effectiveImplExpert.ThinkingEffort);
+        Assert.Equal(OllamaRoutingTarget.Local, effectiveImplExpert.RoutingTarget);
     }
 
     [Fact]
@@ -630,7 +650,16 @@ public class Step125BTaskDifficultyTests : IDisposable
             Name = "Dedicated Coder",
             HarnessId = StandardHarnessIds.Crucible,
             ModelName = "coder-8b",
-            ThinkingEffort = ThinkingEffort.Medium
+            ThinkingEffort = ThinkingEffort.Medium,
+            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
+            {
+                [TaskDifficulty.Difficult] = new()
+                {
+                    HarnessId = StandardHarnessIds.Crucible,
+                    ModelName = "coder-70b",
+                    ThinkingEffort = ThinkingEffort.High
+                }
+            }
         };
 
         var workspace = new Workspace
@@ -644,7 +673,7 @@ public class Step125BTaskDifficultyTests : IDisposable
 
         var effectiveImpl = await workspaceRepo.GetEffectiveAgentProfileAsync(1, StandardStageIds.Implementation, TaskDifficulty.Difficult);
         Assert.NotNull(effectiveImpl);
-        Assert.Equal("arch-122b", effectiveImpl!.ModelName);
+        Assert.Equal("coder-70b", effectiveImpl!.ModelName);
 
         var preload = new CapturingPreloadService();
         var buildStage = new DeterministicBuildStage(
@@ -670,7 +699,18 @@ public class Step125BTaskDifficultyTests : IDisposable
         await buildStage.ExecuteAsync(new PipelineContext(task, workspace) { Pipeline = pipeline });
 
         Assert.Single(preload.Calls);
-        Assert.Equal("arch-122b", preload.Calls[0].ModelName);
+        Assert.Equal("coder-70b", preload.Calls[0].ModelName);
+
+        // Clearing implementation's own Difficult override inherits its own Standard model (not archDedicated)
+        implDedicated.DifficultyOverrides = null;
+        preload.Calls.Clear();
+
+        var effectiveImplCleared = await workspaceRepo.GetEffectiveAgentProfileAsync(1, StandardStageIds.Implementation, TaskDifficulty.Difficult);
+        Assert.Equal("coder-8b", effectiveImplCleared!.ModelName);
+
+        await buildStage.ExecuteAsync(new PipelineContext(task, workspace) { Pipeline = pipeline });
+        Assert.Single(preload.Calls);
+        Assert.Equal("coder-8b", preload.Calls[0].ModelName);
     }
 
     [Fact]

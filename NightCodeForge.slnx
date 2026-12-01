@@ -7,6 +7,7 @@
     <Project Path="src/NightCodeForge.Infrastructure/NightCodeForge.Infrastructure.csproj" />
     <Project Path="src/NightCodeForge.Installer/NightCodeForge.Installer.csproj" />
     <Project Path="src/NightCodeForge.Launcher/NightCodeForge.Launcher.csproj" />
+    <Project Path="src/NightCodeForge.Showcase.Cli/NightCodeForge.Showcase.Cli.csproj" />
     <Project Path="src/NightCodeForge.Web/NightCodeForge.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -16,6 +17,7 @@
     <Project Path="tests/NightCodeForge.Core.Tests/NightCodeForge.Core.Tests.csproj" />
     <Project Path="tests/NightCodeForge.Infrastructure.Tests/NightCodeForge.Infrastructure.Tests.csproj" />
     <Project Path="tests/NightCodeForge.Installer.Tests/NightCodeForge.Installer.Tests.csproj" />
+    <Project Path="tests/NightCodeForge.Showcase.Cli.Tests/NightCodeForge.Showcase.Cli.Tests.csproj" />
     <Project Path="tests/NightCodeForge.Web.Tests/NightCodeForge.Web.Tests.csproj" />
   </Folder>
 </Solution>
