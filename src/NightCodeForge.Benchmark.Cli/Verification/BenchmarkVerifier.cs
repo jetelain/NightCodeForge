@@ -28,6 +28,19 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     private const int MinimumFileStemCorroborationLength = 5;
     private const int MaxZeroResultOutputTailChars = 400;
     private const int MaxZeroResultOutputTailLines = 5;
+    private const int PosixSignalExitCodeSigAbrt = 134;
+    private const int PosixSignalExitCodeSigBus = 135;
+    private const int PosixSignalExitCodeSigKill = 137;
+    private const int PosixSignalExitCodeSigSegv = 139;
+
+    private static readonly IReadOnlyDictionary<int, string> FatalPosixSignalNames =
+        new Dictionary<int, string>
+        {
+            [PosixSignalExitCodeSigAbrt] = "SIGABRT",
+            [PosixSignalExitCodeSigBus] = "SIGBUS",
+            [PosixSignalExitCodeSigKill] = "SIGKILL",
+            [PosixSignalExitCodeSigSegv] = "SIGSEGV"
+        };
 
     private static readonly HashSet<string> GenericFileStems = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -55,7 +68,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex WhitespaceCollapseRegex();
 
-    [GeneratedRegex(@"(?::\s*error\s+[A-Z]+\d+\s*:|^\s*MSBUILD\s*:\s*error\b|^\s*error(?:\[E\d+\])?\s*:|\berror\s+TS\d+\s*:|^\s*(?:E\s+)?(?:Traceback \(most recent call last\):|ERROR\s+collecting\b|(?:[A-Za-z_][A-Za-z0-9_.]*)?(?:Error|Exception)(?:\s*\[[A-Z0-9_]+\])?\s*:))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?::\s*error\s+[A-Z]+\d+\s*:|^\s*MSBUILD\s*:\s*error\b|^\s*error(?:\[E\d+\])?\s*:|\berror\s+TS\d+\s*:|^\s*Fatal\s+Python\s+error\s*:|\b(?:Segmentation fault|Bus error)\b|^\s*(?:E\s+)?(?:Traceback \(most recent call last\):|ERROR\s+collecting\b|(?:[A-Za-z_][A-Za-z0-9_.]*)?(?:Error|Exception)(?:\s*\[[A-Z0-9_]+\])?\s*:))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HighSignalErrorLineRegex();
 
     [GeneratedRegex(@"\s*\[[^\]]+\.(?:csproj|fsproj|vbproj|sln|slnx|props|targets)(?:::TargetFramework=[^\]]+)?\]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -339,6 +352,32 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                         $"[Attempt 2 - Single-node retry (-m:1)]\n{attempt2Output}";
                     parsedOutcomes = ParseStructuredOutcomes(format, resultsHostDir, workspacePath, attempt2Output, testRunStartedUtc, instance.InstanceId);
                 }
+                else if (parsedOutcomes.Count == 0 &&
+                         TryGetFatalPosixSignalName(cmdResult.ExitCode, out var fatalSignalName))
+                {
+                    var attempt1ExitCode = cmdResult.ExitCode;
+                    _logger.LogWarning(
+                        "Transient native signal crash ({SignalName}, exit code {ExitCode}) with zero parsed test outcomes detected during verification of '{InstanceId}'; retrying once.",
+                        fatalSignalName,
+                        attempt1ExitCode,
+                        instance.InstanceId);
+
+                    PrepareResultsDirectory(resultsHostDir);
+                    testRunStartedUtc = DateTime.UtcNow;
+                    cmdResult = await env.ExecuteAsync(
+                        effectiveCommand,
+                        workingDirectory: executionMode == ExecutionMode.ContainerSandbox ? null : workspacePath,
+                        timeoutSeconds: BenchmarkDefaults.DefaultVerificationTimeoutSeconds,
+                        environmentVariables: environmentVariables,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                    var attempt2Output = BuildCombinedCommandOutput(cmdResult);
+                    finalAttemptOutput = attempt2Output;
+                    combinedOutput =
+                        $"[Attempt 1 - Native signal crash ({fatalSignalName}, exit code {attempt1ExitCode}) detected, retrying once]\n{attempt1Output}\n\n" +
+                        $"[Attempt 2 - Retry after native signal crash]\n{attempt2Output}";
+                    parsedOutcomes = ParseStructuredOutcomes(format, resultsHostDir, workspacePath, attempt2Output, testRunStartedUtc, instance.InstanceId);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -488,6 +527,9 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
 
         return $"Failed tests: {failedList}";
     }
+
+    internal static bool TryGetFatalPosixSignalName(int exitCode, out string signalName) =>
+        FatalPosixSignalNames.TryGetValue(exitCode, out signalName!);
 
     internal static string FormatCommandOutputTailForError(string? combinedOutput, int maxChars = MaxZeroResultOutputTailChars)
     {

@@ -3589,6 +3589,198 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.Contains("[Attempt 1 - MSBuild node crash detected", result.VerificationLog);
     }
 
+    [Fact]
+    public async Task TransientNativeSignalCrashWithZeroParsedResults_RetriesOnceAndRecoversWhenRetryPasses()
+    {
+        var workspaceDir = Path.Combine(_tempDir, "wks-py-sigsegv-recover");
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        const string junitXml = """
+            <testsuite name="pytest">
+              <testcase classname="testing.test_unittest" name="test_pdb_teardown_skipped" />
+            </testsuite>
+            """;
+
+        int callCount = 0;
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                if (callCount == 1)
+                {
+                    return new CommandResult(139, string.Empty, "Fatal Python error: Segmentation fault\n\nCurrent thread 0x00007f00:\n  File \"/workspace/src/_pytest/config/__init__.py\", line 188\nbash: line 1: 73 Segmentation fault pytest", TimeSpan.FromSeconds(1));
+                }
+
+                var dir = Path.Combine(workspaceDir, BenchmarkPaths.BenchmarkResultDirRelative);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, BenchmarkPaths.JUnitFileName), junitXml);
+                return new CommandResult(0, "1 passed", string.Empty, TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "py-sigsegv-recover",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.Python,
+            Repo = "pytest-dev/pytest",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            CustomTestCommand = "pytest testing/test_unittest.py --junitxml=.ncf-bench-results/junit.xml",
+            TestResultFormat = TestResultFormat.JUnitXml,
+            FailToPass = ["testing/test_unittest.py::test_pdb_teardown_skipped"]
+        };
+
+        var result = await verifier.VerifyAsync(
+            instance,
+            new BenchmarkWorkspaceHandle { InstanceId = "py-sigsegv-recover", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = workspaceDir, BaseCommit = "abc" },
+            new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" },
+            ExecutionMode.BareHost,
+            verifyWithTests: true,
+            judgeConfig: null);
+
+        Assert.Equal(2, callCount);
+        Assert.True(result.Passed);
+        Assert.False(result.IsInfrastructureError);
+        Assert.Equal(1, result.FailToPassPassed);
+        Assert.Contains("[Attempt 1 - Native signal crash (SIGSEGV, exit code 139) detected, retrying once]", result.VerificationLog);
+        Assert.Contains("[Attempt 2 - Retry after native signal crash]", result.VerificationLog);
+    }
+
+    [Fact]
+    public async Task PersistentNativeSignalCrashWithZeroParsedResults_FailsCleanlyWithCrashSummary()
+    {
+        var workspaceDir = Path.Combine(_tempDir, "wks-py-sigsegv-persist");
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        int callCount = 0;
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return new CommandResult(
+                    139,
+                    string.Empty,
+                    "Fatal Python error: Segmentation fault\n\nCurrent thread 0x00007f00:\n  File \"/workspace/src/foo.py\", line 10\n  File \"/workspace/src/bar.py\", line 20",
+                    TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "py-sigsegv-persist",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.Python,
+            Repo = "pytest-dev/pytest",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            CustomTestCommand = "pytest testing/test_unittest.py --junitxml=.ncf-bench-results/junit.xml",
+            TestResultFormat = TestResultFormat.JUnitXml,
+            FailToPass = ["testing/test_unittest.py::test_pdb_teardown_skipped"]
+        };
+
+        var result = await verifier.VerifyAsync(
+            instance,
+            new BenchmarkWorkspaceHandle { InstanceId = "py-sigsegv-persist", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = workspaceDir, BaseCommit = "abc" },
+            new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" },
+            ExecutionMode.BareHost,
+            verifyWithTests: true,
+            judgeConfig: null);
+
+        Assert.Equal(2, callCount);
+        Assert.False(result.Passed);
+        Assert.False(result.IsInfrastructureError);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Fatal Python error: Segmentation fault", result.ErrorMessage);
+        Assert.Contains("[Attempt 1 - Native signal crash (SIGSEGV, exit code 139) detected, retrying once]", result.VerificationLog);
+    }
+
+    [Fact]
+    public async Task NormalNonSignalZeroResultFailure_DoesNotRetry()
+    {
+        var workspaceDir = Path.Combine(_tempDir, "wks-py-exit1-noretry");
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        int callCount = 0;
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return new CommandResult(1, string.Empty, "ERROR collecting testing/test_unittest.py\nModuleNotFoundError: No module named 'missing'", TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "py-exit1-noretry",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.Python,
+            Repo = "pytest-dev/pytest",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            CustomTestCommand = "pytest testing/test_unittest.py --junitxml=.ncf-bench-results/junit.xml",
+            TestResultFormat = TestResultFormat.JUnitXml,
+            FailToPass = ["testing/test_unittest.py::test_pdb_teardown_skipped"]
+        };
+
+        var result = await verifier.VerifyAsync(
+            instance,
+            new BenchmarkWorkspaceHandle { InstanceId = "py-exit1-noretry", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = workspaceDir, BaseCommit = "abc" },
+            new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" },
+            ExecutionMode.BareHost,
+            verifyWithTests: true,
+            judgeConfig: null);
+
+        Assert.Equal(1, callCount);
+        Assert.False(result.Passed);
+        Assert.False(result.IsInfrastructureError);
+    }
+
     private static string RunGit(string workingDir, params string[] args)
     {
         using var process = new System.Diagnostics.Process();
