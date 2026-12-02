@@ -220,6 +220,7 @@
                                  TaskId="_snapshot.TaskId"
                                  IsPendingReview="TaskReviewService.IsPendingReview(_snapshot)"
                                  IsActionBusy="_isSecurityActionBusy"
+                                 IsActionApplied="action => SecurityPresentationHelper.IsActionAlreadyApplied(action, _workspaceSecuritySettings)"
                                  OnSelectFile="HandleSelectSecurityFile"
                                  OnContextualAction="HandleSecurityContextualActionAsync"
                                  OnDraftReviewComment="HandleDraftSecurityComment" />
@@ -256,6 +257,7 @@
     [Parameter] public int? TaskId { get; set; }
 
     private TaskReviewSnapshot? _snapshot;
+    private SecuritySettings? _workspaceSecuritySettings;
     private IReadOnlyList<TaskReviewSnapshot> _pendingReviews = Array.Empty<TaskReviewSnapshot>();
     private IReadOnlyDictionary<string, int> _securityFindingCountsByFile = new Dictionary<string, int>();
     private FileDiffSummary? _selectedFile;
@@ -273,6 +275,24 @@
         CommentState.OnCommentsChanged += HandleCommentsChanged;
         WorkspaceState.OnWorkspaceChanged += HandleWorkspaceChanged;
         WorkerState.OnWorkerStateChanged += HandleWorkerStateChanged;
+        SecuritySettingsService.OnSettingsChanged += HandleSecuritySettingsChanged;
+    }
+
+    private void HandleSecuritySettingsChanged(int? changedWorkspaceId, SecuritySettings _)
+    {
+        if (_disposed) return;
+        InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            var effectiveWorkspaceId = _snapshot is { WorkspaceId: > 0 }
+                ? _snapshot.WorkspaceId
+                : WorkspaceState.ActiveWorkspaceId;
+            if (!changedWorkspaceId.HasValue || changedWorkspaceId == effectiveWorkspaceId)
+            {
+                _workspaceSecuritySettings = SecuritySettingsService.GetSettings(effectiveWorkspaceId);
+                StateHasChanged();
+            }
+        });
     }
 
     private void HandleCommentsChanged()
@@ -374,6 +394,9 @@
             }
 
             _securityFindingCountsByFile = SecurityPresentationHelper.CountFindingsByNormalizedFile(_snapshot?.SecurityReport?.AllFindings);
+            var effectiveWorkspaceId = _snapshot is { WorkspaceId: > 0 } ? _snapshot.WorkspaceId : workspaceId;
+            await SecuritySettingsService.LoadSettingsAsync();
+            _workspaceSecuritySettings = SecuritySettingsService.GetSettings(effectiveWorkspaceId);
 
             var (_, globalReviewCount) = await TaskBadgeCounter.ComputeCountsAsync(TaskRepository);
             _lastKnownPendingReviewCount = globalReviewCount;
@@ -415,22 +438,34 @@
         _isSecurityActionBusy = true;
         try
         {
-            var workspaceId = _snapshot.WorkspaceId > 0 ? _snapshot.WorkspaceId : (int?)null;
+            var workspaceId = _snapshot.WorkspaceId > 0
+                ? _snapshot.WorkspaceId
+                : WorkspaceState.ActiveWorkspaceId;
+            if (!workspaceId.HasValue || workspaceId.Value <= 0)
+            {
+                ToastService.Show(
+                    "Workspace Required",
+                    "Workspace context is required to update workspace security allowlists.",
+                    ToastLevel.Error);
+                return;
+            }
+
             switch (payload.Action.Kind)
             {
                 case SecurityActionKind.AllowDomain:
-                    await SecuritySettingsService.AddWellKnownDomainAsync(payload.Action.TargetValue, workspaceId);
+                    await SecuritySettingsService.AddWellKnownDomainAsync(payload.Action.TargetValue, workspaceId.Value);
                     break;
                 case SecurityActionKind.AllowPackage:
-                    await SecuritySettingsService.AddWellKnownPackageAsync(payload.Action.TargetValue, workspaceId);
+                    await SecuritySettingsService.AddWellKnownPackageAsync(payload.Action.TargetValue, workspaceId.Value);
                     break;
                 case SecurityActionKind.IgnoreSastRule:
-                    await SecuritySettingsService.AddSastIgnoredRuleAsync(payload.Action.TargetValue, workspaceId);
+                    await SecuritySettingsService.AddSastIgnoredRuleAsync(payload.Action.TargetValue, workspaceId.Value);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(payload), $"Unsupported security action '{payload.Action.Kind}'.");
             }
 
+            _workspaceSecuritySettings = SecuritySettingsService.GetSettings(workspaceId.Value);
             ToastService.Show(payload.Action.SuccessTitle, payload.Action.SuccessMessage, ToastLevel.Success);
         }
         catch (Exception ex)
@@ -454,8 +489,27 @@
 
         var match = SecurityPresentationHelper.FindMatchingDiffFile(_snapshot.Files, finding.FilePath);
         var targetFilePath = match?.Path ?? SecurityPresentationHelper.NormalizeRepoPath(finding.FilePath);
+        var normalizedTargetFile = SecurityPresentationHelper.NormalizeRepoPath(targetFilePath);
         var targetLine = SecurityPresentationHelper.ResolveCommentLineNumber(finding);
         var commentText = SecurityPresentationHelper.FormatDraftReviewComment(finding);
+        var trimmedComment = commentText.Trim();
+
+        if (CommentState.Comments.Any(c =>
+            string.Equals(SecurityPresentationHelper.NormalizeRepoPath(c.FilePath), normalizedTargetFile, StringComparison.OrdinalIgnoreCase) &&
+            c.LineNumber == targetLine &&
+            string.Equals(c.CommentText, trimmedComment, StringComparison.Ordinal)))
+        {
+            if (match != null)
+            {
+                _selectedFile = match;
+            }
+
+            ToastService.Show(
+                "Review Comment Already Drafted",
+                $"An identical inline comment is already drafted on {targetFilePath}.",
+                ToastLevel.Info);
+            return;
+        }
 
         CommentState.AddComment(
             targetFilePath,
@@ -578,5 +632,6 @@
         CommentState.OnCommentsChanged -= HandleCommentsChanged;
         WorkspaceState.OnWorkspaceChanged -= HandleWorkspaceChanged;
         WorkerState.OnWorkerStateChanged -= HandleWorkerStateChanged;
+        SecuritySettingsService.OnSettingsChanged -= HandleSecuritySettingsChanged;
     }
 }

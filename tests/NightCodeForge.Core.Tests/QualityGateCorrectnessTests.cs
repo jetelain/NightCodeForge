@@ -410,6 +410,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
             env,
             runner,
             settingsService.Object,
+            new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             streamer.Object,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance,
             stageConfig,
@@ -616,6 +617,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
                 0,
                 string.Empty));
         sp.AddService<IDevSkimSastRunner>(devSkimMock.Object);
+        sp.AddService<IWorkspacePathResolver>(new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object);
 
         var securitySettingsMock = new Moq.Mock<ISecuritySettingsService>();
         securitySettingsMock

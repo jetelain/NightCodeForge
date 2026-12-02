@@ -23,6 +23,8 @@ public static class SecurityConstants
     public const string DiffGuardApiKeyEnvironmentVariable = "DIFFGUARD_API_KEY";
     public const string WslEnvEnvironmentVariable = "WSLENV";
     public const string LlmJudgeUnavailableRuleId = "LLM-JUDGE-UNAVAILABLE";
+    public const string DiffGuardExfiltrationDomainRuleId = "NET-URL-002";
+    public const string DiffGuardRiskDetectedRuleId = "DIFFGUARD-RISK-DETECTED";
     public const string DiffGuardProviderOllama = "ollama";
     public const string DiffGuardProviderOpenAi = "openai";
 
@@ -34,8 +36,10 @@ public static class SecurityConstants
 
     public const string GlobalSecuritySettingsKey = "SecuritySettings";
     public const string WorkspaceSecuritySettingsKeyPrefix = "SecuritySettings:Workspace:";
+    public const string WorkspaceSecurityAllowlistsKeyPrefix = "SecuritySettings:WorkspaceAllowlists:";
 
     public static string WorkspaceSecuritySettingsKey(int workspaceId) => $"{WorkspaceSecuritySettingsKeyPrefix}{workspaceId}";
+    public static string WorkspaceSecurityAllowlistsKey(int workspaceId) => $"{WorkspaceSecurityAllowlistsKeyPrefix}{workspaceId}";
 
     public static readonly IReadOnlyList<string> DefaultDevSkimIgnoreGlobs =
     [

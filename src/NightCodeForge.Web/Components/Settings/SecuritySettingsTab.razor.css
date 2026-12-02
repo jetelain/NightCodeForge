@@ -61,6 +61,21 @@
     font-weight: 500;
 }
 
+.secset-reload-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-md);
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber-soft);
+    font-size: 0.86rem;
+    font-weight: 500;
+}
+
 .secset-section-card {
     display: flex;
     flex-direction: column;
@@ -170,46 +185,6 @@
     gap: 1rem;
 }
 
-.secset-list-editor {
-    background: var(--bg-canvas);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    padding: 0.85rem 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-}
-
-.secset-list-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-}
-
-.secset-list-add-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-
-.secset-list-input {
-    flex: 1;
-    min-height: 36px;
-    padding: 0.4rem 0.75rem;
-    font-size: 0.84rem;
-}
-
-.secset-chip-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-}
-
-.secset-chip {
-    font-size: 0.75rem;
-}
-
 @media (max-width: 1024px) {
     .secset-card {
         padding: 1.5rem;
@@ -243,12 +218,5 @@
 
     .secset-header-actions .forge-btn {
         flex: 1 1 auto;
-    }
-}
-
-@media (max-width: 479.98px) {
-    .secset-list-add-row {
-        flex-direction: column;
-        align-items: stretch;
     }
 }

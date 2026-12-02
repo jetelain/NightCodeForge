@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
@@ -20,8 +21,8 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
     private const int GatewayProbeTimeoutSeconds = 10;
     private const int LoopbackProbeTimeoutSeconds = 3;
     private const string HostDockerInternal = "host.docker.internal";
-    private const string IpRouteGatewayCommand = "ip route show default | awk '{print $3}'";
-    private const string ResolvConfNameserverCommand = "grep -m1 '^nameserver' /etc/resolv.conf | awk '{print $2}'";
+    private const string IpRouteGatewayCommand = "ip route show default | awk '$2==\"via\"{print $3}'";
+    private const string ResolvConfNameserverCommand = "awk '/^nameserver/{print $2}' /etc/resolv.conf";
 
     private readonly IOptionsMonitor<LlmProviderOptions> _llmProviderOptions;
     private readonly IApiKeySecretStore _apiKeySecretStore;
@@ -219,18 +220,49 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
             return exactMatch;
         }
 
+        const string latestSuffix = ":latest";
+        var baseCandidate = candidate.EndsWith(latestSuffix, StringComparison.OrdinalIgnoreCase)
+            ? candidate[..^latestSuffix.Length]
+            : candidate;
+
+        if (!string.Equals(baseCandidate, candidate, StringComparison.OrdinalIgnoreCase))
+        {
+            var untaggedMatch = trimmedIds.FirstOrDefault(id =>
+                string.Equals(id, baseCandidate, StringComparison.OrdinalIgnoreCase));
+            if (untaggedMatch != null)
+            {
+                return untaggedMatch;
+            }
+        }
+
         if (!candidate.Contains(':', StringComparison.Ordinal))
         {
             var taggedCandidates = trimmedIds
-                .Where(id => id.StartsWith(candidate + ":", StringComparison.OrdinalIgnoreCase))
+                .Where(id => id.StartsWith(baseCandidate + ":", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             if (taggedCandidates.Count > 0)
             {
                 var latest = taggedCandidates.FirstOrDefault(id =>
-                    string.Equals(id, $"{candidate}:latest", StringComparison.OrdinalIgnoreCase));
+                    string.Equals(id, $"{baseCandidate}:latest", StringComparison.OrdinalIgnoreCase));
                 return latest ?? taggedCandidates[0];
             }
+        }
+
+        // Match registry-prefixed model IDs (e.g., "hf.co/jetelain/Flint:latest" matching "jetelain/Flint")
+        var registryMatches = trimmedIds
+            .Where(id => id.EndsWith("/" + candidate, StringComparison.OrdinalIgnoreCase) ||
+                         id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase) ||
+                         (!candidate.Contains(':', StringComparison.Ordinal) &&
+                          id.Contains("/" + baseCandidate + ":", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (registryMatches.Count > 0)
+        {
+            var latestRegistry = registryMatches.FirstOrDefault(id =>
+                id.EndsWith("/" + baseCandidate + ":latest", StringComparison.OrdinalIgnoreCase) ||
+                id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase));
+            return latestRegistry ?? registryMatches[0];
         }
 
         return null;
@@ -282,7 +314,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
             return endpoint;
         }
 
-        if (uri.Port > 0 && await IsWslLoopbackPortReachableAsync(uri.Port, wslDistribution, cancellationToken).ConfigureAwait(false))
+        if (uri.Port > 0 && await IsWslLoopbackPortReachableAsync(uri.DnsSafeHost, uri.Port, wslDistribution, cancellationToken).ConfigureAwait(false))
         {
             _logger.LogDebug(
                 "Loopback endpoint '{OriginalEndpoint}' is directly reachable from WSL2 (mirrored networking); keeping unchanged.",
@@ -358,11 +390,15 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
     }
 
     private async Task<bool> IsWslLoopbackPortReachableAsync(
+        string host,
         int port,
         string? wslDistribution,
         CancellationToken cancellationToken)
     {
-        var args = BuildWslBashArgs(wslDistribution, $"exec 3<>/dev/tcp/127.0.0.1/{port}");
+        var trimmedHost = host.Trim().Trim('[', ']');
+        var isIpv6 = IPAddress.TryParse(trimmedHost, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetworkV6;
+        var probeHost = isIpv6 ? "::1" : "127.0.0.1";
+        var args = BuildWslBashArgs(wslDistribution, $"exec 3<>/dev/tcp/{probeHost}/{port}");
         try
         {
             var result = await _processRunner.RunAsync(new ProcessStartSpec
@@ -380,7 +416,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "WSL loopback TCP probe on port {Port} failed.", port);
+            _logger.LogDebug(ex, "WSL loopback TCP probe on {Host}:{Port} failed.", probeHost, port);
             return false;
         }
     }
@@ -406,14 +442,21 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
                 return null;
             }
 
-            var candidate = result.StandardOutput
-                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .FirstOrDefault();
+            var candidates = result.StandardOutput
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            if (!string.IsNullOrWhiteSpace(candidate) &&
-                IPAddress.TryParse(candidate, out var ip) &&
-                !IPAddress.IsLoopback(ip))
+            foreach (var candidate in candidates)
             {
+                if (!IPAddress.TryParse(candidate, out var ip) || IPAddress.IsLoopback(ip))
+                {
+                    continue;
+                }
+
+                if (ip.AddressFamily == AddressFamily.InterNetworkV6 && (ip.IsIPv6LinkLocal || ip.ScopeId != 0))
+                {
+                    continue;
+                }
+
                 return ip.ToString();
             }
         }

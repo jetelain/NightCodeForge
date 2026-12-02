@@ -338,4 +338,149 @@ public class TelemetryProcessRunnerTests
         Assert.NotNull(completed);
         Assert.Equal("Hello UTF-16!", completed!.OutputPreview);
     }
+
+    [Fact]
+    public async Task RunAsync_RedactsSensitiveEnvironmentVariableValuesFromTelemetryStreamsAndPreviews()
+    {
+        const string apiKey = "custom-diffguard-bearer-token-987654321";
+        var spec = new ProcessStartSpec
+        {
+            FileName = "diffguard",
+            ArgumentList = ["--base", "main"],
+            WorkingDirectory = "/repo",
+            EnvironmentVariables = new Dictionary<string, string>
+            {
+                [NightCodeForge.Core.Security.SecurityConstants.DiffGuardApiKeyEnvironmentVariable] = apiKey
+            }
+        };
+
+        var streamedChunks = new List<string>();
+        ShellCommandRecord? completed = null;
+        _telemetryService.Setup(t => t.UpdateShellCommandOutput(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .Callback<string, string, bool>((_, chunk, _) => streamedChunks.Add(chunk));
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => completed = r);
+
+        _innerRunner
+            .Setup(r => r.RunAsync(spec, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                spec.OnStandardOutput?.Invoke($"Calling endpoint with key {apiKey}");
+                spec.OnStandardError?.Invoke($"Error echoing {apiKey}");
+                return new ProcessExecutionResult(1, $"out {apiKey}", $"err {apiKey}");
+            });
+
+        var result = await _runner.RunAsync(spec);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.All(streamedChunks, chunk =>
+        {
+            Assert.DoesNotContain(apiKey, chunk);
+            Assert.Contains(NightCodeForge.Core.Security.GitCredentialRedactor.RedactedPlaceholder, chunk);
+        });
+        Assert.NotNull(completed);
+        Assert.DoesNotContain(apiKey, completed!.OutputPreview);
+        Assert.DoesNotContain(apiKey, completed.ErrorPreview);
+        Assert.Contains(NightCodeForge.Core.Security.GitCredentialRedactor.RedactedPlaceholder, completed.OutputPreview);
+        Assert.Contains(NightCodeForge.Core.Security.GitCredentialRedactor.RedactedPlaceholder, completed.ErrorPreview);
+    }
+
+    [Fact]
+    public async Task RunAsync_RedactsCaseInsensitiveAndSuffixMatchedSecrets_FromCommandLineAndOutputs()
+    {
+        const string lowerSecret = "lower-case-dg-key-123456";
+        const string geminiSecret = "AIzaSyGeminiTestSecretKey789";
+        const string serviceToken = "svc-custom-token-abc";
+
+        var spec = new ProcessStartSpec
+        {
+            FileName = "wsl.exe",
+            ArgumentList = ["--exec", "env", $"GITHUB_TOKEN={serviceToken}", $"GEMINI_API_KEY={geminiSecret}", "git", "status"],
+            WorkingDirectory = "/repo",
+            EnvironmentVariables = new Dictionary<string, string>
+            {
+                ["diffguard_api_key"] = lowerSecret,
+                ["GEMINI_API_KEY"] = geminiSecret,
+                ["CUSTOM_SERVICE_TOKEN"] = serviceToken
+            }
+        };
+
+        ShellCommandRecord? started = null;
+        ShellCommandRecord? completed = null;
+        _telemetryService.Setup(t => t.RecordShellCommandStarted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => started = r);
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => completed = r);
+
+        _innerRunner
+            .Setup(r => r.RunAsync(spec, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, $"used {lowerSecret} and {geminiSecret}", string.Empty));
+
+        await _runner.RunAsync(spec);
+
+        Assert.NotNull(started);
+        Assert.DoesNotContain(serviceToken, started!.CommandLine);
+        Assert.DoesNotContain(geminiSecret, started.CommandLine);
+        Assert.Contains(NightCodeForge.Core.Security.GitCredentialRedactor.RedactedPlaceholder, started.CommandLine);
+
+        Assert.NotNull(completed);
+        Assert.DoesNotContain(lowerSecret, completed!.OutputPreview);
+        Assert.DoesNotContain(geminiSecret, completed.OutputPreview);
+    }
+
+    [Fact]
+    public async Task StartSession_RedactsEnvironmentSecretsFromStreamsAndPreviews()
+    {
+        const string secret = "session-secret-token-xyz";
+        var spec = new ProcessStartSpec
+        {
+            FileName = "wsl.exe",
+            ArgumentList = ["--exec", "env", $"MY_API_KEY={secret}", "bash", "-c", "echo hi"],
+            WorkingDirectory = "/repo",
+            EnvironmentVariables = new Dictionary<string, string>
+            {
+                ["MY_API_KEY"] = secret
+            }
+        };
+
+        async IAsyncEnumerable<ProcessStreamChunk> FakeSessionChunks()
+        {
+            yield return new ProcessStreamChunk(ProcessStreamKind.StandardOutput, $"out {secret}\n");
+            await Task.Yield();
+            yield return new ProcessStreamChunk(ProcessStreamKind.StandardError, $"err {secret}\n");
+        }
+
+        var innerSessionMock = new Mock<IProcessStreamSession>();
+        innerSessionMock.Setup(s => s.ExitCode).Returns(0);
+        innerSessionMock.Setup(s => s.ReadAllAsync(It.IsAny<CancellationToken>()))
+            .Returns(FakeSessionChunks());
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSessionMock.Object);
+
+        ShellCommandRecord? started = null;
+        ShellCommandRecord? completed = null;
+        var streamedUpdates = new List<string>();
+        _telemetryService.Setup(t => t.RecordShellCommandStarted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => started = r);
+        _telemetryService.Setup(t => t.UpdateShellCommandOutput(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .Callback<string, string, bool>((_, chunk, _) => streamedUpdates.Add(chunk));
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => completed = r);
+
+        await using var session = _runner.StartSession(spec);
+        await foreach (var _ in session.ReadAllAsync())
+        {
+        }
+
+        Assert.NotNull(started);
+        Assert.DoesNotContain(secret, started!.CommandLine);
+        Assert.All(streamedUpdates, chunk =>
+        {
+            Assert.DoesNotContain(secret, chunk);
+            Assert.Contains(NightCodeForge.Core.Security.GitCredentialRedactor.RedactedPlaceholder, chunk);
+        });
+        Assert.NotNull(completed);
+        Assert.DoesNotContain(secret, completed!.OutputPreview);
+        Assert.DoesNotContain(secret, completed.ErrorPreview);
+    }
 }

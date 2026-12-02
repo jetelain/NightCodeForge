@@ -44,6 +44,7 @@ public sealed record SarifDocument(IReadOnlyList<SarifRun> Runs);
 public static partial class Sarif210Parser
 {
     private const string RejectedSuppressionStatus = "rejected";
+    private const string UnderReviewSuppressionStatus = "underReview";
 
     [GeneratedRegex(@"^([a-zA-Z]):/(.*)$")]
     private static partial Regex WindowsDrivePathRegex();
@@ -53,6 +54,9 @@ public static partial class Sarif210Parser
 
     [GeneratedRegex(@"^//wsl(?:\.localhost|\$)/[^/]+(.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex WslUncPathRegex();
+
+    [GeneratedRegex(@"```[^\r\n`]*\r?\n([\s\S]*?)\r?\n```")]
+    private static partial Regex MarkdownFencedCodeRegex();
 
     /// <summary>
     /// Reads and parses a SARIF 2.1.0 file from disk. Throws <see cref="SarifParseException"/> if missing or malformed.
@@ -136,6 +140,7 @@ public static partial class Sarif210Parser
         string? toolName = null;
         string? toolVersion = null;
         var rules = new Dictionary<string, SarifRuleMetadata>(StringComparer.OrdinalIgnoreCase);
+        var driverRulesList = new List<SarifRuleMetadata?>();
 
         if (runEl.TryGetProperty("tool", out var toolEl) && toolEl.ValueKind == JsonValueKind.Object)
         {
@@ -143,7 +148,7 @@ public static partial class Sarif210Parser
             {
                 toolName = GetStringProperty(driverEl, "name");
                 toolVersion = GetStringProperty(driverEl, "version") ?? GetStringProperty(driverEl, "semanticVersion");
-                CollectRules(driverEl, rules);
+                CollectRules(driverEl, rules, driverRulesList);
             }
 
             if (toolEl.TryGetProperty("extensions", out var extensionsEl) && extensionsEl.ValueKind == JsonValueKind.Array)
@@ -152,11 +157,13 @@ public static partial class Sarif210Parser
                 {
                     if (extEl.ValueKind == JsonValueKind.Object)
                     {
-                        CollectRules(extEl, rules);
+                        CollectRules(extEl, rules, indexedRulesList: null);
                     }
                 }
             }
         }
+
+        var originalUriBaseIds = ExtractOriginalUriBaseIds(runEl);
 
         var results = new List<SarifResult>();
         if (runEl.TryGetProperty("results", out var resultsEl) && resultsEl.ValueKind != JsonValueKind.Null)
@@ -178,7 +185,7 @@ public static partial class Sarif210Parser
                     continue;
                 }
 
-                results.Add(ParseResult(resultEl, rules, expandedPrefixes));
+                results.Add(ParseResult(resultEl, rules, driverRulesList, originalUriBaseIds, expandedPrefixes));
             }
         }
 
@@ -186,7 +193,10 @@ public static partial class Sarif210Parser
         return new SarifRun(toolName, toolVersion, rules, results, runProperties);
     }
 
-    private static void CollectRules(JsonElement componentEl, IDictionary<string, SarifRuleMetadata> rules)
+    private static void CollectRules(
+        JsonElement componentEl,
+        IDictionary<string, SarifRuleMetadata> rules,
+        IList<SarifRuleMetadata?>? indexedRulesList)
     {
         if (!componentEl.TryGetProperty("rules", out var rulesEl) || rulesEl.ValueKind != JsonValueKind.Array)
         {
@@ -197,12 +207,14 @@ public static partial class Sarif210Parser
         {
             if (ruleEl.ValueKind != JsonValueKind.Object)
             {
+                indexedRulesList?.Add(null);
                 continue;
             }
 
             var id = GetStringProperty(ruleEl, "id");
             if (string.IsNullOrWhiteSpace(id))
             {
+                indexedRulesList?.Add(null);
                 continue;
             }
 
@@ -219,7 +231,7 @@ public static partial class Sarif210Parser
             }
 
             var (tags, props) = ExtractPropertiesAndTags(ruleEl);
-            rules[id] = new SarifRuleMetadata(
+            var metadata = new SarifRuleMetadata(
                 id,
                 name,
                 shortDesc,
@@ -230,7 +242,68 @@ public static partial class Sarif210Parser
                 defaultLevel,
                 tags,
                 props);
+
+            rules[id] = metadata;
+            indexedRulesList?.Add(metadata);
         }
+    }
+
+    private static IReadOnlyDictionary<string, string> ExtractOriginalUriBaseIds(JsonElement runEl)
+    {
+        var raw = new Dictionary<string, (string? Uri, string? UriBaseId)>(StringComparer.OrdinalIgnoreCase);
+        if (!runEl.TryGetProperty("originalUriBaseIds", out var baseIdsEl) || baseIdsEl.ValueKind != JsonValueKind.Object)
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        foreach (var prop in baseIdsEl.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            raw[prop.Name] = (GetStringProperty(prop.Value, "uri"), GetStringProperty(prop.Value, "uriBaseId"));
+        }
+
+        var resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in raw.Keys)
+        {
+            var chain = ResolveUriBaseIdChain(key, raw, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(chain))
+            {
+                resolved[key] = chain;
+            }
+        }
+
+        return resolved;
+    }
+
+    private static string? ResolveUriBaseIdChain(
+        string key,
+        IReadOnlyDictionary<string, (string? Uri, string? UriBaseId)> raw,
+        ISet<string> visiting)
+    {
+        if (!visiting.Add(key) || !raw.TryGetValue(key, out var entry))
+        {
+            return null;
+        }
+
+        var currentUri = entry.Uri?.Trim();
+        if (!string.IsNullOrWhiteSpace(entry.UriBaseId) &&
+            (string.IsNullOrWhiteSpace(currentUri) || !IsAbsoluteArtifactUri(currentUri)))
+        {
+            var parent = ResolveUriBaseIdChain(entry.UriBaseId.Trim(), raw, visiting);
+            if (!string.IsNullOrWhiteSpace(parent))
+            {
+                currentUri = string.IsNullOrWhiteSpace(currentUri)
+                    ? parent
+                    : $"{parent.TrimEnd('/')}/{currentUri.TrimStart('/')}";
+            }
+        }
+
+        visiting.Remove(key);
+        return currentUri;
     }
 
     private static bool IsSuppressed(JsonElement resultEl)
@@ -244,11 +317,12 @@ public static partial class Sarif210Parser
         {
             if (suppressionEl.ValueKind != JsonValueKind.Object)
             {
-                return true;
+                throw new SarifParseException("Each entry in SARIF 'suppressions' must be a JSON object.");
             }
 
             var status = GetStringProperty(suppressionEl, "status");
-            if (!string.Equals(status, RejectedSuppressionStatus, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(status, RejectedSuppressionStatus, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(status, UnderReviewSuppressionStatus, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -260,17 +334,42 @@ public static partial class Sarif210Parser
     private static SarifResult ParseResult(
         JsonElement resultEl,
         IReadOnlyDictionary<string, SarifRuleMetadata> rules,
+        IReadOnlyList<SarifRuleMetadata?> driverRulesList,
+        IReadOnlyDictionary<string, string> originalUriBaseIds,
         IReadOnlyList<string> expandedPrefixes)
     {
         var ruleId = GetStringProperty(resultEl, "ruleId") ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(ruleId) &&
-            resultEl.TryGetProperty("rule", out var ruleRefEl) &&
+        int? ruleIndex = GetIntProperty(resultEl, "ruleIndex");
+
+        if (resultEl.TryGetProperty("rule", out var ruleRefEl) &&
             ruleRefEl.ValueKind == JsonValueKind.Object)
         {
-            ruleId = GetStringProperty(ruleRefEl, "id") ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(ruleId))
+            {
+                ruleId = GetStringProperty(ruleRefEl, "id") ?? string.Empty;
+            }
+
+            ruleIndex ??= GetIntProperty(ruleRefEl, "index");
         }
 
-        rules.TryGetValue(ruleId, out var ruleMeta);
+        SarifRuleMetadata? ruleMeta = null;
+        if (!string.IsNullOrWhiteSpace(ruleId))
+        {
+            rules.TryGetValue(ruleId, out ruleMeta);
+        }
+
+        if (ruleMeta == null &&
+            ruleIndex is >= 0 &&
+            ruleIndex.Value < driverRulesList.Count &&
+            driverRulesList[ruleIndex.Value] is { } indexedRule)
+        {
+            ruleMeta = indexedRule;
+            if (string.IsNullOrWhiteSpace(ruleId))
+            {
+                ruleId = ruleMeta.Id;
+            }
+        }
+
         var level = GetStringProperty(resultEl, "level") ?? ruleMeta?.DefaultLevel;
         var message = GetMultiformatMessageText(resultEl, "message") ?? string.Empty;
 
@@ -293,6 +392,17 @@ public static partial class Sarif210Parser
                     artifactEl.ValueKind == JsonValueKind.Object)
                 {
                     var rawUri = GetStringProperty(artifactEl, "uri");
+                    var uriBaseId = GetStringProperty(artifactEl, "uriBaseId");
+                    if (!string.IsNullOrWhiteSpace(uriBaseId) &&
+                        (string.IsNullOrWhiteSpace(rawUri) || !IsAbsoluteArtifactUri(rawUri)) &&
+                        originalUriBaseIds.TryGetValue(uriBaseId.Trim(), out var baseUri) &&
+                        !string.IsNullOrWhiteSpace(baseUri))
+                    {
+                        rawUri = string.IsNullOrWhiteSpace(rawUri)
+                            ? baseUri
+                            : $"{baseUri.TrimEnd('/')}/{rawUri.TrimStart('/')}";
+                    }
+
                     filePath = NormalizePathWithExpandedPrefixes(rawUri, expandedPrefixes);
                 }
 
@@ -313,6 +423,11 @@ public static partial class Sarif210Parser
             }
         }
 
+        if (string.IsNullOrWhiteSpace(snippet))
+        {
+            snippet = GetFencedMarkdownSnippet(resultEl);
+        }
+
         var (tags, props) = ExtractPropertiesAndTags(resultEl);
 
         return new SarifResult(
@@ -326,6 +441,29 @@ public static partial class Sarif210Parser
             snippet,
             tags,
             props);
+    }
+
+    private static string? GetFencedMarkdownSnippet(JsonElement resultEl)
+    {
+        if (!resultEl.TryGetProperty("message", out var msgEl) || msgEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var markdown = GetStringProperty(msgEl, "markdown");
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return null;
+        }
+
+        var match = MarkdownFencedCodeRegex().Match(markdown);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var body = match.Groups[1].Value.TrimEnd('\r', '\n');
+        return string.IsNullOrWhiteSpace(body) ? null : body;
     }
 
     private static string? GetRegionSnippet(JsonElement regionEl)
@@ -442,9 +580,10 @@ public static partial class Sarif210Parser
         var path = UnwrapFileUri(rawUri.Trim());
         path = CollapseSlashes(path.Replace('\\', '/'));
 
+        var matchedPrefix = false;
         if (expandedPrefixes.Count > 0)
         {
-            path = StripMatchingPrefix(path, expandedPrefixes);
+            (path, matchedPrefix) = StripMatchingPrefix(path, expandedPrefixes);
         }
 
         while (path.StartsWith("./", StringComparison.Ordinal))
@@ -452,7 +591,11 @@ public static partial class Sarif210Parser
             path = path[2..];
         }
 
-        path = path.TrimStart('/');
+        if (expandedPrefixes.Count == 0 || matchedPrefix)
+        {
+            path = path.TrimStart('/');
+        }
+
         return string.IsNullOrWhiteSpace(path) ? null : path;
     }
 
@@ -468,10 +611,21 @@ public static partial class Sarif210Parser
             return Uri.UnescapeDataString(rawUri);
         }
 
-        if (Uri.TryCreate(rawUri, UriKind.Absolute, out var parsedUri) && parsedUri.IsFile)
+        var safeUri = rawUri
+            .Replace("#", "%23", StringComparison.Ordinal)
+            .Replace("?", "%3F", StringComparison.Ordinal);
+
+        if (Uri.TryCreate(safeUri, UriKind.Absolute, out var parsedUri) && parsedUri.IsFile)
         {
             var local = parsedUri.LocalPath;
-            if (local.Length >= 3 && local[0] == '/' && char.IsLetter(local[1]) && local[2] == ':')
+            if (parsedUri.IsUnc &&
+                !string.IsNullOrEmpty(parsedUri.Host) &&
+                !local.StartsWith("//", StringComparison.Ordinal) &&
+                !local.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                local = $"//{parsedUri.Host}{Uri.UnescapeDataString(parsedUri.AbsolutePath)}";
+            }
+            else if (local.Length >= 3 && local[0] == '/' && char.IsLetter(local[1]) && local[2] == ':')
             {
                 local = local[1..];
             }
@@ -544,7 +698,7 @@ public static partial class Sarif210Parser
             .ToList();
     }
 
-    private static string StripMatchingPrefix(string normalizedPath, IReadOnlyList<string> expandedPrefixes)
+    private static (string Path, bool Matched) StripMatchingPrefix(string normalizedPath, IReadOnlyList<string> expandedPrefixes)
     {
         var candidates = new List<string> { normalizedPath };
         var uncMatch = WslUncPathRegex().Match(normalizedPath);
@@ -559,17 +713,17 @@ public static partial class Sarif210Parser
             {
                 if (candidate.Equals(prefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    return string.Empty;
+                    return (string.Empty, true);
                 }
 
                 if (candidate.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
                 {
-                    return candidate[(prefix.Length + 1)..];
+                    return (candidate[(prefix.Length + 1)..], true);
                 }
             }
         }
 
-        return normalizedPath;
+        return (normalizedPath, false);
     }
 
     private static string CollapseSlashes(string path)
@@ -587,5 +741,14 @@ public static partial class Sarif210Parser
         }
 
         return path.StartsWith('/') ? "/" + collapsed : collapsed;
+    }
+
+    private static bool IsAbsoluteArtifactUri(string uri)
+    {
+        var trimmed = uri.Trim();
+        return trimmed.Contains("://", StringComparison.Ordinal) ||
+               trimmed.StartsWith('/') ||
+               trimmed.StartsWith('\\') ||
+               WindowsDrivePathRegex().IsMatch(trimmed.Replace('\\', '/'));
     }
 }

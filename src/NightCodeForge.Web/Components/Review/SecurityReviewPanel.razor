@@ -105,12 +105,27 @@
                     </button>
                 </div>
 
+                @foreach (var failedScanner in SecurityPresentationHelper.GetFailedScannersWithoutFindings(Report))
+                {
+                    if (!string.IsNullOrWhiteSpace(failedScanner.MarkdownSummary))
+                    {
+                        <div class="security-scanner-failure-card">
+                            <div class="security-scanner-failure-title">
+                                <span>❌</span>
+                                <span>@SecurityPresentationHelper.GetScannerDisplayName(failedScanner) Failure Details</span>
+                            </div>
+                            <pre class="security-scanner-failure-summary font-mono">@failedScanner.MarkdownSummary</pre>
+                        </div>
+                    }
+                }
+
                 <SecurityFindingsList Findings="@filteredFindings"
                                       AutoMergeDowngraded="@Report.AutoMergeDowngraded"
                                       Interactive="true"
                                       CanDraftReviewComment="@IsPendingReview"
                                       IsActionBusy="@IsActionBusy"
-                                      EmptyMessage="@GetEmptyMessage()"
+                                      IsActionApplied="@IsActionApplied"
+                                      EmptyMessage="@SecurityPresentationHelper.GetEmptyFindingsMessage(Report, _activeFilter)"
                                       OnSelectFile="@OnSelectFile"
                                       OnContextualAction="@OnContextualAction"
                                       OnDraftReviewComment="@OnDraftReviewComment" />
@@ -124,6 +139,7 @@
     [Parameter] public int TaskId { get; set; }
     [Parameter] public bool IsPendingReview { get; set; }
     [Parameter] public bool IsActionBusy { get; set; }
+    [Parameter] public Func<SecurityFindingActionDescriptor, bool>? IsActionApplied { get; set; }
     [Parameter] public EventCallback<string> OnSelectFile { get; set; }
     [Parameter] public EventCallback<(SecurityFinding Finding, SecurityFindingActionDescriptor Action)> OnContextualAction { get; set; }
     [Parameter] public EventCallback<SecurityFinding> OnDraftReviewComment { get; set; }
@@ -153,11 +169,4 @@
         _userToggledExpand = true;
         _isExpanded = !_isExpanded;
     }
-
-    private string GetEmptyMessage() => _activeFilter switch
-    {
-        SecurityFilterTab.HumanReview => "No DiffGuard findings require human review.",
-        SecurityFilterTab.SastAndAdvisory => "No SAST or advisory security findings recorded.",
-        _ => "All executed security scanners reported zero findings."
-    };
 }

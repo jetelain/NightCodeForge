@@ -147,7 +147,37 @@ public class CompositeDeterministicStage : IWorkflowStage
             context.DataBag.Remove(subMetadataKey);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var result = await subStage.ExecuteAsync(context, cancellationToken);
+            StageExecutionResult result;
+            try
+            {
+                result = await subStage.ExecuteAsync(context, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                sw.Stop();
+                if (convId.HasValue)
+                {
+                    try
+                    {
+                        await _taskRepository.AddConversationTurnAsync(
+                            convId.Value,
+                            StageTurnRole.ToolResult,
+                            content: ex.Message,
+                            toolName: toolStageName,
+                            toolArguments: initialCmd,
+                            toolResult: ex.Message,
+                            durationMs: (int)sw.ElapsedMilliseconds,
+                            isError: true,
+                            cancellationToken: CancellationToken.None);
+                    }
+                    catch (Exception logEx)
+                    {
+                        _logger.LogWarning(logEx, "Failed recording error ToolResult turn for {ToolName} in conversation #{ConvId}", toolStageName, convId.Value);
+                    }
+                }
+
+                throw;
+            }
             sw.Stop();
 
             var actualCmd = context.DataBag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? initialCmd;
@@ -209,7 +239,7 @@ public class CompositeDeterministicStage : IWorkflowStage
 
                 return StageExecutionResult.Failure(
                     result.ErrorMessage ?? $"Composite sub-stage '{key}' failed.",
-                    loopBackStageId: Config.LoopBackStageId,
+                    loopBackStageId: result.TargetRoutingStageId ?? Config.LoopBackStageId,
                     record: result.ExecutionRecord);
             }
         }

@@ -235,6 +235,7 @@ public class DevSkimSastIntegrationTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             runner,
             settingsMock.Object,
+            new Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             new Mock<IAgentActivityStreamer>().Object,
             NullLogger<DeterministicSastStage>.Instance);
 
@@ -571,5 +572,140 @@ public class DevSkimSastIntegrationTests : IDisposable
 
         var resolved = runner.ResolveHostWorkingDirectory("/home/alice/repo", useWsl: true, wslDistro: "Debian-Custom");
         Assert.Equal(@"\\wsl.localhost\Debian-Custom\home\alice\repo", resolved);
+
+        var gitTarget = DevSkimSastRunner.ResolveGitWorkingDirectory("/home/alice/repo", resolved, useWsl: true);
+        Assert.Equal(@"\\wsl.localhost\Debian-Custom\home\alice\repo", gitTarget);
+    }
+
+    [Fact]
+    public async Task DiffScoping_HandlesRenamedFiles_SpacesInFilenames_AndOriginBaseBranchFallback()
+    {
+        RunGit("init", "-b", "main");
+        RunGit("config", "user.name", "Test User");
+        RunGit("config", "user.email", "test@example.com");
+
+        Directory.CreateDirectory(Path.Combine(_repoDir, "src"));
+        File.WriteAllText(Path.Combine(_repoDir, "src", "OldName.cs"), "public class OldName { }");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "Base commit");
+
+        // Create remote-tracking origin/release ref and delete local release branch to test origin/{baseBranch} fallback
+        RunGit("branch", "release");
+        var releaseSha = RunGitCapture("rev-parse", "release").Trim();
+        RunGit("update-ref", "refs/remotes/origin/release", releaseSha);
+        RunGit("branch", "-D", "release");
+
+        RunGit("checkout", "-b", "feature/renames-and-spaces");
+        RunGit("mv", "src/OldName.cs", "src/New Name With Spaces.cs");
+        RunGit("commit", "-m", "Rename with spaces");
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("analyze")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var sarifPath = ExtractOutputSarifPath(spec);
+                var sarif = """
+                {
+                  "version": "2.1.0",
+                  "runs": [
+                    {
+                      "tool": { "driver": { "name": "DevSkim", "rules": [] } },
+                      "results": [
+                        {
+                          "ruleId": "DS100001",
+                          "level": "error",
+                          "message": { "text": "Renamed file finding" },
+                          "properties": { "DevSkimSeverity": "Important" },
+                          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/New%20Name%20With%20Spaces.cs" }, "region": { "startLine": 1 } } }]
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """;
+                File.WriteAllText(sarifPath, sarif);
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var wslMetadataMock = new Mock<IWslMetadataService>();
+        wslMetadataMock.Setup(m => m.GetDefaultDistributionName()).Returns("Ubuntu");
+        wslMetadataMock.Setup(m => m.GetDefaultUserName()).Returns("tester");
+        var pathResolver = new WorkspacePathResolver(wslMetadataMock.Object, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var gitCliRunner = new GitCliRunner(
+            new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance),
+            pathResolver,
+            wslMetadataMock.Object,
+            NullLogger<GitCliRunner>.Instance);
+
+        var installerMock = new Mock<ICompanionToolInstaller>();
+        installerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DevSkimToolCommand, It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var gitManagerMock = new Mock<IGitWorkspaceManager>();
+        gitManagerMock
+            .Setup(m => m.ResolveEffectiveBaseBranchAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DirectoryNotFoundException("canonical clone missing"));
+
+        var runner = new DevSkimSastRunner(
+            processMock.Object,
+            gitCliRunner,
+            gitManagerMock.Object,
+            pathResolver,
+            installerMock.Object,
+            Options.Create(new SecurityOptions()),
+            NullLogger<DevSkimSastRunner>.Instance);
+
+        var result = await runner.RunAsync(new DevSkimScanRequest(
+            new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
+            new ForgeTask { Id = 12, WorkspaceId = 1, BaseBranch = "release" },
+            _repoDir,
+            new SecuritySastOptions(),
+            DeterministicSastStage.DefaultStageId));
+
+        Assert.Equal(SecurityScanStatus.Failed, result.Status);
+        Assert.Equal(1, result.ScannedFilesCount);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("src/New Name With Spaces.cs", finding.FilePath);
+    }
+
+    private string RunGitCapture(params string[] args)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = _repoDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var proc = Process.Start(psi)!;
+        var stdout = proc.StandardOutput.ReadToEnd();
+        var stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+        Assert.True(proc.ExitCode == 0, $"git {string.Join(' ', args)} failed: {stderr}");
+        return stdout;
+    }
+
+    [Theory]
+    [InlineData(@"C:\repo", @"C:\repo", true, true)]
+    [InlineData("/mnt/c/Users/dev/repo", @"C:\Users\dev\repo", true, true)]
+    [InlineData("/home/user/repo", @"\\wsl.localhost\Ubuntu\home\user\repo", true, false)]
+    [InlineData("~/repo", @"\\wsl.localhost\Ubuntu\home\user\repo", true, false)]
+    [InlineData("/home/user/repo", "/home/user/repo", false, false)]
+    public void IsCaseInsensitiveWorkingDirectory_DistinguishesNtfsMountsFromWslExt4AndPosix(
+        string workingDirectory,
+        string hostWorkingDirectory,
+        bool isWindowsHost,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            DevSkimSastRunner.IsCaseInsensitiveWorkingDirectory(workingDirectory, hostWorkingDirectory, isWindowsHost));
     }
 }

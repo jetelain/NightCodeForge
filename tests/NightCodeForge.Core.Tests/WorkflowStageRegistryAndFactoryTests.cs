@@ -42,6 +42,7 @@ public class WorkflowStageRegistryAndFactoryTests
         sp.AddService<ITaskRepository>(mockRepo.Object);
         sp.AddService<IDevSkimSastRunner>(new Mock<IDevSkimSastRunner>().Object);
         sp.AddService<IDiffRiskScanner>(new Mock<IDiffRiskScanner>().Object);
+        sp.AddService<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
         var mockSecuritySettings = new Mock<ISecuritySettingsService>();
         mockSecuritySettings.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
         mockSecuritySettings

@@ -216,6 +216,7 @@ public class DeterministicSecurityGuardrailStageTests
             .Returns(new SecuritySastOptions());
         settingsMock.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
         sp.AddService<ISecuritySettingsService>(settingsMock.Object);
+        sp.AddService<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
 
         var toolResultMetadataByToolName = new Dictionary<string, string?>();
         var repoMock = new Mock<ITaskRepository>();
@@ -597,6 +598,16 @@ public class DeterministicSecurityGuardrailStageTests
             ExtraParameters = new Dictionary<string, string> { [SecurityConstants.StageParamFailSeverity] = "Bogus" }
         }));
         Assert.Contains(SecurityConstants.StageParamFailSeverity, invalidFailSev.Message);
+
+        var infoMinRisk = Assert.Throws<SecurityConfigurationException>(() => SecurityGuardrailOptionsResolver.Resolve(baseOptions, new DeterministicStageConfig
+        {
+            ExtraParameters = new Dictionary<string, string> { [SecurityConstants.StageParamMinimumRiskSeverity] = "Info" }
+        }));
+        Assert.Contains("Low, Medium, High, or Critical", infoMinRisk.Message);
+
+        Assert.Throws<SecurityConfigurationException>(() => SecurityGuardrailOptionsResolver.Resolve(
+            new SecurityGuardrailOptions { MinimumRiskSeverity = SecurityFindingSeverity.Info },
+            stageConfig: null));
     }
 
     [Fact]

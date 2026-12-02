@@ -38,6 +38,13 @@ public static class ModelFamilyNormalizer
             return null;
         }
 
+        if (lower.StartsWith("meta-", StringComparison.Ordinal) &&
+            lower.Length > "meta-".Length &&
+            char.IsAsciiLetter(lower["meta-".Length]))
+        {
+            lower = lower["meta-".Length..];
+        }
+
         foreach (var shortPrefix in VersionedShortPrefixes)
         {
             if (lower == shortPrefix ||

@@ -412,6 +412,171 @@ public class SecurityPresentationHelperTests
         Assert.Equal([SecurityPresentationHelper.PresetFlintModelId, SecurityPresentationHelper.PresetGemma4ModelId, "qwen2.5-coder:32b"], suggestions);
     }
 
+    [Fact]
+    public void TryBuildAlertBanner_ZeroBlockingFailedScanner_StillReturnsDangerBanner()
+    {
+        var failedZeroBlocking = new TaskSecurityReport
+        {
+            SastReport = new SecurityScannerReport
+            {
+                Source = SecurityFindingSource.CustomSast,
+                ScannerName = SecurityConstants.CustomSastScannerName,
+                Status = SecurityScanStatus.Failed,
+                BlockingCount = 0,
+                MarkdownSummary = "Custom scanner crashed with exit code 127."
+            },
+            OverallStatus = SecurityScanStatus.Failed
+        };
+
+        var alert = SecurityPresentationHelper.TryBuildAlertBanner(failedZeroBlocking);
+        Assert.NotNull(alert);
+        Assert.Equal("security-alert-danger", alert.CssClass);
+        Assert.Contains("Security scan failed", alert.Message);
+    }
+
+    [Fact]
+    public void EmptyMessages_EffectiveCountLabels_AllowlistCheck_FlushInputs_And_NormalizeCounts_Work()
+    {
+        var failedReport = new TaskSecurityReport
+        {
+            SastReport = new SecurityScannerReport
+            {
+                Source = SecurityFindingSource.DevSkimSast,
+                Status = SecurityScanStatus.Failed,
+                BlockingCount = 0,
+                MarkdownSummary = "devskim timed out"
+            },
+            OverallStatus = SecurityScanStatus.Failed
+        };
+        Assert.Contains("failed", SecurityPresentationHelper.GetEmptyFindingsMessage(failedReport, SecurityFilterTab.All), StringComparison.OrdinalIgnoreCase);
+
+        var failedScanners = SecurityPresentationHelper.GetFailedScannersWithoutFindings(failedReport);
+        Assert.Single(failedScanners);
+
+        Assert.Equal("2 risk(s)", SecurityPresentationHelper.GetEffectiveFindingCountLabel(new SecurityScannerReport
+        {
+            BlockingCount = 2,
+            Findings = []
+        }));
+        Assert.Equal("1 of 3 finding(s)", SecurityPresentationHelper.GetEffectiveFindingCountLabel(new SecurityScannerReport
+        {
+            BlockingCount = 2,
+            AdvisoryCount = 1,
+            Findings = [CreateFinding(SecurityFindingSource.DevSkimSast, "DS1", SecurityFindingSeverity.High, SecurityFindingDisposition.AgentLoopback)]
+        }));
+
+        var settings = new SecuritySettings();
+        settings.Guardrail.WellKnownSafeDomains.Add("trusted.example");
+        settings.Sast.IgnoreRules.Add("DS126858");
+
+        var domainAction = SecurityPresentationHelper.GetContextualAction(CreateFinding(
+            SecurityFindingSource.DiffGuardStatic,
+            "NET-URL-001",
+            SecurityFindingSeverity.High,
+            SecurityFindingDisposition.HumanReviewRequired,
+            allowlistTarget: "trusted.example"));
+        Assert.True(SecurityPresentationHelper.IsActionAlreadyApplied(domainAction, settings));
+        Assert.Equal("✓ Allowlisted (trusted.example)", SecurityPresentationHelper.GetAppliedActionLabel(domainAction!));
+
+        var ignoreAction = SecurityPresentationHelper.GetContextualAction(CreateFinding(
+            SecurityFindingSource.DevSkimSast,
+            "DS126858",
+            SecurityFindingSeverity.High,
+            SecurityFindingDisposition.AgentLoopback));
+        Assert.True(SecurityPresentationHelper.IsActionAlreadyApplied(ignoreAction, settings));
+        Assert.Equal("✓ Ignored (DS126858)", SecurityPresentationHelper.GetAppliedActionLabel(ignoreAction!));
+
+        var pending = new Dictionary<string, string>
+        {
+            ["safe-domains"] = "api.github.com, registry.npmjs.org"
+        };
+        var added = SecurityPresentationHelper.FlushPendingListInputs(settings, pending);
+        Assert.Equal(2, added);
+        Assert.Contains("api.github.com", settings.Guardrail.WellKnownSafeDomains);
+        Assert.Contains("registry.npmjs.org", settings.Guardrail.WellKnownSafeDomains);
+        Assert.Empty(pending);
+
+        var normalized = SecurityPresentationHelper.NormalizeFileFindingCounts(new Dictionary<string, int>
+        {
+            [@".\src\Api.cs"] = 1,
+            ["src/Api.cs"] = 2,
+            ["src/Ignored.cs"] = 0
+        });
+        Assert.Single(normalized);
+        Assert.Equal(3, normalized["src/Api.cs"]);
+    }
+
+    [Fact]
+    public void GetContextualAction_ReturnsNullForNetUrl002_EvenWhenAllowlistTargetIsPopulated()
+    {
+        var exfilFinding = CreateFinding(
+            SecurityFindingSource.DiffGuardStatic,
+            SecurityConstants.DiffGuardExfiltrationDomainRuleId,
+            SecurityFindingSeverity.Critical,
+            SecurityFindingDisposition.HumanReviewRequired,
+            allowlistTarget: "evil.example");
+
+        Assert.Null(SecurityPresentationHelper.GetContextualAction(exfilFinding));
+    }
+
+    [Fact]
+    public void EvaluateJudgeModelAvailability_SupportsLatestAndRegistryPrefixedModels_WithoutFalseTagMatches()
+    {
+        var models = new[]
+        {
+            new AvailableModelInfo("hf.co/jetelain/Flint:latest", "Flint"),
+            new AvailableModelInfo("hf.co/jetelain/Gemma-4:q4_k_m", "Gemma 4"),
+            new AvailableModelInfo("jetelain/CustomModel", "Custom")
+        };
+
+        Assert.True(SecurityPresentationHelper.EvaluateJudgeModelAvailability("jetelain/Flint", models).IsAvailable);
+        Assert.True(SecurityPresentationHelper.EvaluateJudgeModelAvailability("jetelain/Gemma-4", models).IsAvailable);
+        Assert.True(SecurityPresentationHelper.EvaluateJudgeModelAvailability("jetelain/CustomModel:latest", models).IsAvailable);
+        Assert.True(SecurityPresentationHelper.EvaluateJudgeModelAvailability("jetelain/Flint:latest", models).IsAvailable);
+        Assert.False(SecurityPresentationHelper.EvaluateJudgeModelAvailability("jetelain/Gemma-4:q8", models).IsAvailable);
+    }
+
+    [Fact]
+    public void IsScannerReportAutoMergeDowngraded_AppliesOnlyToBlockingDiffGuardReports()
+    {
+        var taskSecurityReport = new TaskSecurityReport
+        {
+            GuardrailReport = new SecurityScannerReport
+            {
+                Source = SecurityFindingSource.DiffGuardStatic,
+                AutoMergeDowngraded = true
+            }
+        };
+
+        var blockingDiffGuard = new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.DiffGuardStatic,
+            BlockingCount = 1
+        };
+        var passedDiffGuard = new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.DiffGuardStatic,
+            BlockingCount = 0
+        };
+        var blockingSast = new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.DevSkimSast,
+            BlockingCount = 2
+        };
+        var explicitDowngraded = new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.DiffGuardLlmJudge,
+            BlockingCount = 0,
+            AutoMergeDowngraded = true
+        };
+
+        Assert.True(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(blockingDiffGuard, taskSecurityReport));
+        Assert.False(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(passedDiffGuard, taskSecurityReport));
+        Assert.False(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(blockingSast, taskSecurityReport));
+        Assert.True(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(explicitDowngraded, null));
+        Assert.False(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(null, taskSecurityReport));
+    }
+
     private static SecurityFinding CreateFinding(
         SecurityFindingSource source,
         string ruleId,

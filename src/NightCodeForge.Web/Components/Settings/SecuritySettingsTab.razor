@@ -1,4 +1,5 @@
 @namespace NightCodeForge.Web.Components.Settings
+@using System.Text.Json
 @using NightCodeForge.Core.Exceptions
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Core.Security
@@ -59,6 +60,19 @@
         </div>
     }
 
+    @if (_hasPendingExternalUpdate)
+    {
+        <div class="secset-reload-banner" id="security-external-update-banner" role="status">
+            <span>ℹ️ Security settings were updated externally while you have unsaved edits.</span>
+            <button type="button"
+                    id="btn-reload-security-settings"
+                    class="forge-btn forge-btn-secondary forge-btn-xs"
+                    @onclick="ReloadLatestFromService">
+                ↺ Reload Latest
+            </button>
+        </div>
+    }
+
     <!-- Section 1: DevSkim SAST Gate -->
     <div class="forge-subcard secset-section-card" id="section-sast-settings">
         <div class="secset-section-header">
@@ -115,8 +129,16 @@
         </div>
 
         <div class="secset-lists-grid">
-            @RenderListEditor(SastIgnoreRulesEditor)
-            @RenderListEditor(SastIgnoreGlobsEditor)
+            @foreach (var editor in SecurityPresentationHelper.SastListEditors)
+            {
+                <SecurityListEditor Spec="@editor"
+                                    Items="@editor.Selector(_settings)"
+                                    PendingInput="@GetPendingInput(editor.Key)"
+                                    PendingInputChanged="val => SetPendingInput(editor.Key, val)"
+                                    ResetButtonLabel="@SingleListResetLabel"
+                                    OnReset="() => ResetSingleListToDefault(editor)"
+                                    OnNoNewEntriesAdded="HandleNoNewEntriesAdded" />
+            }
         </div>
     </div>
 
@@ -210,6 +232,7 @@
                            list="judge-model-catalog-options"
                            class="forge-input font-mono"
                            @bind="_settings.Guardrail.ExplicitJudgeModelId"
+                           @bind:event="oninput"
                            placeholder="Leave empty for automatic preferred judge model selection" />
                     <datalist id="judge-model-catalog-options">
                         @foreach (var modelId in SecurityPresentationHelper.BuildJudgeModelSuggestions(_availableModels))
@@ -341,9 +364,15 @@
         <div class="secset-subsection" id="subsection-safe-lists">
             <h5 class="secset-subsection-title">📋 Editable Well-Known Safe Lists &amp; Exclusions</h5>
             <div class="secset-lists-grid">
-                @foreach (var editor in GuardrailListEditors)
+                @foreach (var editor in SecurityPresentationHelper.GuardrailListEditors)
                 {
-                    @RenderListEditor(editor)
+                    <SecurityListEditor Spec="@editor"
+                                        Items="@editor.Selector(_settings)"
+                                        PendingInput="@GetPendingInput(editor.Key)"
+                                        PendingInputChanged="val => SetPendingInput(editor.Key, val)"
+                                        ResetButtonLabel="@SingleListResetLabel"
+                                        OnReset="() => ResetSingleListToDefault(editor)"
+                                        OnNoNewEntriesAdded="HandleNoNewEntriesAdded" />
                 }
             </div>
         </div>
@@ -354,41 +383,10 @@
     [Parameter] public int? WorkspaceId { get; set; }
     [Parameter] public string? WorkspaceName { get; set; }
 
-    private sealed record ListEditorSpec(
-        string Key,
-        string Title,
-        string Placeholder,
-        Func<SecuritySettings, List<string>> Selector,
-        Func<SecuritySettings, List<string>> DefaultSelector);
-
-    private static readonly ListEditorSpec SastIgnoreRulesEditor = new(
-        "sast-ignore-rules",
-        "Ignored SAST Rule IDs",
-        "e.g. DS126858",
-        s => s.Sast.IgnoreRules,
-        d => d.Sast.IgnoreRules);
-
-    private static readonly ListEditorSpec SastIgnoreGlobsEditor = new(
-        "sast-ignore-globs",
-        "Ignored SAST Path Globs",
-        "e.g. **/Generated/**",
-        s => s.Sast.IgnoreGlobs,
-        d => d.Sast.IgnoreGlobs);
-
-    private static readonly IReadOnlyList<ListEditorSpec> GuardrailListEditors =
-    [
-        new("safe-domains", "Well-Known Safe Domains", "e.g. *.nuget.org", s => s.Guardrail.WellKnownSafeDomains, d => d.Guardrail.WellKnownSafeDomains),
-        new("safe-packages", "Well-Known Safe Packages", "e.g. Microsoft.*", s => s.Guardrail.WellKnownSafePackages, d => d.Guardrail.WellKnownSafePackages),
-        new("safe-test-packages", "Well-Known Safe Test Packages", "e.g. xunit.*", s => s.Guardrail.WellKnownSafeTestPackages, d => d.Guardrail.WellKnownSafeTestPackages),
-        new("allowed-ips", "Allowed IP Addresses", "e.g. 10.0.0.5", s => s.Guardrail.AllowedIpAddresses, d => d.Guardrail.AllowedIpAddresses),
-        new("allowed-images", "Allowed Image Extensions", "e.g. .png", s => s.Guardrail.AllowedImageExtensions, d => d.Guardrail.AllowedImageExtensions),
-        new("max-line-ext", "Max Line Length Excluded Extensions", "e.g. .svg", s => s.Guardrail.MaxLineLengthExcludedExtensions, d => d.Guardrail.MaxLineLengthExcludedExtensions),
-        new("excluded-globs", "Excluded File Globs", "e.g. vendor/**", s => s.Guardrail.ExcludedFileGlobs, d => d.Guardrail.ExcludedFileGlobs),
-        new("test-globs", "Test File Globs", "e.g. tests/**", s => s.Guardrail.TestFileGlobs, d => d.Guardrail.TestFileGlobs)
-    ];
-
     private SecuritySettings _settings = new();
+    private string _loadedSettingsSnapshotJson = string.Empty;
     private bool _hasWorkspaceOverride;
+    private bool _hasPendingExternalUpdate;
     private bool _isSaving;
     private string? _validationError;
     private int? _loadedWorkspaceId = int.MinValue;
@@ -396,6 +394,8 @@
     private bool _disposed;
     private IReadOnlyList<AvailableModelInfo> _availableModels = Array.Empty<AvailableModelInfo>();
     private readonly Dictionary<string, string> _pendingListInputs = new(StringComparer.Ordinal);
+
+    private string SingleListResetLabel => WorkspaceId.HasValue ? "Reset to Global" : "Reset List";
 
     protected override void OnInitialized()
     {
@@ -412,7 +412,6 @@
 
         if (!_catalogLoaded)
         {
-            _catalogLoaded = true;
             await LoadModelCatalogAsync();
         }
     }
@@ -420,9 +419,17 @@
     private void LoadFromService()
     {
         _settings = SecuritySettingsService.GetSettings(WorkspaceId);
+        _loadedSettingsSnapshotJson = JsonSerializer.Serialize(_settings);
         _hasWorkspaceOverride = WorkspaceId.HasValue && SecuritySettingsService.HasWorkspaceOverride(WorkspaceId.Value);
+        _hasPendingExternalUpdate = false;
         _validationError = null;
         _pendingListInputs.Clear();
+    }
+
+    private void ReloadLatestFromService()
+    {
+        LoadFromService();
+        ToastService.Show("Security Settings Reloaded", "Loaded latest saved security settings.", ToastLevel.Info);
     }
 
     private async Task LoadModelCatalogAsync()
@@ -430,26 +437,51 @@
         try
         {
             _availableModels = await ModelCatalogService.GetAvailableModelsAsync();
+            _catalogLoaded = true;
         }
         catch (Exception ex)
         {
             Logger.LogDebug(ex, "Unable to query LLM model catalog for DiffGuard judge model availability.");
             _availableModels = Array.Empty<AvailableModelInfo>();
+            _catalogLoaded = false;
         }
     }
 
+    private bool IsDirty() =>
+        _pendingListInputs.Values.Any(v => !string.IsNullOrWhiteSpace(v)) ||
+        !string.Equals(JsonSerializer.Serialize(_settings), _loadedSettingsSnapshotJson, StringComparison.Ordinal);
+
     private void HandleExternalSettingsChanged(int? changedWorkspaceId, SecuritySettings _)
     {
-        if (_disposed) return;
-        if (changedWorkspaceId == WorkspaceId || (WorkspaceId.HasValue && !changedWorkspaceId.HasValue && !_hasWorkspaceOverride))
+        if (_disposed || _isSaving) return;
+        var isDirectScopeChange = changedWorkspaceId == WorkspaceId;
+        var isGlobalChangeAffectingWorkspace = WorkspaceId.HasValue && !changedWorkspaceId.HasValue;
+        if (!isDirectScopeChange && !isGlobalChangeAffectingWorkspace) return;
+
+        InvokeAsync(() =>
         {
-            InvokeAsync(() =>
+            if (_disposed || _isSaving) return;
+
+            if (isGlobalChangeAffectingWorkspace)
             {
-                if (_disposed) return;
+                var latestEffectiveJson = JsonSerializer.Serialize(SecuritySettingsService.GetSettings(WorkspaceId));
+                if (string.Equals(latestEffectiveJson, _loadedSettingsSnapshotJson, StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            if (IsDirty())
+            {
+                _hasPendingExternalUpdate = true;
+            }
+            else
+            {
                 LoadFromService();
-                StateHasChanged();
-            });
-        }
+            }
+
+            StateHasChanged();
+        });
     }
 
     private async Task SaveSettingsAsync()
@@ -459,6 +491,7 @@
         _validationError = null;
         try
         {
+            SecurityPresentationHelper.FlushPendingListInputs(_settings, _pendingListInputs);
             await SecuritySettingsService.UpdateSettingsAsync(_settings, WorkspaceId);
             LoadFromService();
             ToastService.Show(
@@ -524,99 +557,17 @@
     private void SetPendingInput(string key, string? value) =>
         _pendingListInputs[key] = value ?? string.Empty;
 
-    private void AddListItems(ListEditorSpec spec)
+    private void HandleNoNewEntriesAdded(string listTitle) =>
+        ToastService.Show("Entry Already Present", $"No new entries were added to {listTitle}.", ToastLevel.Info);
+
+    private void ResetSingleListToDefault(SecurityListEditorSpec spec)
     {
-        var raw = GetPendingInput(spec.Key);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            _pendingListInputs[spec.Key] = string.Empty;
-            return;
-        }
-
-        var list = spec.Selector(_settings);
-        var added = SecurityPresentationHelper.AddTokensToList(list, raw);
-        _pendingListInputs[spec.Key] = string.Empty;
-
-        if (added == 0)
-        {
-            ToastService.Show("Entry Already Present", $"No new entries were added to {spec.Title}.", ToastLevel.Info);
-        }
+        var source = WorkspaceId.HasValue
+            ? SecuritySettingsService.GetSettings(workspaceId: null)
+            : new SecuritySettings();
+        SecurityPresentationHelper.ResetListToSource(_settings, spec, source);
+        _pendingListInputs.Remove(spec.Key);
     }
-
-    private void HandleListInputKeyDown(KeyboardEventArgs e, ListEditorSpec spec)
-    {
-        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
-        {
-            AddListItems(spec);
-        }
-    }
-
-    private void RemoveListItem(ListEditorSpec spec, string item)
-    {
-        var list = spec.Selector(_settings);
-        SecurityPresentationHelper.RemoveTokenFromList(list, item);
-    }
-
-    private void ResetSingleListToDefault(ListEditorSpec spec)
-    {
-        var list = spec.Selector(_settings);
-        var defaults = spec.DefaultSelector(new SecuritySettings());
-        list.Clear();
-        list.AddRange(defaults);
-    }
-
-    private RenderFragment RenderListEditor(ListEditorSpec spec) => __builder =>
-    {
-        var items = spec.Selector(_settings);
-        <div class="secset-list-editor" id="@($"list-editor-{spec.Key}")">
-            <div class="secset-list-header">
-                <label class="form-label" for="@($"input-{spec.Key}")">@spec.Title (@items.Count)</label>
-                <button type="button"
-                        id="@($"btn-reset-{spec.Key}")"
-                        class="forge-btn forge-btn-ghost forge-btn-xs"
-                        @onclick="() => ResetSingleListToDefault(spec)">
-                    Reset List
-                </button>
-            </div>
-            <div class="secset-list-add-row">
-                <input id="@($"input-{spec.Key}")"
-                       type="text"
-                       class="forge-input font-mono secset-list-input"
-                       value="@GetPendingInput(spec.Key)"
-                       @oninput="e => SetPendingInput(spec.Key, e.Value?.ToString())"
-                       @onkeydown="e => HandleListInputKeyDown(e, spec)"
-                       placeholder="@spec.Placeholder" />
-                <button type="button"
-                        id="@($"btn-add-{spec.Key}")"
-                        class="forge-btn forge-btn-secondary forge-btn-sm"
-                        @onclick="() => AddListItems(spec)">
-                    + Add
-                </button>
-            </div>
-            @if (items.Count > 0)
-            {
-                <div class="secset-chip-list">
-                    @foreach (var item in items)
-                    {
-                        <span class="badge-tag secset-chip">
-                            <span class="font-mono">@item</span>
-                            <button type="button"
-                                    class="btn-chip-remove"
-                                    title="Remove @item"
-                                    aria-label="Remove @item"
-                                    @onclick="() => RemoveListItem(spec, item)">
-                                ✕
-                            </button>
-                        </span>
-                    }
-                </div>
-            }
-            else
-            {
-                <div class="form-hint">No entries configured.</div>
-            }
-        </div>
-    };
 
     public void Dispose()
     {

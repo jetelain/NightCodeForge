@@ -260,4 +260,66 @@ public class DiffGuardSarifMapperTests
         Assert.Equal("@evil/backdoor", findings.Single(f => f.RuleId == "DEP-NEW-002").AllowlistTarget);
         Assert.Equal(SecurityFindingSeverity.Critical, findings.Single(f => f.RuleId == "BD-001").Severity);
     }
+
+    [Fact]
+    public void Map_MapsAdditionalCriticalRuleIds_DepSrcCategory_WssUrls_GoModules_AndExcludesNetUrl002Allowlist()
+    {
+        var doc = new SarifDocument([
+            new SarifRun(
+                "diffguard",
+                "1.0.0",
+                new Dictionary<string, SarifRuleMetadata>(StringComparer.OrdinalIgnoreCase),
+                [
+                    new SarifResult("BD-CONFIG-001", "error", "Config tampering", ".diffguard.json", 1, 1, 1, null, [], new Dictionary<string, string>()),
+                    new SarifResult("NET-IP-002", "error", "Cloud metadata IP 169.254.169.254", "src/Http.cs", 4, 4, 1, null, [], new Dictionary<string, string>()),
+                    new SarifResult("DEP-SRC-001", "error", "Untrusted feed", "nuget.config", 2, 2, 1, null, [], new Dictionary<string, string>()),
+                    new SarifResult("PAY-SEC-001", "error", "Leaked secret", "src/Keys.cs", 9, 9, 1, null, [], new Dictionary<string, string>()),
+                    new SarifResult("NET-URL-001", "warning", "WebSocket endpoint wss://stream.example.sh/ws", "src/Ws.cs", 5, 5, 1, null, [], new Dictionary<string, string>()),
+                    new SarifResult("NET-URL-002", "error", "Exfiltration host https://webhook.site/abc", "src/Exfil.cs", 6, 6, 1, null, [], new Dictionary<string, string>()),
+                    new SarifResult("DEP-NEW-003", "warning", "Added Go dependency 'github.com/org/evilpkg'", "go.mod", 3, 3, 1, null, [], new Dictionary<string, string>())
+                ])
+        ]);
+
+        var options = new SecurityGuardrailOptions { MinimumRiskSeverity = SecurityFindingSeverity.Critical };
+        var findings = DiffGuardSarifMapper.Map(doc, options);
+
+        Assert.All(["BD-CONFIG-001", "NET-IP-002", "DEP-SRC-001", "PAY-SEC-001"], id =>
+        {
+            var f = findings.Single(x => x.RuleId == id);
+            Assert.Equal(SecurityFindingSeverity.Critical, f.Severity);
+            Assert.Equal(SecurityFindingDisposition.HumanReviewRequired, f.Disposition);
+        });
+
+        Assert.Equal(SecurityFindingCategory.UnverifiedDependency, findings.Single(f => f.RuleId == "DEP-SRC-001").Category);
+        Assert.Equal("stream.example.sh", findings.Single(f => f.RuleId == "NET-URL-001").AllowlistTarget);
+        Assert.Null(findings.Single(f => f.RuleId == "NET-URL-002").AllowlistTarget);
+        Assert.Equal("github.com/org/evilpkg", findings.Single(f => f.RuleId == "DEP-NEW-003").AllowlistTarget);
+    }
+
+    [Fact]
+    public void ExtractAllowlistTarget_ReturnsNullForNetUrl002_EvenWhenExplicitAllowlistTargetPropertyIsSet()
+    {
+        var doc = new SarifDocument([
+            new SarifRun(
+                "diffguard",
+                "1.0.0",
+                new Dictionary<string, SarifRuleMetadata>(StringComparer.OrdinalIgnoreCase),
+                [
+                    new SarifResult(
+                        "net-url-002",
+                        "error",
+                        "Exfiltration endpoint https://evil.example/drop",
+                        "src/Exfil.cs",
+                        6,
+                        6,
+                        1,
+                        null,
+                        [],
+                        new Dictionary<string, string> { ["allowlistTarget"] = "evil.example" })
+                ])
+        ]);
+
+        var finding = Assert.Single(DiffGuardSarifMapper.Map(doc, new SecurityGuardrailOptions()));
+        Assert.Null(finding.AllowlistTarget);
+    }
 }

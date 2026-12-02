@@ -68,19 +68,7 @@
         if (!ReferenceEquals(_lastSecurityFindingCounts, SecurityFindingCountsByFile))
         {
             _lastSecurityFindingCounts = SecurityFindingCountsByFile;
-            _normalizedSecurityCounts.Clear();
-            if (SecurityFindingCountsByFile != null)
-            {
-                foreach (var kvp in SecurityFindingCountsByFile)
-                {
-                    if (kvp.Value <= 0) continue;
-                    var normalized = SecurityPresentationHelper.NormalizeRepoPath(kvp.Key);
-                    if (string.IsNullOrEmpty(normalized)) continue;
-                    _normalizedSecurityCounts[normalized] = _normalizedSecurityCounts.TryGetValue(normalized, out var existing)
-                        ? existing + kvp.Value
-                        : kvp.Value;
-                }
-            }
+            _normalizedSecurityCounts = SecurityPresentationHelper.NormalizeFileFindingCounts(SecurityFindingCountsByFile);
         }
 
         if (!ReferenceEquals(_lastFiles, Files) || (_treeNodes.Count == 0 && _filesList.Count > 0))

@@ -54,6 +54,12 @@
 .finding-location-btn {
     color: var(--text-indigo-soft);
     max-width: 100%;
+    min-width: 0;
+}
+
+.finding-location-label {
+    display: block;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

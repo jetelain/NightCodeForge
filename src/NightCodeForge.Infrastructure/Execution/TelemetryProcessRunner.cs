@@ -17,6 +17,26 @@ public class TelemetryProcessRunner : IProcessRunner
     private const int MaxRawPreviewBytes = 4096;
     private const int MaxTelemetryPreviewLength = 2_000;
 
+    private static readonly HashSet<string> SecretEnvironmentKeyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        SecurityConstants.DiffGuardApiKeyEnvironmentVariable,
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN"
+    };
+
+    private static readonly string[] SecretEnvironmentKeySuffixes =
+    [
+        "_API_KEY",
+        "_TOKEN",
+        "_SECRET",
+        "_PASSWORD"
+    ];
+
     private readonly IProcessRunner _innerRunner;
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly ILogger<TelemetryProcessRunner> _logger;
@@ -36,7 +56,8 @@ public class TelemetryProcessRunner : IProcessRunner
         ArgumentNullException.ThrowIfNull(spec);
 
         var commandId = Guid.NewGuid().ToString("N");
-        var cmdLine = FormatCommandLine(spec);
+        var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
+        var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
         var workingDir = ResolveWorkingDirectory(spec);
         var startTime = DateTime.UtcNow;
 
@@ -62,7 +83,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
         spec.OnStandardOutput = line =>
         {
-            var redactedLine = GitCredentialRedactor.Redact(line);
+            var redactedLine = RedactTelemetryOutput(line, envSecrets);
             if (outBuilder.Length < 10_000)
             {
                 outBuilder.AppendLine(redactedLine);
@@ -73,7 +94,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
         spec.OnStandardError = line =>
         {
-            var redactedLine = GitCredentialRedactor.Redact(line);
+            var redactedLine = RedactTelemetryOutput(line, envSecrets);
             if (errBuilder.Length < 10_000)
             {
                 errBuilder.AppendLine(redactedLine);
@@ -88,11 +109,11 @@ public class TelemetryProcessRunner : IProcessRunner
             sw.Stop();
 
             var outPreview = !string.IsNullOrEmpty(result.StandardOutput)
-                ? Truncate(GitCredentialRedactor.Redact(result.StandardOutput), 2_000)
+                ? Truncate(RedactTelemetryOutput(result.StandardOutput, envSecrets), 2_000)
                 : Truncate(outBuilder.ToString(), 2_000);
 
             var errPreview = !string.IsNullOrEmpty(result.StandardError)
-                ? Truncate(GitCredentialRedactor.Redact(result.StandardError), 2_000)
+                ? Truncate(RedactTelemetryOutput(result.StandardError, envSecrets), 2_000)
                 : Truncate(errBuilder.ToString(), 2_000);
 
             var completedRecord = runningRecord with
@@ -110,7 +131,7 @@ public class TelemetryProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             sw.Stop();
-            var redactedError = GitCredentialRedactor.Redact(ex.Message);
+            var redactedError = RedactTelemetryOutput(ex.Message, envSecrets);
             var failedRecord = runningRecord with
             {
                 DurationMs = sw.Elapsed.TotalMilliseconds,
@@ -135,7 +156,8 @@ public class TelemetryProcessRunner : IProcessRunner
         ArgumentNullException.ThrowIfNull(spec);
 
         var commandId = Guid.NewGuid().ToString("N");
-        var cmdLine = FormatCommandLine(spec);
+        var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
+        var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
         var workingDir = ResolveWorkingDirectory(spec);
         var startTime = DateTime.UtcNow;
 
@@ -161,7 +183,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
         spec.OnStandardOutput = line =>
         {
-            var redactedLine = GitCredentialRedactor.Redact(line);
+            var redactedLine = RedactTelemetryOutput(line, envSecrets);
             if (outBuilder.Length < 10_000)
             {
                 outBuilder.AppendLine(redactedLine);
@@ -172,7 +194,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
         spec.OnStandardError = line =>
         {
-            var redactedLine = GitCredentialRedactor.Redact(line);
+            var redactedLine = RedactTelemetryOutput(line, envSecrets);
             if (errBuilder.Length < 10_000)
             {
                 errBuilder.AppendLine(redactedLine);
@@ -187,11 +209,11 @@ public class TelemetryProcessRunner : IProcessRunner
             sw.Stop();
 
             var outPreview = !string.IsNullOrEmpty(result.StandardOutput)
-                ? Truncate(GitCredentialRedactor.Redact(result.StandardOutput), 2_000)
+                ? Truncate(RedactTelemetryOutput(result.StandardOutput, envSecrets), 2_000)
                 : Truncate(outBuilder.ToString(), 2_000);
 
             var errPreview = !string.IsNullOrEmpty(result.StandardError)
-                ? Truncate(GitCredentialRedactor.Redact(result.StandardError), 2_000)
+                ? Truncate(RedactTelemetryOutput(result.StandardError, envSecrets), 2_000)
                 : Truncate(errBuilder.ToString(), 2_000);
 
             var completedRecord = runningRecord with
@@ -209,7 +231,7 @@ public class TelemetryProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             sw.Stop();
-            var redactedError = GitCredentialRedactor.Redact(ex.Message);
+            var redactedError = RedactTelemetryOutput(ex.Message, envSecrets);
             var failedRecord = runningRecord with
             {
                 DurationMs = sw.Elapsed.TotalMilliseconds,
@@ -234,7 +256,8 @@ public class TelemetryProcessRunner : IProcessRunner
         ArgumentNullException.ThrowIfNull(spec);
 
         var commandId = Guid.NewGuid().ToString("N");
-        var cmdLine = FormatCommandLine(spec);
+        var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
+        var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
         var workingDir = ResolveWorkingDirectory(spec);
         var startTime = DateTime.UtcNow;
 
@@ -257,9 +280,9 @@ public class TelemetryProcessRunner : IProcessRunner
             var result = await _innerRunner.RunRawAsync(spec, cancellationToken).ConfigureAwait(false);
             sw.Stop();
 
-            var outPreview = FormatRawOutputPreview(result.StandardOutputBytes);
+            var outPreview = RedactTelemetryOutput(FormatRawOutputPreview(result.StandardOutputBytes), envSecrets);
             var errPreview = !string.IsNullOrEmpty(result.StandardError)
-                ? Truncate(GitCredentialRedactor.Redact(result.StandardError), MaxTelemetryPreviewLength)
+                ? Truncate(RedactTelemetryOutput(result.StandardError, envSecrets), MaxTelemetryPreviewLength)
                 : string.Empty;
 
             var completedRecord = runningRecord with
@@ -277,7 +300,7 @@ public class TelemetryProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             sw.Stop();
-            var redactedError = GitCredentialRedactor.Redact(ex.Message);
+            var redactedError = RedactTelemetryOutput(ex.Message, envSecrets);
             var failedRecord = runningRecord with
             {
                 DurationMs = sw.Elapsed.TotalMilliseconds,
@@ -315,7 +338,8 @@ public class TelemetryProcessRunner : IProcessRunner
         ArgumentNullException.ThrowIfNull(spec);
 
         var commandId = Guid.NewGuid().ToString("N");
-        var cmdLine = FormatCommandLine(spec);
+        var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
+        var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
         var workingDir = ResolveWorkingDirectory(spec);
         var startTime = DateTime.UtcNow;
 
@@ -351,7 +375,7 @@ public class TelemetryProcessRunner : IProcessRunner
             {
                 DurationMs = sw.Elapsed.TotalMilliseconds,
                 ExitCode = -1,
-                ErrorPreview = GitCredentialRedactor.Redact(ex.Message),
+                ErrorPreview = RedactTelemetryOutput(ex.Message, envSecrets),
                 Status = ShellCommandStatus.Failed
             };
             _telemetryService.RecordShellCommandCompleted(failedRecord);
@@ -379,7 +403,7 @@ public class TelemetryProcessRunner : IProcessRunner
                         DurationMs = sw.Elapsed.TotalMilliseconds,
                         ExitCode = finalExitCode ?? -1,
                         OutputPreview = Truncate(outBuilder.ToString(), 2_000),
-                        ErrorPreview = GitCredentialRedactor.Redact(ex.Message),
+                        ErrorPreview = RedactTelemetryOutput(ex.Message, envSecrets),
                         Status = ShellCommandStatus.Failed
                     };
                     completionRecorded = true;
@@ -389,7 +413,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
                 if (chunk.Kind == ProcessStreamKind.StandardOutput)
                 {
-                    var redactedText = GitCredentialRedactor.Redact(chunk.Text);
+                    var redactedText = RedactTelemetryOutput(chunk.Text, envSecrets);
                     if (outBuilder.Length < 10_000)
                     {
                         outBuilder.Append(redactedText);
@@ -398,7 +422,7 @@ public class TelemetryProcessRunner : IProcessRunner
                 }
                 else if (chunk.Kind == ProcessStreamKind.StandardError)
                 {
-                    var redactedText = GitCredentialRedactor.Redact(chunk.Text);
+                    var redactedText = RedactTelemetryOutput(chunk.Text, envSecrets);
                     if (errBuilder.Length < 10_000)
                     {
                         errBuilder.Append(redactedText);
@@ -454,7 +478,8 @@ public class TelemetryProcessRunner : IProcessRunner
         }
 
         var commandId = Guid.NewGuid().ToString("N");
-        var cmdLine = FormatCommandLine(spec);
+        var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
+        var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
         var workingDir = ResolveWorkingDirectory(spec);
         var startTime = DateTime.UtcNow;
 
@@ -473,7 +498,7 @@ public class TelemetryProcessRunner : IProcessRunner
         var sw = Stopwatch.StartNew();
 
         var innerSession = _innerRunner.StartSession(spec);
-        return new TelemetryProcessStreamSession(innerSession, runningRecord, _telemetryService, sw);
+        return new TelemetryProcessStreamSession(innerSession, runningRecord, _telemetryService, sw, envSecrets);
     }
 
     private static bool IsPersistentInteractiveShellSession(ProcessStartSpec spec)
@@ -528,6 +553,49 @@ public class TelemetryProcessRunner : IProcessRunner
         return Environment.CurrentDirectory;
     }
 
+    private static IReadOnlyList<string> ExtractSecretValues(IReadOnlyDictionary<string, string>? envVars)
+    {
+        if (envVars == null || envVars.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        var secrets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var kvp in envVars)
+        {
+            if (string.IsNullOrWhiteSpace(kvp.Value))
+            {
+                continue;
+            }
+
+            if (SecretEnvironmentKeyNames.Contains(kvp.Key) ||
+                SecretEnvironmentKeySuffixes.Any(suffix => kvp.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
+            {
+                secrets.Add(kvp.Value);
+            }
+        }
+
+        return secrets.Count == 0
+            ? Array.Empty<string>()
+            : secrets.OrderByDescending(s => s.Length).ToList();
+    }
+
+    private static string RedactTelemetryOutput(string text, IReadOnlyList<string> envSecrets)
+    {
+        var redacted = GitCredentialRedactor.Redact(text);
+        if (string.IsNullOrEmpty(redacted) || envSecrets.Count == 0)
+        {
+            return redacted;
+        }
+
+        foreach (var secret in envSecrets)
+        {
+            redacted = redacted.Replace(secret, GitCredentialRedactor.RedactedPlaceholder, StringComparison.Ordinal);
+        }
+
+        return redacted;
+    }
+
     private static string Truncate(string text, int maxLength)
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
@@ -540,6 +608,7 @@ public class TelemetryProcessRunner : IProcessRunner
         private readonly ShellCommandRecord _record;
         private readonly IOperationsTelemetryService _telemetryService;
         private readonly Stopwatch _sw;
+        private readonly IReadOnlyList<string> _envSecrets;
         private readonly StringBuilder _outBuilder = new();
         private readonly StringBuilder _errBuilder = new();
         private bool _completed;
@@ -549,12 +618,14 @@ public class TelemetryProcessRunner : IProcessRunner
             IProcessStreamSession innerSession,
             ShellCommandRecord record,
             IOperationsTelemetryService telemetryService,
-            Stopwatch sw)
+            Stopwatch sw,
+            IReadOnlyList<string> envSecrets)
         {
             _innerSession = innerSession;
             _record = record;
             _telemetryService = telemetryService;
             _sw = sw;
+            _envSecrets = envSecrets;
         }
 
         public int? ExitCode => _innerSession.ExitCode;
@@ -571,13 +642,13 @@ public class TelemetryProcessRunner : IProcessRunner
                 {
                     if (chunk.Kind == ProcessStreamKind.StandardOutput)
                     {
-                        var redactedText = GitCredentialRedactor.Redact(chunk.Text);
+                        var redactedText = RedactTelemetryOutput(chunk.Text, _envSecrets);
                         if (_outBuilder.Length < 10_000) _outBuilder.Append(redactedText);
                         _telemetryService.UpdateShellCommandOutput(_record.CommandId, redactedText, false);
                     }
                     else if (chunk.Kind == ProcessStreamKind.StandardError)
                     {
-                        var redactedText = GitCredentialRedactor.Redact(chunk.Text);
+                        var redactedText = RedactTelemetryOutput(chunk.Text, _envSecrets);
                         if (_errBuilder.Length < 10_000) _errBuilder.Append(redactedText);
                         _telemetryService.UpdateShellCommandOutput(_record.CommandId, redactedText, true);
                     }

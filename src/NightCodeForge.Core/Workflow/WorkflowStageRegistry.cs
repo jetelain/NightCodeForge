@@ -99,13 +99,14 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
             var devSkimRunner = sp.GetRequiredService<IDevSkimSastRunner>();
             var securitySettings = sp.GetRequiredService<ISecuritySettingsService>();
+            var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var streamer = sp.GetRequiredService<Streaming.IAgentActivityStreamer>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicSastStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance;
             var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
                 ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions) ?? new DeterministicStageConfig()
                 : new DeterministicStageConfig();
-            return new DeterministicSastStage(env, devSkimRunner, securitySettings, streamer, logger, config, def.StageId, def.DisplayName);
+            return new DeterministicSastStage(env, devSkimRunner, securitySettings, pathResolver, streamer, logger, config, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicSecurityGuardrail, (sp, def) =>
         {

@@ -1,0 +1,106 @@
+@namespace NightCodeForge.Web.Components.Settings
+@using NightCodeForge.Web.Services
+
+<div class="secset-list-editor" id="@($"list-editor-{Spec.Key}")">
+    <div class="secset-list-header">
+        <label class="form-label" for="@($"input-{Spec.Key}")">@Spec.Title (@Items.Count)</label>
+        <button type="button"
+                id="@($"btn-reset-{Spec.Key}")"
+                class="forge-btn forge-btn-ghost forge-btn-xs"
+                @onclick="HandleResetAsync">
+            @ResetButtonLabel
+        </button>
+    </div>
+
+    <div class="secset-list-add-row">
+        <input id="@($"input-{Spec.Key}")"
+               type="text"
+               class="forge-input font-mono secset-list-input"
+               value="@PendingInput"
+               @oninput="HandleInputAsync"
+               @onkeydown="HandleKeyDownAsync"
+               placeholder="@Spec.Placeholder" />
+        <button type="button"
+                id="@($"btn-add-{Spec.Key}")"
+                class="forge-btn forge-btn-secondary forge-btn-sm"
+                @onclick="AddPendingItemsAsync">
+            + Add
+        </button>
+    </div>
+
+    @if (Items.Count > 0)
+    {
+        <div class="secset-chip-list">
+            @foreach (var item in Items)
+            {
+                <span class="badge-tag secset-chip">
+                    <span class="font-mono">@item</span>
+                    <button type="button"
+                            class="btn-chip-remove"
+                            title="Remove @item"
+                            aria-label="Remove @item"
+                            @onclick="() => RemoveItemAsync(item)">
+                        ✕
+                    </button>
+                </span>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="form-hint">No entries configured.</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SecurityListEditorSpec Spec { get; set; } = default!;
+    [Parameter, EditorRequired] public List<string> Items { get; set; } = new();
+    [Parameter] public string PendingInput { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> PendingInputChanged { get; set; }
+    [Parameter] public string ResetButtonLabel { get; set; } = "Reset List";
+    [Parameter] public EventCallback OnReset { get; set; }
+    [Parameter] public EventCallback OnListChanged { get; set; }
+    [Parameter] public EventCallback<string> OnNoNewEntriesAdded { get; set; }
+
+    private Task HandleInputAsync(ChangeEventArgs e) =>
+        PendingInputChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty);
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            await AddPendingItemsAsync();
+        }
+    }
+
+    private async Task AddPendingItemsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(PendingInput))
+        {
+            await PendingInputChanged.InvokeAsync(string.Empty);
+            return;
+        }
+
+        var added = SecurityPresentationHelper.AddTokensToList(Items, PendingInput);
+        await PendingInputChanged.InvokeAsync(string.Empty);
+
+        if (added == 0)
+        {
+            await OnNoNewEntriesAdded.InvokeAsync(Spec.Title);
+        }
+        else
+        {
+            await OnListChanged.InvokeAsync();
+        }
+    }
+
+    private async Task RemoveItemAsync(string item)
+    {
+        if (SecurityPresentationHelper.RemoveTokenFromList(Items, item))
+        {
+            await OnListChanged.InvokeAsync();
+        }
+    }
+
+    private Task HandleResetAsync() => OnReset.InvokeAsync();
+}

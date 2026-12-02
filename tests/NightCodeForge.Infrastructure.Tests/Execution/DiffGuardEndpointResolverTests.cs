@@ -57,7 +57,7 @@ public class DiffGuardEndpointResolverTests
                 It.Is<ProcessStartSpec>(s =>
                     s.FileName == "wsl.exe" &&
                     s.ArgumentList != null &&
-                    s.ArgumentList.Contains("ip route show default | awk '{print $3}'")),
+                    s.ArgumentList.Any(a => a.Contains("ip route"))),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "172.24.16.1\n", string.Empty));
 
@@ -342,7 +342,7 @@ public class DiffGuardEndpointResolverTests
         var natProcessMock = new Mock<IProcessRunner>();
         natProcessMock
             .Setup(p => p.RunAsync(
-                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/127.0.0.1/11434"))),
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/::1/11434"))),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "connection refused"));
         natProcessMock
@@ -368,7 +368,7 @@ public class DiffGuardEndpointResolverTests
         var mirroredProcessMock = new Mock<IProcessRunner>();
         mirroredProcessMock
             .Setup(p => p.RunAsync(
-                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/127.0.0.1/11434"))),
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/::1/11434"))),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
 
@@ -384,5 +384,121 @@ public class DiffGuardEndpointResolverTests
             WslDistribution: "Ubuntu"));
 
         Assert.Equal("http://[::1]:11434", mirroredResult.LlmEndpoint);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WslGatewayResolution_SkipsNonIpLinesAndLoopbackResolvConf_AndPreservesUrlPath()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock
+            .Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new AvailableModelInfo("hf.co/jetelain/Flint:latest", "Flint")]);
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/127.0.0.1/8080"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "refused"));
+        processMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("ip route"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "fe80::1%eth0\n172.29.32.1\n", string.Empty));
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://localhost:8080/v1" }
+            },
+            catalogMock: catalogMock,
+            processRunnerMock: processMock);
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions(),
+            TaskId: 0,
+            UseWsl: true,
+            WslDistribution: "Ubuntu"));
+
+        Assert.Equal("hf.co/jetelain/Flint:latest", res.LlmModel);
+        Assert.Equal("http://172.29.32.1:8080/v1", res.LlmEndpoint);
+
+        // Also verify /etc/resolv.conf fallback skips 127.0.0.53 and picks next nameserver
+        var resolvProcessMock = new Mock<IProcessRunner>();
+        resolvProcessMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "refused"));
+        resolvProcessMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("ip route"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+        resolvProcessMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/etc/resolv.conf"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "127.0.0.53\n10.255.255.254\n", string.Empty));
+
+        var resolvResolver = CreateResolver(
+            new LlmProviderOptions { ProviderType = LlmProviderType.Ollama, Endpoint = "http://127.0.0.1:11434" },
+            catalogMock: catalogMock,
+            processRunnerMock: resolvProcessMock);
+
+        var resolvRes = await resolvResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions(),
+            TaskId: 0,
+            UseWsl: true,
+            WslDistribution: "Ubuntu"));
+
+        Assert.Equal("http://10.255.255.254:11434", resolvRes.LlmEndpoint);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_CatalogThrowsAndCoderModelFallback_HandlesGracefullyAndDetectsFamily()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock
+            .Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Ollama unreachable"));
+
+        var catalogErrResolver = CreateResolver(
+            new LlmProviderOptions { ProviderType = LlmProviderType.Ollama },
+            catalogMock: catalogMock);
+
+        var errRes = await catalogErrResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions(),
+            TaskId: 0,
+            UseWsl: false,
+            WslDistribution: null));
+
+        Assert.False(errRes.UseLlmJudge);
+        Assert.True(errRes.JudgeModelUnavailable);
+
+        // CoderModelId fallback when no Implementation conversation exists
+        var taskRepoMock = new Mock<ITaskRepository>();
+        taskRepoMock
+            .Setup(r => r.GetConversationsAsync(44, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var familyResolver = CreateResolver(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.Ollama,
+                CoderModelId = "gemma3:27b"
+            },
+            taskRepoMock: taskRepoMock);
+
+        var familyRes = await familyResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions { ExplicitJudgeModelId = "jetelain/Gemma-4-26B-A4B" },
+            TaskId: 44,
+            UseWsl: false,
+            WslDistribution: null));
+
+        Assert.Equal("gemma3:27b", familyRes.ImplementationModelId);
+        Assert.NotNull(familyRes.ModelFamilyWarningNotice);
+        Assert.Contains("gemma", familyRes.ModelFamilyWarningNotice!, StringComparison.OrdinalIgnoreCase);
     }
 }

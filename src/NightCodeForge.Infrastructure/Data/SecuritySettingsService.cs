@@ -17,6 +17,11 @@ namespace NightCodeForge.Infrastructure.Data;
 /// </summary>
 public class SecuritySettingsService : ISecuritySettingsService
 {
+    private static readonly JsonSerializerOptions DeserializationOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<SecuritySettingsService> _logger;
     private readonly object _lock = new();
@@ -24,6 +29,7 @@ public class SecuritySettingsService : ISecuritySettingsService
 
     private SecuritySettings _globalSettings = new();
     private readonly Dictionary<int, SecuritySettings> _workspaceOverrides = new();
+    private readonly Dictionary<int, SecurityAllowlistAdditions> _workspaceAllowlists = new();
 
     public event Action<int?, SecuritySettings>? OnSettingsChanged;
 
@@ -39,12 +45,7 @@ public class SecuritySettingsService : ISecuritySettingsService
     {
         lock (_lock)
         {
-            if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var wsSettings))
-            {
-                return wsSettings.Clone();
-            }
-
-            return _globalSettings.Clone();
+            return GetSettingsCoreLocked(workspaceId);
         }
     }
 
@@ -52,7 +53,8 @@ public class SecuritySettingsService : ISecuritySettingsService
     {
         lock (_lock)
         {
-            return _workspaceOverrides.ContainsKey(workspaceId);
+            return _workspaceOverrides.ContainsKey(workspaceId) ||
+                   (_workspaceAllowlists.TryGetValue(workspaceId, out var additions) && !additions.IsEmpty);
         }
     }
 
@@ -65,6 +67,7 @@ public class SecuritySettingsService : ISecuritySettingsService
     {
         SecuritySastOptions globalCopy;
         SecuritySastOptions? workspaceCopy = null;
+        IReadOnlyCollection<string>? additionalRules = null;
 
         lock (_lock)
         {
@@ -72,6 +75,12 @@ public class SecuritySettingsService : ISecuritySettingsService
             if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var wsOverride))
             {
                 workspaceCopy = wsOverride.Sast.Clone();
+            }
+            else if (workspaceId.HasValue &&
+                     _workspaceAllowlists.TryGetValue(workspaceId.Value, out var additions) &&
+                     additions.SastIgnoreRules.Count > 0)
+            {
+                additionalRules = new List<string>(additions.SastIgnoreRules);
             }
         }
 
@@ -81,11 +90,13 @@ public class SecuritySettingsService : ISecuritySettingsService
             repoConfig,
             stageConfig,
             dataBag,
-            constructorCommandOverride);
+            constructorCommandOverride,
+            additionalRules);
     }
 
     public async Task<SecuritySettings> LoadSettingsAsync(CancellationToken cancellationToken = default)
     {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             using var scope = _scopeFactory.CreateScope();
@@ -94,11 +105,13 @@ public class SecuritySettingsService : ISecuritySettingsService
             var rows = await dbContext.SystemSettings
                 .AsNoTracking()
                 .Where(s => s.Key == SecurityConstants.GlobalSecuritySettingsKey ||
-                            s.Key.StartsWith(SecurityConstants.WorkspaceSecuritySettingsKeyPrefix))
-                .ToListAsync(cancellationToken);
+                            s.Key.StartsWith(SecurityConstants.WorkspaceSecuritySettingsKeyPrefix) ||
+                            s.Key.StartsWith(SecurityConstants.WorkspaceSecurityAllowlistsKeyPrefix))
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
 
             SecuritySettings? loadedGlobal = null;
             var loadedWorkspaceOverrides = new Dictionary<int, SecuritySettings>();
+            var loadedWorkspaceAllowlists = new Dictionary<int, SecurityAllowlistAdditions>();
 
             foreach (var row in rows)
             {
@@ -109,17 +122,10 @@ public class SecuritySettingsService : ISecuritySettingsService
 
                 if (string.Equals(row.Key, SecurityConstants.GlobalSecuritySettingsKey, StringComparison.Ordinal))
                 {
-                    try
+                    var parsed = TryDeserializeAndValidateSettings(row.Key, row.Value);
+                    if (parsed != null)
                     {
-                        var parsed = JsonSerializer.Deserialize<SecuritySettings>(row.Value, (JsonSerializerOptions?)null);
-                        if (parsed != null)
-                        {
-                            loadedGlobal = parsed.Clone();
-                        }
-                    }
-                    catch (JsonException ex)
-                    {
-                        _logger.LogWarning(ex, "Ignoring corrupted global security settings JSON for key '{Key}'.", row.Key);
+                        loadedGlobal = parsed;
                     }
                 }
                 else if (row.Key.StartsWith(SecurityConstants.WorkspaceSecuritySettingsKeyPrefix, StringComparison.Ordinal))
@@ -127,17 +133,33 @@ public class SecuritySettingsService : ISecuritySettingsService
                     var idPart = row.Key[SecurityConstants.WorkspaceSecuritySettingsKeyPrefix.Length..];
                     if (int.TryParse(idPart, out var wsId) && wsId > 0)
                     {
+                        var parsed = TryDeserializeAndValidateSettings(row.Key, row.Value);
+                        if (parsed != null)
+                        {
+                            loadedWorkspaceOverrides[wsId] = parsed;
+                        }
+                    }
+                }
+                else if (row.Key.StartsWith(SecurityConstants.WorkspaceSecurityAllowlistsKeyPrefix, StringComparison.Ordinal))
+                {
+                    var idPart = row.Key[SecurityConstants.WorkspaceSecurityAllowlistsKeyPrefix.Length..];
+                    if (int.TryParse(idPart, out var wsId) && wsId > 0)
+                    {
                         try
                         {
-                            var parsed = JsonSerializer.Deserialize<SecuritySettings>(row.Value, (JsonSerializerOptions?)null);
+                            var parsed = JsonSerializer.Deserialize<SecurityAllowlistAdditions>(row.Value, DeserializationOptions);
                             if (parsed != null)
                             {
-                                loadedWorkspaceOverrides[wsId] = parsed.Clone();
+                                var cloned = parsed.Clone();
+                                if (!cloned.IsEmpty)
+                                {
+                                    loadedWorkspaceAllowlists[wsId] = cloned;
+                                }
                             }
                         }
                         catch (JsonException ex)
                         {
-                            _logger.LogWarning(ex, "Ignoring corrupted workspace security settings JSON for key '{Key}'.", row.Key);
+                            _logger.LogWarning(ex, "Ignoring corrupted workspace security allowlists JSON for key '{Key}'.", row.Key);
                         }
                     }
                 }
@@ -152,16 +174,30 @@ public class SecuritySettingsService : ISecuritySettingsService
                 {
                     _workspaceOverrides[kvp.Key] = kvp.Value;
                 }
+
+                _workspaceAllowlists.Clear();
+                foreach (var kvp in loadedWorkspaceAllowlists)
+                {
+                    if (!_workspaceOverrides.ContainsKey(kvp.Key))
+                    {
+                        _workspaceAllowlists[kvp.Key] = kvp.Value;
+                    }
+                }
             }
 
             _logger.LogInformation(
-                "Loaded security settings from database (hasGlobal={HasGlobal}, workspaceOverrides={OverrideCount}).",
+                "Loaded security settings from database (hasGlobal={HasGlobal}, workspaceOverrides={OverrideCount}, workspaceAllowlists={AllowlistCount}).",
                 loadedGlobal != null,
-                loadedWorkspaceOverrides.Count);
+                loadedWorkspaceOverrides.Count,
+                loadedWorkspaceAllowlists.Count);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed to load security settings from database; retaining current in-memory configuration.");
+        }
+        finally
+        {
+            _writeLock.Release();
         }
 
         return GetSettings();
@@ -197,6 +233,7 @@ public class SecuritySettingsService : ISecuritySettingsService
         await AddAllowlistEntryAsync(
             ruleId.Trim(),
             settings => settings.Sast.IgnoreRules,
+            additions => additions.SastIgnoreRules,
             workspaceId,
             cancellationToken).ConfigureAwait(false);
     }
@@ -210,6 +247,7 @@ public class SecuritySettingsService : ISecuritySettingsService
         await AddAllowlistEntryAsync(
             domain.Trim().ToLowerInvariant(),
             settings => settings.Guardrail.WellKnownSafeDomains,
+            additions => additions.WellKnownSafeDomains,
             workspaceId,
             cancellationToken).ConfigureAwait(false);
     }
@@ -223,6 +261,7 @@ public class SecuritySettingsService : ISecuritySettingsService
         await AddAllowlistEntryAsync(
             packagePattern.Trim(),
             settings => settings.Guardrail.WellKnownSafePackages,
+            additions => additions.WellKnownSafePackages,
             workspaceId,
             cancellationToken).ConfigureAwait(false);
     }
@@ -230,6 +269,7 @@ public class SecuritySettingsService : ISecuritySettingsService
     private async Task AddAllowlistEntryAsync(
         string normalizedValue,
         Func<SecuritySettings, List<string>> targetSelector,
+        Func<SecurityAllowlistAdditions, List<string>> additionsSelector,
         int? workspaceId,
         CancellationToken cancellationToken)
     {
@@ -239,12 +279,44 @@ public class SecuritySettingsService : ISecuritySettingsService
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var settings = GetSettings(workspaceId);
-            var list = targetSelector(settings);
-            if (!list.Contains(normalizedValue, StringComparer.OrdinalIgnoreCase))
+            bool hasFullWorkspaceOverride;
+            SecuritySettings currentEffective;
+            SecurityAllowlistAdditions? currentAdditions = null;
+            lock (_lock)
             {
-                list.Add(normalizedValue);
-                updated = await UpdateSettingsCoreAsync(settings, workspaceId, cancellationToken).ConfigureAwait(false);
+                hasFullWorkspaceOverride = workspaceId.HasValue && _workspaceOverrides.ContainsKey(workspaceId.Value);
+                currentEffective = GetSettingsCoreLocked(workspaceId);
+                if (workspaceId.HasValue && !hasFullWorkspaceOverride)
+                {
+                    currentAdditions = _workspaceAllowlists.TryGetValue(workspaceId.Value, out var existing)
+                        ? existing.Clone()
+                        : new SecurityAllowlistAdditions();
+                }
+            }
+
+            var effectiveList = targetSelector(currentEffective);
+            if (!effectiveList.Contains(normalizedValue, StringComparer.OrdinalIgnoreCase))
+            {
+                if (workspaceId.HasValue && !hasFullWorkspaceOverride)
+                {
+                    var additionsList = additionsSelector(currentAdditions!);
+                    if (!additionsList.Contains(normalizedValue, StringComparer.OrdinalIgnoreCase))
+                    {
+                        additionsList.Add(normalizedValue);
+                    }
+
+                    await PersistAllowlistAdditionsAsync(workspaceId.Value, currentAdditions!, cancellationToken).ConfigureAwait(false);
+                    lock (_lock)
+                    {
+                        _workspaceAllowlists[workspaceId.Value] = currentAdditions!.Clone();
+                        updated = GetSettingsCoreLocked(workspaceId);
+                    }
+                }
+                else
+                {
+                    effectiveList.Add(normalizedValue);
+                    updated = await UpdateSettingsCoreAsync(currentEffective, workspaceId, cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -268,22 +340,25 @@ public class SecuritySettingsService : ISecuritySettingsService
         {
             if (workspaceId.HasValue)
             {
-                var key = ResolveStorageKey(workspaceId);
+                var overrideKey = ResolveStorageKey(workspaceId);
+                var allowlistsKey = SecurityConstants.WorkspaceSecurityAllowlistsKey(workspaceId.Value);
                 using var scope = _scopeFactory.CreateScope();
                 var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-                var existing = await dbContext.SystemSettings
-                    .FirstOrDefaultAsync(s => s.Key == key, cancellationToken).ConfigureAwait(false);
+                var existingRows = await dbContext.SystemSettings
+                    .Where(s => s.Key == overrideKey || s.Key == allowlistsKey)
+                    .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-                if (existing != null)
+                if (existingRows.Count > 0)
                 {
-                    dbContext.SystemSettings.Remove(existing);
+                    dbContext.SystemSettings.RemoveRange(existingRows);
                     await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                 }
 
                 lock (_lock)
                 {
                     _workspaceOverrides.Remove(workspaceId.Value);
+                    _workspaceAllowlists.Remove(workspaceId.Value);
                     changedSettings = _globalSettings.Clone();
                 }
 
@@ -311,7 +386,7 @@ public class SecuritySettingsService : ISecuritySettingsService
         CancellationToken cancellationToken)
     {
         var cloned = settings.Clone();
-        ValidateSettingsOrThrow(cloned);
+        SecuritySettingsValidator.ValidateOrThrow(cloned);
 
         var key = ResolveStorageKey(workspaceId);
         var json = JsonSerializer.Serialize(cloned, (JsonSerializerOptions?)null);
@@ -337,6 +412,17 @@ public class SecuritySettingsService : ISecuritySettingsService
             });
         }
 
+        if (workspaceId.HasValue)
+        {
+            var allowlistsKey = SecurityConstants.WorkspaceSecurityAllowlistsKey(workspaceId.Value);
+            var staleAllowlistRow = await dbContext.SystemSettings
+                .FirstOrDefaultAsync(s => s.Key == allowlistsKey, cancellationToken).ConfigureAwait(false);
+            if (staleAllowlistRow != null)
+            {
+                dbContext.SystemSettings.Remove(staleAllowlistRow);
+            }
+        }
+
         await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         lock (_lock)
@@ -344,6 +430,7 @@ public class SecuritySettingsService : ISecuritySettingsService
             if (workspaceId.HasValue)
             {
                 _workspaceOverrides[workspaceId.Value] = cloned.Clone();
+                _workspaceAllowlists.Remove(workspaceId.Value);
             }
             else
             {
@@ -355,63 +442,92 @@ public class SecuritySettingsService : ISecuritySettingsService
         return cloned;
     }
 
-    private static void ValidateSettingsOrThrow(SecuritySettings settings)
+    private async Task PersistAllowlistAdditionsAsync(
+        int workspaceId,
+        SecurityAllowlistAdditions additions,
+        CancellationToken cancellationToken)
     {
-        if (settings.Sast.TimeoutSeconds <= 0)
+        var key = SecurityConstants.WorkspaceSecurityAllowlistsKey(workspaceId);
+        var json = JsonSerializer.Serialize(additions, (JsonSerializerOptions?)null);
+
+        using var scope = _scopeFactory.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var existing = await dbContext.SystemSettings
+            .FirstOrDefaultAsync(s => s.Key == key, cancellationToken).ConfigureAwait(false);
+
+        if (existing != null)
         {
-            throw new SecurityConfigurationException(
-                $"Invalid SAST timeout '{settings.Sast.TimeoutSeconds}' for '{nameof(SecuritySastOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+            existing.Value = json;
+            existing.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        else
+        {
+            dbContext.SystemSettings.Add(new SystemSetting
+            {
+                Key = key,
+                Value = json,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
         }
 
-        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), settings.Sast.FailSeverity))
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private SecuritySettings GetSettingsCoreLocked(int? workspaceId)
+    {
+        if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var wsSettings))
         {
-            throw new SecurityConfigurationException(
-                $"Invalid SAST severity '{settings.Sast.FailSeverity}' for '{nameof(SecuritySastOptions.FailSeverity)}'.");
+            return wsSettings.Clone();
         }
 
-        var g = settings.Guardrail;
-        if (g.TimeoutSeconds <= 0)
+        var merged = _globalSettings.Clone();
+        if (workspaceId.HasValue && _workspaceAllowlists.TryGetValue(workspaceId.Value, out var additions))
         {
-            throw new SecurityConfigurationException(
-                $"Invalid guardrail timeout '{g.TimeoutSeconds}' for '{nameof(SecurityGuardrailOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+            MergeDistinctStrings(merged.Sast.IgnoreRules, additions.SastIgnoreRules);
+            MergeDistinctStrings(merged.Guardrail.WellKnownSafeDomains, additions.WellKnownSafeDomains);
+            MergeDistinctStrings(merged.Guardrail.WellKnownSafePackages, additions.WellKnownSafePackages);
         }
 
-        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), g.MinimumRiskSeverity))
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid guardrail severity '{g.MinimumRiskSeverity}' for '{nameof(SecurityGuardrailOptions.MinimumRiskSeverity)}'.");
-        }
+        return merged;
+    }
 
-        if (!double.IsFinite(g.MaxCodebaseImpactPercent) || g.MaxCodebaseImpactPercent <= 0 || g.MaxCodebaseImpactPercent > 100)
+    private SecuritySettings? TryDeserializeAndValidateSettings(string key, string json)
+    {
+        try
         {
-            throw new SecurityConfigurationException(
-                $"Invalid '{nameof(SecurityGuardrailOptions.MaxCodebaseImpactPercent)}' value '{g.MaxCodebaseImpactPercent}'. Value must be in (0, 100].");
-        }
+            var parsed = JsonSerializer.Deserialize<SecuritySettings>(json, DeserializationOptions);
+            if (parsed == null)
+            {
+                return null;
+            }
 
-        if (!double.IsFinite(g.MaxFileImpactPercent) || g.MaxFileImpactPercent <= 0 || g.MaxFileImpactPercent > 100)
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid '{nameof(SecurityGuardrailOptions.MaxFileImpactPercent)}' value '{g.MaxFileImpactPercent}'. Value must be in (0, 100].");
+            var cloned = parsed.Clone();
+            SecuritySettingsValidator.ValidateOrThrow(cloned);
+            return cloned;
         }
-
-        if (g.MaxChangedFiles <= 0 || g.MaxChangedLines <= 0)
+        catch (Exception ex) when (ex is JsonException or SecurityConfigurationException)
         {
-            throw new SecurityConfigurationException(
-                "Blast radius limits (MaxChangedFiles and MaxChangedLines) must be greater than 0.");
+            _logger.LogWarning(ex, "Ignoring invalid or corrupted security settings for key '{Key}'.", key);
+            return null;
         }
+    }
 
-        if (!double.IsFinite(g.ShannonEntropyThreshold) || g.ShannonEntropyThreshold <= 0 ||
-            g.EntropyMinStringLength <= 0 || g.MinSuspiciousBase64Length <= 0 ||
-            g.MinSuspiciousHexLength <= 0 || g.MaxLineLength <= 0)
+    private static void MergeDistinctStrings(List<string> target, IEnumerable<string> additions)
+    {
+        var existing = new HashSet<string>(target, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in additions)
         {
-            throw new SecurityConfigurationException(
-                "Payload and entropy thresholds must be positive.");
-        }
+            if (string.IsNullOrWhiteSpace(item))
+            {
+                continue;
+            }
 
-        if (g.MaxJudgeChunkBytes <= 0 || g.MaxConsecutiveDeletedLines < 0)
-        {
-            throw new SecurityConfigurationException(
-                "LLM judge chunk limit must be positive and MaxConsecutiveDeletedLines must be non-negative.");
+            var trimmed = item.Trim();
+            if (existing.Add(trimmed))
+            {
+                target.Add(trimmed);
+            }
         }
     }
 

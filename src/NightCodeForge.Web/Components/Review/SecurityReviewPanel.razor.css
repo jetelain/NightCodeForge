@@ -108,6 +108,38 @@
     gap: 0.5rem;
 }
 
+.security-scanner-failure-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem 0.9rem;
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    border-radius: var(--radius-sm);
+}
+
+.security-scanner-failure-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--text-crimson-soft);
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.security-scanner-failure-summary {
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-crimson);
+    border-radius: var(--radius-xs);
+    color: var(--text-code);
+    font-size: 0.78rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: auto;
+}
+
 @media (max-width: 1024px) {
     .security-panel-header {
         padding: 0.8rem 1rem;

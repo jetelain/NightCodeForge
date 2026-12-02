@@ -54,6 +54,7 @@ public class DeterministicStageTests
             env,
             devSkimRunner.Object,
             settingsService.Object,
+            new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             streamer.Object,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance,
             stageConfig,

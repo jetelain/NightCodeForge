@@ -66,18 +66,27 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
+        var normalizedDistro = useWsl ? ValidateWslDistribution(wslDistribution) : null;
 
         ProcessStartSpec spec;
         if (useWsl)
         {
-            var args = !string.IsNullOrWhiteSpace(wslDistribution)
-                ? $"-d {wslDistribution} dotnet tool list -g"
-                : "dotnet tool list -g";
+            var argsList = new List<string>();
+            if (normalizedDistro != null)
+            {
+                argsList.Add("-d");
+                argsList.Add(normalizedDistro);
+            }
+
+            argsList.Add("dotnet");
+            argsList.Add("tool");
+            argsList.Add("list");
+            argsList.Add("-g");
 
             spec = new ProcessStartSpec
             {
                 FileName = "wsl.exe",
-                Arguments = args,
+                ArgumentList = argsList,
                 TimeoutSeconds = 15
             };
         }
@@ -86,7 +95,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             spec = new ProcessStartSpec
             {
                 FileName = "dotnet",
-                Arguments = "tool list -g",
+                ArgumentList = ["tool", "list", "-g"],
                 TimeoutSeconds = 15
             };
         }
@@ -106,7 +115,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                         continue;
                     }
 
-                    var tokens = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    var tokens = trimmed.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
                     if (tokens.Any(t => string.Equals(t, command, StringComparison.OrdinalIgnoreCase)))
                     {
                         return true;
@@ -119,9 +128,21 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed to probe tool '{Command}' via 'dotnet tool list -g' (useWsl={UseWsl})", command, useWsl);
+        }
+
+        var normalizedCommand = command.Trim();
+        _ensuredEnvironments.TryRemove(BuildSingleToolCacheKey(normalizedCommand, useWsl, normalizedDistro), out _);
+        var envSuffix = $":{useWsl}:{normalizedDistro ?? "default"}";
+        foreach (var key in _ensuredEnvironments.Keys)
+        {
+            if (!key.StartsWith("tool:", StringComparison.OrdinalIgnoreCase) &&
+                key.EndsWith(envSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                _ensuredEnvironments.TryRemove(key, out _);
+            }
         }
 
         return false;
@@ -133,14 +154,15 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         string? wslDistribution = null,
         CancellationToken ct = default)
     {
+        var normalizedDistro = useWsl ? ValidateWslDistribution(wslDistribution) : null;
         var normalizedStack = CodeStack.NormalizeStack(stack);
-        var cacheKey = $"{normalizedStack}:{useWsl}:{wslDistribution ?? "default"}";
+        var cacheKey = $"{normalizedStack}:{useWsl}:{normalizedDistro ?? "default"}";
         if (_ensuredEnvironments.ContainsKey(cacheKey))
         {
             return;
         }
 
-        await EnsureToolsDirectoryExistsAsync(useWsl, wslDistribution, ct).ConfigureAwait(false);
+        await EnsureToolsDirectoryExistsAsync(useWsl, normalizedDistro, ct).ConfigureAwait(false);
 
         if (_securityOptions.Value.AirGappedMode)
         {
@@ -160,7 +182,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         foreach (var tool in applicableTools)
         {
             ct.ThrowIfCancellationRequested();
-            allEnsured &= await EnsureSingleToolCoreAsync(tool, useWsl, wslDistribution, ct).ConfigureAwait(false);
+            allEnsured &= await EnsureSingleToolCoreAsync(tool, useWsl, normalizedDistro, ct).ConfigureAwait(false);
         }
 
         if (allEnsured)
@@ -176,6 +198,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
+        var normalizedDistro = useWsl ? ValidateWslDistribution(wslDistribution) : null;
 
         var tool = DefaultKnownTools.FirstOrDefault(t =>
             string.Equals(t.ToolCommand, command.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -184,13 +207,13 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             throw new ArgumentException($"Unknown companion tool '{command}'.", nameof(command));
         }
 
-        var cacheKey = $"tool:{tool.ToolCommand}:{useWsl}:{wslDistribution ?? "default"}";
+        var cacheKey = BuildSingleToolCacheKey(tool.ToolCommand, useWsl, normalizedDistro);
         if (_ensuredEnvironments.ContainsKey(cacheKey))
         {
             return;
         }
 
-        await EnsureToolsDirectoryExistsAsync(useWsl, wslDistribution, ct).ConfigureAwait(false);
+        await EnsureToolsDirectoryExistsAsync(useWsl, normalizedDistro, ct).ConfigureAwait(false);
 
         if (_securityOptions.Value.AirGappedMode)
         {
@@ -201,7 +224,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             return;
         }
 
-        var ensured = await EnsureSingleToolCoreAsync(tool, useWsl, wslDistribution, ct).ConfigureAwait(false);
+        var ensured = await EnsureSingleToolCoreAsync(tool, useWsl, normalizedDistro, ct).ConfigureAwait(false);
         if (ensured)
         {
             _ensuredEnvironments[cacheKey] = true;
@@ -212,20 +235,28 @@ public class CompanionToolInstaller : ICompanionToolInstaller
     {
         if (useWsl)
         {
-            var mkdirArgs = !string.IsNullOrWhiteSpace(wslDistribution)
-                ? $"-d {wslDistribution} -- bash -c \"mkdir -p ~/.dotnet/tools\""
-                : "-- bash -c \"mkdir -p ~/.dotnet/tools\"";
+            var argsList = new List<string>();
+            if (!string.IsNullOrWhiteSpace(wslDistribution))
+            {
+                argsList.Add("-d");
+                argsList.Add(wslDistribution);
+            }
+
+            argsList.Add("--");
+            argsList.Add("bash");
+            argsList.Add("-c");
+            argsList.Add("mkdir -p ~/.dotnet/tools");
 
             try
             {
                 await _processRunner.RunAsync(new ProcessStartSpec
                 {
                     FileName = "wsl.exe",
-                    Arguments = mkdirArgs,
+                    ArgumentList = argsList,
                     TimeoutSeconds = 10
                 }, ct).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex, "Failed to ensure ~/.dotnet/tools directory exists in WSL (distro={Distro})", wslDistribution ?? "default");
             }
@@ -239,7 +270,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                 {
                     Directory.CreateDirectory(hostToolsDir);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger.LogWarning(ex, "Failed to create host dotnet tools directory at {Path}", hostToolsDir);
                 }
@@ -266,14 +297,23 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         ProcessStartSpec installSpec;
         if (useWsl)
         {
-            var args = !string.IsNullOrWhiteSpace(wslDistribution)
-                ? $"-d {wslDistribution} dotnet tool install -g {tool.PackageId}"
-                : $"dotnet tool install -g {tool.PackageId}";
+            var argsList = new List<string>();
+            if (!string.IsNullOrWhiteSpace(wslDistribution))
+            {
+                argsList.Add("-d");
+                argsList.Add(wslDistribution);
+            }
+
+            argsList.Add("dotnet");
+            argsList.Add("tool");
+            argsList.Add("install");
+            argsList.Add("-g");
+            argsList.Add(tool.PackageId);
 
             installSpec = new ProcessStartSpec
             {
                 FileName = "wsl.exe",
-                Arguments = args,
+                ArgumentList = argsList,
                 TimeoutSeconds = 120
             };
         }
@@ -282,7 +322,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             installSpec = new ProcessStartSpec
             {
                 FileName = "dotnet",
-                Arguments = $"tool install -g {tool.PackageId}",
+                ArgumentList = ["tool", "install", "-g", tool.PackageId],
                 TimeoutSeconds = 120
             };
         }
@@ -307,10 +347,32 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             _logger.LogInformation("Successfully installed companion tool '{ToolCommand}'.", tool.ToolCommand);
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Exception occurred while installing companion tool '{ToolCommand}'", tool.ToolCommand);
             return false;
         }
+    }
+
+    private static string BuildSingleToolCacheKey(string command, bool useWsl, string? normalizedDistro) =>
+        $"tool:{command}:{useWsl}:{normalizedDistro ?? "default"}";
+
+    private static string? ValidateWslDistribution(string? wslDistribution)
+    {
+        if (string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            return null;
+        }
+
+        var trimmed = wslDistribution.Trim();
+        if (trimmed.StartsWith('-') ||
+            trimmed.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '"' or '\''))
+        {
+            throw new ArgumentException(
+                $"Invalid WSL distribution name '{wslDistribution}'. Distribution names must not start with '-' or contain whitespace, quotes, or control characters.",
+                nameof(wslDistribution));
+        }
+
+        return trimmed;
     }
 }

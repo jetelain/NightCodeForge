@@ -13,7 +13,11 @@ public static partial class DiffGuardSarifMapper
 
     private static readonly HashSet<string> CriticalRuleIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "NET-URL-002",
+        SecurityConstants.DiffGuardExfiltrationDomainRuleId,
+        "NET-IP-002",
+        "BD-CONFIG-001",
+        "DEP-SRC-001",
+        "PAY-SEC-001",
         "PAY-UNI-001",
         "PAY-BIN-002"
     };
@@ -36,7 +40,7 @@ public static partial class DiffGuardSarifMapper
         "updated", "file", "name", "id"
     };
 
-    [GeneratedRegex(@"https?://[^\s'""<>\]\)]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:https?|wss?)://[^\s'""<>\]\)]+", RegexOptions.IgnoreCase)]
     private static partial Regex HttpUrlRegex();
 
     [GeneratedRegex(@"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b", RegexOptions.IgnoreCase)]
@@ -48,13 +52,13 @@ public static partial class DiffGuardSarifMapper
     [GeneratedRegex(@"PackageReference\s+Include\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase)]
     private static partial Regex PackageReferenceIncludeRegex();
 
-    [GeneratedRegex(@"(?:package|dependency)(?:\s+[A-Za-z]+){0,2}\s*[:=]?\s*[`'""]((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*)[`'""]", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:package|dependency)(?:\s+[A-Za-z]+){0,2}\s*[:=]?\s*[`'""]((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*)[`'""]", RegexOptions.IgnoreCase)]
     private static partial Regex QuotedPackageMentionRegex();
 
-    [GeneratedRegex(@"(?:package|dependency)\s+((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:package|dependency)\s+((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*)", RegexOptions.IgnoreCase)]
     private static partial Regex PackageMentionRegex();
 
-    [GeneratedRegex(@"[`'""]((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*)[`'""]")]
+    [GeneratedRegex(@"[`'""]((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*)[`'""]")]
     private static partial Regex QuotedTokenRegex();
 
     /// <summary>
@@ -202,7 +206,8 @@ public static partial class DiffGuardSarifMapper
             return SecurityFindingCategory.SuspiciousPayload;
         }
 
-        if (normalized.StartsWith("DEP-NEW-", StringComparison.Ordinal))
+        if (normalized.StartsWith("DEP-NEW-", StringComparison.Ordinal) ||
+            normalized.StartsWith("DEP-SRC-", StringComparison.Ordinal))
         {
             return SecurityFindingCategory.UnverifiedDependency;
         }
@@ -265,12 +270,17 @@ public static partial class DiffGuardSarifMapper
     {
         ArgumentNullException.ThrowIfNull(result);
 
+        var normalizedRule = ruleId?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (normalizedRule.Equals(SecurityConstants.DiffGuardExfiltrationDomainRuleId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         if (TryGetNonEmptyProperty(result.Properties, "allowlistTarget", out var explicitTarget))
         {
             return explicitTarget;
         }
 
-        var normalizedRule = ruleId?.Trim().ToUpperInvariant() ?? string.Empty;
         if (normalizedRule.StartsWith("NET-URL-", StringComparison.Ordinal))
         {
             return ExtractDomainTarget(result);

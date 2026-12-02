@@ -100,7 +100,7 @@ public class DiffGuardCliRunnerTests : IDisposable
         wslMetadata.Setup(m => m.GetDefaultDistributionName()).Returns("Ubuntu");
         wslMetadata.Setup(m => m.GetDefaultUserName()).Returns("user");
 
-        var pathResolverMock = new Mock<IWorkspacePathResolver>();
+        var pathResolverMock = new Mock<IWorkspacePathResolver> { CallBase = true };
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
         pathResolverMock.Setup(p => p.GetWslDistributionName()).Returns("Ubuntu");
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("user");
@@ -531,5 +531,373 @@ public class DiffGuardCliRunnerTests : IDisposable
         Assert.Contains("case \"$dir\" in '~')", joined);
         Assert.Contains("'~/'" , joined);
         Assert.Contains("export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec diffguard", joined);
+    }
+
+    [Fact]
+    public void BuildCliArgs_DefensivelyMapsInfoSeverityToLow()
+    {
+        var args = DiffGuardCliRunner.BuildCliArgs(
+            "main",
+            "/tmp/cfg.json",
+            "/tmp/out.sarif",
+            "/tmp/out.md",
+            new SecurityGuardrailOptions { MinimumRiskSeverity = SecurityFindingSeverity.Info, EnableLlmJudge = false },
+            new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        var idx = args.IndexOf("--min-severity");
+        Assert.True(idx >= 0);
+        Assert.Equal("low", args[idx + 1]);
+    }
+
+    [Fact]
+    public async Task ScanAsync_ExitCode2WithOnlyErrorFindingsUnderCriticalThreshold_FailsClosedWithHumanReviewRequired()
+    {
+        var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+        endpointMock
+            .Setup(e => e.ResolveAsync(It.IsAny<DiffGuardEndpointResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--sarif") + 1]);
+                var mdPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--markdown") + 1]);
+                File.WriteAllText(sarifPath, """
+                {
+                  "version": "2.1.0",
+                  "runs": [
+                    {
+                      "tool": { "driver": { "name": "diffguard" } },
+                      "results": [
+                        {
+                          "ruleId": "LLM-JUDGE-001",
+                          "level": "error",
+                          "message": { "text": "Critical LLM backdoor" },
+                          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/Auth.cs" }, "region": { "startLine": 7 } } }]
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """);
+                File.WriteAllText(mdPath, "### DiffGuard\n1 risk detected");
+                return new ProcessExecutionResult(2, "Risk detected", string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, endpointMock.Object, useWslOverride: false);
+        var result = await runner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
+            new ForgeTask { Id = 15, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions { MinimumRiskSeverity = SecurityFindingSeverity.Critical, EnableLlmJudge = false },
+            "stage6"));
+
+        Assert.Equal(SecurityScanStatus.Failed, result.Report.Status);
+        Assert.Equal(1, result.Report.BlockingCount);
+        var finding = Assert.Single(result.Report.Findings);
+        Assert.Equal(SecurityFindingDisposition.HumanReviewRequired, finding.Disposition);
+        Assert.Equal(SecurityFindingSeverity.Critical, finding.Severity);
+    }
+
+    [Fact]
+    public async Task ScanAsync_AutoInstallSequence_SucceedsAndThrowsWhenPostInstallVerifyFails()
+    {
+        var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+        endpointMock
+            .Setup(e => e.ResolveAsync(It.IsAny<DiffGuardEndpointResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        var probeCount = 0;
+        var installerMock = new Mock<ICompanionToolInstaller>();
+        installerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++probeCount >= 2);
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--sarif") + 1]);
+                File.WriteAllText(sarifPath, """{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"diffguard"}},"results":[]}]}""");
+                return new ProcessExecutionResult(0, "Clean", string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, endpointMock.Object, installerMock.Object, useWslOverride: false);
+        var ok = await runner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
+            new ForgeTask { Id = 16, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions { EnableLlmJudge = false },
+            "stage6"));
+
+        Assert.Equal(SecurityScanStatus.Passed, ok.Report.Status);
+        installerMock.Verify(i => i.EnsureToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, false, null, It.IsAny<CancellationToken>()), Times.Once);
+
+        // Now simulate post-install verification failure
+        var failingInstallerMock = new Mock<ICompanionToolInstaller>();
+        failingInstallerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var failingRunner = CreateRunner(processMock.Object, endpointMock.Object, failingInstallerMock.Object, useWslOverride: false);
+        await Assert.ThrowsAsync<SecurityGuardrailExecutionException>(() => failingRunner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
+            new ForgeTask { Id = 17, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions { EnableLlmJudge = false },
+            "stage6")));
+    }
+
+    [Fact]
+    public async Task ScanAsync_ImpactEstimation_SkipsLockedAndBinaryFilesWithoutCollapsingToZero()
+    {
+        var textFile = Path.Combine(_repoDir, "Text.cs");
+        var lockedFile = Path.Combine(_repoDir, "Locked.cs");
+        var binFile = Path.Combine(_repoDir, "Data.bin");
+        File.WriteAllText(textFile, string.Join('\n', Enumerable.Range(1, 100).Select(i => $"// line {i}")));
+        File.WriteAllText(lockedFile, "// locked");
+        File.WriteAllBytes(binFile, [0x00, 0x0A, 0x0A, 0x0A]);
+        RunGit("add", "Text.cs", "Locked.cs", "Data.bin");
+        RunGit("commit", "-m", "Add files");
+
+        var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+        endpointMock
+            .Setup(e => e.ResolveAsync(It.IsAny<DiffGuardEndpointResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--sarif") + 1]);
+                File.WriteAllText(sarifPath, """{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"diffguard"}},"results":[]}]}""");
+                return new ProcessExecutionResult(0, "Clean", string.Empty);
+            });
+
+        // Exclusively lock Locked.cs so FileStream read fails with IOException
+        using var lockStream = new FileStream(lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var runner = CreateRunner(processMock.Object, endpointMock.Object, useWslOverride: false);
+        var result = await runner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
+            new ForgeTask { Id = 18, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions { EnableLlmJudge = false },
+            "stage6"));
+
+        Assert.True(result.Report.CodebaseImpactPercent > 0);
+    }
+
+    [Fact]
+    public async Task ScanAsync_CustomWslDistroExt4WorkingDir_RoutesGitToWslUnc_ResolvesOriginBase_AndDecodesNullSeparatedImpact()
+    {
+        var tempExt4HostDir = Path.Combine(Path.GetTempPath(), $"ncf-diffguard-unc-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempExt4HostDir);
+        File.WriteAllText(Path.Combine(tempExt4HostDir, "App.cs"), "line1\nline2\nline3\nline4\n");
+
+        try
+        {
+            var gitCliMock = new Mock<IGitCliRunner>();
+            var recordedWorkingDirs = new List<string>();
+
+            gitCliMock
+                .Setup(g => g.ExecuteAsync(It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string workDir, IEnumerable<string> args, int? _, CancellationToken _) =>
+                {
+                    recordedWorkingDirs.Add(workDir);
+                    var argList = args.ToList();
+                    if (argList.Contains("rev-parse"))
+                    {
+                        var refArg = argList[^1];
+                        return refArg.StartsWith("origin/main", StringComparison.Ordinal)
+                            ? new GitCommandResult(0, "abc123", string.Empty, TimeSpan.FromMilliseconds(1))
+                            : new GitCommandResult(1, string.Empty, "missing", TimeSpan.FromMilliseconds(1));
+                    }
+
+                    if (argList.Contains("--numstat"))
+                    {
+                        return new GitCommandResult(0, "2\t0\tApp.cs\n", string.Empty, TimeSpan.FromMilliseconds(1));
+                    }
+
+                    return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.FromMilliseconds(1));
+                });
+
+            gitCliMock
+                .Setup(g => g.ExecuteRawAsync(It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string workDir, IEnumerable<string> args, int? _, CancellationToken _) =>
+                {
+                    recordedWorkingDirs.Add(workDir);
+                    var bytes = System.Text.Encoding.UTF8.GetBytes("App.cs\0");
+                    return new GitRawCommandResult(0, bytes, string.Empty, TimeSpan.FromMilliseconds(1));
+                });
+
+            var pathResolverMock = new Mock<IWorkspacePathResolver> { CallBase = true };
+            pathResolverMock.Setup(p => p.GetWslDistributionName()).Returns("Ubuntu");
+            pathResolverMock.Setup(p => p.GetWslUserName()).Returns("dev");
+
+            var gitWorkspaceMock = new Mock<IGitWorkspaceManager>();
+            gitWorkspaceMock
+                .Setup(g => g.ResolveEffectiveBaseBranchAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new DirectoryNotFoundException("no canonical clone"));
+
+            var installerMock = new Mock<ICompanionToolInstaller>();
+            installerMock
+                .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, true, "Ubuntu-24.04", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            installerMock
+                .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, false, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+            endpointMock
+                .Setup(e => e.ResolveAsync(It.IsAny<DiffGuardEndpointResolutionRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+            var processMock = new Mock<IProcessRunner>();
+            processMock
+                .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+                {
+                    var args = spec.ArgumentList!.ToList();
+                    Assert.Equal("origin/main", args[args.IndexOf("--base") + 1]);
+                    var sarifPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--sarif") + 1]);
+                    File.WriteAllText(sarifPath, """{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"diffguard"}},"results":[]}]}""");
+                    return new ProcessExecutionResult(0, "Clean", string.Empty);
+                });
+
+            // Use a mock for WslUnc resolution? Wait: ResolveHostWorkingDirectory returns \\wsl.localhost\Ubuntu-24.04\home\dev\repo.
+            // To exercise ResolveGitWorkingDirectory AND Directory.Exists(hostWorkingDirectory) without a real WSL share,
+            // verify ResolveGitWorkingDirectory directly + execute with host path fallback for ls-files.
+            const string expectedUnc = @"\\wsl.localhost\Ubuntu-24.04\home\dev\repo";
+            Assert.Equal(expectedUnc, DiffGuardCliRunner.ResolveGitWorkingDirectory("/home/dev/repo", expectedUnc, useWsl: true));
+
+            var runner = new DiffGuardCliRunner(
+                processMock.Object,
+                gitCliMock.Object,
+                gitWorkspaceMock.Object,
+                pathResolverMock.Object,
+                installerMock.Object,
+                new DiffGuardConfigManager(NullLogger<DiffGuardConfigManager>.Instance),
+                endpointMock.Object,
+                Options.Create(new SecurityOptions()),
+                isWindowsOverride: true,
+                NullLogger<DiffGuardCliRunner>.Instance);
+
+            var scanResult = await runner.ScanAsync(new DiffGuardScanRequest(
+                new Workspace { Id = 1, RepositoryPath = "/home/dev/repo", DefaultBaseBranch = "main", WslDistribution = "Ubuntu-24.04" },
+                new ForgeTask { Id = 41, WorkspaceId = 1, BaseBranch = "main" },
+                "/home/dev/repo",
+                new SecurityGuardrailOptions { EnableLlmJudge = false },
+                "stage6"));
+
+            Assert.Equal(SecurityScanStatus.Passed, scanResult.Report.Status);
+            Assert.NotEmpty(recordedWorkingDirs);
+            Assert.All(recordedWorkingDirs, dir => Assert.Equal(expectedUnc, dir));
+
+            // Also verify ExecuteRawAsync ls-files -z decodes null-separated files when hostWorkingDirectory exists
+            pathResolverMock.Setup(p => p.ToHostPath(tempExt4HostDir, null)).Returns(tempExt4HostDir);
+            var hostRunner = new DiffGuardCliRunner(
+                processMock.Object,
+                gitCliMock.Object,
+                gitWorkspaceMock.Object,
+                pathResolverMock.Object,
+                installerMock.Object,
+                new DiffGuardConfigManager(NullLogger<DiffGuardConfigManager>.Instance),
+                endpointMock.Object,
+                Options.Create(new SecurityOptions()),
+                isWindowsOverride: false,
+                NullLogger<DiffGuardCliRunner>.Instance);
+
+            var impactResult = await hostRunner.ScanAsync(new DiffGuardScanRequest(
+                new Workspace { Id = 1, RepositoryPath = tempExt4HostDir, DefaultBaseBranch = "main" },
+                new ForgeTask { Id = 42, WorkspaceId = 1, BaseBranch = "main" },
+                tempExt4HostDir,
+                new SecurityGuardrailOptions { EnableLlmJudge = false },
+                "stage6"));
+
+            Assert.Equal(50.0, impactResult.Report.CodebaseImpactPercent);
+            gitCliMock.Verify(
+                g => g.ExecuteRawAsync(
+                    tempExt4HostDir,
+                    It.Is<IEnumerable<string>>(a => a.Contains("ls-files") && a.Contains("-z")),
+                    It.IsAny<int?>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+        finally
+        {
+            Directory.Delete(tempExt4HostDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BuildProcessStartSpec_NonWslWithTildeCliWorkDir_UsesExistingHostWorkDirOrNull()
+    {
+        var specExisting = DiffGuardCliRunner.BuildProcessStartSpec(
+            "~/repo",
+            _repoDir,
+            ["--base", "main"],
+            useWsl: false,
+            wslDistribution: null,
+            timeoutSeconds: 60,
+            apiKey: null,
+            onOutputLine: null);
+
+        Assert.Equal("bash", specExisting.FileName);
+        Assert.Equal(_repoDir, specExisting.WorkingDirectory);
+
+        var missingHostDir = Path.Combine(Path.GetTempPath(), $"ncf-missing-{Guid.NewGuid():N}");
+        var specMissing = DiffGuardCliRunner.BuildProcessStartSpec(
+            "~/repo",
+            missingHostDir,
+            ["--base", "main"],
+            useWsl: false,
+            wslDistribution: null,
+            timeoutSeconds: 60,
+            apiKey: null,
+            onOutputLine: null);
+
+        Assert.Null(specMissing.WorkingDirectory);
+    }
+
+    [Fact]
+    public async Task ScanAsync_ExitCode2WithEmptySarifAndInfoMinSeverity_UsesCanonicalRuleIdAndClampsToLow()
+    {
+        var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+        endpointMock
+            .Setup(e => e.ResolveAsync(It.IsAny<DiffGuardEndpointResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--sarif") + 1]);
+                File.WriteAllText(sarifPath, """{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"diffguard"}},"results":[]}]}""");
+                return new ProcessExecutionResult(2, "Risk detected", string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, endpointMock.Object, useWslOverride: false);
+        var result = await runner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
+            new ForgeTask { Id = 43, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions { MinimumRiskSeverity = SecurityFindingSeverity.Info, EnableLlmJudge = false },
+            "stage6"));
+
+        Assert.Equal(SecurityScanStatus.Failed, result.Report.Status);
+        var finding = Assert.Single(result.Report.Findings);
+        Assert.Equal(SecurityConstants.DiffGuardRiskDetectedRuleId, finding.RuleId);
+        Assert.Equal(SecurityFindingSeverity.Low, finding.Severity);
+        Assert.Equal(SecurityFindingDisposition.HumanReviewRequired, finding.Disposition);
     }
 }

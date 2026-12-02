@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -108,8 +109,9 @@ public class DiffGuardCliRunner : IDiffRiskScanner
 
         await EnsureDiffGuardAvailableAsync(useWsl, wslDistro, cancellationToken).ConfigureAwait(false);
 
-        var effectiveBaseBranch = await ResolveEffectiveBaseBranchAsync(request, cancellationToken).ConfigureAwait(false);
         var hostWorkingDirectory = ResolveHostWorkingDirectory(request.WorkingDirectory, useWsl, wslDistro);
+        var gitWorkingDirectory = ResolveGitWorkingDirectory(request.WorkingDirectory, hostWorkingDirectory, useWsl);
+        var effectiveBaseBranch = await ResolveEffectiveBaseBranchAsync(request, gitWorkingDirectory, cancellationToken).ConfigureAwait(false);
 
         var hostTempDir = Path.Combine(Path.GetTempPath(), TempSubdirectory);
         Directory.CreateDirectory(hostTempDir);
@@ -216,9 +218,16 @@ public class DiffGuardCliRunner : IDiffRiskScanner
                 effectiveNotice ??= "Cross-model LLM judge was unavailable; ran deterministic static analysis only (--no-llm).";
             }
 
+            if (processResult.ExitCode == ExitCodeRisksDetected &&
+                !findings.Any(f => f.Disposition == SecurityFindingDisposition.HumanReviewRequired))
+            {
+                findings = EnforceFailClosedOnExitCodeRisksDetected(sarifDoc, findings, request.Options.MinimumRiskSeverity);
+                effectiveNotice ??= "DiffGuard exited with code 2 (risks detected); escalated findings to require human review.";
+            }
+
             var (scannedFilesCount, addedLinesCount, deletedLinesCount, impactPercent) = await ResolveDiffTelemetryAsync(
                 sarifDoc,
-                request.WorkingDirectory,
+                gitWorkingDirectory,
                 hostWorkingDirectory,
                 effectiveBaseBranch,
                 cancellationToken).ConfigureAwait(false);
@@ -273,6 +282,10 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         SecurityGuardrailOptions options,
         DiffGuardEndpointResolution endpointResolution)
     {
+        var minSeverityArg = options.MinimumRiskSeverity == SecurityFindingSeverity.Info
+            ? SecurityFindingSeverity.Low.ToString().ToLowerInvariant()
+            : options.MinimumRiskSeverity.ToString().ToLowerInvariant();
+
         var args = new List<string>
         {
             "--base", baseBranch,
@@ -281,7 +294,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             "--sarif", cliSarifPath,
             "--markdown", cliMarkdownPath,
             "--format", "console",
-            "--min-severity", options.MinimumRiskSeverity.ToString().ToLowerInvariant(),
+            "--min-severity", minSeverityArg,
             "--no-prompt-injection"
         };
 
@@ -372,7 +385,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         {
             FileName = "bash",
             ArgumentList = hostArgsList,
-            WorkingDirectory = cliWorkingDirectory,
+            WorkingDirectory = Directory.Exists(hostWorkingDirectory) ? hostWorkingDirectory : null,
             TimeoutSeconds = timeoutSeconds,
             EnvironmentVariables = envVars,
             OnStandardOutput = onOutputLine,
@@ -500,6 +513,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
 
     private async Task<string> ResolveEffectiveBaseBranchAsync(
         DiffGuardScanRequest request,
+        string gitWorkingDirectory,
         CancellationToken cancellationToken)
     {
         var candidate = !string.IsNullOrWhiteSpace(request.Task.BaseBranch)
@@ -522,23 +536,37 @@ public class DiffGuardCliRunner : IDiffRiskScanner
                     ex,
                     "Canonical clone path unavailable when resolving base branch for task #{TaskId}; checking working directory '{WorkDir}' directly.",
                     request.Task.Id,
-                    request.WorkingDirectory);
+                    gitWorkingDirectory);
             }
         }
 
-        if (await RefExistsAsync(request.WorkingDirectory, candidate, cancellationToken).ConfigureAwait(false))
+        if (await RefExistsAsync(gitWorkingDirectory, candidate, cancellationToken).ConfigureAwait(false))
         {
             return candidate;
+        }
+
+        var originCandidate = $"origin/{candidate}";
+        if (await RefExistsAsync(gitWorkingDirectory, originCandidate, cancellationToken).ConfigureAwait(false))
+        {
+            return originCandidate;
         }
 
         var fallback = !string.IsNullOrWhiteSpace(request.Workspace.DefaultBaseBranch)
             ? request.Workspace.DefaultBaseBranch.Trim()
             : WorkflowDefaults.DefaultBaseBranch;
 
-        if (!string.Equals(fallback, candidate, StringComparison.Ordinal) &&
-            await RefExistsAsync(request.WorkingDirectory, fallback, cancellationToken).ConfigureAwait(false))
+        if (!string.Equals(fallback, candidate, StringComparison.Ordinal))
         {
-            return fallback;
+            if (await RefExistsAsync(gitWorkingDirectory, fallback, cancellationToken).ConfigureAwait(false))
+            {
+                return fallback;
+            }
+
+            var originFallback = $"origin/{fallback}";
+            if (await RefExistsAsync(gitWorkingDirectory, originFallback, cancellationToken).ConfigureAwait(false))
+            {
+                return originFallback;
+            }
         }
 
         return candidate;
@@ -613,7 +641,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
     }
 
     private async Task<double> EstimateCodebaseImpactPercentAsync(
-        string workingDirectory,
+        string gitWorkingDirectory,
         string hostWorkingDirectory,
         int changedLines,
         CancellationToken cancellationToken)
@@ -625,35 +653,43 @@ public class DiffGuardCliRunner : IDiffRiskScanner
 
         try
         {
-            var lsResult = await _gitCliRunner.ExecuteAsync(
-                workingDirectory,
-                ["-c", "core.quotepath=false", "ls-files"],
+            var lsResult = await _gitCliRunner.ExecuteRawAsync(
+                gitWorkingDirectory,
+                ["-c", "core.quotepath=false", "ls-files", "-z"],
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            if (lsResult.ExitCode != 0 || string.IsNullOrWhiteSpace(lsResult.StandardOutput))
+            if (lsResult.ExitCode != 0 || lsResult.StandardOutputBytes.Length == 0)
             {
                 return 0.0;
             }
 
             long totalLines = 0;
-            var trackedFiles = lsResult.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var decoded = Encoding.UTF8.GetString(lsResult.StandardOutputBytes);
+            var trackedFiles = decoded.Split('\0', StringSplitOptions.RemoveEmptyEntries);
             foreach (var relPath in trackedFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var fullPath = Path.Combine(hostWorkingDirectory, relPath.Replace('/', Path.DirectorySeparatorChar));
-                if (!File.Exists(fullPath))
+                try
                 {
-                    continue;
-                }
+                    if (!File.Exists(fullPath))
+                    {
+                        continue;
+                    }
 
-                var info = new FileInfo(fullPath);
-                if (info.Length > MaxImpactFileSizeBytes)
+                    var info = new FileInfo(fullPath);
+                    if (info.Length > MaxImpactFileSizeBytes)
+                    {
+                        continue;
+                    }
+
+                    totalLines += CountLines(fullPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    continue;
+                    _logger.LogDebug(ex, "Skipping unreadable file '{FilePath}' while estimating codebase impact.", fullPath);
                 }
-
-                totalLines += CountLines(fullPath);
             }
 
             if (totalLines <= 0)
@@ -673,14 +709,24 @@ public class DiffGuardCliRunner : IDiffRiskScanner
     private static int CountLines(string filePath)
     {
         var count = 0;
-        using var stream = File.OpenRead(filePath);
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var buffer = new byte[LineCountBufferSize];
         int bytesRead;
         var sawNonEmpty = false;
         var endsWithNewline = false;
+        var checkedBinary = false;
 
         while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
+            if (!checkedBinary)
+            {
+                checkedBinary = true;
+                if (Array.IndexOf(buffer, (byte)0, 0, bytesRead) >= 0)
+                {
+                    return 0;
+                }
+            }
+
             sawNonEmpty = true;
             for (var i = 0; i < bytesRead; i++)
             {
@@ -818,6 +864,11 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         return string.IsNullOrWhiteSpace(resolved) ? null : resolved.Trim();
     }
 
+    internal static string ResolveGitWorkingDirectory(string workingDirectory, string hostWorkingDirectory, bool useWsl) =>
+        useWsl && WslPathConverter.IsWslUncPath(hostWorkingDirectory)
+            ? hostWorkingDirectory
+            : workingDirectory;
+
     private string ResolveHostWorkingDirectory(string workingDirectory, bool useWsl, string? wslDistro)
     {
         if (useWsl && WslPathConverter.IsWslMountPath(workingDirectory))
@@ -837,7 +888,18 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             }
         }
 
-        return _pathResolver.ToHostPath(workingDirectory);
+        if (!useWsl && (workingDirectory == "~" || workingDirectory.StartsWith("~/", StringComparison.Ordinal)))
+        {
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+            {
+                return workingDirectory.Length == 1
+                    ? userProfile
+                    : Path.Combine(userProfile, workingDirectory[2..].Replace('/', Path.DirectorySeparatorChar));
+            }
+        }
+
+        return _pathResolver.ToHostPath(workingDirectory, wslDistro);
     }
 
     private static IReadOnlyList<string> BuildWorkspaceRootPrefixes(string workingDirectory, string hostWorkingDirectory)
@@ -847,6 +909,30 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         if (!string.IsNullOrWhiteSpace(hostWorkingDirectory))
         {
             prefixes.Add(hostWorkingDirectory);
+            if (Directory.Exists(hostWorkingDirectory))
+            {
+                try
+                {
+                    var resolvedTarget = new DirectoryInfo(hostWorkingDirectory).ResolveLinkTarget(returnFinalTarget: true);
+                    if (resolvedTarget != null && !string.IsNullOrWhiteSpace(resolvedTarget.FullName))
+                    {
+                        prefixes.Add(resolvedTarget.FullName);
+                        var resolvedWsl = WslPathConverter.ToWslPath(resolvedTarget.FullName);
+                        if (!string.IsNullOrWhiteSpace(resolvedWsl))
+                        {
+                            prefixes.Add(resolvedWsl);
+                        }
+                    }
+                }
+                catch (IOException)
+                {
+                    // Ignore symlink resolution errors on inaccessible targets
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Ignore symlink resolution errors on inaccessible targets
+                }
+            }
         }
 
         var wslPath = WslPathConverter.ToWslPath(workingDirectory);
@@ -882,6 +968,73 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         return $"DiffGuard CLI ('{SecurityConstants.DiffGuardToolCommand}', package '{SecurityConstants.DiffGuardPackageId}') is not installed in the target environment.{airGappedNote} Install it offline or manually with: `{installHint}`.";
     }
 
+    private static List<SecurityFinding> EnforceFailClosedOnExitCodeRisksDetected(
+        SarifDocument sarifDoc,
+        List<SecurityFinding> findings,
+        SecurityFindingSeverity minimumRiskSeverity)
+    {
+        var effectiveMinSeverity = minimumRiskSeverity == SecurityFindingSeverity.Info
+            ? SecurityFindingSeverity.Low
+            : minimumRiskSeverity;
+
+        if (findings.Count == 0)
+        {
+            return
+            [
+                new SecurityFinding
+                {
+                    Source = SecurityFindingSource.DiffGuardStatic,
+                    RuleId = SecurityConstants.DiffGuardRiskDetectedRuleId,
+                    Title = "DiffGuard Flagged Blocking Risks",
+                    Category = SecurityFindingCategory.BackdoorPattern,
+                    Severity = effectiveMinSeverity,
+                    Disposition = SecurityFindingDisposition.HumanReviewRequired,
+                    Message = "DiffGuard exited with code 2 (risks detected) without structured SARIF findings; human review is required before merging."
+                }
+            ];
+        }
+
+        var errorRuleIds = new HashSet<string>(
+            sarifDoc.Runs
+                .SelectMany(r => r.Results)
+                .Where(r => string.Equals(r.Level?.Trim(), "error", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(r.RuleId))
+                .Select(r => r.RuleId.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var maxSeverity = findings.Max(f => f.Severity);
+        var escalated = findings
+            .Select(f =>
+            {
+                var shouldEscalate = errorRuleIds.Contains(f.RuleId) || (errorRuleIds.Count == 0 && f.Severity == maxSeverity);
+                if (!shouldEscalate)
+                {
+                    return f;
+                }
+
+                return f with
+                {
+                    Severity = (SecurityFindingSeverity)Math.Max((int)f.Severity, (int)effectiveMinSeverity),
+                    Disposition = SecurityFindingDisposition.HumanReviewRequired
+                };
+            })
+            .ToList();
+
+        if (!escalated.Any(f => f.Disposition == SecurityFindingDisposition.HumanReviewRequired))
+        {
+            escalated = escalated
+                .Select(f => f.Severity == maxSeverity
+                    ? f with
+                    {
+                        Severity = (SecurityFindingSeverity)Math.Max((int)f.Severity, (int)effectiveMinSeverity),
+                        Disposition = SecurityFindingDisposition.HumanReviewRequired
+                    }
+                    : f)
+                .ToList();
+        }
+
+        return SecurityFindingOrdering.Order(escalated).ToList();
+    }
+
     private static string RedactSecret(string text, string? secret)
     {
         if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(secret))
@@ -889,7 +1042,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             return text;
         }
 
-        return text.Replace(secret, "[REDACTED]", StringComparison.Ordinal);
+        return text.Replace(secret, GitCredentialRedactor.RedactedPlaceholder, StringComparison.Ordinal);
     }
 
     private void TryDeleteTempFile(string path)

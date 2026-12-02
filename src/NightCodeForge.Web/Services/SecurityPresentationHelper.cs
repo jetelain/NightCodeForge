@@ -52,6 +52,12 @@ public sealed record JudgeModelAvailability(
     string BadgeLabel,
     string BadgeCssClass);
 
+public sealed record SecurityListEditorSpec(
+    string Key,
+    string Title,
+    string Placeholder,
+    Func<SecuritySettings, List<string>> Selector);
+
 /// <summary>
 /// Isolates presentation formatting, filtering, badge mapping, path normalization,
 /// contextual allowlist actions, and settings helpers for unified DevSkim + DiffGuard UI components.
@@ -79,11 +85,41 @@ public static class SecurityPresentationHelper
     private const string BadgePurple = "badge-purple";
     private const string BadgeGray = "badge-gray";
 
+    public static readonly IReadOnlyList<SecurityListEditorSpec> SastListEditors =
+    [
+        new("sast-ignore-rules", "Ignored SAST Rule IDs", "e.g. DS126858", s => s.Sast.IgnoreRules),
+        new("sast-ignore-globs", "Ignored SAST Path Globs", "e.g. **/Generated/**", s => s.Sast.IgnoreGlobs)
+    ];
+
+    public static readonly IReadOnlyList<SecurityListEditorSpec> GuardrailListEditors =
+    [
+        new("safe-domains", "Well-Known Safe Domains", "e.g. *.nuget.org", s => s.Guardrail.WellKnownSafeDomains),
+        new("safe-packages", "Well-Known Safe Packages", "e.g. Microsoft.*", s => s.Guardrail.WellKnownSafePackages),
+        new("safe-test-packages", "Well-Known Safe Test Packages", "e.g. xunit.*", s => s.Guardrail.WellKnownSafeTestPackages),
+        new("allowed-ips", "Allowed IP Addresses", "e.g. 10.0.0.5", s => s.Guardrail.AllowedIpAddresses),
+        new("allowed-images", "Allowed Image Extensions", "e.g. .png", s => s.Guardrail.AllowedImageExtensions),
+        new("max-line-ext", "Max Line Length Excluded Extensions", "e.g. .svg", s => s.Guardrail.MaxLineLengthExcludedExtensions),
+        new("excluded-globs", "Excluded File Globs", "e.g. vendor/**", s => s.Guardrail.ExcludedFileGlobs),
+        new("test-globs", "Test File Globs", "e.g. tests/**", s => s.Guardrail.TestFileGlobs)
+    ];
+
+    public static readonly IReadOnlyList<SecurityListEditorSpec> AllListEditors =
+        SastListEditors.Concat(GuardrailListEditors).ToList();
+
     public static SecurityAlertBannerModel? TryBuildAlertBanner(TaskSecurityReport? report)
     {
-        if (report == null || (!report.HasHumanReviewBlockers && !report.HasUnresolvedAgentBlockers))
+        if (report == null)
         {
             return null;
+        }
+
+        if (!report.HasHumanReviewBlockers && !report.HasUnresolvedAgentBlockers)
+        {
+            return report.OverallStatus == SecurityScanStatus.Failed
+                ? new SecurityAlertBannerModel(
+                    AlertDangerCssClass,
+                    "🛡️ Security Gate Alert: Security scan failed. Expand the Unified Security Review panel for details.")
+                : null;
         }
 
         var humanReviewCount = Math.Max(report.HumanReviewFindings.Count, report.GuardrailReport?.BlockingCount ?? 0);
@@ -91,9 +127,7 @@ public static class SecurityPresentationHelper
 
         if (report.AutoMergeDowngraded)
         {
-            var blockingCount = humanReviewCount > 0
-                ? humanReviewCount
-                : humanReviewCount + agentBlockerCount;
+            var blockingCount = humanReviewCount > 0 ? humanReviewCount : agentBlockerCount;
 
             return new SecurityAlertBannerModel(
                 AlertDangerCssClass,
@@ -345,6 +379,155 @@ public static class SecurityPresentationHelper
         return normalized.TrimStart('/');
     }
 
+    public static Dictionary<string, int> NormalizeFileFindingCounts(IReadOnlyDictionary<string, int>? rawCounts)
+    {
+        var normalizedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (rawCounts == null)
+        {
+            return normalizedCounts;
+        }
+
+        foreach (var kvp in rawCounts)
+        {
+            if (kvp.Value <= 0)
+            {
+                continue;
+            }
+
+            var normalized = NormalizeRepoPath(kvp.Key);
+            if (string.IsNullOrEmpty(normalized))
+            {
+                continue;
+            }
+
+            normalizedCounts[normalized] = normalizedCounts.TryGetValue(normalized, out var existing)
+                ? existing + kvp.Value
+                : kvp.Value;
+        }
+
+        return normalizedCounts;
+    }
+
+    public static IReadOnlyList<SecurityScannerReport> GetFailedScannersWithoutFindings(TaskSecurityReport? report)
+    {
+        if (report == null)
+        {
+            return Array.Empty<SecurityScannerReport>();
+        }
+
+        var list = new List<SecurityScannerReport>();
+        if (report.SastReport is { Status: SecurityScanStatus.Failed, Findings.Count: 0 } sast &&
+            !string.IsNullOrWhiteSpace(sast.MarkdownSummary))
+        {
+            list.Add(sast);
+        }
+
+        if (report.GuardrailReport is { Status: SecurityScanStatus.Failed, Findings.Count: 0 } guardrail &&
+            !string.IsNullOrWhiteSpace(guardrail.MarkdownSummary))
+        {
+            list.Add(guardrail);
+        }
+
+        return list;
+    }
+
+    public static string GetEmptyFindingsMessage(TaskSecurityReport report, SecurityFilterTab activeFilter)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        return activeFilter switch
+        {
+            SecurityFilterTab.HumanReview => "No DiffGuard findings require human review.",
+            SecurityFilterTab.SastAndAdvisory => "No SAST or advisory security findings recorded.",
+            _ => report.OverallStatus switch
+            {
+                SecurityScanStatus.Failed => "Scanner execution failed without structured line-level findings. See failure summary above.",
+                SecurityScanStatus.Disabled => "Security scanners are disabled for this configuration.",
+                SecurityScanStatus.Skipped or SecurityScanStatus.Warning
+                    when report.SastReport?.Status == SecurityScanStatus.Skipped || report.GuardrailReport?.Status == SecurityScanStatus.Skipped =>
+                    "One or more security scanners were skipped; no active findings recorded.",
+                _ => "All executed security scanners reported zero findings."
+            }
+        };
+    }
+
+    public static string GetEffectiveFindingCountLabel(SecurityScannerReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        if (report.Findings.Count == 0 && report.BlockingCount > 0)
+        {
+            return FormattableString.Invariant($"{report.BlockingCount} risk(s)");
+        }
+
+        var total = report.BlockingCount + report.AdvisoryCount;
+        if (total > report.Findings.Count)
+        {
+            return FormattableString.Invariant($"{report.Findings.Count} of {total} finding(s)");
+        }
+
+        return FormattableString.Invariant($"{report.Findings.Count} finding(s)");
+    }
+
+    public static bool IsActionAlreadyApplied(SecurityFindingActionDescriptor? action, SecuritySettings? settings)
+    {
+        if (action == null || settings == null || string.IsNullOrWhiteSpace(action.TargetValue))
+        {
+            return false;
+        }
+
+        var target = action.TargetValue.Trim();
+        var list = action.Kind switch
+        {
+            SecurityActionKind.AllowDomain => settings.Guardrail.WellKnownSafeDomains,
+            SecurityActionKind.AllowPackage => settings.Guardrail.WellKnownSafePackages,
+            SecurityActionKind.IgnoreSastRule => settings.Sast.IgnoreRules,
+            _ => null
+        };
+
+        return list != null && list.Contains(target, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static string GetAppliedActionLabel(SecurityFindingActionDescriptor action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        return action.Kind == SecurityActionKind.IgnoreSastRule
+            ? $"✓ Ignored ({action.TargetValue})"
+            : $"✓ Allowlisted ({action.TargetValue})";
+    }
+
+    public static int FlushPendingListInputs(SecuritySettings settings, IDictionary<string, string> pendingInputs)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(pendingInputs);
+
+        var totalAdded = 0;
+        foreach (var spec in AllListEditors)
+        {
+            if (pendingInputs.TryGetValue(spec.Key, out var raw) && !string.IsNullOrWhiteSpace(raw))
+            {
+                totalAdded += AddTokensToList(spec.Selector(settings), raw);
+            }
+        }
+
+        pendingInputs.Clear();
+        return totalAdded;
+    }
+
+    public static void ResetListToSource(
+        SecuritySettings target,
+        SecurityListEditorSpec spec,
+        SecuritySettings source)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(source);
+
+        var targetList = spec.Selector(target);
+        var sourceList = spec.Selector(source);
+        targetList.Clear();
+        targetList.AddRange(sourceList);
+    }
+
     public static IReadOnlyDictionary<string, int> CountFindingsByNormalizedFile(IEnumerable<SecurityFinding>? findings)
     {
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -395,6 +578,7 @@ public static class SecurityPresentationHelper
         if (finding.Source is SecurityFindingSource.DiffGuardStatic or SecurityFindingSource.DiffGuardLlmJudge)
         {
             if (ruleId.StartsWith(NetUrlRulePrefix, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(ruleId, SecurityConstants.DiffGuardExfiltrationDomainRuleId, StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(finding.AllowlistTarget))
             {
                 var target = finding.AllowlistTarget.Trim();
@@ -607,16 +791,69 @@ public static class SecurityPresentationHelper
             return new JudgeModelAvailability(trimmed, false, "Catalog Unavailable", BadgeGray);
         }
 
+        const string latestSuffix = ":latest";
+        var baseCandidate = trimmed.EndsWith(latestSuffix, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[..^latestSuffix.Length]
+            : trimmed;
+
         var isAvailable = availableModels.Any(m =>
-            (!string.IsNullOrWhiteSpace(m.ModelId) &&
-             (string.Equals(m.ModelId.Trim(), trimmed, StringComparison.OrdinalIgnoreCase) ||
-              m.ModelId.Trim().StartsWith($"{trimmed}:", StringComparison.OrdinalIgnoreCase))) ||
+            MatchesJudgeModelId(m.ModelId, trimmed, baseCandidate) ||
             (!string.IsNullOrWhiteSpace(m.DisplayName) &&
              string.Equals(m.DisplayName.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)));
 
         return isAvailable
             ? new JudgeModelAvailability(trimmed, true, "Available", BadgeTeal)
             : new JudgeModelAvailability(trimmed, false, "Not in Catalog", BadgeAmber);
+    }
+
+    public static bool IsScannerReportAutoMergeDowngraded(
+        SecurityScannerReport? report,
+        TaskSecurityReport? taskSecurityReport)
+    {
+        if (report == null)
+        {
+            return false;
+        }
+
+        if (report.AutoMergeDowngraded)
+        {
+            return true;
+        }
+
+        return taskSecurityReport is { AutoMergeDowngraded: true } &&
+               report.Source is SecurityFindingSource.DiffGuardStatic or SecurityFindingSource.DiffGuardLlmJudge &&
+               report.BlockingCount > 0;
+    }
+
+    private static bool MatchesJudgeModelId(string? catalogModelId, string candidate, string baseCandidate)
+    {
+        if (string.IsNullOrWhiteSpace(catalogModelId))
+        {
+            return false;
+        }
+
+        var id = catalogModelId.Trim();
+        if (string.Equals(id, candidate, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.Equals(baseCandidate, candidate, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(id, baseCandidate, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!candidate.Contains(':', StringComparison.Ordinal) &&
+            id.StartsWith(baseCandidate + ":", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return id.EndsWith("/" + candidate, StringComparison.OrdinalIgnoreCase) ||
+               id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase) ||
+               (!candidate.Contains(':', StringComparison.Ordinal) &&
+                id.Contains("/" + baseCandidate + ":", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string GetSastScannerShortName(SecurityScannerReport? report) =>

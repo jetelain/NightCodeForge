@@ -325,4 +325,291 @@ public class Sarif210ParserAndMapperTests
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Expected linear-time match, took {sw.Elapsed}.");
         Assert.True(GlobPatternMatcher.IsMatch("a/b/c/foo.cs", pathologicalPattern));
     }
+
+    [Fact]
+    public void Sarif210Parser_SupportsRuleIndex_OriginalUriBaseIds_UnderReviewSuppressions_FencedSnippets_AndHashPaths()
+    {
+        const string sarifJson = """
+        {
+          "version": "2.1.0",
+          "runs": [
+            {
+              "originalUriBaseIds": {
+                "SRCROOT": { "uri": "file:///C:/Repos/My%20App/" }
+              },
+              "tool": {
+                "driver": {
+                  "name": "DiffGuard",
+                  "rules": [
+                    {
+                      "id": "BD-001",
+                      "shortDescription": { "text": "Backdoor pattern" },
+                      "defaultConfiguration": { "level": "error" }
+                    }
+                  ]
+                }
+              },
+              "results": [
+                {
+                  "ruleIndex": 0,
+                  "suppressions": [{ "kind": "external", "status": "underReview" }],
+                  "message": {
+                    "text": "Suspicious process launch",
+                    "markdown": "Detected process launch:\n```text\nProcess.Start(\"curl\", \"...\");\n```"
+                  },
+                  "locations": [
+                    {
+                      "physicalLocation": {
+                        "artifactLocation": {
+                          "uri": "src/C%23/File#1.cs",
+                          "uriBaseId": "SRCROOT"
+                        },
+                        "region": { "startLine": 12 }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var doc = Sarif210Parser.Parse(sarifJson, [@"C:\Repos\My App"]);
+        var result = Assert.Single(Assert.Single(doc.Runs).Results);
+
+        Assert.Equal("BD-001", result.RuleId);
+        Assert.Equal("error", result.Level);
+        Assert.Equal("src/C#/File#1.cs", result.FilePath);
+        Assert.Equal("Process.Start(\"curl\", \"...\");", result.Snippet);
+    }
+
+    [Fact]
+    public void Sarif210Parser_ThrowsOnNonObjectSuppressionEntry()
+    {
+        const string sarifJson = """
+        {
+          "version": "2.1.0",
+          "runs": [
+            {
+              "results": [
+                {
+                  "ruleId": "DS100001",
+                  "suppressions": ["invalid"]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        Assert.Throws<SarifParseException>(() => Sarif210Parser.Parse(sarifJson));
+    }
+
+    [Fact]
+    public void DevSkimSarifMapper_DoesNotMisclassifyTaxonomyTagsAsSeverity()
+    {
+        const string sarifJson = """
+        {
+          "version": "2.1.0",
+          "runs": [
+            {
+              "tool": {
+                "driver": {
+                  "name": "DevSkim",
+                  "rules": [
+                    {
+                      "id": "DS123456",
+                      "shortDescription": { "text": "Sensitive data exposure" },
+                      "properties": { "tags": ["Data.Sensitive.Info", "Logging.Low"] }
+                    }
+                  ]
+                }
+              },
+              "results": [
+                {
+                  "ruleId": "DS123456",
+                  "level": "error",
+                  "message": { "text": "Sensitive leak" },
+                  "properties": { "tags": ["Security.HighRisk.Info"] },
+                  "locations": [
+                    { "physicalLocation": { "artifactLocation": { "uri": "src/Auth.cs" }, "region": { "startLine": 4 } } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var doc = Sarif210Parser.Parse(sarifJson);
+        var finding = Assert.Single(DevSkimSarifMapper.Map(doc, SecurityFindingSeverity.High));
+
+        Assert.Equal(SecurityFindingSeverity.High, finding.Severity);
+        Assert.Equal(SecurityFindingDisposition.AgentLoopback, finding.Disposition);
+    }
+
+    [Fact]
+    public void SecurityReportFormatter_UsesInvariantCultureAndEscapesBackticks()
+    {
+        var originalCulture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("fr-FR");
+            var report = new SecurityScannerReport
+            {
+                Source = SecurityFindingSource.DiffGuardStatic,
+                ScannerName = SecurityConstants.DiffGuardScannerName,
+                Status = SecurityScanStatus.Failed,
+                StageId = "security-guardrail",
+                BlockingCount = 1,
+                AdvisoryCount = 0,
+                ScannedFilesCount = 1,
+                AddedLinesCount = 10,
+                DeletedLinesCount = 2,
+                CodebaseImpactPercent = 1.4,
+                DurationMs = 123,
+                Findings =
+                [
+                    new SecurityFinding
+                    {
+                        Source = SecurityFindingSource.DiffGuardStatic,
+                        RuleId = "BD`001",
+                        Severity = SecurityFindingSeverity.High,
+                        Disposition = SecurityFindingDisposition.HumanReviewRequired,
+                        FilePath = "src/A.cs",
+                        StartLine = 1,
+                        Message = "Bad `call`"
+                    }
+                ]
+            };
+
+            var summary = SecurityReportFormatter.FormatGuardrailSummary(report);
+            var markdown = SecurityReportFormatter.FormatDiffGuardMarkdown(report);
+
+            Assert.Contains("1.4% impact", summary);
+            Assert.Contains("1.4% codebase impact", markdown);
+            Assert.Contains("BD\\`001", markdown);
+            Assert.Contains("Bad \\`call\\`", markdown);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
+    public void Parse_DriverRulesWithSkippedEntry_PreservesOriginalRuleIndexAlignment()
+    {
+        const string sarifJson = """
+        {
+          "version": "2.1.0",
+          "runs": [
+            {
+              "tool": {
+                "driver": {
+                  "name": "DevSkim",
+                  "rules": [
+                    {
+                      "shortDescription": { "text": "Missing id placeholder" },
+                      "defaultConfiguration": { "level": "note" }
+                    },
+                    {
+                      "id": "DS126858",
+                      "shortDescription": { "text": "Weak hash algorithm" },
+                      "defaultConfiguration": { "level": "error" }
+                    }
+                  ]
+                }
+              },
+              "results": [
+                {
+                  "ruleIndex": 1,
+                  "message": { "text": "Use SHA-256" },
+                  "locations": [
+                    { "physicalLocation": { "artifactLocation": { "uri": "src/Hash.cs" }, "region": { "startLine": 5 } } }
+                  ]
+                },
+                {
+                  "ruleIndex": 0,
+                  "message": { "text": "Placeholder result" },
+                  "locations": [
+                    { "physicalLocation": { "artifactLocation": { "uri": "src/Other.cs" }, "region": { "startLine": 8 } } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var doc = Sarif210Parser.Parse(sarifJson);
+        var run = Assert.Single(doc.Runs);
+        Assert.Equal(2, run.Results.Count);
+
+        var indexedResult = run.Results[0];
+        Assert.Equal("DS126858", indexedResult.RuleId);
+        Assert.Equal("error", indexedResult.Level);
+
+        var placeholderResult = run.Results[1];
+        Assert.Equal(string.Empty, placeholderResult.RuleId);
+        Assert.Null(placeholderResult.Level);
+    }
+
+    [Fact]
+    public void Parse_UriBaseIdWithAbsoluteArtifactUri_DoesNotDoublePrefix()
+    {
+        const string sarifJson = """
+        {
+          "version": "2.1.0",
+          "runs": [
+            {
+              "originalUriBaseIds": {
+                "SRCROOT": { "uri": "file:///C:/repo" },
+                "ABSROOT": { "uri": "file:///C:/repo/src", "uriBaseId": "SRCROOT" }
+              },
+              "results": [
+                {
+                  "ruleId": "DS126858",
+                  "level": "error",
+                  "message": { "text": "Finding 1" },
+                  "locations": [
+                    {
+                      "physicalLocation": {
+                        "artifactLocation": {
+                          "uri": "file:///C:/repo/src/Auth.cs",
+                          "uriBaseId": "SRCROOT"
+                        },
+                        "region": { "startLine": 10 }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "ruleId": "DS126858",
+                  "level": "error",
+                  "message": { "text": "Finding 2" },
+                  "locations": [
+                    {
+                      "physicalLocation": {
+                        "artifactLocation": {
+                          "uri": "Token.cs",
+                          "uriBaseId": "ABSROOT"
+                        },
+                        "region": { "startLine": 20 }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var doc = Sarif210Parser.Parse(sarifJson, [@"C:\repo"]);
+        var run = Assert.Single(doc.Runs);
+        Assert.Equal("src/Auth.cs", run.Results[0].FilePath);
+        Assert.Equal("src/Token.cs", run.Results[1].FilePath);
+    }
 }

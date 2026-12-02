@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
@@ -18,7 +19,8 @@ namespace NightCodeForge.Infrastructure.Execution;
 public class DevSkimSastRunner : IDevSkimSastRunner
 {
     private const string TempSarifSubdirectory = "ncf-devskim";
-    private const string PathPreambleCommand = "export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec devskim \"$@\"";
+    private const string PathPreambleCommand =
+        "if [ \"$1\" = \"analyze\" ] && [ \"$2\" = \"-I\" ]; then src=\"$3\"; case \"$src\" in '~') src=\"$HOME\";; '~/'*) src=\"$HOME/${src#'~/'}\";; esac; shift 3; set -- analyze -I \"$src\" \"$@\"; fi; export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec devskim \"$@\"";
 
     private readonly IProcessRunner _processRunner;
     private readonly IGitCliRunner _gitCliRunner;
@@ -55,7 +57,17 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkingDirectory);
 
         var sw = Stopwatch.StartNew();
-        var effectiveBaseBranch = await ResolveEffectiveBaseBranchAsync(request, cancellationToken).ConfigureAwait(false);
+
+        var useWsl = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var wslDistro = ResolveWslDistribution(request.Workspace, useWsl);
+        var hostWorkingDirectory = ResolveHostWorkingDirectory(request.WorkingDirectory, useWsl, wslDistro);
+        var gitWorkingDirectory = ResolveGitWorkingDirectory(request.WorkingDirectory, hostWorkingDirectory, useWsl);
+        var isCaseInsensitiveFs = IsCaseInsensitiveWorkingDirectory(
+            request.WorkingDirectory,
+            hostWorkingDirectory,
+            OperatingSystem.IsWindows());
+
+        var effectiveBaseBranch = await ResolveEffectiveBaseBranchAsync(request, gitWorkingDirectory, cancellationToken).ConfigureAwait(false);
 
         var ignoreGlobs = SecurityConstants.DefaultDevSkimIgnoreGlobs
             .Concat(request.Options.IgnoreGlobs ?? Enumerable.Empty<string>())
@@ -64,15 +76,12 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var useWsl = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        var wslDistro = ResolveWslDistribution(request.Workspace, useWsl);
-        var hostWorkingDirectory = ResolveHostWorkingDirectory(request.WorkingDirectory, useWsl, wslDistro);
-
         var diffFiles = await ResolveDiffScopedFilesAsync(
-            request.WorkingDirectory,
+            gitWorkingDirectory,
             hostWorkingDirectory,
             effectiveBaseBranch,
             ignoreGlobs,
+            isCaseInsensitiveFs,
             cancellationToken).ConfigureAwait(false);
 
         if (diffFiles.Count == 0)
@@ -162,7 +171,8 @@ public class DevSkimSastRunner : IDevSkimSastRunner
                 sarifDoc,
                 request.Options.FailSeverity,
                 ignoreRules,
-                diffFiles);
+                diffFiles,
+                caseInsensitivePaths: isCaseInsensitiveFs);
 
             var blockingCount = allFindings.Count(f => f.Disposition == SecurityFindingDisposition.AgentLoopback);
             var advisoryCount = allFindings.Count(f => f.Disposition == SecurityFindingDisposition.Advisory);
@@ -192,7 +202,10 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         }
     }
 
-    private async Task<string> ResolveEffectiveBaseBranchAsync(DevSkimScanRequest request, CancellationToken cancellationToken)
+    private async Task<string> ResolveEffectiveBaseBranchAsync(
+        DevSkimScanRequest request,
+        string gitWorkingDirectory,
+        CancellationToken cancellationToken)
     {
         var candidate = !string.IsNullOrWhiteSpace(request.Task.BaseBranch)
             ? request.Task.BaseBranch.Trim()
@@ -214,23 +227,37 @@ public class DevSkimSastRunner : IDevSkimSastRunner
                     ex,
                     "Canonical clone path unavailable when resolving base branch for task #{TaskId}; checking working directory '{WorkDir}' directly.",
                     request.Task.Id,
-                    request.WorkingDirectory);
+                    gitWorkingDirectory);
             }
         }
 
-        if (await RefExistsAsync(request.WorkingDirectory, candidate, cancellationToken).ConfigureAwait(false))
+        if (await RefExistsAsync(gitWorkingDirectory, candidate, cancellationToken).ConfigureAwait(false))
         {
             return candidate;
+        }
+
+        var originCandidate = $"origin/{candidate}";
+        if (await RefExistsAsync(gitWorkingDirectory, originCandidate, cancellationToken).ConfigureAwait(false))
+        {
+            return originCandidate;
         }
 
         var fallback = !string.IsNullOrWhiteSpace(request.Workspace.DefaultBaseBranch)
             ? request.Workspace.DefaultBaseBranch.Trim()
             : WorkflowDefaults.DefaultBaseBranch;
 
-        if (!string.Equals(fallback, candidate, StringComparison.Ordinal) &&
-            await RefExistsAsync(request.WorkingDirectory, fallback, cancellationToken).ConfigureAwait(false))
+        if (!string.Equals(fallback, candidate, StringComparison.Ordinal))
         {
-            return fallback;
+            if (await RefExistsAsync(gitWorkingDirectory, fallback, cancellationToken).ConfigureAwait(false))
+            {
+                return fallback;
+            }
+
+            var originFallback = $"origin/{fallback}";
+            if (await RefExistsAsync(gitWorkingDirectory, originFallback, cancellationToken).ConfigureAwait(false))
+            {
+                return originFallback;
+            }
         }
 
         return candidate;
@@ -253,35 +280,49 @@ public class DevSkimSastRunner : IDevSkimSastRunner
     }
 
     private async Task<HashSet<string>> ResolveDiffScopedFilesAsync(
-        string workingDirectory,
+        string gitWorkingDirectory,
         string hostWorkDir,
         string baseBranch,
         IReadOnlyList<string> ignoreGlobs,
+        bool isCaseInsensitiveFs,
         CancellationToken cancellationToken)
     {
         var collected = new HashSet<string>(
-            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            isCaseInsensitiveFs ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-        var committedResult = await _gitCliRunner.ExecuteAsync(
-            workingDirectory,
-            ["-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACMRTUXB", $"{baseBranch}...HEAD"],
+        var committedResult = await _gitCliRunner.ExecuteRawAsync(
+            gitWorkingDirectory,
+            ["-c", "core.quotepath=false", "diff", "-z", "--name-only", "--diff-filter=ACMRTUXB", $"{baseBranch}...HEAD", "--"],
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        CollectNonDeletedNonIgnoredPaths(committedResult.StandardOutput, hostWorkDir, ignoreGlobs, collected);
+        CollectNonDeletedNonIgnoredNullSeparatedPaths(committedResult.StandardOutputBytes, hostWorkDir, ignoreGlobs, collected);
 
-        var worktreeDiffResult = await _gitCliRunner.ExecuteAsync(
-            workingDirectory,
-            ["-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACMRTUXB", "HEAD"],
+        var worktreeDiffResult = await _gitCliRunner.ExecuteRawAsync(
+            gitWorkingDirectory,
+            ["-c", "core.quotepath=false", "diff", "-z", "--name-only", "--diff-filter=ACMRTUXB", "HEAD", "--"],
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        CollectNonDeletedNonIgnoredPaths(worktreeDiffResult.StandardOutput, hostWorkDir, ignoreGlobs, collected);
+        CollectNonDeletedNonIgnoredNullSeparatedPaths(worktreeDiffResult.StandardOutputBytes, hostWorkDir, ignoreGlobs, collected);
 
-        var untrackedResult = await _gitCliRunner.ExecuteAsync(
-            workingDirectory,
-            ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
+        var untrackedResult = await _gitCliRunner.ExecuteRawAsync(
+            gitWorkingDirectory,
+            ["-c", "core.quotepath=false", "ls-files", "-z", "--others", "--exclude-standard"],
             cancellationToken: cancellationToken).ConfigureAwait(false);
-        CollectNonDeletedNonIgnoredPaths(untrackedResult.StandardOutput, hostWorkDir, ignoreGlobs, collected);
+        CollectNonDeletedNonIgnoredNullSeparatedPaths(untrackedResult.StandardOutputBytes, hostWorkDir, ignoreGlobs, collected);
 
         return collected;
     }
+
+    internal static bool IsCaseInsensitiveWorkingDirectory(
+        string workingDirectory,
+        string hostWorkingDirectory,
+        bool isWindowsHost) =>
+        isWindowsHost &&
+        !WslPathConverter.IsWslUncPath(hostWorkingDirectory) &&
+        !(WslPathConverter.IsWslPath(workingDirectory) && !WslPathConverter.IsWslMountPath(workingDirectory));
+
+    internal static string ResolveGitWorkingDirectory(string workingDirectory, string hostWorkingDirectory, bool useWsl) =>
+        useWsl && WslPathConverter.IsWslUncPath(hostWorkingDirectory)
+            ? hostWorkingDirectory
+            : workingDirectory;
 
     internal string ResolveHostWorkingDirectory(string workingDirectory, bool useWsl, string? wslDistro)
     {
@@ -302,24 +343,36 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             }
         }
 
-        return _pathResolver.ToHostPath(workingDirectory);
+        if (!useWsl && (workingDirectory == "~" || workingDirectory.StartsWith("~/", StringComparison.Ordinal)))
+        {
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+            {
+                return workingDirectory.Length == 1
+                    ? userProfile
+                    : Path.Combine(userProfile, workingDirectory[2..].Replace('/', Path.DirectorySeparatorChar));
+            }
+        }
+
+        return _pathResolver.ToHostPath(workingDirectory, wslDistro);
     }
 
-    private static void CollectNonDeletedNonIgnoredPaths(
-        string gitOutput,
+    private static void CollectNonDeletedNonIgnoredNullSeparatedPaths(
+        byte[] gitOutputBytes,
         string hostWorkDir,
         IReadOnlyList<string> ignoreGlobs,
         ISet<string> target)
     {
-        if (string.IsNullOrWhiteSpace(gitOutput))
+        if (gitOutputBytes == null || gitOutputBytes.Length == 0)
         {
             return;
         }
 
-        var lines = gitOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var rawLine in lines)
+        var decoded = Encoding.UTF8.GetString(gitOutputBytes);
+        var entries = decoded.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawEntry in entries)
         {
-            var normalized = rawLine.Replace('\\', '/').Trim();
+            var normalized = rawEntry.Replace('\\', '/');
             while (normalized.StartsWith("./", StringComparison.Ordinal))
             {
                 normalized = normalized[2..];
@@ -469,6 +522,30 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         if (!string.IsNullOrWhiteSpace(hostWorkingDirectory))
         {
             prefixes.Add(hostWorkingDirectory);
+            if (Directory.Exists(hostWorkingDirectory))
+            {
+                try
+                {
+                    var resolvedTarget = new DirectoryInfo(hostWorkingDirectory).ResolveLinkTarget(returnFinalTarget: true);
+                    if (resolvedTarget != null && !string.IsNullOrWhiteSpace(resolvedTarget.FullName))
+                    {
+                        prefixes.Add(resolvedTarget.FullName);
+                        var resolvedWsl = WslPathConverter.ToWslPath(resolvedTarget.FullName);
+                        if (!string.IsNullOrWhiteSpace(resolvedWsl))
+                        {
+                            prefixes.Add(resolvedWsl);
+                        }
+                    }
+                }
+                catch (IOException)
+                {
+                    // Ignore symlink resolution errors on inaccessible targets
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Ignore symlink resolution errors on inaccessible targets
+                }
+            }
         }
 
         var wslPath = WslPathConverter.ToWslPath(workingDirectory);

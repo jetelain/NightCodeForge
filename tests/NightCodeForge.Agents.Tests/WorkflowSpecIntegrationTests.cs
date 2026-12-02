@@ -270,7 +270,8 @@ public class WorkflowSpecIntegrationTests
         IGitWorkspaceManager? gitManagerOverride = null,
         IOperationsControlService? opsControlOverride = null,
         ITaskCancellationManager? cancellationManagerOverride = null,
-        IDiffRiskScanner? diffRiskScannerOverride = null)
+        IDiffRiskScanner? diffRiskScannerOverride = null,
+        IDevSkimSastRunner? devSkimRunnerOverride = null)
     {
         var (dbContext, connection, seededId) = CreateSeededDatabase(targetSeed);
 
@@ -395,7 +396,8 @@ public class WorkflowSpecIntegrationTests
                 0,
                 0,
                 null));
-        services.AddSingleton<IDevSkimSastRunner>(devSkimMock.Object);
+        services.AddSingleton<IDevSkimSastRunner>(devSkimRunnerOverride ?? devSkimMock.Object);
+        services.AddSingleton<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
 
         var diffRiskScannerMock = new Mock<IDiffRiskScanner>();
         diffRiskScannerMock
@@ -2540,8 +2542,10 @@ Build FAILED.
         var stage6Convs = await dbContext.Conversations
             .Include(c => c.Turns)
             .Where(c => c.TaskId == task.Id && c.StageId == StandardStageIds.PostReviewVerification)
+            .OrderBy(c => c.AttemptIndex)
             .ToListAsync();
-        var stage6Conv = Assert.Single(stage6Convs);
+        Assert.NotEmpty(stage6Convs);
+        var stage6Conv = stage6Convs[^1];
         var toolResults = stage6Conv.Turns
             .Where(t => t.Role == StageTurnRole.ToolResult)
             .OrderBy(t => t.TurnIndex)
@@ -2557,6 +2561,332 @@ Build FAILED.
         Assert.Equal(SecurityScanStatus.Failed, guardrailReport!.Status);
         Assert.Equal(SecurityConstants.DiffGuardScannerName, guardrailReport.ScannerName);
         Assert.Equal("LLM-BACKDOOR-001", Assert.Single(guardrailReport.Findings).RuleId);
+    }
+
+    [Fact]
+    public async Task Gate2ReverificationSuccess_BaseBranchAdvanced_StartsNewConversationAndAppliesUpdatedGuardrailOutcome()
+    {
+        var mockGit = new Mock<IGitWorkspaceManager>();
+        mockGit.Setup(m => m.CheckMergeableAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeabilityCheckResult(true, Array.Empty<string>(), "base-sha-1", "feat-sha-1"));
+        mockGit.Setup(m => m.SyncFromBaseBranchAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeSyncResult(true, false, Array.Empty<string>(), "merge-commit-sha-2"));
+        mockGit.Setup(m => m.GetBranchShaAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("feat-sha-1");
+        mockGit.Setup(m => m.GenerateDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("src/Foo.cs | 2 +-\n 1 file changed, 1 insertion(+)");
+        mockGit.Setup(m => m.GenerateLiveDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("src/Foo.cs | 2 +-\n 1 file changed, 1 insertion(+)");
+        mockGit.Setup(m => m.GenerateDiffAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/File.cs b/File.cs\n+line");
+        mockGit.Setup(m => m.GenerateLiveDiffAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/File.cs b/File.cs\n+line");
+        mockGit.Setup(m => m.CreateWipCheckpointAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("checkpoint-sha");
+
+        var scanAttempt = 0;
+        var scannerMock = new Mock<IDiffRiskScanner>();
+        scannerMock
+            .Setup(r => r.ScanAsync(It.IsAny<DiffGuardScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DiffGuardScanRequest req, CancellationToken _) =>
+            {
+                scanAttempt++;
+                if (scanAttempt == 1)
+                {
+                    return new DiffGuardScanResult(
+                        new SecurityScannerReport
+                        {
+                            Source = SecurityFindingSource.DiffGuardStatic,
+                            ScannerName = SecurityConstants.DiffGuardScannerName,
+                            Status = SecurityScanStatus.Passed,
+                            StageId = req.StageId,
+                            BlockingCount = 0,
+                            AdvisoryCount = 0,
+                            ScannedFilesCount = 1,
+                            DurationMs = 10,
+                            MarkdownSummary = "Clean"
+                        },
+                        "diffguard --base main --head HEAD",
+                        string.Empty);
+                }
+
+                return new DiffGuardScanResult(
+                    new SecurityScannerReport
+                    {
+                        Source = SecurityFindingSource.DiffGuardStatic,
+                        ScannerName = SecurityConstants.DiffGuardScannerName,
+                        Status = SecurityScanStatus.Failed,
+                        StageId = req.StageId,
+                        BlockingCount = 1,
+                        AdvisoryCount = 0,
+                        ScannedFilesCount = 1,
+                        DurationMs = 12,
+                        Findings =
+                        [
+                            new SecurityFinding
+                            {
+                                Source = SecurityFindingSource.DiffGuardStatic,
+                                RuleId = "NET-IP-002",
+                                Category = SecurityFindingCategory.HardcodedNetworkEndpoint,
+                                Severity = SecurityFindingSeverity.Critical,
+                                Disposition = SecurityFindingDisposition.HumanReviewRequired,
+                                FilePath = "src/Foo.cs",
+                                StartLine = 4,
+                                Message = "Metadata endpoint introduced after sync"
+                            }
+                        ],
+                        MarkdownSummary = "### DiffGuard\n1 risk detected"
+                    },
+                    "diffguard --base main --head HEAD",
+                    string.Empty);
+            });
+
+        await using var env = CreateWorkflowEnvironment(
+            targetSeed: 1200080,
+            gitManagerOverride: mockGit.Object,
+            diffRiskScannerOverride: scannerMock.Object);
+        var (orchestrator, dbContext, connection, workspace, mockLlm, jobQueue) = env;
+
+        var task = new ForgeTask
+        {
+            WorkspaceId = workspace.Id,
+            Title = "Gate 2 reverify guardrail escalation",
+            Description = "Verify re-verification starts fresh conversation and downgrades auto-merge",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.CodeReviewAndFix,
+            BaseBranch = "main",
+            MergeMode = MergeMode.Automatic
+        };
+        dbContext.Tasks.Add(task);
+        await dbContext.SaveChangesAsync();
+
+        mockLlm.StreamHandler = (ctx, msgs, opts) => ToAsyncEnumerable("<approved>\nApproved.\n</approved>");
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var readyTask = await dbContext.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == task.Id);
+        Assert.NotNull(readyTask);
+        Assert.Equal(TaskOverallStatus.Ready, readyTask!.Status);
+        Assert.Equal(MergeMode.ManualReviewRequired, readyTask.MergeMode);
+        Assert.Equal(2, scanAttempt);
+
+        var stage6Convs = await dbContext.Conversations
+            .Include(c => c.Turns)
+            .Where(c => c.TaskId == task.Id && c.StageId == StandardStageIds.PostReviewVerification)
+            .OrderBy(c => c.AttemptIndex)
+            .ToListAsync();
+
+        Assert.Equal(2, stage6Convs.Count);
+        Assert.All(stage6Convs, conv =>
+        {
+            Assert.Equal(StageExecutionStatus.Completed, conv.Status);
+            Assert.Equal(StageTurnRole.Assistant, conv.Turns.OrderBy(t => t.TurnIndex).Last().Role);
+        });
+    }
+
+    [Fact]
+    public async Task Gate2Reverification_StandaloneStageThrowsSecurityError_RecordsPairedToolResultErrorAndFailsConversation()
+    {
+        var mockGit = new Mock<IGitWorkspaceManager>();
+        mockGit.Setup(m => m.CheckMergeableAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeabilityCheckResult(true, Array.Empty<string>(), "base-sha-1", "feat-sha-1"));
+        mockGit.Setup(m => m.SyncFromBaseBranchAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeSyncResult(true, false, Array.Empty<string>(), "merge-commit-sha-2"));
+        mockGit.Setup(m => m.GetBranchShaAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("feat-sha-1");
+        mockGit.Setup(m => m.GenerateDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("src/Foo.cs | 1 +\n");
+        mockGit.Setup(m => m.GenerateLiveDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("src/Foo.cs | 1 +\n");
+        mockGit.Setup(m => m.CreateWipCheckpointAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("checkpoint-sha");
+
+        var sastCalls = 0;
+        var devSkimMock = new Mock<IDevSkimSastRunner>();
+        devSkimMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DevSkimScanRequest _, CancellationToken _) =>
+            {
+                sastCalls++;
+                if (sastCalls == 1)
+                {
+                    return new DevSkimScanResult(SecurityScanStatus.Passed, "devskim", 1, 5, [], 0, 0, "Clean");
+                }
+
+                throw new SecurityScanExecutionException("DevSkim crashed during re-verification", 2);
+            });
+
+        await using var env = CreateWorkflowEnvironment(
+            targetSeed: 1200081,
+            gitManagerOverride: mockGit.Object,
+            devSkimRunnerOverride: devSkimMock.Object);
+        var (orchestrator, dbContext, connection, workspace, mockLlm, jobQueue) = env;
+
+        var customWf = StandardWorkflowDefinitions.CreateStandard3AgentWorkflow();
+        customWf.Name = "Standalone Gate 2 SAST WF";
+        customWf.Code = $"standalone-gate2-sast-{Guid.NewGuid():N}";
+        customWf.IsDefault = false;
+        var lastStage = customWf.Stages.OrderBy(s => s.SequenceOrder).Last();
+        customWf.Stages.Remove(lastStage);
+        var standaloneStage = new StageDefinition
+        {
+            StageId = "standalone-sast-gate",
+            DisplayName = "Standalone Post-Review SAST",
+            SequenceOrder = 6,
+            Kind = WorkflowStageKind.Deterministic,
+            QueueTier = StageQueueTier.CodeReview,
+            CsharpImplementationType = StageImplementationTypes.DeterministicSast,
+            ConfigurationJson = """{"LoopBackStageId":"code-review-and-fix"}""",
+            Workflow = customWf
+        };
+        customWf.Stages.Add(standaloneStage);
+        dbContext.WorkflowDefinitions.Add(customWf);
+        await dbContext.SaveChangesAsync();
+
+        var task = new ForgeTask
+        {
+            WorkspaceId = workspace.Id,
+            WorkflowId = customWf.Id,
+            Title = "Standalone SAST Gate 2 throw",
+            Description = "Verify paired ToolResult error turn on exception",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.CodeReviewAndFix,
+            BaseBranch = "main",
+            MergeMode = MergeMode.ManualReviewRequired
+        };
+        dbContext.Tasks.Add(task);
+        await dbContext.SaveChangesAsync();
+
+        mockLlm.StreamHandler = (ctx, msgs, opts) => ToAsyncEnumerable("<approved>\nApproved.\n</approved>");
+
+        await Assert.ThrowsAsync<SecurityScanExecutionException>(() => orchestrator.ProcessTaskAsync(task.Id));
+
+        Assert.Equal(2, sastCalls);
+        var failedTask = await dbContext.Tasks.AsNoTracking().FirstAsync(t => t.Id == task.Id);
+        Assert.Equal(TaskOverallStatus.Failed, failedTask.Status);
+
+        var sastConvs = await dbContext.Conversations
+            .Include(c => c.Turns)
+            .Where(c => c.TaskId == task.Id && c.StageId == "standalone-sast-gate")
+            .OrderBy(c => c.AttemptIndex)
+            .ToListAsync();
+
+        Assert.Equal(2, sastConvs.Count);
+        var reverifyConv = sastConvs[1];
+        Assert.Equal(StageExecutionStatus.Failed, reverifyConv.Status);
+        var errorToolResult = Assert.Single(reverifyConv.Turns, t => t.Role == StageTurnRole.ToolResult);
+        Assert.True(errorToolResult.IsError);
+        Assert.Contains("DevSkim crashed during re-verification", errorToolResult.Content);
+    }
+
+    [Fact]
+    public async Task Gate2Reverification_Failure_RespectsTargetRoutingStageId()
+    {
+        var syncCalls = 0;
+        var mockGit = new Mock<IGitWorkspaceManager>();
+        mockGit.Setup(m => m.CheckMergeableAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeabilityCheckResult(true, Array.Empty<string>(), "base-sha-1", "feat-sha-1"));
+        mockGit.Setup(m => m.SyncFromBaseBranchAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                syncCalls++;
+                // First Gate 2 check sees base advanced (merge-commit-sha-2 != feat-sha-1); second check sees no advance
+                var sha = syncCalls == 1 ? "merge-commit-sha-2" : "feat-sha-1";
+                return new MergeSyncResult(true, false, Array.Empty<string>(), sha);
+            });
+        mockGit.Setup(m => m.GetBranchShaAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("feat-sha-1");
+        mockGit.Setup(m => m.GenerateDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("src/Foo.cs | 1 +\n");
+        mockGit.Setup(m => m.GenerateLiveDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("src/Foo.cs | 1 +\n");
+        mockGit.Setup(m => m.CreateWipCheckpointAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("checkpoint-sha");
+
+        var sastCalls = 0;
+        var devSkimMock = new Mock<IDevSkimSastRunner>();
+        devSkimMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DevSkimScanRequest _, CancellationToken _) =>
+            {
+                sastCalls++;
+                if (sastCalls == 2)
+                {
+                    return new DevSkimScanResult(
+                        SecurityScanStatus.Failed,
+                        "devskim",
+                        1,
+                        10,
+                        [
+                            new SecurityFinding
+                            {
+                                Source = SecurityFindingSource.DevSkimSast,
+                                RuleId = "DS126858",
+                                Title = "Weak hash",
+                                Category = SecurityFindingCategory.SecurityVulnerability,
+                                Severity = SecurityFindingSeverity.High,
+                                Disposition = SecurityFindingDisposition.AgentLoopback,
+                                FilePath = "src/Foo.cs",
+                                StartLine = 2,
+                                Message = "Use SHA-256"
+                            }
+                        ],
+                        TotalBlockingCount: 1,
+                        TotalAdvisoryCount: 0,
+                        RawOutput: "1 blocking");
+                }
+
+                return new DevSkimScanResult(SecurityScanStatus.Passed, "devskim", 1, 5, [], 0, 0, "Clean");
+            });
+
+        await using var env = CreateWorkflowEnvironment(
+            targetSeed: 1200082,
+            gitManagerOverride: mockGit.Object,
+            devSkimRunnerOverride: devSkimMock.Object);
+        var (orchestrator, dbContext, connection, workspace, mockLlm, jobQueue) = env;
+
+        // Stage's own LoopBackStageId points to Implementation (cross-cohort -> would fail cohort),
+        // while DataBag LoopBackId sets TargetRoutingStageId to CodeReviewAndFix (same cohort -> succeeds!).
+        var customWf = StandardWorkflowDefinitions.CreateStandard3AgentWorkflow();
+        customWf.Name = "Gate 2 TargetRouting WF";
+        customWf.Code = $"gate2-target-routing-{Guid.NewGuid():N}";
+        customWf.IsDefault = false;
+        var lastStage = customWf.Stages.OrderBy(s => s.SequenceOrder).Last();
+        lastStage.ConfigurationJson = """{"Action": "CompositeVerification", "LoopBackStageId": "implementation", "FailOnError": true, "TimeoutSeconds": 600, "ExtraParameters": {"Stages": "sast"}}""";
+        dbContext.WorkflowDefinitions.Add(customWf);
+        await dbContext.SaveChangesAsync();
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.LoopBackId, StandardStageIds.CodeReviewAndFix);
+
+        var task = new ForgeTask
+        {
+            WorkspaceId = workspace.Id,
+            WorkflowId = customWf.Id,
+            Title = "Gate 2 TargetRoutingStageId",
+            Description = "Verify reverify routes to TargetRoutingStageId",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.CodeReviewAndFix,
+            BaseBranch = "main",
+            MergeMode = MergeMode.ManualReviewRequired,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        dbContext.Tasks.Add(task);
+        await dbContext.SaveChangesAsync();
+
+        var reviewCalls = 0;
+        mockLlm.StreamHandler = (ctx, msgs, opts) =>
+        {
+            reviewCalls++;
+            return ToAsyncEnumerable("<approved>\nApproved.\n</approved>");
+        };
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var readyTask = await dbContext.Tasks.AsNoTracking().FirstAsync(t => t.Id == task.Id);
+        Assert.Equal(TaskOverallStatus.Ready, readyTask.Status);
+        Assert.Equal(2, reviewCalls);
+        Assert.Equal(3, sastCalls);
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(string text)

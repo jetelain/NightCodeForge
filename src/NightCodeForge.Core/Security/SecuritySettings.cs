@@ -171,6 +171,114 @@ public class SecuritySettings
 }
 
 /// <summary>
+/// Sparse workspace-level 1-click allowlist additions that preserve inheritance from global settings
+/// and repository <c>.nightcodeforge/config.json</c> scalar policies.
+/// </summary>
+public class SecurityAllowlistAdditions
+{
+    public List<string> SastIgnoreRules { get; set; } = new();
+    public List<string> WellKnownSafeDomains { get; set; } = new();
+    public List<string> WellKnownSafePackages { get; set; } = new();
+
+    public bool IsEmpty =>
+        (SastIgnoreRules == null || SastIgnoreRules.Count == 0) &&
+        (WellKnownSafeDomains == null || WellKnownSafeDomains.Count == 0) &&
+        (WellKnownSafePackages == null || WellKnownSafePackages.Count == 0);
+
+    public SecurityAllowlistAdditions Clone() => new()
+    {
+        SastIgnoreRules = SastIgnoreRules != null ? new List<string>(SastIgnoreRules) : new List<string>(),
+        WellKnownSafeDomains = WellKnownSafeDomains != null ? new List<string>(WellKnownSafeDomains) : new List<string>(),
+        WellKnownSafePackages = WellKnownSafePackages != null ? new List<string>(WellKnownSafePackages) : new List<string>()
+    };
+}
+
+/// <summary>
+/// Shared validation for <see cref="SecuritySettings"/> and <see cref="SecurityGuardrailOptions"/>.
+/// </summary>
+public static class SecuritySettingsValidator
+{
+    public static void ValidateOrThrow(SecuritySettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (settings.Sast == null)
+        {
+            throw new SecurityConfigurationException(
+                $"Security settings section '{nameof(SecuritySettings.Sast)}' cannot be null.");
+        }
+
+        if (settings.Guardrail == null)
+        {
+            throw new SecurityConfigurationException(
+                $"Security settings section '{nameof(SecuritySettings.Guardrail)}' cannot be null.");
+        }
+
+        if (settings.Sast.TimeoutSeconds <= 0)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid SAST timeout '{settings.Sast.TimeoutSeconds}' for '{nameof(SecuritySastOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+        }
+
+        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), settings.Sast.FailSeverity))
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid SAST severity '{settings.Sast.FailSeverity}' for '{nameof(SecuritySastOptions.FailSeverity)}'.");
+        }
+
+        var g = settings.Guardrail;
+        if (g.TimeoutSeconds <= 0)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail timeout '{g.TimeoutSeconds}' for '{nameof(SecurityGuardrailOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+        }
+
+        ValidateMinimumRiskSeverityOrThrow(g.MinimumRiskSeverity, nameof(SecurityGuardrailOptions.MinimumRiskSeverity));
+
+        if (!double.IsFinite(g.MaxCodebaseImpactPercent) || g.MaxCodebaseImpactPercent <= 0 || g.MaxCodebaseImpactPercent > 100)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid '{nameof(SecurityGuardrailOptions.MaxCodebaseImpactPercent)}' value '{g.MaxCodebaseImpactPercent}'. Value must be in (0, 100].");
+        }
+
+        if (!double.IsFinite(g.MaxFileImpactPercent) || g.MaxFileImpactPercent <= 0 || g.MaxFileImpactPercent > 100)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid '{nameof(SecurityGuardrailOptions.MaxFileImpactPercent)}' value '{g.MaxFileImpactPercent}'. Value must be in (0, 100].");
+        }
+
+        if (g.MaxChangedFiles <= 0 || g.MaxChangedLines <= 0)
+        {
+            throw new SecurityConfigurationException(
+                "Blast radius limits (MaxChangedFiles and MaxChangedLines) must be greater than 0.");
+        }
+
+        if (!double.IsFinite(g.ShannonEntropyThreshold) || g.ShannonEntropyThreshold <= 0 ||
+            g.EntropyMinStringLength <= 0 || g.MinSuspiciousBase64Length <= 0 ||
+            g.MinSuspiciousHexLength <= 0 || g.MaxLineLength <= 0)
+        {
+            throw new SecurityConfigurationException(
+                "Payload and entropy thresholds must be positive.");
+        }
+
+        if (g.MaxJudgeChunkBytes <= 0 || g.MaxConsecutiveDeletedLines < 0)
+        {
+            throw new SecurityConfigurationException(
+                "LLM judge chunk limit must be positive and MaxConsecutiveDeletedLines must be non-negative.");
+        }
+    }
+
+    public static void ValidateMinimumRiskSeverityOrThrow(SecurityFindingSeverity severity, string settingName)
+    {
+        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), severity) || severity == SecurityFindingSeverity.Info)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail severity '{severity}' for '{settingName}'. DiffGuard supports Low, Medium, High, or Critical.");
+        }
+    }
+}
+
+/// <summary>
 /// Resolves effective <see cref="SecurityGuardrailOptions"/> by applying optional stage-level overrides.
 /// </summary>
 public static class SecurityGuardrailOptionsResolver
@@ -197,11 +305,17 @@ public static class SecurityGuardrailOptionsResolver
                 effective.MinimumRiskSeverity = SecuritySeverityParser.ParseOrThrow(
                     minSevRaw,
                     $"ExtraParameters.{SecurityConstants.StageParamMinimumRiskSeverity}");
+                SecuritySettingsValidator.ValidateMinimumRiskSeverityOrThrow(
+                    effective.MinimumRiskSeverity,
+                    $"ExtraParameters.{SecurityConstants.StageParamMinimumRiskSeverity}");
             }
             else if (TryGetExtraParam(extraParameters, SecurityConstants.StageParamFailSeverity, out var failSevRaw))
             {
                 effective.MinimumRiskSeverity = SecuritySeverityParser.ParseOrThrow(
                     failSevRaw,
+                    $"ExtraParameters.{SecurityConstants.StageParamFailSeverity}");
+                SecuritySettingsValidator.ValidateMinimumRiskSeverityOrThrow(
+                    effective.MinimumRiskSeverity,
                     $"ExtraParameters.{SecurityConstants.StageParamFailSeverity}");
             }
 
@@ -220,6 +334,10 @@ public static class SecurityGuardrailOptionsResolver
                 effective.TimeoutSeconds = timeoutVal;
             }
         }
+
+        SecuritySettingsValidator.ValidateMinimumRiskSeverityOrThrow(
+            effective.MinimumRiskSeverity,
+            nameof(SecurityGuardrailOptions.MinimumRiskSeverity));
 
         if (effective.TimeoutSeconds <= 0)
         {
@@ -260,7 +378,8 @@ public static class SecuritySastOptionsResolver
         WorkspaceProjectConfig? repoConfig,
         DeterministicStageConfig? stageConfig,
         PipelineDataBag? dataBag,
-        string? constructorCommandOverride = null)
+        string? constructorCommandOverride = null,
+        IReadOnlyCollection<string>? workspaceAdditionalIgnoreRules = null)
     {
         var effective = globalOptions != null ? globalOptions.Clone() : new SecuritySastOptions();
         effective.CustomCommand = string.IsNullOrWhiteSpace(effective.CustomCommand) ? null : effective.CustomCommand.Trim();
@@ -325,6 +444,10 @@ public static class SecuritySastOptionsResolver
             effective.CustomCommand = !string.IsNullOrWhiteSpace(workspaceOverride.CustomCommand)
                 ? workspaceOverride.CustomCommand.Trim()
                 : (!string.IsNullOrWhiteSpace(repoConfig?.SastCommand) ? repoConfig.SastCommand.Trim() : null);
+        }
+        else if (workspaceAdditionalIgnoreRules is { Count: > 0 })
+        {
+            MergeDistinct(effective.IgnoreRules, workspaceAdditionalIgnoreRules);
         }
 
         // Layer 5: StageDefinition.ConfigurationJson (Command + ExtraParameters)

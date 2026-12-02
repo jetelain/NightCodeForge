@@ -21,6 +21,7 @@ else
             var contextualAction = Interactive && OnContextualAction.HasDelegate
                 ? SecurityPresentationHelper.GetContextualAction(finding)
                 : null;
+            var isActionApplied = contextualAction != null && IsActionApplied?.Invoke(contextualAction) == true;
             var canDraftComment = Interactive &&
                                   OnDraftReviewComment.HasDelegate &&
                                   SecurityPresentationHelper.CanDraftReviewComment(finding, CanDraftReviewComment);
@@ -46,7 +47,7 @@ else
                                     class="forge-btn forge-btn-ghost forge-btn-xs finding-location-btn font-mono"
                                     title="Jump to @finding.FilePath in diff viewer"
                                     @onclick="() => OnSelectFile.InvokeAsync(finding.FilePath!)">
-                                📄 @locationLabel
+                                <span class="finding-location-label">📄 @locationLabel</span>
                             </button>
                         }
                         else
@@ -78,10 +79,10 @@ else
                         {
                             <button type="button"
                                     class="forge-btn forge-btn-secondary forge-btn-xs finding-action-btn"
-                                    disabled="@IsActionBusy"
-                                    title="Add '@contextualAction.TargetValue' to workspace security allowlist"
+                                    disabled="@(IsActionBusy || isActionApplied)"
+                                    title="@(isActionApplied ? "Already present in workspace security allowlist" : $"Add '{contextualAction.TargetValue}' to workspace security allowlist")"
                                     @onclick="() => OnContextualAction.InvokeAsync((finding, contextualAction))">
-                                + @contextualAction.ButtonLabel (@contextualAction.TargetValue)
+                                @(isActionApplied ? SecurityPresentationHelper.GetAppliedActionLabel(contextualAction) : $"+ {contextualAction.ButtonLabel} ({contextualAction.TargetValue})")
                             </button>
                         }
 
@@ -112,4 +113,5 @@ else
     [Parameter] public EventCallback<string> OnSelectFile { get; set; }
     [Parameter] public EventCallback<(SecurityFinding Finding, SecurityFindingActionDescriptor Action)> OnContextualAction { get; set; }
     [Parameter] public EventCallback<SecurityFinding> OnDraftReviewComment { get; set; }
+    [Parameter] public Func<SecurityFindingActionDescriptor, bool>? IsActionApplied { get; set; }
 }

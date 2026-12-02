@@ -419,6 +419,110 @@ public class ReviewSecurityUiTests : BunitContext
         Assert.Empty(cut.FindAll(".finding-actions"));
     }
 
+    [Fact]
+    public async Task ReviewRoom_AlreadyAllowlistedDisabled_PreventsDuplicateDraftComment_RequiresWorkspace_AndRendersZeroFindingFailure()
+    {
+        // Case A: Already allowlisted target renders disabled applied state, and duplicate Draft Comment is prevented
+        var wsSettings = new SecuritySettings();
+        wsSettings.Guardrail.WellKnownSafeDomains.Add("known.example");
+        await _securitySettings.UpdateSettingsAsync(wsSettings, workspaceId: 12);
+
+        var bag = new PipelineDataBag();
+        bag.Set(PipelineDataBagKeys.ReviewFiles, new List<FileDiffSummary>
+        {
+            new("src/Client.cs", FileChangeType.Modified, 2, 0, "a", "a\nb")
+        });
+        bag.Set(PipelineDataBagKeys.SecurityGuardrailReport, new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.DiffGuardStatic,
+            ScannerName = SecurityConstants.DiffGuardScannerName,
+            Status = SecurityScanStatus.Failed,
+            BlockingCount = 1,
+            Findings =
+            [
+                CreateFinding(SecurityFindingSource.DiffGuardStatic, "NET-URL-001", SecurityFindingSeverity.High, SecurityFindingDisposition.HumanReviewRequired, "src/Client.cs", 5, allowlistTarget: "known.example")
+            ]
+        });
+
+        await _taskRepository.CreateAsync(new ForgeTask
+        {
+            Id = 220,
+            WorkspaceId = 12,
+            Title = "Applied Allowlist And Duplicate Draft Task",
+            Status = TaskOverallStatus.Ready,
+            HasExecutionRun = true,
+            PipelineDataJson = bag.ToJson()
+        });
+
+        var cut = Render<Review>(p => p.Add(x => x.TaskId, 220));
+        var allowBtn = cut.Find(".finding-action-btn");
+        Assert.True(allowBtn.HasAttribute("disabled"));
+        Assert.Contains("✓ Allowlisted (known.example)", allowBtn.TextContent);
+
+        var draftBtn = cut.Find(".finding-draft-comment-btn");
+        draftBtn.Click();
+        draftBtn.Click();
+        Assert.Single(_commentState.Comments);
+        Assert.Contains(_toastService.Toasts, t => t.Title == "Review Comment Already Drafted");
+
+        // Case B: Missing workspace context (WorkspaceId = 0, no active workspace) refuses 1-click mutation
+        var noWsBag = new PipelineDataBag();
+        noWsBag.Set(PipelineDataBagKeys.SecurityGuardrailReport, new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.DiffGuardStatic,
+            ScannerName = SecurityConstants.DiffGuardScannerName,
+            Status = SecurityScanStatus.Failed,
+            BlockingCount = 1,
+            Findings =
+            [
+                CreateFinding(SecurityFindingSource.DiffGuardStatic, "NET-URL-001", SecurityFindingSeverity.High, SecurityFindingDisposition.HumanReviewRequired, "src/Other.cs", 8, allowlistTarget: "untrusted.example")
+            ]
+        });
+
+        await _taskRepository.CreateAsync(new ForgeTask
+        {
+            Id = 221,
+            WorkspaceId = 0,
+            Title = "Missing Workspace Task",
+            Status = TaskOverallStatus.Ready,
+            HasExecutionRun = true,
+            PipelineDataJson = noWsBag.ToJson()
+        });
+
+        _workspaceState.ClearActiveWorkspace();
+        var noWsCut = Render<Review>(p => p.Add(x => x.TaskId, 221));
+        noWsCut.Find(".finding-action-btn").Click();
+        Assert.Contains(_toastService.Toasts, t => t.Title == "Workspace Required");
+        Assert.DoesNotContain("untrusted.example", _securitySettings.GetSettings(null).Guardrail.WellKnownSafeDomains);
+
+        // Case C: Failed scanner with zero structured findings renders alert banner, failure markdown summary, and status-aware empty text
+        var failedZeroBag = new PipelineDataBag();
+        failedZeroBag.Set(PipelineDataBagKeys.SastReport, new SecurityScannerReport
+        {
+            Source = SecurityFindingSource.CustomSast,
+            ScannerName = SecurityConstants.CustomSastScannerName,
+            Status = SecurityScanStatus.Failed,
+            BlockingCount = 0,
+            MarkdownSummary = "Custom SAST runner crashed: exit code 2."
+        });
+
+        await _taskRepository.CreateAsync(new ForgeTask
+        {
+            Id = 222,
+            WorkspaceId = 12,
+            Title = "Zero-Finding Failure Task",
+            Status = TaskOverallStatus.Ready,
+            HasExecutionRun = true,
+            PipelineDataJson = failedZeroBag.ToJson()
+        });
+
+        var failedCut = Render<Review>(p => p.Add(x => x.TaskId, 222));
+        Assert.Contains("Security scan failed", failedCut.Find("#alert-security-review").TextContent);
+        Assert.Contains("Custom SAST", failedCut.Find("#security-review-panel").TextContent);
+        Assert.Contains("Custom SAST runner crashed: exit code 2.", failedCut.Find(".security-scanner-failure-summary").TextContent);
+        Assert.Contains("Scanner execution failed", failedCut.Find("#security-review-panel").TextContent);
+    }
+
     private static SecurityFinding CreateFinding(
         SecurityFindingSource source,
         string ruleId,

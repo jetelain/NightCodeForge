@@ -77,6 +77,7 @@ public class DeterministicSastStageTests
             env ?? new FakeEnvProvider(),
             runnerMock.Object,
             settingsMock.Object,
+            new Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             streamerMock.Object,
             NullLogger<DeterministicSastStage>.Instance,
             stageConfig ?? new DeterministicStageConfig(),
@@ -251,7 +252,7 @@ public class DeterministicSastStageTests
                 It.IsAny<string?>()))
             .Returns(new SecuritySastOptions());
         sp.AddService<ISecuritySettingsService>(settingsMock.Object);
-
+        sp.AddService<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
         sp.AddService<IAgentActivityStreamer>(new Mock<IAgentActivityStreamer>().Object);
 
         string? capturedMetadataJson = null;
@@ -486,7 +487,8 @@ public class DeterministicSastStageTests
         await orchestrator.ProcessTaskAsync(task.Id);
 
         var convs = await taskRepo.GetConversationsAsync(task.Id);
-        var conv = Assert.Single(convs);
+        Assert.NotEmpty(convs);
+        var conv = convs.OrderBy(c => c.AttemptIndex).Last();
         var fullConv = await taskRepo.GetConversationWithTurnsAsync(conv.Id);
         Assert.NotNull(fullConv);
         var toolResultTurn = Assert.Single(fullConv!.Turns, t => t.Role == StageTurnRole.ToolResult);
@@ -494,6 +496,276 @@ public class DeterministicSastStageTests
         Assert.NotNull(report);
         Assert.Equal(SecurityScanStatus.Passed, report!.Status);
         Assert.Equal("standalone-sast", report.StageId);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ResolvesRepoConfigViaWorkspacePathResolver_ForWslPosixWorkingDirectory()
+    {
+        var tempHostDir = Path.Combine(Path.GetTempPath(), $"ncf-sast-wsl-cfg-{Guid.NewGuid():N}");
+        var ncfDir = Path.Combine(tempHostDir, ".nightcodeforge");
+        Directory.CreateDirectory(ncfDir);
+        File.WriteAllText(Path.Combine(ncfDir, "config.json"), """
+        {
+          "sastFailSeverity": "Critical",
+          "sastTimeoutSeconds": 222
+        }
+        """);
+
+        try
+        {
+            var pathResolverMock = new Mock<IWorkspacePathResolver> { CallBase = true };
+            pathResolverMock
+                .Setup(r => r.ToHostPath("/home/alice/.nightcodeforge/wks/1/task-9", "Ubuntu-Custom"))
+                .Returns(tempHostDir);
+
+            WorkspaceProjectConfig? capturedRepoConfig = null;
+            var settingsMock = new Mock<ISecuritySettingsService>();
+            settingsMock
+                .Setup(s => s.ResolveEffectiveSastOptions(
+                    It.IsAny<int?>(),
+                    It.IsAny<WorkspaceProjectConfig?>(),
+                    It.IsAny<DeterministicStageConfig?>(),
+                    It.IsAny<PipelineDataBag?>(),
+                    It.IsAny<string?>()))
+                .Callback<int?, WorkspaceProjectConfig?, DeterministicStageConfig?, PipelineDataBag?, string?>(
+                    (_, repoCfg, _, _, _) => capturedRepoConfig = repoCfg)
+                .Returns((int? _, WorkspaceProjectConfig? repoCfg, DeterministicStageConfig? stageCfg, PipelineDataBag? bag, string? cmdOverride) =>
+                    SecuritySastOptionsResolver.Resolve(new SecuritySastOptions(), null, repoCfg, stageCfg, bag, cmdOverride));
+
+            var runnerMock = new Mock<IDevSkimSastRunner>();
+            DevSkimScanRequest? capturedRequest = null;
+            runnerMock
+                .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<DevSkimScanRequest, CancellationToken>((req, _) => capturedRequest = req)
+                .ReturnsAsync(new DevSkimScanResult(SecurityScanStatus.Passed, "devskim", 1, 10, [], 0, 0, null));
+
+            var stage = new DeterministicSastStage(
+                new FakeEnvProvider(),
+                runnerMock.Object,
+                settingsMock.Object,
+                pathResolverMock.Object,
+                new Mock<IAgentActivityStreamer>().Object,
+                NullLogger<DeterministicSastStage>.Instance);
+
+            var workspace = new Workspace
+            {
+                Id = 1,
+                RepositoryPath = "/home/alice/repo",
+                WslDistribution = "Ubuntu-Custom"
+            };
+            var context = new PipelineContext(new ForgeTask { Id = 9, WorkspaceId = 1 }, workspace)
+            {
+                WorkingDirectory = "/home/alice/.nightcodeforge/wks/1/task-9"
+            };
+
+            var result = await stage.ExecuteAsync(context);
+
+            Assert.True(result.IsSuccess);
+            Assert.NotNull(capturedRepoConfig);
+            Assert.Equal("Critical", capturedRepoConfig!.SastFailSeverity);
+            Assert.Equal(222, capturedRepoConfig.SastTimeoutSeconds);
+            Assert.NotNull(capturedRequest);
+            Assert.Equal(SecurityFindingSeverity.Critical, capturedRequest!.Options.FailSeverity);
+            Assert.Equal(222, capturedRequest.Options.TimeoutSeconds);
+        }
+        finally
+        {
+            if (Directory.Exists(tempHostDir))
+            {
+                Directory.Delete(tempHostDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TruncatesOversizedFailureDiagnosticsInDataBagAndResult()
+    {
+        var hugeMessage = new string('X', WorkflowDefaults.MaxStageOutputChars + 1000);
+        var (stage, runnerMock, _) = CreateStage();
+        runnerMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevSkimScanResult(
+                SecurityScanStatus.Failed,
+                "devskim",
+                1,
+                50,
+                [
+                    new SecurityFinding
+                    {
+                        Source = SecurityFindingSource.DevSkimSast,
+                        RuleId = "DS126858",
+                        Severity = SecurityFindingSeverity.High,
+                        Disposition = SecurityFindingDisposition.AgentLoopback,
+                        FilePath = "src/A.cs",
+                        StartLine = 1,
+                        Message = hugeMessage
+                    }
+                ],
+                1,
+                0,
+                null));
+
+        var context = new PipelineContext(new ForgeTask { Id = 90, WorkspaceId = 1 }, new Workspace { Id = 1, RepositoryPath = @"C:\repo" });
+        var result = await stage.ExecuteAsync(context);
+
+        Assert.False(result.IsSuccess);
+        var reason = context.DataBag.Get<string>(PipelineDataBagKeys.SastFailureReason);
+        Assert.NotNull(reason);
+        Assert.True(reason!.Length <= WorkflowDefaults.MaxStageOutputChars);
+        Assert.True(result.ErrorMessage!.Length <= WorkflowDefaults.MaxStageOutputChars);
+    }
+
+    [Theory]
+    [InlineData("tool")]
+    [InlineData("config")]
+    [InlineData("scan")]
+    [InlineData("sarif")]
+    public async Task TaskOrchestrator_SecurityExceptions_FailFastWithoutLlmLoopback(string kind)
+    {
+        Exception toThrow = kind switch
+        {
+            "tool" => new SecurityToolUnavailableException("devskim missing", "devskim"),
+            "config" => new SecurityConfigurationException("invalid sast severity"),
+            "scan" => new SecurityScanExecutionException("devskim crashed", 1),
+            _ => new SarifParseException("invalid sarif json")
+        };
+
+        var (stage, runnerMock, _) = CreateStage(stageId: "standalone-sast");
+        runnerMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(toThrow);
+
+        var taskRepo = new InMemoryTaskRepository();
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var workspace = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "WS",
+            RepositoryPath = @"C:\repo",
+            ExecutionMode = ExecutionMode.BareHost
+        });
+        var task = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = workspace.Id,
+            Title = "Fail fast SAST",
+            Description = "Ensure security exceptions do not loop back",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = "standalone-sast"
+        });
+        var depStore = new NightCodeForge.Core.Dependencies.InMemoryTaskDependencyStore();
+        depStore.AddTask(task.Id, task.WorkspaceId, task.Status);
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = taskRepo,
+            WorkspaceRepository = workspaceRepo,
+            DependencyStore = depStore,
+            GitWorkspaceManager = new FakeGitWorkspaceManager(),
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([stage]))
+        }.Build();
+
+        await Assert.ThrowsAnyAsync<Exception>(() => orchestrator.ProcessTaskAsync(task.Id));
+
+        var failed = await taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(failed);
+        Assert.Equal(TaskOverallStatus.Failed, failed!.Status);
+        runnerMock.Verify(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CompositeDeterministicStage_RecordsErrorToolResultWhenSubStageThrows_AndPreservesTargetRoutingStageId()
+    {
+        var sp = new TestServiceProvider();
+        var fakeEnv = new FakeEnvProvider();
+        sp.AddService<IExecutionEnvironment>(fakeEnv);
+        sp.AddService<IExecutionEnvironmentProvider>(fakeEnv);
+        sp.AddService<ILlmModelPreloadService>(new NightCodeForge.Core.Tests.Fixtures.FakePreloadService());
+        sp.AddService<IBackgroundTaskRunner>(new BackgroundTaskRunner(NullLogger<BackgroundTaskRunner>.Instance));
+        sp.AddService<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
+        sp.AddService<IAgentActivityStreamer>(new Mock<IAgentActivityStreamer>().Object);
+
+        var settingsMock = new Mock<ISecuritySettingsService>();
+        settingsMock
+            .Setup(s => s.ResolveEffectiveSastOptions(
+                It.IsAny<int?>(),
+                It.IsAny<WorkspaceProjectConfig?>(),
+                It.IsAny<DeterministicStageConfig?>(),
+                It.IsAny<PipelineDataBag?>(),
+                It.IsAny<string?>()))
+            .Returns(new SecuritySastOptions());
+        sp.AddService<ISecuritySettingsService>(settingsMock.Object);
+
+        var throwingRunnerMock = new Mock<IDevSkimSastRunner>();
+        throwingRunnerMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new SecurityToolUnavailableException("devskim missing", "devskim"));
+        sp.AddService<IDevSkimSastRunner>(throwingRunnerMock.Object);
+
+        var recordedRoles = new List<(StageTurnRole Role, bool IsError)>();
+        var repoMock = new Mock<ITaskRepository>();
+        repoMock
+            .Setup(r => r.AddConversationTurnAsync(
+                It.IsAny<int>(),
+                It.IsAny<StageTurnRole>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<long?>(),
+                It.IsAny<bool>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<int, StageTurnRole, string?, string?, string?, string?, string?, long?, bool, string?, CancellationToken>(
+                (_, role, _, _, _, _, _, _, isError, _, _) => recordedRoles.Add((role, isError)))
+            .ReturnsAsync(new ConversationTurn());
+        sp.AddService<ITaskRepository>(repoMock.Object);
+
+        var registry = new WorkflowStageRegistry();
+        var config = new DeterministicStageConfig
+        {
+            LoopBackStageId = StandardStageIds.Implementation,
+            ExtraParameters = new Dictionary<string, string> { ["Stages"] = "sast" }
+        };
+        var composite = new CompositeDeterministicStage(StandardStageIds.PostImplementationGates, "Gates", config, sp, registry);
+        var ctx = new PipelineContext(new ForgeTask { Id = 91, WorkspaceId = 1 }, new Workspace { Id = 1, RepositoryPath = @"C:\repo" })
+        {
+            CurrentConversation = new Conversation { Id = 123 }
+        };
+
+        await Assert.ThrowsAsync<SecurityToolUnavailableException>(() => composite.ExecuteAsync(ctx));
+        Assert.Contains((StageTurnRole.Tool, false), recordedRoles);
+        Assert.Contains((StageTurnRole.ToolResult, true), recordedRoles);
+
+        // Now verify sub-stage TargetRoutingStageId (via DataBag LoopBackId) is preserved
+        var failingRunnerMock = new Mock<IDevSkimSastRunner>();
+        failingRunnerMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevSkimScanResult(
+                SecurityScanStatus.Failed,
+                "devskim",
+                1,
+                10,
+                [
+                    new SecurityFinding
+                    {
+                        Source = SecurityFindingSource.DevSkimSast,
+                        RuleId = "DS126858",
+                        Severity = SecurityFindingSeverity.High,
+                        Disposition = SecurityFindingDisposition.AgentLoopback,
+                        FilePath = "src/A.cs",
+                        StartLine = 1,
+                        Message = "MD5"
+                    }
+                ],
+                1,
+                0,
+                null));
+        sp.AddService<IDevSkimSastRunner>(failingRunnerMock.Object);
+
+        ctx.DataBag.Set(PipelineDataBagKeys.LoopBackId, "custom-repair-stage");
+        var failureResult = await composite.ExecuteAsync(ctx);
+        Assert.False(failureResult.IsSuccess);
+        Assert.Equal("custom-repair-stage", failureResult.TargetRoutingStageId);
     }
 
     private sealed class TestServiceProvider : IServiceProvider

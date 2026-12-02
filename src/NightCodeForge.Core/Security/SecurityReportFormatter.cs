@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace NightCodeForge.Core.Security;
@@ -17,9 +18,9 @@ public static class SecurityReportFormatter
         {
             SecurityScanStatus.Disabled => "SAST disabled",
             SecurityScanStatus.Skipped => "SAST skipped (tool unavailable)",
-            SecurityScanStatus.Failed => $"{blockingCount} blocking, {advisoryCount} advisory across {scannedFilesCount} file(s)",
-            SecurityScanStatus.Warning => $"0 blocking, {advisoryCount} advisory across {scannedFilesCount} file(s)",
-            _ => $"0 findings across {scannedFilesCount} file(s)"
+            SecurityScanStatus.Failed => FormattableString.Invariant($"{blockingCount} blocking, {advisoryCount} advisory across {scannedFilesCount} file(s)"),
+            SecurityScanStatus.Warning => FormattableString.Invariant($"0 blocking, {advisoryCount} advisory across {scannedFilesCount} file(s)"),
+            _ => FormattableString.Invariant($"0 findings across {scannedFilesCount} file(s)")
         };
     }
 
@@ -37,9 +38,9 @@ public static class SecurityReportFormatter
         var sb = new StringBuilder();
         sb.AppendLine($"### {SecurityConstants.DevSkimScannerName} ({status})");
         sb.AppendLine();
-        sb.AppendLine($"- **Scanned diff files:** {scannedFilesCount}");
-        sb.AppendLine($"- **Failure threshold:** {failThreshold} (blocking: {blockingCount}, advisory: {advisoryCount})");
-        sb.AppendLine($"- **Duration:** {durationMs:F0} ms");
+        sb.AppendLine(FormattableString.Invariant($"- **Scanned diff files:** {scannedFilesCount}"));
+        sb.AppendLine(FormattableString.Invariant($"- **Failure threshold:** {failThreshold} (blocking: {blockingCount}, advisory: {advisoryCount})"));
+        sb.AppendLine(FormattableString.Invariant($"- **Duration:** {durationMs:F0} ms"));
 
         if (!string.IsNullOrWhiteSpace(notice))
         {
@@ -56,7 +57,7 @@ public static class SecurityReportFormatter
         var severityCounts = findings
             .GroupBy(f => f.Severity)
             .OrderByDescending(g => g.Key)
-            .Select(g => $"{g.Key}: {g.Count()}");
+            .Select(g => FormattableString.Invariant($"{g.Key}: {g.Count()}"));
         sb.AppendLine($"- **Severity breakdown (shown):** {string.Join(", ", severityCounts)}");
         sb.AppendLine();
         sb.AppendLine("| Rule ID | Severity | Disposition | Location | Message | Recommendation |");
@@ -66,7 +67,7 @@ public static class SecurityReportFormatter
         {
             var location = string.IsNullOrWhiteSpace(finding.FilePath)
                 ? "(unknown)"
-                : (finding.StartLine.HasValue ? $"{finding.FilePath}:{finding.StartLine.Value}" : finding.FilePath);
+                : (finding.StartLine.HasValue ? FormattableString.Invariant($"{finding.FilePath}:{finding.StartLine.Value}") : finding.FilePath);
             var rule = EscapeTableCell(finding.RuleId);
             var sev = finding.Severity.ToString();
             var disp = finding.Disposition.ToString();
@@ -80,7 +81,7 @@ public static class SecurityReportFormatter
         if (totalFindingsCount > findings.Count)
         {
             sb.AppendLine();
-            sb.AppendLine($"*Showing {findings.Count} of {totalFindingsCount} total findings (capped at {SecurityConstants.MaxPersistedFindingsPerReport}).*");
+            sb.AppendLine(FormattableString.Invariant($"*Showing {findings.Count} of {totalFindingsCount} total findings (capped at {SecurityConstants.MaxPersistedFindingsPerReport}).*"));
         }
 
         return sb.ToString().TrimEnd();
@@ -95,10 +96,10 @@ public static class SecurityReportFormatter
             SecurityScanStatus.Disabled => "Security guardrail disabled",
             SecurityScanStatus.Skipped => "Security guardrail skipped",
             SecurityScanStatus.Failed =>
-                $"{report.BlockingCount} risk(s) requiring human review, {report.AdvisoryCount} advisory ({report.CodebaseImpactPercent:F1}% impact)",
+                FormattableString.Invariant($"{report.BlockingCount} risk(s) requiring human review, {report.AdvisoryCount} advisory ({report.CodebaseImpactPercent:F1}% impact)"),
             SecurityScanStatus.Warning =>
-                $"0 blocking, {report.AdvisoryCount} advisory ({report.CodebaseImpactPercent:F1}% impact)",
-            _ => $"Clean (0 findings across {report.ScannedFilesCount} file(s), {report.CodebaseImpactPercent:F1}% impact)"
+                FormattableString.Invariant($"0 blocking, {report.AdvisoryCount} advisory ({report.CodebaseImpactPercent:F1}% impact)"),
+            _ => FormattableString.Invariant($"Clean (0 findings across {report.ScannedFilesCount} file(s), {report.CodebaseImpactPercent:F1}% impact)")
         };
     }
 
@@ -109,10 +110,10 @@ public static class SecurityReportFormatter
         var sb = new StringBuilder();
         sb.AppendLine($"### {SecurityConstants.DiffGuardScannerName} Security Guardrail ({report.Status})");
         sb.AppendLine();
-        sb.AppendLine($"- **Scanned diff files:** {report.ScannedFilesCount} (+{report.AddedLinesCount} / -{report.DeletedLinesCount} lines, {report.CodebaseImpactPercent:F1}% codebase impact)");
-        sb.AppendLine($"- **Findings:** {report.BlockingCount} human review required, {report.AdvisoryCount} advisory");
+        sb.AppendLine(FormattableString.Invariant($"- **Scanned diff files:** {report.ScannedFilesCount} (+{report.AddedLinesCount} / -{report.DeletedLinesCount} lines, {report.CodebaseImpactPercent:F1}% codebase impact)"));
+        sb.AppendLine(FormattableString.Invariant($"- **Findings:** {report.BlockingCount} human review required, {report.AdvisoryCount} advisory"));
         sb.AppendLine($"- **LLM Judge:** {(string.IsNullOrWhiteSpace(report.JudgeModelId) ? "Disabled / Unavailable" : report.JudgeModelId)}");
-        sb.AppendLine($"- **Duration:** {report.DurationMs:F0} ms");
+        sb.AppendLine(FormattableString.Invariant($"- **Duration:** {report.DurationMs:F0} ms"));
 
         if (!string.IsNullOrWhiteSpace(report.Notice))
         {
@@ -134,7 +135,7 @@ public static class SecurityReportFormatter
         {
             var location = string.IsNullOrWhiteSpace(finding.FilePath)
                 ? "(diff)"
-                : (finding.StartLine.HasValue ? $"{finding.FilePath}:{finding.StartLine.Value}" : finding.FilePath);
+                : (finding.StartLine.HasValue ? FormattableString.Invariant($"{finding.FilePath}:{finding.StartLine.Value}") : finding.FilePath);
             sb.AppendLine(
                 $"| `{EscapeTableCell(finding.RuleId)}` | {finding.Source} | {finding.Severity} | {finding.Disposition} | `{EscapeTableCell(location)}` | {EscapeTableCell(finding.Message)} |");
         }
@@ -143,7 +144,7 @@ public static class SecurityReportFormatter
         if (totalFindings > report.Findings.Count)
         {
             sb.AppendLine();
-            sb.AppendLine($"*Showing {report.Findings.Count} of {totalFindings} total findings (capped at {SecurityConstants.MaxPersistedFindingsPerReport}).*");
+            sb.AppendLine(FormattableString.Invariant($"*Showing {report.Findings.Count} of {totalFindings} total findings (capped at {SecurityConstants.MaxPersistedFindingsPerReport}).*"));
         }
 
         return sb.ToString().TrimEnd();
@@ -161,6 +162,7 @@ public static class SecurityReportFormatter
             .Replace("\n", " ", StringComparison.Ordinal)
             .Replace("\r", " ", StringComparison.Ordinal)
             .Replace("|", "\\|", StringComparison.Ordinal)
+            .Replace("`", "\\`", StringComparison.Ordinal)
             .Trim();
     }
 }

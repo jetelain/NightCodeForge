@@ -66,6 +66,7 @@ public class StageRegistryAndFactoryTests
         _serviceProvider.AddService<ITaskRepository>(new Mock<ITaskRepository>().Object);
         _serviceProvider.AddService<IDevSkimSastRunner>(new Mock<IDevSkimSastRunner>().Object);
         _serviceProvider.AddService<IDiffRiskScanner>(new Mock<IDiffRiskScanner>().Object);
+        _serviceProvider.AddService<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
         var mockSecuritySettings = new Mock<ISecuritySettingsService>();
         mockSecuritySettings.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
         _serviceProvider.AddService<ISecuritySettingsService>(mockSecuritySettings.Object);

@@ -18,6 +18,7 @@ public class ModelFamilyNormalizerTests
     [InlineData("gpt-4o", "gpt")]
     [InlineData("deepseek-r1", "deepseek")]
     [InlineData("hf.co/unsloth/Llama-3.1-70B:Q4", "llama")]
+    [InlineData("meta-llama/Meta-Llama-3.1-70B-Instruct", "llama")]
     [InlineData(null, null)]
     [InlineData("   ", null)]
     public void ExtractFamily_NormalizesModelIdentifiers(string? modelId, string? expectedFamily)
@@ -30,6 +31,7 @@ public class ModelFamilyNormalizerTests
     [InlineData("qwen3.8-27b:latest", "Qwen2.5-Coder:32b", true)]
     [InlineData("o1-mini", "o1-preview", true)]
     [InlineData("o1-mini", "o3-mini", false)]
+    [InlineData("meta-llama/Meta-Llama-3.1-70B-Instruct", "llama3.1:70b", true)]
     [InlineData("jetelain/Flint", "qwen3.8-27b:latest", false)]
     [InlineData(null, "gemma3:27b", false)]
     [InlineData("   ", "", false)]

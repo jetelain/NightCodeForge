@@ -237,6 +237,7 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
     private readonly object _lock = new();
     private SecuritySettings _global = new();
     private readonly Dictionary<int, SecuritySettings> _workspaceOverrides = new();
+    private readonly Dictionary<int, SecurityAllowlistAdditions> _workspaceAllowlists = new();
 
     public event Action<int?, SecuritySettings>? OnSettingsChanged;
 
@@ -244,12 +245,7 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
     {
         lock (_lock)
         {
-            if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var ws))
-            {
-                return ws.Clone();
-            }
-
-            return _global.Clone();
+            return GetSettingsCoreLocked(workspaceId);
         }
     }
 
@@ -257,7 +253,8 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
     {
         lock (_lock)
         {
-            return _workspaceOverrides.ContainsKey(workspaceId);
+            return _workspaceOverrides.ContainsKey(workspaceId) ||
+                   (_workspaceAllowlists.TryGetValue(workspaceId, out var a) && !a.IsEmpty);
         }
     }
 
@@ -270,6 +267,7 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
     {
         SecuritySastOptions globalCopy;
         SecuritySastOptions? wsCopy = null;
+        IReadOnlyCollection<string>? additionalRules = null;
         lock (_lock)
         {
             globalCopy = _global.Sast.Clone();
@@ -277,9 +275,15 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
             {
                 wsCopy = ws.Sast.Clone();
             }
+            else if (workspaceId.HasValue &&
+                     _workspaceAllowlists.TryGetValue(workspaceId.Value, out var additions) &&
+                     additions.SastIgnoreRules.Count > 0)
+            {
+                additionalRules = new List<string>(additions.SastIgnoreRules);
+            }
         }
 
-        return SecuritySastOptionsResolver.Resolve(globalCopy, wsCopy, repoConfig, stageConfig, dataBag, constructorCommandOverride);
+        return SecuritySastOptionsResolver.Resolve(globalCopy, wsCopy, repoConfig, stageConfig, dataBag, constructorCommandOverride, additionalRules);
     }
 
     public Task<SecuritySettings> LoadSettingsAsync(CancellationToken cancellationToken = default) =>
@@ -293,13 +297,14 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
         ArgumentNullException.ThrowIfNull(settings);
         ValidateWorkspaceId(workspaceId);
         var cloned = settings.Clone();
-        ValidateSettingsOrThrow(cloned);
+        SecuritySettingsValidator.ValidateOrThrow(cloned);
 
         lock (_lock)
         {
             if (workspaceId.HasValue)
             {
                 _workspaceOverrides[workspaceId.Value] = cloned.Clone();
+                _workspaceAllowlists.Remove(workspaceId.Value);
             }
             else
             {
@@ -314,19 +319,19 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
     public Task AddSastIgnoredRuleAsync(string ruleId, int? workspaceId = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ruleId);
-        return AddEntryAsync(ruleId.Trim(), s => s.Sast.IgnoreRules, workspaceId);
+        return AddEntryAsync(ruleId.Trim(), s => s.Sast.IgnoreRules, a => a.SastIgnoreRules, workspaceId);
     }
 
     public Task AddWellKnownDomainAsync(string domain, int? workspaceId = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(domain);
-        return AddEntryAsync(domain.Trim().ToLowerInvariant(), s => s.Guardrail.WellKnownSafeDomains, workspaceId);
+        return AddEntryAsync(domain.Trim().ToLowerInvariant(), s => s.Guardrail.WellKnownSafeDomains, a => a.WellKnownSafeDomains, workspaceId);
     }
 
     public Task AddWellKnownPackageAsync(string packagePattern, int? workspaceId = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packagePattern);
-        return AddEntryAsync(packagePattern.Trim(), s => s.Guardrail.WellKnownSafePackages, workspaceId);
+        return AddEntryAsync(packagePattern.Trim(), s => s.Guardrail.WellKnownSafePackages, a => a.WellKnownSafePackages, workspaceId);
     }
 
     public Task ResetToDefaultsAsync(int? workspaceId = null, CancellationToken cancellationToken = default)
@@ -338,6 +343,7 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
             if (workspaceId.HasValue)
             {
                 _workspaceOverrides.Remove(workspaceId.Value);
+                _workspaceAllowlists.Remove(workspaceId.Value);
                 changed = _global.Clone();
             }
             else
@@ -351,26 +357,48 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
         return Task.CompletedTask;
     }
 
-    private Task AddEntryAsync(string value, Func<SecuritySettings, List<string>> selector, int? workspaceId)
+    private Task AddEntryAsync(
+        string value,
+        Func<SecuritySettings, List<string>> selector,
+        Func<SecurityAllowlistAdditions, List<string>> additionsSelector,
+        int? workspaceId)
     {
         ValidateWorkspaceId(workspaceId);
         SecuritySettings? updated = null;
         lock (_lock)
         {
-            var current = GetSettings(workspaceId);
+            var current = GetSettingsCoreLocked(workspaceId);
             var list = selector(current);
             if (!list.Contains(value, StringComparer.OrdinalIgnoreCase))
             {
-                list.Add(value);
-                if (workspaceId.HasValue)
+                if (workspaceId.HasValue && !_workspaceOverrides.ContainsKey(workspaceId.Value))
                 {
-                    _workspaceOverrides[workspaceId.Value] = current.Clone();
+                    if (!_workspaceAllowlists.TryGetValue(workspaceId.Value, out var additions))
+                    {
+                        additions = new SecurityAllowlistAdditions();
+                        _workspaceAllowlists[workspaceId.Value] = additions;
+                    }
+
+                    var addList = additionsSelector(additions);
+                    if (!addList.Contains(value, StringComparer.OrdinalIgnoreCase))
+                    {
+                        addList.Add(value);
+                    }
+                    updated = GetSettingsCoreLocked(workspaceId);
                 }
                 else
                 {
-                    _global = current.Clone();
+                    list.Add(value);
+                    if (workspaceId.HasValue)
+                    {
+                        _workspaceOverrides[workspaceId.Value] = current.Clone();
+                    }
+                    else
+                    {
+                        _global = current.Clone();
+                    }
+                    updated = current.Clone();
                 }
-                updated = current.Clone();
             }
         }
 
@@ -382,71 +410,41 @@ public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
         return Task.CompletedTask;
     }
 
+    private SecuritySettings GetSettingsCoreLocked(int? workspaceId)
+    {
+        if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var ws))
+        {
+            return ws.Clone();
+        }
+
+        var merged = _global.Clone();
+        if (workspaceId.HasValue && _workspaceAllowlists.TryGetValue(workspaceId.Value, out var additions))
+        {
+            MergeDistinct(merged.Sast.IgnoreRules, additions.SastIgnoreRules);
+            MergeDistinct(merged.Guardrail.WellKnownSafeDomains, additions.WellKnownSafeDomains);
+            MergeDistinct(merged.Guardrail.WellKnownSafePackages, additions.WellKnownSafePackages);
+        }
+
+        return merged;
+    }
+
+    private static void MergeDistinct(List<string> target, IEnumerable<string> additions)
+    {
+        var existing = new HashSet<string>(target, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in additions)
+        {
+            if (!string.IsNullOrWhiteSpace(item) && existing.Add(item.Trim()))
+            {
+                target.Add(item.Trim());
+            }
+        }
+    }
+
     private static void ValidateWorkspaceId(int? workspaceId)
     {
         if (workspaceId.HasValue && workspaceId.Value <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(workspaceId), "Workspace ID must be positive when specified.");
-        }
-    }
-
-    private static void ValidateSettingsOrThrow(SecuritySettings settings)
-    {
-        if (settings.Sast.TimeoutSeconds <= 0)
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid SAST timeout '{settings.Sast.TimeoutSeconds}' for '{nameof(SecuritySastOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
-        }
-
-        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), settings.Sast.FailSeverity))
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid SAST severity '{settings.Sast.FailSeverity}' for '{nameof(SecuritySastOptions.FailSeverity)}'.");
-        }
-
-        var g = settings.Guardrail;
-        if (g.TimeoutSeconds <= 0)
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid guardrail timeout '{g.TimeoutSeconds}' for '{nameof(SecurityGuardrailOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
-        }
-
-        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), g.MinimumRiskSeverity))
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid guardrail severity '{g.MinimumRiskSeverity}' for '{nameof(SecurityGuardrailOptions.MinimumRiskSeverity)}'.");
-        }
-
-        if (!double.IsFinite(g.MaxCodebaseImpactPercent) || g.MaxCodebaseImpactPercent <= 0 || g.MaxCodebaseImpactPercent > 100)
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid '{nameof(SecurityGuardrailOptions.MaxCodebaseImpactPercent)}' value '{g.MaxCodebaseImpactPercent}'. Value must be in (0, 100].");
-        }
-
-        if (!double.IsFinite(g.MaxFileImpactPercent) || g.MaxFileImpactPercent <= 0 || g.MaxFileImpactPercent > 100)
-        {
-            throw new SecurityConfigurationException(
-                $"Invalid '{nameof(SecurityGuardrailOptions.MaxFileImpactPercent)}' value '{g.MaxFileImpactPercent}'. Value must be in (0, 100].");
-        }
-
-        if (g.MaxChangedFiles <= 0 || g.MaxChangedLines <= 0)
-        {
-            throw new SecurityConfigurationException(
-                "Blast radius limits (MaxChangedFiles and MaxChangedLines) must be greater than 0.");
-        }
-
-        if (!double.IsFinite(g.ShannonEntropyThreshold) || g.ShannonEntropyThreshold <= 0 ||
-            g.EntropyMinStringLength <= 0 || g.MinSuspiciousBase64Length <= 0 ||
-            g.MinSuspiciousHexLength <= 0 || g.MaxLineLength <= 0)
-        {
-            throw new SecurityConfigurationException(
-                "Payload and entropy thresholds must be positive.");
-        }
-
-        if (g.MaxJudgeChunkBytes <= 0 || g.MaxConsecutiveDeletedLines < 0)
-        {
-            throw new SecurityConfigurationException(
-                "LLM judge chunk limit must be positive and MaxConsecutiveDeletedLines must be non-negative.");
         }
     }
 }

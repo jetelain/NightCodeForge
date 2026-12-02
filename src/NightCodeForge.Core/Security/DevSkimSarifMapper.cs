@@ -8,11 +8,22 @@ public static class DevSkimSarifMapper
     private const string DevSkimSeverityProperty = "DevSkimSeverity";
     private const string GenericSeverityProperty = "Severity";
 
+    private static readonly string[] ExplicitSeverityTagPrefixes =
+    [
+        "DevSkim.Severity.",
+        "DevSkim:Severity:",
+        "DevSkimSeverity:",
+        "DevSkimSeverity.",
+        "Severity:",
+        "Severity."
+    ];
+
     public static List<SecurityFinding> Map(
         SarifDocument document,
         SecurityFindingSeverity failThreshold,
         IReadOnlyCollection<string>? ignoreRules = null,
-        IReadOnlySet<string>? allowedDiffFiles = null)
+        IReadOnlySet<string>? allowedDiffFiles = null,
+        bool? caseInsensitivePaths = null)
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -27,7 +38,7 @@ public static class DevSkimSarifMapper
             allowedExact = new HashSet<string>(
                 allowedDiffFiles.Select(NormalizeRelativePath),
                 StringComparer.Ordinal);
-            if (OperatingSystem.IsWindows())
+            if (caseInsensitivePaths ?? OperatingSystem.IsWindows())
             {
                 allowedCaseInsensitive = new HashSet<string>(allowedExact, StringComparer.OrdinalIgnoreCase);
             }
@@ -143,20 +154,30 @@ public static class DevSkimSarifMapper
 
     private static bool TryMapFromTags(IReadOnlyList<string> tags, out SecurityFindingSeverity severity)
     {
-        foreach (var tag in tags)
+        foreach (var rawTag in tags)
         {
-            if (SecuritySeverityParser.TryParse(tag, out severity))
+            if (string.IsNullOrWhiteSpace(rawTag))
+            {
+                continue;
+            }
+
+            var tag = rawTag.Trim();
+            if (!tag.Contains('.', StringComparison.Ordinal) &&
+                !tag.Contains(':', StringComparison.Ordinal) &&
+                SecuritySeverityParser.TryParse(tag, out severity))
             {
                 return true;
             }
 
-            var separatorIndex = tag.LastIndexOfAny(['.', ':']);
-            if (separatorIndex >= 0 && separatorIndex + 1 < tag.Length)
+            foreach (var prefix in ExplicitSeverityTagPrefixes)
             {
-                var suffix = tag[(separatorIndex + 1)..];
-                if (SecuritySeverityParser.TryParse(suffix, out severity))
+                if (tag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    return true;
+                    var suffix = tag[prefix.Length..];
+                    if (SecuritySeverityParser.TryParse(suffix, out severity))
+                    {
+                        return true;
+                    }
                 }
             }
         }

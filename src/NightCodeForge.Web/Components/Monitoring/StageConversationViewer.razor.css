@@ -233,3 +233,16 @@
     color: var(--text-amber-soft);
     font-size: 0.8rem;
 }
+
+.scv-security-failure-summary {
+    margin: 0;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-xs);
+    background: var(--bg-input);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-code);
+    font-size: 0.78rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: auto;
+}

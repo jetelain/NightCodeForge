@@ -22,6 +22,7 @@ public class DeterministicSastStage : IWorkflowStage
     private readonly IExecutionEnvironmentProvider _envProvider;
     private readonly IDevSkimSastRunner _devSkimRunner;
     private readonly ISecuritySettingsService _securitySettingsService;
+    private readonly IWorkspacePathResolver _pathResolver;
     private readonly IAgentActivityStreamer _activityStreamer;
     private readonly ILogger<DeterministicSastStage> _logger;
     private readonly DeterministicStageConfig _stageConfig;
@@ -37,12 +38,14 @@ public class DeterministicSastStage : IWorkflowStage
         IExecutionEnvironmentProvider envProvider,
         IDevSkimSastRunner devSkimRunner,
         ISecuritySettingsService securitySettingsService,
+        IWorkspacePathResolver pathResolver,
         IAgentActivityStreamer activityStreamer,
         ILogger<DeterministicSastStage> logger)
         : this(
             envProvider,
             devSkimRunner,
             securitySettingsService,
+            pathResolver,
             activityStreamer,
             logger,
             new DeterministicStageConfig(),
@@ -55,6 +58,7 @@ public class DeterministicSastStage : IWorkflowStage
         IExecutionEnvironmentProvider envProvider,
         IDevSkimSastRunner devSkimRunner,
         ISecuritySettingsService securitySettingsService,
+        IWorkspacePathResolver pathResolver,
         IAgentActivityStreamer activityStreamer,
         ILogger<DeterministicSastStage> logger,
         DeterministicStageConfig stageConfig,
@@ -64,6 +68,7 @@ public class DeterministicSastStage : IWorkflowStage
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _devSkimRunner = devSkimRunner ?? throw new ArgumentNullException(nameof(devSkimRunner));
         _securitySettingsService = securitySettingsService ?? throw new ArgumentNullException(nameof(securitySettingsService));
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _stageConfig = stageConfig ?? throw new ArgumentNullException(nameof(stageConfig));
@@ -92,7 +97,9 @@ public class DeterministicSastStage : IWorkflowStage
                 ? workspace.Ext4MirrorPath
                 : repoPath);
 
-        var configRoot = !string.IsNullOrWhiteSpace(workDir) && Directory.Exists(workDir) ? workDir : repoPath;
+        var hostWorkDir = !string.IsNullOrWhiteSpace(workDir) ? _pathResolver.ToHostPath(workDir, workspace.WslDistribution) : workDir;
+        var hostRepoPath = !string.IsNullOrWhiteSpace(repoPath) ? _pathResolver.ToHostPath(repoPath, workspace.WslDistribution) : repoPath;
+        var configRoot = !string.IsNullOrWhiteSpace(hostWorkDir) && Directory.Exists(hostWorkDir) ? hostWorkDir : hostRepoPath;
         var repoConfig = CodeStackPresets.ResolveConfig(configRoot, dataBag: null, logger: _logger);
         var effectiveOptions = _securitySettingsService.ResolveEffectiveSastOptions(
             workspace.Id,
@@ -203,7 +210,7 @@ public class DeterministicSastStage : IWorkflowStage
         if (!res.Success)
         {
             var errorDetail = !string.IsNullOrWhiteSpace(res.StandardError) ? res.StandardError : res.StandardOutput;
-            var errorMsg = $"SAST analyzer failed with exit code {res.ExitCode}: {errorDetail}".Trim();
+            var errorMsg = WorkflowDefaults.TruncateStageOutput($"SAST analyzer failed with exit code {res.ExitCode}: {errorDetail}".Trim());
             bag.Set(PipelineDataBagKeys.SastFailureReason, errorMsg);
             var targetStage = ResolveLoopBackStageId(bag);
             return StageExecutionResult.Failure(errorMsg, targetStage);
@@ -226,7 +233,7 @@ public class DeterministicSastStage : IWorkflowStage
             .ConfigureAwait(false);
 
         var totalCount = scanResult.TotalBlockingCount + scanResult.TotalAdvisoryCount;
-        var markdownReport = SecurityReportFormatter.FormatDevSkimMarkdown(
+        var markdownReport = WorkflowDefaults.TruncateStageOutput(SecurityReportFormatter.FormatDevSkimMarkdown(
             scanResult.Status,
             scanResult.Findings,
             scanResult.TotalBlockingCount,
@@ -235,7 +242,7 @@ public class DeterministicSastStage : IWorkflowStage
             scanResult.DurationMs,
             options.FailSeverity,
             totalCount,
-            scanResult.Notice);
+            scanResult.Notice));
 
         var report = new SecurityScannerReport
         {

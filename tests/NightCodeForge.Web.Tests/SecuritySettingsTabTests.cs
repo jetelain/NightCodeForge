@@ -136,4 +136,98 @@ public class SecuritySettingsTabTests : BunitContext
         cut.Find("#btn-save-security-settings").Click();
         Assert.Contains("MaxChangedFiles", cut.Find("#security-settings-error").TextContent);
     }
+
+    [Fact]
+    public async Task SecuritySettingsTab_FlushesPendingListInputOnSave_SupportsResetToGlobalAndChipRemoval_LiveJudgeBadge_AndExternalReloadBanner()
+    {
+        // Configure non-default Global safe domains so workspace Reset to Global can verify Global inheritance
+        var globalDefaults = new NightCodeForge.Core.Security.SecuritySettings();
+        globalDefaults.Guardrail.WellKnownSafeDomains.Add("global-custom.example");
+        await _securitySettings.UpdateSettingsAsync(globalDefaults, workspaceId: null);
+
+        var cut = Render<SecuritySettingsTab>(p => p
+            .Add(x => x.WorkspaceId, 7)
+            .Add(x => x.WorkspaceName, "WsSeven"));
+
+        // 1. Live judge model availability updates on Input without requiring blur
+        var judgeInput = cut.Find("#input-guardrail-judge-model");
+        judgeInput.Input("jetelain/Flint");
+        Assert.Contains("Available", cut.Find("#judge-model-availability-badge").TextContent);
+
+        // 2. Typing into list input and clicking Save directly flushes pending input automatically
+        cut.Find("#input-safe-domains").Input("pending-save.example");
+        cut.Find("#btn-save-security-settings").Click();
+
+        var saved = _securitySettings.GetSettings(7);
+        Assert.Contains("pending-save.example", saved.Guardrail.WellKnownSafeDomains);
+        Assert.Equal(string.Empty, cut.Find("#input-safe-domains").GetAttribute("value") ?? string.Empty);
+
+        // 3. Chip remove button deletes an item from the list
+        var removeButtons = cut.FindAll("#list-editor-safe-domains .btn-chip-remove");
+        Assert.Contains(removeButtons, b => (b.GetAttribute("title") ?? string.Empty).Contains("pending-save.example"));
+        removeButtons.First(b => (b.GetAttribute("title") ?? string.Empty).Contains("pending-save.example")).Click();
+        Assert.DoesNotContain("pending-save.example", cut.Find("#list-editor-safe-domains").TextContent);
+
+        // 4. Resetting single list in workspace mode restores Global defaults (preserving global-custom.example)
+        cut.Find("#btn-reset-safe-domains").Click();
+        Assert.Contains("global-custom.example", cut.Find("#list-editor-safe-domains").TextContent);
+
+        // 5. External update while form is dirty shows reload banner without clobbering unsaved edits
+        cut.Find("#input-sast-timeout").Change("240");
+        var externalUpdate = new NightCodeForge.Core.Security.SecuritySettings();
+        externalUpdate.Sast.TimeoutSeconds = 999;
+        await _securitySettings.UpdateSettingsAsync(externalUpdate, workspaceId: 7);
+
+        var banner = cut.Find("#security-external-update-banner");
+        Assert.Contains("updated externally", banner.TextContent);
+        Assert.Equal("240", cut.Find("#input-sast-timeout").GetAttribute("value"));
+
+        cut.Find("#btn-reload-security-settings").Click();
+        Assert.Empty(cut.FindAll("#security-external-update-banner"));
+        Assert.Equal("999", cut.Find("#input-sast-timeout").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task SecuritySettingsTab_SparseWorkspaceAllowlist_ReceivesGlobalUpdates_WhileFullWorkspaceOverrideIgnoresThem()
+    {
+        // 1. Add a 1-click allowlist domain on Workspace 9 without saving a full workspace override
+        await _securitySettings.AddWellKnownDomainAsync("ws-sparse.example", workspaceId: 9);
+
+        var cut = Render<SecuritySettingsTab>(p => p
+            .Add(x => x.WorkspaceId, 9)
+            .Add(x => x.WorkspaceName, "WsNine"));
+
+        Assert.Contains("Workspace Override", cut.Find("#security-scope-badge").TextContent);
+        Assert.Contains("ws-sparse.example", cut.Find("#list-editor-safe-domains").TextContent);
+
+        // 2. Global update while clean auto-reloads inherited scalars and preserves sparse allowlist
+        var globalUpdate1 = new NightCodeForge.Core.Security.SecuritySettings();
+        globalUpdate1.Sast.TimeoutSeconds = 777;
+        await _securitySettings.UpdateSettingsAsync(globalUpdate1, workspaceId: null);
+
+        Assert.Equal("777", cut.Find("#input-sast-timeout").GetAttribute("value"));
+        Assert.Contains("ws-sparse.example", cut.Find("#list-editor-safe-domains").TextContent);
+        Assert.Empty(cut.FindAll("#security-external-update-banner"));
+
+        // 3. Global update while dirty shows reload banner without clobbering unsaved edits
+        cut.Find("#input-sast-timeout").Change("333");
+        var globalUpdate2 = new NightCodeForge.Core.Security.SecuritySettings();
+        globalUpdate2.Sast.TimeoutSeconds = 888;
+        await _securitySettings.UpdateSettingsAsync(globalUpdate2, workspaceId: null);
+
+        Assert.NotEmpty(cut.FindAll("#security-external-update-banner"));
+        Assert.Equal("333", cut.Find("#input-sast-timeout").GetAttribute("value"));
+
+        // 4. Save Workspace 9 to promote it to a full workspace override, then global updates are ignored
+        cut.Find("#btn-save-security-settings").Click();
+        Assert.Equal("333", cut.Find("#input-sast-timeout").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("#security-external-update-banner"));
+
+        var globalUpdate3 = new NightCodeForge.Core.Security.SecuritySettings();
+        globalUpdate3.Sast.TimeoutSeconds = 555;
+        await _securitySettings.UpdateSettingsAsync(globalUpdate3, workspaceId: null);
+
+        Assert.Equal("333", cut.Find("#input-sast-timeout").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("#security-external-update-banner"));
+    }
 }
