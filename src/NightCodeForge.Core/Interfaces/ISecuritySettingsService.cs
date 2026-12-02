@@ -36,6 +36,16 @@ public interface ISecuritySettingsService
         int? workspaceId = null,
         CancellationToken cancellationToken = default);
 
+    Task AddWellKnownDomainAsync(
+        string domain,
+        int? workspaceId = null,
+        CancellationToken cancellationToken = default);
+
+    Task AddWellKnownPackageAsync(
+        string packagePattern,
+        int? workspaceId = null,
+        CancellationToken cancellationToken = default);
+
     Task ResetToDefaultsAsync(
         int? workspaceId = null,
         CancellationToken cancellationToken = default);

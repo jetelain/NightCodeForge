@@ -53,6 +53,22 @@ public class SecurityScanExecutionException : Exception
 }
 
 /// <summary>
+/// Exception thrown when executing the DiffGuard security guardrail CLI fails, times out, or is misconfigured.
+/// </summary>
+public class SecurityGuardrailExecutionException : SecurityScanExecutionException
+{
+    public SecurityGuardrailExecutionException(string message, int? exitCode = null)
+        : base(message, exitCode)
+    {
+    }
+
+    public SecurityGuardrailExecutionException(string message, int? exitCode, Exception innerException)
+        : base(message, exitCode, innerException)
+    {
+    }
+}
+
+/// <summary>
 /// Exception thrown when security configuration values (e.g., severity thresholds or timeouts) are invalid.
 /// </summary>
 public class SecurityConfigurationException : Exception

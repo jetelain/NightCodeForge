@@ -32,17 +32,218 @@ public class SecuritySastOptions
 }
 
 /// <summary>
+/// Configuration options, thresholds, allowlists, and LLM judge settings for DiffGuard post-review security screening.
+/// </summary>
+public class SecurityGuardrailOptions
+{
+    public bool Enabled { get; set; } = true;
+    public SecurityFindingSeverity MinimumRiskSeverity { get; set; } = SecurityFindingSeverity.Medium;
+    public int TimeoutSeconds { get; set; } = WorkflowDefaults.DefaultSecurityGuardrailTimeoutSeconds;
+
+    // Blast Radius Thresholds
+    public double MaxCodebaseImpactPercent { get; set; } = 10.0;
+    public double MaxFileImpactPercent { get; set; } = 15.0;
+    public int MaxChangedFiles { get; set; } = 50;
+    public int MaxChangedLines { get; set; } = 3_000;
+
+    // Payload, Entropy & Obfuscation Thresholds
+    public double ShannonEntropyThreshold { get; set; } = 4.95;
+    public int EntropyMinStringLength { get; set; } = 20;
+    public int MinSuspiciousBase64Length { get; set; } = 64;
+    public int MinSuspiciousHexLength { get; set; } = 64;
+    public int MaxLineLength { get; set; } = 500;
+
+    // Allowlists & Exclusions
+    public List<string> WellKnownSafeDomains { get; set; } =
+    [
+        "localhost",
+        "example.com", "*.example.com",
+        "example.org", "*.example.org",
+        "example.net", "*.example.net",
+        "*.local", "*.test", "*.invalid",
+        "pmad.net", "*.pmad.net",
+        "nuget.org", "*.nuget.org",
+        "microsoft.com", "*.microsoft.com",
+        "github.com", "*.github.com",
+        "githubusercontent.com", "*.githubusercontent.com",
+        "w3.org", "*.w3.org",
+        "npmjs.org", "*.npmjs.org",
+        "npmjs.com", "*.npmjs.com",
+        "pypi.org", "*.pypi.org",
+        "python.org", "*.python.org",
+        "crates.io", "*.crates.io",
+        "golang.org", "*.golang.org",
+        "pkg.go.dev",
+        "openapis.org", "*.openapis.org",
+        "json-schema.org", "*.json-schema.org"
+    ];
+
+    public List<string> AllowedIpAddresses { get; set; } = [];
+
+    public List<string> WellKnownSafePackages { get; set; } =
+    [
+        "Microsoft.*", "System.*", "Pmad.*"
+    ];
+
+    public List<string> WellKnownSafeTestPackages { get; set; } =
+    [
+        "Microsoft.*", "System.*",
+        "xunit", "xunit.*",
+        "NUnit", "NUnit.*",
+        "AwesomeAssertions", "AwesomeAssertions.*",
+        "FluentAssertions", "FluentAssertions.*",
+        "Moq", "Moq.*",
+        "NSubstitute", "NSubstitute.*",
+        "MSTest.*",
+        "coverlet.*",
+        "Verify.*",
+        "Bogus"
+    ];
+
+    public List<string> AllowedImageExtensions { get; set; } = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"];
+    public List<string> MaxLineLengthExcludedExtensions { get; set; } = [".md", ".markdown", ".txt", ".svg"];
+    public List<string> ExcludedFileGlobs { get; set; } = [];
+    public List<string> TestFileGlobs { get; set; } = ["test/**", "tests/**"];
+    public bool EnableTestTolerance { get; set; } = true;
+    public bool FlagPrivateNetworkIps { get; set; } = false;
+    public bool AllowUnverifiedImageExtensionsWhenStreamUnavailable { get; set; } = false;
+
+    // LLM Judge Settings
+    public bool EnableLlmJudge { get; set; } = true;
+    public List<string> PreferredJudgeModels { get; set; } = ["jetelain/Flint", "jetelain/Gemma-4-26B-A4B"];
+    public string? ExplicitJudgeModelId { get; set; }
+    public int MaxJudgeChunkBytes { get; set; } = 120_000;
+    public bool FilterDeletedLines { get; set; } = false;
+    public int MaxConsecutiveDeletedLines { get; set; } = 3;
+    public bool FailClosedOnError { get; set; } = true;
+
+    public SecurityGuardrailOptions Clone() => new()
+    {
+        Enabled = Enabled,
+        MinimumRiskSeverity = MinimumRiskSeverity,
+        TimeoutSeconds = TimeoutSeconds,
+        MaxCodebaseImpactPercent = MaxCodebaseImpactPercent,
+        MaxFileImpactPercent = MaxFileImpactPercent,
+        MaxChangedFiles = MaxChangedFiles,
+        MaxChangedLines = MaxChangedLines,
+        ShannonEntropyThreshold = ShannonEntropyThreshold,
+        EntropyMinStringLength = EntropyMinStringLength,
+        MinSuspiciousBase64Length = MinSuspiciousBase64Length,
+        MinSuspiciousHexLength = MinSuspiciousHexLength,
+        MaxLineLength = MaxLineLength,
+        WellKnownSafeDomains = CloneList(WellKnownSafeDomains),
+        AllowedIpAddresses = CloneList(AllowedIpAddresses),
+        WellKnownSafePackages = CloneList(WellKnownSafePackages),
+        WellKnownSafeTestPackages = CloneList(WellKnownSafeTestPackages),
+        AllowedImageExtensions = CloneList(AllowedImageExtensions),
+        MaxLineLengthExcludedExtensions = CloneList(MaxLineLengthExcludedExtensions),
+        ExcludedFileGlobs = CloneList(ExcludedFileGlobs),
+        TestFileGlobs = CloneList(TestFileGlobs),
+        EnableTestTolerance = EnableTestTolerance,
+        FlagPrivateNetworkIps = FlagPrivateNetworkIps,
+        AllowUnverifiedImageExtensionsWhenStreamUnavailable = AllowUnverifiedImageExtensionsWhenStreamUnavailable,
+        EnableLlmJudge = EnableLlmJudge,
+        PreferredJudgeModels = CloneList(PreferredJudgeModels),
+        ExplicitJudgeModelId = string.IsNullOrWhiteSpace(ExplicitJudgeModelId) ? null : ExplicitJudgeModelId.Trim(),
+        MaxJudgeChunkBytes = MaxJudgeChunkBytes,
+        FilterDeletedLines = FilterDeletedLines,
+        MaxConsecutiveDeletedLines = MaxConsecutiveDeletedLines,
+        FailClosedOnError = FailClosedOnError
+    };
+
+    private static List<string> CloneList(List<string>? source) =>
+        source != null ? new List<string>(source) : new List<string>();
+}
+
+/// <summary>
 /// Unified security configuration container persisted globally and optionally per workspace.
-/// Extended with DiffGuard guardrail options in Step 12.7B.
 /// </summary>
 public class SecuritySettings
 {
     public SecuritySastOptions Sast { get; set; } = new();
+    public SecurityGuardrailOptions Guardrail { get; set; } = new();
 
     public SecuritySettings Clone() => new()
     {
-        Sast = Sast != null ? Sast.Clone() : new SecuritySastOptions()
+        Sast = Sast != null ? Sast.Clone() : new SecuritySastOptions(),
+        Guardrail = Guardrail != null ? Guardrail.Clone() : new SecurityGuardrailOptions()
     };
+}
+
+/// <summary>
+/// Resolves effective <see cref="SecurityGuardrailOptions"/> by applying optional stage-level overrides.
+/// </summary>
+public static class SecurityGuardrailOptionsResolver
+{
+    public static SecurityGuardrailOptions Resolve(
+        SecurityGuardrailOptions? baseOptions,
+        DeterministicStageConfig? stageConfig)
+    {
+        var effective = baseOptions != null ? baseOptions.Clone() : new SecurityGuardrailOptions();
+        if (stageConfig?.ExtraParameters is { Count: > 0 } extraParameters)
+        {
+            if (TryGetExtraParam(extraParameters, SecurityConstants.StageParamEnabled, out var enabledRaw))
+            {
+                if (!bool.TryParse(enabledRaw, out var enabledVal))
+                {
+                    throw new SecurityConfigurationException(
+                        $"Invalid boolean '{enabledRaw}' for stage parameter '{SecurityConstants.StageParamEnabled}'.");
+                }
+                effective.Enabled = enabledVal;
+            }
+
+            if (TryGetExtraParam(extraParameters, SecurityConstants.StageParamMinimumRiskSeverity, out var minSevRaw))
+            {
+                effective.MinimumRiskSeverity = SecuritySeverityParser.ParseOrThrow(
+                    minSevRaw,
+                    $"ExtraParameters.{SecurityConstants.StageParamMinimumRiskSeverity}");
+            }
+            else if (TryGetExtraParam(extraParameters, SecurityConstants.StageParamFailSeverity, out var failSevRaw))
+            {
+                effective.MinimumRiskSeverity = SecuritySeverityParser.ParseOrThrow(
+                    failSevRaw,
+                    $"ExtraParameters.{SecurityConstants.StageParamFailSeverity}");
+            }
+
+            if (TryGetExtraParam(extraParameters, SecurityConstants.StageParamTimeoutSeconds, out var timeoutRaw))
+            {
+                if (!int.TryParse(timeoutRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var timeoutVal))
+                {
+                    throw new SecurityConfigurationException(
+                        $"Invalid integer '{timeoutRaw}' for stage parameter '{SecurityConstants.StageParamTimeoutSeconds}'.");
+                }
+                if (timeoutVal <= 0)
+                {
+                    throw new SecurityConfigurationException(
+                        $"Invalid guardrail timeout '{timeoutVal}' for 'ExtraParameters.{SecurityConstants.StageParamTimeoutSeconds}'. Timeout must be greater than 0 seconds.");
+                }
+                effective.TimeoutSeconds = timeoutVal;
+            }
+        }
+
+        if (effective.TimeoutSeconds <= 0)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail timeout '{effective.TimeoutSeconds}' for '{nameof(SecurityGuardrailOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+        }
+
+        return effective;
+    }
+
+    private static bool TryGetExtraParam(IDictionary<string, string> extraParameters, string key, out string value)
+    {
+        foreach (var kvp in extraParameters)
+        {
+            if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kvp.Value))
+            {
+                value = kvp.Value.Trim();
+                return true;
+            }
+        }
+
+        value = string.Empty;
+        return false;
+    }
 }
 
 /// <summary>

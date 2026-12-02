@@ -269,7 +269,8 @@ public class WorkflowSpecIntegrationTests
         Func<string, string?, CommandResult>? execHandler = null,
         IGitWorkspaceManager? gitManagerOverride = null,
         IOperationsControlService? opsControlOverride = null,
-        ITaskCancellationManager? cancellationManagerOverride = null)
+        ITaskCancellationManager? cancellationManagerOverride = null,
+        IDiffRiskScanner? diffRiskScannerOverride = null)
     {
         var (dbContext, connection, seededId) = CreateSeededDatabase(targetSeed);
 
@@ -396,7 +397,28 @@ public class WorkflowSpecIntegrationTests
                 null));
         services.AddSingleton<IDevSkimSastRunner>(devSkimMock.Object);
 
+        var diffRiskScannerMock = new Mock<IDiffRiskScanner>();
+        diffRiskScannerMock
+            .Setup(r => r.ScanAsync(It.IsAny<DiffGuardScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DiffGuardScanRequest req, CancellationToken _) => new DiffGuardScanResult(
+                new SecurityScannerReport
+                {
+                    Source = SecurityFindingSource.DiffGuardStatic,
+                    ScannerName = SecurityConstants.DiffGuardScannerName,
+                    Status = SecurityScanStatus.Passed,
+                    StageId = req.StageId,
+                    BlockingCount = 0,
+                    AdvisoryCount = 0,
+                    ScannedFilesCount = 0,
+                    DurationMs = 5,
+                    MarkdownSummary = "Clean"
+                },
+                "diffguard --base main --head HEAD",
+                string.Empty));
+        services.AddSingleton<IDiffRiskScanner>(diffRiskScannerOverride ?? diffRiskScannerMock.Object);
+
         var securitySettingsMock = new Mock<ISecuritySettingsService>();
+        securitySettingsMock.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
         securitySettingsMock
             .Setup(s => s.ResolveEffectiveSastOptions(
                 It.IsAny<int?>(),
@@ -2447,6 +2469,94 @@ Build FAILED.
         var failedTask = await dbContext.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == task.Id);
         Assert.NotNull(failedTask);
         Assert.Equal(TaskOverallStatus.Failed, failedTask.Status);
+    }
+
+    [Fact]
+    public async Task PostReviewVerification_ExecutesSastBeforeSecurityGuardrail_PersistsToolResultMetadata_AndDowngradesAutoMergeOnRisk()
+    {
+        var blockingScanner = new Mock<IDiffRiskScanner>();
+        blockingScanner
+            .Setup(r => r.ScanAsync(It.IsAny<DiffGuardScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DiffGuardScanRequest req, CancellationToken _) => new DiffGuardScanResult(
+                new SecurityScannerReport
+                {
+                    Source = SecurityFindingSource.DiffGuardStatic,
+                    ScannerName = SecurityConstants.DiffGuardScannerName,
+                    Status = SecurityScanStatus.Failed,
+                    StageId = req.StageId,
+                    BlockingCount = 1,
+                    AdvisoryCount = 0,
+                    ScannedFilesCount = 1,
+                    DurationMs = 15,
+                    Findings =
+                    [
+                        new SecurityFinding
+                        {
+                            Source = SecurityFindingSource.DiffGuardLlmJudge,
+                            RuleId = "LLM-BACKDOOR-001",
+                            Category = SecurityFindingCategory.BackdoorPattern,
+                            Severity = SecurityFindingSeverity.Critical,
+                            Disposition = SecurityFindingDisposition.HumanReviewRequired,
+                            FilePath = "src/Auth.cs",
+                            StartLine = 12,
+                            Message = "Suspicious backdoor condition"
+                        }
+                    ],
+                    MarkdownSummary = "### DiffGuard\n1 risk requiring human review"
+                },
+                "diffguard --base main --head HEAD",
+                string.Empty));
+
+        await using var env = CreateWorkflowEnvironment(targetSeed: 1200079, diffRiskScannerOverride: blockingScanner.Object);
+        var (orchestrator, dbContext, connection, workspace, mockLlm, jobQueue) = env;
+
+        var task = new ForgeTask
+        {
+            WorkspaceId = workspace.Id,
+            Title = "Stage 6 SAST + DiffGuard integration",
+            Description = "Verify Stage 6 order, metadata persistence, and auto-merge downgrade",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.CodeReviewAndFix,
+            BaseBranch = "main",
+            MergeMode = MergeMode.Automatic
+        };
+        dbContext.Tasks.Add(task);
+        await dbContext.SaveChangesAsync();
+
+        mockLlm.StreamHandler = (ctx, msgs, opts) => ToAsyncEnumerable("<approved>\nLooks clean.\n</approved>");
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var readyTask = await dbContext.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == task.Id);
+        Assert.NotNull(readyTask);
+        Assert.Equal(TaskOverallStatus.Ready, readyTask!.Status);
+        Assert.Equal(MergeMode.ManualReviewRequired, readyTask.MergeMode);
+
+        var securityReport = TaskSecurityReportExtractor.Extract(readyTask);
+        Assert.NotNull(securityReport.GuardrailReport);
+        Assert.True(securityReport.GuardrailReport!.AutoMergeDowngraded);
+        Assert.Equal(1, securityReport.GuardrailReport.BlockingCount);
+
+        var stage6Convs = await dbContext.Conversations
+            .Include(c => c.Turns)
+            .Where(c => c.TaskId == task.Id && c.StageId == StandardStageIds.PostReviewVerification)
+            .ToListAsync();
+        var stage6Conv = Assert.Single(stage6Convs);
+        var toolResults = stage6Conv.Turns
+            .Where(t => t.Role == StageTurnRole.ToolResult)
+            .OrderBy(t => t.TurnIndex)
+            .ToList();
+
+        var sastIndex = toolResults.FindIndex(t => t.ToolName == $"{StandardStageIds.PostReviewVerification}-{DeterministicStageConstants.SastSubStage}");
+        var guardrailIndex = toolResults.FindIndex(t => t.ToolName == $"{StandardStageIds.PostReviewVerification}-{DeterministicStageConstants.SecurityGuardrailSubStage}");
+        Assert.True(sastIndex >= 0, "Expected Stage 6 sast ToolResult turn");
+        Assert.True(guardrailIndex > sastIndex, "Expected Stage 6 security-guardrail ToolResult turn after sast");
+
+        var guardrailReport = SecurityTurnMetadataSerializer.TryDeserialize(toolResults[guardrailIndex].MetadataJson);
+        Assert.NotNull(guardrailReport);
+        Assert.Equal(SecurityScanStatus.Failed, guardrailReport!.Status);
+        Assert.Equal(SecurityConstants.DiffGuardScannerName, guardrailReport.ScannerName);
+        Assert.Equal("LLM-BACKDOOR-001", Assert.Single(guardrailReport.Findings).RuleId);
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(string text)

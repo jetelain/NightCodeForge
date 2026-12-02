@@ -32,7 +32,8 @@ public sealed record SarifRun(
     string? ToolName,
     string? ToolVersion,
     IReadOnlyDictionary<string, SarifRuleMetadata> Rules,
-    IReadOnlyList<SarifResult> Results);
+    IReadOnlyList<SarifResult> Results,
+    IReadOnlyDictionary<string, string>? Properties = null);
 
 public sealed record SarifDocument(IReadOnlyList<SarifRun> Runs);
 
@@ -181,7 +182,8 @@ public static partial class Sarif210Parser
             }
         }
 
-        return new SarifRun(toolName, toolVersion, rules, results);
+        var (_, runProperties) = ExtractPropertiesAndTags(runEl);
+        return new SarifRun(toolName, toolVersion, rules, results, runProperties);
     }
 
     private static void CollectRules(JsonElement componentEl, IDictionary<string, SarifRuleMetadata> rules)

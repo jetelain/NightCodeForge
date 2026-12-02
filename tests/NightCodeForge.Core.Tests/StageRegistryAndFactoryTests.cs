@@ -65,7 +65,10 @@ public class StageRegistryAndFactoryTests
         _serviceProvider.AddService<IAgentActivityStreamer>(new Mock<IAgentActivityStreamer>().Object);
         _serviceProvider.AddService<ITaskRepository>(new Mock<ITaskRepository>().Object);
         _serviceProvider.AddService<IDevSkimSastRunner>(new Mock<IDevSkimSastRunner>().Object);
-        _serviceProvider.AddService<ISecuritySettingsService>(new Mock<ISecuritySettingsService>().Object);
+        _serviceProvider.AddService<IDiffRiskScanner>(new Mock<IDiffRiskScanner>().Object);
+        var mockSecuritySettings = new Mock<ISecuritySettingsService>();
+        mockSecuritySettings.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
+        _serviceProvider.AddService<ISecuritySettingsService>(mockSecuritySettings.Object);
         _registry = new WorkflowStageRegistry();
         _factory = new WorkflowStageFactory(_registry, _serviceProvider);
     }
@@ -80,6 +83,7 @@ public class StageRegistryAndFactoryTests
         Assert.Contains("deterministic-test", registered);
         Assert.Contains("deterministic-test-with-coverage", registered);
         Assert.Contains("deterministic-sast", registered);
+        Assert.Contains("deterministic-security-guardrail", registered);
         Assert.Contains("deterministic-ratchet", registered);
         Assert.Contains("deterministic-composite", registered);
         Assert.Contains("deterministic-script", registered);
@@ -91,6 +95,7 @@ public class StageRegistryAndFactoryTests
     [InlineData("deterministic-test", typeof(DeterministicTestStage))]
     [InlineData("deterministic-test-with-coverage", typeof(DeterministicTestWithCoverageGate))]
     [InlineData("deterministic-sast", typeof(DeterministicSastStage))]
+    [InlineData("deterministic-security-guardrail", typeof(DeterministicSecurityGuardrailStage))]
     [InlineData("deterministic-ratchet", typeof(DeterministicWarningRatchetStage))]
     [InlineData("deterministic-composite", typeof(CompositeDeterministicStage))]
     [InlineData("deterministic-script", typeof(DeterministicScriptStage))]

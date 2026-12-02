@@ -70,7 +70,8 @@ public class CompanionToolInstallerTests
         Assert.Contains("tool install -g Pmad.MarkdownFetch", installCommands);
         Assert.Contains("tool install -g Pmad.CodeCondenser", installCommands);
         Assert.Contains("tool install -g Microsoft.CST.DevSkim.CLI", installCommands);
-        Assert.Equal(4, installCommands.Count);
+        Assert.Contains("tool install -g Pmad.DiffGuard", installCommands);
+        Assert.Equal(5, installCommands.Count);
     }
 
     [Fact]
@@ -92,10 +93,11 @@ public class CompanionToolInstallerTests
         var installer = CreateInstaller();
         await installer.EnsureToolsInstalledAsync("node", useWsl: true, wslDistribution: "Ubuntu");
 
-        // node stack gets universal tools (Pmad.MarkdownFetch + Microsoft.CST.DevSkim.CLI)
-        Assert.Equal(2, installCommands.Count);
+        // node stack gets universal tools (Pmad.MarkdownFetch + Microsoft.CST.DevSkim.CLI + Pmad.DiffGuard)
+        Assert.Equal(3, installCommands.Count);
         Assert.Contains("-d Ubuntu dotnet tool install -g Pmad.MarkdownFetch", installCommands);
         Assert.Contains("-d Ubuntu dotnet tool install -g Microsoft.CST.DevSkim.CLI", installCommands);
+        Assert.Contains("-d Ubuntu dotnet tool install -g Pmad.DiffGuard", installCommands);
     }
 
     [Fact]
@@ -103,7 +105,7 @@ public class CompanionToolInstallerTests
     {
         _processRunnerMock
             .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments == "tool list -g"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\npmad.csharpnav  1.2.0        csnav\nmarkdownfetch   0.9.0        mdfetch\npmad.codecondenser 1.0.0 codecondenser\nmicrosoft.cst.devskim.cli 1.0.0 devskim\n", ""));
+            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\npmad.csharpnav  1.2.0        csnav\nmarkdownfetch   0.9.0        mdfetch\npmad.codecondenser 1.0.0 codecondenser\nmicrosoft.cst.devskim.cli 1.0.0 devskim\npmad.diffguard 1.0.0 diffguard\n", ""));
 
         var installer = CreateInstaller();
 
@@ -151,6 +153,47 @@ public class CompanionToolInstallerTests
     }
 
     [Fact]
+    public async Task EnsureToolInstalledAsync_InstallsDiffGuard_OnHostAndWsl_AndRespectsAirGappedMode()
+    {
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments == "tool list -g"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\n", ""));
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe" && s.Arguments!.Contains("tool list -g")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\n", ""));
+
+        var hostInstalls = new List<string>();
+        var wslInstalls = new List<string>();
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments!.StartsWith("tool install -g")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                hostInstalls.Add(spec.Arguments!);
+                return new ProcessExecutionResult(0, "Installed", "");
+            });
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe" && s.Arguments!.Contains("tool install -g")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                wslInstalls.Add(spec.Arguments!);
+                return new ProcessExecutionResult(0, "Installed", "");
+            });
+
+        var airGapped = CreateInstaller(airGappedMode: true);
+        await airGapped.EnsureToolInstalledAsync("diffguard", useWsl: false);
+        await airGapped.EnsureToolInstalledAsync("diffguard", useWsl: true, wslDistribution: "Ubuntu");
+        Assert.Empty(hostInstalls);
+        Assert.Empty(wslInstalls);
+
+        var online = CreateInstaller(airGappedMode: false);
+        await online.EnsureToolInstalledAsync("diffguard", useWsl: false);
+        await online.EnsureToolInstalledAsync("diffguard", useWsl: true, wslDistribution: "Ubuntu");
+
+        Assert.Equal(["tool install -g Pmad.DiffGuard"], hostInstalls);
+        Assert.Equal(["-d Ubuntu dotnet tool install -g Pmad.DiffGuard"], wslInstalls);
+    }
+
+    [Fact]
     public async Task EnsureToolsInstalledAsync_DoesNotCacheFailure_AndRetriesOnNextCall()
     {
         _processRunnerMock
@@ -176,7 +219,7 @@ public class CompanionToolInstallerTests
         // First call fails to install devskim -> must NOT mark environment as cached
         await installer.EnsureToolsInstalledAsync("node", useWsl: false);
         var attemptsAfterFirst = installAttempts;
-        Assert.Equal(2, attemptsAfterFirst);
+        Assert.Equal(3, attemptsAfterFirst);
 
         // Second call must retry because first call did not succeed for all tools
         await installer.EnsureToolsInstalledAsync("node", useWsl: false);

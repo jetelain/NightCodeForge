@@ -303,4 +303,77 @@ public class SecuritySettingsServiceTests : IDisposable
         Assert.Equal(SecurityFindingSeverity.Critical, reloaded.GetSettings(9).Sast.FailSeverity);
         Assert.False(reloaded.HasWorkspaceOverride(10));
     }
+
+    [Fact]
+    public async Task GuardrailSettings_AddWellKnownDomain_AddWellKnownPackage_AndResetToDefaults_PersistCorrectly()
+    {
+        var service = CreateService();
+
+        await service.UpdateSettingsAsync(new SecuritySettings
+        {
+            Guardrail = new SecurityGuardrailOptions
+            {
+                MinimumRiskSeverity = SecurityFindingSeverity.High,
+                TimeoutSeconds = 420,
+                ExplicitJudgeModelId = "jetelain/Flint"
+            }
+        });
+
+        await service.AddWellKnownDomainAsync("API.Contoso.COM", workspaceId: 4);
+        await service.AddWellKnownDomainAsync("api.contoso.com", workspaceId: 4); // deduped
+        await service.AddWellKnownPackageAsync("Serilog.*", workspaceId: 4);
+        await service.AddWellKnownPackageAsync("serilog.*", workspaceId: 4); // deduped
+
+        var ws4 = service.GetSettings(4);
+        Assert.Contains("api.contoso.com", ws4.Guardrail.WellKnownSafeDomains);
+        Assert.Equal(1, ws4.Guardrail.WellKnownSafeDomains.Count(d => string.Equals(d, "api.contoso.com", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains("Serilog.*", ws4.Guardrail.WellKnownSafePackages);
+        Assert.Equal(1, ws4.Guardrail.WellKnownSafePackages.Count(p => string.Equals(p, "Serilog.*", StringComparison.OrdinalIgnoreCase)));
+
+        var reloaded = CreateService();
+        await reloaded.LoadSettingsAsync();
+        Assert.Equal(SecurityFindingSeverity.High, reloaded.GetSettings().Guardrail.MinimumRiskSeverity);
+        Assert.Equal(420, reloaded.GetSettings().Guardrail.TimeoutSeconds);
+        Assert.Contains("api.contoso.com", reloaded.GetSettings(4).Guardrail.WellKnownSafeDomains);
+
+        await reloaded.ResetToDefaultsAsync(workspaceId: 4);
+        Assert.False(reloaded.HasWorkspaceOverride(4));
+        Assert.DoesNotContain("api.contoso.com", reloaded.GetSettings(4).Guardrail.WellKnownSafeDomains);
+
+        await reloaded.ResetToDefaultsAsync(workspaceId: null);
+        Assert.Equal(SecurityFindingSeverity.Medium, reloaded.GetSettings().Guardrail.MinimumRiskSeverity);
+        Assert.Equal(WorkflowDefaults.DefaultSecurityGuardrailTimeoutSeconds, reloaded.GetSettings().Guardrail.TimeoutSeconds);
+    }
+
+    [Fact]
+    public async Task UpdateSettingsAsync_RejectsInvalidGuardrailThresholdsOrTimeout()
+    {
+        var service = CreateService();
+
+        await Assert.ThrowsAsync<SecurityConfigurationException>(() => service.UpdateSettingsAsync(new SecuritySettings
+        {
+            Guardrail = new SecurityGuardrailOptions { TimeoutSeconds = 0 }
+        }));
+
+        await Assert.ThrowsAsync<SecurityConfigurationException>(() => service.UpdateSettingsAsync(new SecuritySettings
+        {
+            Guardrail = new SecurityGuardrailOptions { MaxCodebaseImpactPercent = 150 }
+        }));
+
+        await Assert.ThrowsAsync<SecurityConfigurationException>(() => service.UpdateSettingsAsync(new SecuritySettings
+        {
+            Guardrail = new SecurityGuardrailOptions { MaxJudgeChunkBytes = 0 }
+        }));
+    }
+
+    [Fact]
+    public async Task AddWellKnownDomainAsync_WithNonPositiveWorkspaceId_ThrowsArgumentOutOfRangeExceptionImmediately()
+    {
+        var service = CreateService();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            service.AddWellKnownDomainAsync("localhost", workspaceId: 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            service.AddWellKnownPackageAsync("Pmad.*", workspaceId: -1));
+    }
 }

@@ -12,8 +12,19 @@ public static class SecurityConstants
     public const string DevSkimToolCommand = "devskim";
     public const string DevSkimPackageId = "Microsoft.CST.DevSkim.CLI";
 
+    public const string DiffGuardScannerName = "DiffGuard";
+    public const string DiffGuardToolCommand = "diffguard";
+    public const string DiffGuardPackageId = "Pmad.DiffGuard";
+
     public const string SastGateName = "sast";
+    public const string SecurityGuardrailGateName = "security-guardrail";
     public const string SecurityReportMetadataEnvelopeProperty = "SecurityReport";
+
+    public const string DiffGuardApiKeyEnvironmentVariable = "DIFFGUARD_API_KEY";
+    public const string WslEnvEnvironmentVariable = "WSLENV";
+    public const string LlmJudgeUnavailableRuleId = "LLM-JUDGE-UNAVAILABLE";
+    public const string DiffGuardProviderOllama = "ollama";
+    public const string DiffGuardProviderOpenAi = "openai";
 
     public const string SastGateStatusPassed = "passed";
     public const string SastGateStatusWarning = "warning";
@@ -39,6 +50,7 @@ public static class SecurityConstants
 
     public const string StageParamEnabled = "Enabled";
     public const string StageParamFailSeverity = "FailSeverity";
+    public const string StageParamMinimumRiskSeverity = "MinimumRiskSeverity";
     public const string StageParamIgnoreRules = "IgnoreRules";
     public const string StageParamIgnoreGlobs = "IgnoreGlobs";
     public const string StageParamAllowMissingTool = "AllowMissingTool";

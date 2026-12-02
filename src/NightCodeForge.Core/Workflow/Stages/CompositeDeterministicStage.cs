@@ -236,6 +236,7 @@ public class CompositeDeterministicStage : IWorkflowStage
             DeterministicStageConstants.TestWithCoverageSubStage => bag.Get<string>(PipelineDataBagKeys.CoverageCommand) ?? config?.CoverageCommand ?? WorkflowDefaults.DefaultCoverageTestCommand,
             DeterministicStageConstants.FormatSubStage => config?.FormatCommand ?? DeterministicStageConstants.DefaultFormatCommand,
             DeterministicStageConstants.SastSubStage => config?.SastCommand ?? DeterministicStageConstants.DefaultSastCommand,
+            DeterministicStageConstants.SecurityGuardrailSubStage => DeterministicStageConstants.DefaultSecurityGuardrailCommand,
             _ => bag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? subStage.DisplayName
         };
     }

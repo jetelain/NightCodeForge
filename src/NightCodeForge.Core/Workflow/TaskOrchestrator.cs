@@ -5,6 +5,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 
 namespace NightCodeForge.Core.Workflow;
@@ -500,6 +501,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                 // Start Conversation immediately for deterministic stages so Task Inspector tracks active run and progression in real-time
                 Conversation? deterministicConv = null;
                 bool deterministicConvFinalized = false;
+                string? deterministicFailureSummary = null;
                 IReadOnlyDictionary<int, Services.TaskBaselineEntry>? baselineSnapshot = null;
                 bool wasResumedStageRun = isResumedRun;
                 bool modifiedDuringPreResumeSync = false;
@@ -894,6 +896,13 @@ public class TaskOrchestrator : ITaskOrchestrator
                         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Failed, cancellationToken);
                         throw;
                     }
+                    catch (SecurityGuardrailExecutionException gex)
+                    {
+                        _logger.LogError(gex, "Security guardrail failed in stage '{StageId}' for task #{TaskId}. Failing fast without LLM loopback.", stage.StageId, taskId);
+                        cohortExitReason = CohortExitReason.Failed;
+                        deterministicFailureSummary = gex.Message;
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         _logger.LogError(ex, "Stage '{StageId}' failed with unhandled exception for task #{TaskId}", stage.StageId, taskId);
@@ -1094,7 +1103,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                             var status = isCancelled ? StageExecutionStatus.Cancelled : StageExecutionStatus.Failed;
                             var summary = isCancelled
                                 ? "Deterministic execution was cancelled."
-                                : "Deterministic execution terminated unexpectedly.";
+                                : (deterministicFailureSummary ?? "Deterministic execution terminated unexpectedly.");
 
                             await _taskRepository.CompleteConversationAsync(
                                 deterministicConv.Id,
@@ -2037,6 +2046,31 @@ public class TaskOrchestrator : ITaskOrchestrator
                         var diffStat = await _workspacePreparer.GenerateDiffStatSafeAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
                         pipelineContext.DataBag.Set(PipelineDataBagKeys.ReviewDiffStat, diffStat);
 
+                        var guardrailReport = pipelineContext.DataBag.Get<SecurityScannerReport>(PipelineDataBagKeys.SecurityGuardrailReport)
+                            ?? TaskSecurityReportExtractor.Extract(task).GuardrailReport;
+                        var autoMergeDowngraded = false;
+                        if (guardrailReport is { BlockingCount: > 0 } && task.MergeMode == MergeMode.Automatic)
+                        {
+                            task.MergeMode = MergeMode.ManualReviewRequired;
+                            autoMergeDowngraded = true;
+                            pipelineContext.DataBag.Set(
+                                PipelineDataBagKeys.SecurityGuardrailReport,
+                                guardrailReport with { AutoMergeDowngraded = true });
+
+                            var downgradeLogMessage =
+                                $"🛡️ Security guardrail detected {guardrailReport.BlockingCount} risk(s) requiring human review. Downgraded MergeMode from Automatic to ManualReviewRequired.";
+                            _logger.LogWarning("{Message} (Task #{TaskId})", downgradeLogMessage, task.Id);
+                            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                            {
+                                TaskId = task.Id,
+                                StageId = stage.StageId,
+                                Level = LogLevel.Warning,
+                                Source = AuditActors.TaskOrchestrator,
+                                Message = downgradeLogMessage,
+                                Timestamp = DateTime.UtcNow
+                            }, cancellationToken);
+                        }
+
                         if (task.MergeMode == MergeMode.Automatic)
                         {
                             _logger.LogInformation("ForgeTask #{TaskId} completed all stages with MergeMode.Automatic; executing auto-merge.", task.Id);
@@ -2098,9 +2132,11 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                             task.Status = TaskOverallStatus.Ready;
                             var hasResolvedConflict = pipelineContext.DataBag.Get<bool?>(PipelineDataBagKeys.HasResolvedConflict) == true;
-                            var readyReason = hasResolvedConflict
-                                ? ConflictResolutionConstants.AuditPostReviewVerificationPassedReopened
-                                : $"Pipeline completed all stages at '{stage.StageId}'. Status: {task.Status}";
+                            var readyReason = autoMergeDowngraded
+                                ? $"Security guardrail detected {guardrailReport!.BlockingCount} risk(s) requiring human review; downgraded MergeMode from Automatic to ManualReviewRequired. Status: {task.Status}"
+                                : (hasResolvedConflict
+                                    ? ConflictResolutionConstants.AuditPostReviewVerificationPassedReopened
+                                    : $"Pipeline completed all stages at '{stage.StageId}'. Status: {task.Status}");
 
                             await _taskRepository.UpdateWithHistoryAsync(
                                 task,
@@ -2278,6 +2314,55 @@ public class TaskOrchestrator : ITaskOrchestrator
             {
                 _logger.LogWarning(cex, "Failed to update active conversation and status during cancellation/pause for task #{TaskId}", taskId);
             }
+        }
+        catch (SecurityGuardrailExecutionException gex)
+        {
+            cohortExitReason = CohortExitReason.Failed;
+            _logger.LogError(gex, "ForgeTask #{TaskId} security guardrail failed in stage '{StageId}'. Failing fast without LLM loopback.", taskId, currentExecutingStage?.StageId);
+            try
+            {
+                await CloseActiveConversationsAsync(taskId, StageExecutionStatus.Failed, gex.Message, CancellationToken.None);
+
+                var failedTask = await _taskRepository.GetByIdAsync(taskId, CancellationToken.None);
+                if (failedTask != null &&
+                    failedTask.Status != TaskOverallStatus.Closed &&
+                    failedTask.Status != TaskOverallStatus.Rejected &&
+                    failedTask.Status != TaskOverallStatus.Cancelled)
+                {
+                    if (pipelineContext != null && task != null)
+                    {
+                        pipelineContext.SyncDataBagToTask();
+                        failedTask.PipelineDataJson = task.PipelineDataJson;
+                    }
+
+                    failedTask.Status = TaskOverallStatus.Failed;
+                    failedTask.IsWaitingForHuman = false;
+                    await _taskRepository.UpdateWithHistoryAsync(
+                        failedTask,
+                        dependsOn: null,
+                        changedBy: AuditActors.TaskOrchestrator,
+                        reason: gex.Message,
+                        cancellationToken: CancellationToken.None);
+                    await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(taskId, TaskOverallStatus.Failed, CancellationToken.None);
+                    await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(taskId, false, CancellationToken.None);
+                    await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, CancellationToken.None);
+                }
+
+                await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                {
+                    TaskId = taskId,
+                    StageId = currentExecutingStage?.StageId,
+                    Level = LogLevel.Error,
+                    Source = AuditActors.TaskOrchestrator,
+                    Message = gex.Message,
+                    Timestamp = DateTime.UtcNow
+                }, CancellationToken.None);
+            }
+            catch (Exception fallbackEx)
+            {
+                _logger.LogError(fallbackEx, "Failed recording security guardrail failure state for task #{TaskId}", taskId);
+            }
+            throw;
         }
         catch (Exception ex)
         {

@@ -86,6 +86,69 @@ public static class SecurityReportFormatter
         return sb.ToString().TrimEnd();
     }
 
+    public static string FormatGuardrailSummary(SecurityScannerReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        return report.Status switch
+        {
+            SecurityScanStatus.Disabled => "Security guardrail disabled",
+            SecurityScanStatus.Skipped => "Security guardrail skipped",
+            SecurityScanStatus.Failed =>
+                $"{report.BlockingCount} risk(s) requiring human review, {report.AdvisoryCount} advisory ({report.CodebaseImpactPercent:F1}% impact)",
+            SecurityScanStatus.Warning =>
+                $"0 blocking, {report.AdvisoryCount} advisory ({report.CodebaseImpactPercent:F1}% impact)",
+            _ => $"Clean (0 findings across {report.ScannedFilesCount} file(s), {report.CodebaseImpactPercent:F1}% impact)"
+        };
+    }
+
+    public static string FormatDiffGuardMarkdown(SecurityScannerReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"### {SecurityConstants.DiffGuardScannerName} Security Guardrail ({report.Status})");
+        sb.AppendLine();
+        sb.AppendLine($"- **Scanned diff files:** {report.ScannedFilesCount} (+{report.AddedLinesCount} / -{report.DeletedLinesCount} lines, {report.CodebaseImpactPercent:F1}% codebase impact)");
+        sb.AppendLine($"- **Findings:** {report.BlockingCount} human review required, {report.AdvisoryCount} advisory");
+        sb.AppendLine($"- **LLM Judge:** {(string.IsNullOrWhiteSpace(report.JudgeModelId) ? "Disabled / Unavailable" : report.JudgeModelId)}");
+        sb.AppendLine($"- **Duration:** {report.DurationMs:F0} ms");
+
+        if (!string.IsNullOrWhiteSpace(report.Notice))
+        {
+            sb.AppendLine($"- **Notice:** {report.Notice}");
+        }
+
+        if (report.Findings.Count == 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("No security guardrail findings detected.");
+            return sb.ToString().TrimEnd();
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("| Rule ID | Source | Severity | Disposition | Location | Message |");
+        sb.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- |");
+
+        foreach (var finding in report.Findings)
+        {
+            var location = string.IsNullOrWhiteSpace(finding.FilePath)
+                ? "(diff)"
+                : (finding.StartLine.HasValue ? $"{finding.FilePath}:{finding.StartLine.Value}" : finding.FilePath);
+            sb.AppendLine(
+                $"| `{EscapeTableCell(finding.RuleId)}` | {finding.Source} | {finding.Severity} | {finding.Disposition} | `{EscapeTableCell(location)}` | {EscapeTableCell(finding.Message)} |");
+        }
+
+        var totalFindings = report.BlockingCount + report.AdvisoryCount;
+        if (totalFindings > report.Findings.Count)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"*Showing {report.Findings.Count} of {totalFindings} total findings (capped at {SecurityConstants.MaxPersistedFindingsPerReport}).*");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
     private static string EscapeTableCell(string value)
     {
         if (string.IsNullOrWhiteSpace(value))

@@ -194,16 +194,56 @@ public class SecuritySettingsService : ISecuritySettingsService
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ruleId);
-        var normalizedRule = ruleId.Trim();
+        await AddAllowlistEntryAsync(
+            ruleId.Trim(),
+            settings => settings.Sast.IgnoreRules,
+            workspaceId,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task AddWellKnownDomainAsync(
+        string domain,
+        int? workspaceId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(domain);
+        await AddAllowlistEntryAsync(
+            domain.Trim().ToLowerInvariant(),
+            settings => settings.Guardrail.WellKnownSafeDomains,
+            workspaceId,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task AddWellKnownPackageAsync(
+        string packagePattern,
+        int? workspaceId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packagePattern);
+        await AddAllowlistEntryAsync(
+            packagePattern.Trim(),
+            settings => settings.Guardrail.WellKnownSafePackages,
+            workspaceId,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task AddAllowlistEntryAsync(
+        string normalizedValue,
+        Func<SecuritySettings, List<string>> targetSelector,
+        int? workspaceId,
+        CancellationToken cancellationToken)
+    {
+        ResolveStorageKey(workspaceId);
 
         SecuritySettings? updated = null;
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var settings = GetSettings(workspaceId);
-            if (!settings.Sast.IgnoreRules.Contains(normalizedRule, StringComparer.OrdinalIgnoreCase))
+            var list = targetSelector(settings);
+            if (!list.Contains(normalizedValue, StringComparer.OrdinalIgnoreCase))
             {
-                settings.Sast.IgnoreRules.Add(normalizedRule);
+                list.Add(normalizedValue);
                 updated = await UpdateSettingsCoreAsync(settings, workspaceId, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -327,6 +367,51 @@ public class SecuritySettingsService : ISecuritySettingsService
         {
             throw new SecurityConfigurationException(
                 $"Invalid SAST severity '{settings.Sast.FailSeverity}' for '{nameof(SecuritySastOptions.FailSeverity)}'.");
+        }
+
+        var g = settings.Guardrail;
+        if (g.TimeoutSeconds <= 0)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail timeout '{g.TimeoutSeconds}' for '{nameof(SecurityGuardrailOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+        }
+
+        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), g.MinimumRiskSeverity))
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail severity '{g.MinimumRiskSeverity}' for '{nameof(SecurityGuardrailOptions.MinimumRiskSeverity)}'.");
+        }
+
+        if (!double.IsFinite(g.MaxCodebaseImpactPercent) || g.MaxCodebaseImpactPercent <= 0 || g.MaxCodebaseImpactPercent > 100)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid '{nameof(SecurityGuardrailOptions.MaxCodebaseImpactPercent)}' value '{g.MaxCodebaseImpactPercent}'. Value must be in (0, 100].");
+        }
+
+        if (!double.IsFinite(g.MaxFileImpactPercent) || g.MaxFileImpactPercent <= 0 || g.MaxFileImpactPercent > 100)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid '{nameof(SecurityGuardrailOptions.MaxFileImpactPercent)}' value '{g.MaxFileImpactPercent}'. Value must be in (0, 100].");
+        }
+
+        if (g.MaxChangedFiles <= 0 || g.MaxChangedLines <= 0)
+        {
+            throw new SecurityConfigurationException(
+                "Blast radius limits (MaxChangedFiles and MaxChangedLines) must be greater than 0.");
+        }
+
+        if (!double.IsFinite(g.ShannonEntropyThreshold) || g.ShannonEntropyThreshold <= 0 ||
+            g.EntropyMinStringLength <= 0 || g.MinSuspiciousBase64Length <= 0 ||
+            g.MinSuspiciousHexLength <= 0 || g.MaxLineLength <= 0)
+        {
+            throw new SecurityConfigurationException(
+                "Payload and entropy thresholds must be positive.");
+        }
+
+        if (g.MaxJudgeChunkBytes <= 0 || g.MaxConsecutiveDeletedLines < 0)
+        {
+            throw new SecurityConfigurationException(
+                "LLM judge chunk limit must be positive and MaxConsecutiveDeletedLines must be non-negative.");
         }
     }
 

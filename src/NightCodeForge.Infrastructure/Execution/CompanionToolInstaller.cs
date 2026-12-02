@@ -30,6 +30,10 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         new(
             ToolCommand: SecurityConstants.DevSkimToolCommand,
             PackageId: SecurityConstants.DevSkimPackageId,
+            ApplicableStacks: new[] { CodeStack.Universal }),
+        new(
+            ToolCommand: SecurityConstants.DiffGuardToolCommand,
+            PackageId: SecurityConstants.DiffGuardPackageId,
             ApplicableStacks: new[] { CodeStack.Universal })
     };
 

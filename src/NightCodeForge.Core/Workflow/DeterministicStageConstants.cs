@@ -17,6 +17,7 @@ public static class DeterministicStageConstants
     public const string TestSubStage = "test";
     public const string TestWithCoverageSubStage = "test-with-coverage";
     public const string SastSubStage = "sast";
+    public const string SecurityGuardrailSubStage = "security-guardrail";
     public const string RatchetSubStage = "ratchet";
 
     public const string DefaultBuildCommand = "dotnet build --no-incremental";
@@ -24,6 +25,7 @@ public static class DeterministicStageConstants
     public const string DefaultTestCommand = "dotnet test --no-build";
     public const string DefaultCoverageCommand = "dotnet test --collect:\"XPlat Code Coverage\"";
     public const string DefaultSastCommand = "devskim analyze -I . -f sarif";
+    public const string DefaultSecurityGuardrailCommand = "diffguard";
 
     public const string CommandChainSeparator = " && ";
     public const string PrimingSectionHeaderPrefix = "=== [";

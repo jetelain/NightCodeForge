@@ -59,7 +59,7 @@ public class StandardWorkflowDefinitionsTests
 
         var postReviewGate = orderedStages[5];
         Assert.Contains(StandardStageIds.Implementation, postReviewGate.ConfigurationJson);
-        Assert.Contains("build,test-with-coverage,sast", postReviewGate.ConfigurationJson);
+        Assert.Contains("build,test-with-coverage,sast,security-guardrail", postReviewGate.ConfigurationJson);
 
         var taskReviewStage = orderedStages[0];
         Assert.Contains("standard", taskReviewStage.ConfigurationJson);
