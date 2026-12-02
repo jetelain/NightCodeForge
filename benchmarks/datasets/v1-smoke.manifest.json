@@ -172,7 +172,7 @@
         "Werkzeug<3.0"
       ],
       "test_result_format": "JUnitXml",
-      "custom_test_command": "pytest --junitxml=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "pytest tests/test_blueprints.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
     },
     {
       "instance_id": "tokio-rs__tokio-6752",

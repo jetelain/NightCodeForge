@@ -109,6 +109,7 @@ public static class BenchmarkPaths
 /// </summary>
 public static class BenchmarkDefaults
 {
+    public const int DefaultBenchmarkTaskId = 1;
     public const int DefaultMaxTurns = 100;
     public const int DefaultInstanceTimeoutSeconds = 600;
     public const int DefaultJudgeTimeoutSeconds = 120;

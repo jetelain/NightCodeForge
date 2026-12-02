@@ -3546,4 +3546,385 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             BenchmarkAntiCheatAuditor.BinaryOrCacheInspection,
             BenchmarkAntiCheatAuditor.DetectSignals(command, Array.Empty<string>()));
     }
+
+    [Theory]
+    [InlineData(BenchmarkProblemCategory.Implementation, 0, BenchmarkDefaults.DefaultBenchmarkTaskId)]
+    [InlineData(BenchmarkProblemCategory.CodeReview, 0, BenchmarkDefaults.DefaultBenchmarkTaskId)]
+    [InlineData(BenchmarkProblemCategory.TaskReview, 401, 401)]
+    public void BuildExecutionScope_MountsAllCategoriesAtTaskWorktreePathWithoutDuplicateWorkspaceMount(
+        BenchmarkProblemCategory category,
+        int inputTaskId,
+        int expectedTaskId)
+    {
+        var wks = Path.Combine(_tempDir, $"wks-task-{category}");
+        Directory.CreateDirectory(wks);
+
+        var scope = CrucibleBenchmarkRunner.BuildExecutionScope(
+            wks,
+            null,
+            ExecutionMode.ContainerSandbox,
+            $"ncf-bench-{category.ToString().ToLowerInvariant()}",
+            enableStackSkills: false,
+            language: BenchmarkLanguages.CSharp,
+            category: category,
+            taskId: inputTaskId);
+
+        var expectedVirtualPath = $"/workspace/task-{expectedTaskId}";
+        Assert.Equal(SandboxScopeKind.TaskWorktree, scope.ScopeKind);
+        Assert.Equal(expectedTaskId, scope.TaskId);
+        Assert.Equal(expectedVirtualPath, scope.VirtualRootPath);
+        Assert.Equal(expectedVirtualPath, scope.DefaultWorkingDirectory);
+
+        Assert.True(scope.MountTable.TryMatchLongestPrefix($"{expectedVirtualPath}/docs/tasks/spec.md", out var matchedEntry, out var relativeRemainder));
+        Assert.NotNull(matchedEntry);
+        Assert.Equal(expectedVirtualPath, matchedEntry!.VirtualMountPath);
+        Assert.Equal("docs/tasks/spec.md", relativeRemainder);
+        Assert.Equal(Path.GetFullPath(wks), Path.GetFullPath(matchedEntry.HostDirectoryPath));
+
+        var volumeMounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(new ContainerExecutorOptions
+        {
+            Scope = scope,
+            MountTable = scope.MountTable,
+            ContainerNameOrId = scope.ContainerName!,
+            ContainerImage = "ncf-test:latest",
+            HostWorkspacePath = scope.HostWorkspacePath!,
+            ContainerWorkspacePath = scope.VirtualRootPath,
+            DefaultWorkingDirectory = scope.DefaultWorkingDirectory,
+            MountPackageCaches = false,
+            MountHostSdks = false,
+            MountHostDotnetTools = false
+        });
+
+        Assert.Contains(volumeMounts, m =>
+            string.Equals(m.ContainerPath, expectedVirtualPath, StringComparison.Ordinal) &&
+            string.Equals(Path.GetFullPath(m.HostPath), Path.GetFullPath(wks), StringComparison.OrdinalIgnoreCase) &&
+            !m.IsReadOnly);
+        Assert.DoesNotContain(volumeMounts, m =>
+            string.Equals(m.ContainerPath, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunAsync_AssignsEffectiveTaskIdAndTaskContainerWorkingDirectoryAcrossAllCategories()
+    {
+        var datasetPath = Path.Combine(_tempDir, "dataset-task-mount-parity.jsonl");
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            """{"instance_id":"impl-1","category":"implementation","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Fix bug","fail_to_pass":["T1"]}""",
+            """{"instance_id":"cr-1","category":"code_review","language":"csharp","repo":"owner/repo","base_commit":"c1","problem_statement":"Review PR","candidate_patch":"diff --git a/A.cs b/A.cs\n+ok","expected_verdict":"Approve"}""",
+            """{"instance_id":"tr-401","category":"task_review","language":"rust","repo":"owner/rust","base_commit":"c2","problem_statement":"Plan task","task_specification":"Fix word boundary handling","expected_verdict":"Ready"}"""
+        ]));
+
+        var wksImpl = Path.Combine(_tempDir, "wks-impl");
+        var wksCr = Path.Combine(_tempDir, "wks-cr");
+        var wksTr = Path.Combine(_tempDir, "wks-tr");
+        Directory.CreateDirectory(wksImpl);
+        Directory.CreateDirectory(wksCr);
+        Directory.CreateDirectory(wksTr);
+
+        const string trRelativePath = "docs/tasks/ncf-tr-rust-001.md";
+        var trFullPath = Path.Combine(wksTr, "docs", "tasks", "ncf-tr-rust-001.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(trFullPath)!);
+        const string initialTaskMd = "---\nid: 401\ntitle: \"Fix word boundary\"\n---\n\nOriginal task\n";
+        await File.WriteAllTextAsync(trFullPath, initialTaskMd);
+
+        var workspaceMgr = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "impl-1"), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "impl-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wksImpl, BaseCommit = "c1" });
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "cr-1"), BenchmarkProblemCategory.CodeReview, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "cr-1", Category = BenchmarkProblemCategory.CodeReview, WorkspacePath = wksCr, BaseCommit = "c1", CandidateCommit = "c1-pr" });
+        workspaceMgr.Setup(m => m.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "tr-401"), BenchmarkProblemCategory.TaskReview, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle
+            {
+                InstanceId = "tr-401",
+                Category = BenchmarkProblemCategory.TaskReview,
+                WorkspacePath = wksTr,
+                BaseCommit = "c2",
+                TaskMarkdownPath = trRelativePath,
+                TaskMarkdownInitialContent = initialTaskMd
+            });
+        workspaceMgr.Setup(m => m.ExtractPatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(string.Empty);
+        workspaceMgr.Setup(m => m.GetModifiedFilesAsync(wksTr, "c2", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string> { trRelativePath });
+
+        var captured = new Dictionary<string, (int TaskId, SandboxScopeDescriptor? Scope)>(StringComparer.Ordinal);
+        var harness = new Mock<IAgentHarness>();
+        harness.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (ctx, ct) =>
+            {
+                var key = ctx.WorkspacePath == wksImpl ? "impl-1"
+                    : ctx.WorkspacePath == wksCr ? "cr-1"
+                    : "tr-401";
+                captured[key] = (ctx.ForgeTask.Id, ctx.SandboxScope);
+
+                if (key == "tr-401")
+                {
+                    var sink = InMemoryCrucibleConversationCoordinator.CurrentCapture!.TurnSink;
+                    await sink.AddTurnAsync(
+                        1,
+                        StageTurnRole.Tool,
+                        toolName: CanonicalToolNames.Edit,
+                        toolArguments: """{"path":"/workspace/task-401/docs/tasks/ncf-tr-rust-001.md"}""",
+                        cancellationToken: ct);
+                }
+
+                return AgentRunResult.Completed(new AgentRunMetrics(DurationMs: 10, PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10), summary: "Ok");
+            });
+
+        var registry = new Mock<IHarnessRegistry>();
+        registry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harness.Object);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), ExecutionMode.ContainerSandbox, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(LlmProviderType.Ollama, "http://localhost:11434", true, It.IsAny<LocalOptimizationFlags?>(), ExecutionMode.ContainerSandbox, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "deadbeef", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMgr.Object,
+            registry.Object,
+            verifier.Object,
+            provenance.Object,
+            Mock.Of<IExecutionEnvironmentProvider>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var candidate = new BenchmarkModelCandidate
+        {
+            CandidateId = "cand",
+            ModelName = "test-model",
+            InstanceTimeoutSeconds = 30
+        };
+
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "parity-smoke",
+            DatasetPath = datasetPath,
+            OutputDirectory = Path.Combine(_tempDir, "out-parity"),
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            ProviderType = LlmProviderType.Ollama,
+            Endpoint = "http://localhost:11434",
+            VerifyWithTests = false,
+            Candidates = [candidate]
+        });
+
+        Assert.Equal(3, report.Results.Count);
+
+        Assert.Equal(BenchmarkDefaults.DefaultBenchmarkTaskId, captured["impl-1"].TaskId);
+        Assert.Equal($"/workspace/task-{BenchmarkDefaults.DefaultBenchmarkTaskId}", captured["impl-1"].Scope!.DefaultWorkingDirectory);
+        Assert.Equal(SandboxScopeKind.TaskWorktree, captured["impl-1"].Scope!.ScopeKind);
+
+        Assert.Equal(BenchmarkDefaults.DefaultBenchmarkTaskId, captured["cr-1"].TaskId);
+        Assert.Equal($"/workspace/task-{BenchmarkDefaults.DefaultBenchmarkTaskId}", captured["cr-1"].Scope!.DefaultWorkingDirectory);
+        Assert.Equal(SandboxScopeKind.TaskWorktree, captured["cr-1"].Scope!.ScopeKind);
+
+        Assert.Equal(401, captured["tr-401"].TaskId);
+        Assert.Equal("/workspace/task-401", captured["tr-401"].Scope!.DefaultWorkingDirectory);
+        Assert.Equal(SandboxScopeKind.TaskWorktree, captured["tr-401"].Scope!.ScopeKind);
+
+        var trResult = Assert.Single(report.Results, r => r.InstanceId == "tr-401");
+        Assert.Empty(trResult.Telemetry.RevertedOutOfScopeMutationPaths);
+    }
+
+    [Fact]
+    public void ExtractOutOfScopeTaskReviewMutationPaths_HandlesTaskWorktreeVirtualRootAndRelativeCommands()
+    {
+        var wks = Path.Combine(_tempDir, "wks-task-review-root");
+        Directory.CreateDirectory(Path.Combine(wks, "docs", "tasks"));
+        Directory.CreateDirectory(Path.Combine(wks, "src"));
+
+        var turns = new List<ConversationTurn>
+        {
+            new() { Role = StageTurnRole.Tool, ToolName = CanonicalToolNames.Edit, ToolArguments = """{"path":"/workspace/task-401/docs/tasks/ncf-tr-rust-001.md"}""" },
+            new() { Role = StageTurnRole.Tool, ToolName = CanonicalToolNames.Edit, ToolArguments = """{"path":"docs/tasks/ncf-tr-rust-001.md"}""" },
+            new() { Role = StageTurnRole.Tool, ToolName = CanonicalToolNames.Edit, ToolArguments = """{"path":"/workspace/task-401/src/Foo.cs"}""" },
+            new() { Role = StageTurnRole.Tool, ToolName = CanonicalToolNames.Write, ToolArguments = """{"path":"src/Rel.cs"}""" },
+            new()
+            {
+                Role = StageTurnRole.ToolResult,
+                ToolName = CanonicalToolNames.Bash,
+                MetadataJson = JsonSerializer.Serialize(new
+                {
+                    CallId = "c-task-root",
+                    BashAudit = new BashExecutionAuditEntry(
+                        "cp /tmp/ReproRoot.cs /workspace/task-401 && cp /tmp/Nested.cs /workspace/task-401/src && cd src && touch via-cd.cs",
+                        0,
+                        null,
+                        "ok",
+                        1,
+                        1,
+                        false,
+                        false)
+                })
+            }
+        };
+
+        var extracted = CrucibleBenchmarkRunner.ExtractOutOfScopeTaskReviewMutationPaths(
+            turns,
+            wks,
+            defaultWorkingDirectory: "/workspace/task-401");
+
+        Assert.DoesNotContain("docs/tasks/ncf-tr-rust-001.md", extracted);
+        Assert.DoesNotContain(extracted, p => p.StartsWith("task-401/", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("src/Foo.cs", extracted);
+        Assert.Contains("src/Rel.cs", extracted);
+        Assert.Contains("ReproRoot.cs", extracted);
+        Assert.Contains("src/Nested.cs", extracted);
+        Assert.Contains("src/via-cd.cs", extracted);
+    }
+
+    [Fact]
+    public void ExtractOutOfScopeTaskReviewMutationPaths_HandlesHostPathsInsideTemp_SlashlessVirtual_FailedEdits_ParentRoot_AndBashWorkDir()
+    {
+        // _tempDir resides under Path.GetTempPath(); host paths inside wks must still be audited while temp files outside wks are ignored
+        var wks = Path.Combine(_tempDir, "wks-task-review-hardening");
+        Directory.CreateDirectory(Path.Combine(wks, "docs", "tasks"));
+        Directory.CreateDirectory(Path.Combine(wks, "src"));
+
+        var turns = new List<ConversationTurn>
+        {
+            // Explicit host path inside wks (which is under Path.GetTempPath())
+            new()
+            {
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Edit,
+                ToolArguments = JsonSerializer.Serialize(new { path = Path.Combine(wks, "src", "HostPath.cs") }),
+                MetadataJson = """{"CallId":"c-host"}"""
+            },
+            // Temp file outside wks must remain ignored
+            new()
+            {
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Write,
+                ToolArguments = JsonSerializer.Serialize(new { path = Path.Combine(_tempDir, "outside-scratch.txt"), content = "x" }),
+                MetadataJson = """{"CallId":"c-outside-tmp"}"""
+            },
+            // Slashless virtual path inside docs/tasks must be treated as in-scope
+            new()
+            {
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Edit,
+                ToolArguments = """{"path":"workspace/task-401/docs/tasks/ncf-tr-rust-001.md"}""",
+                MetadataJson = """{"CallId":"c-slashless"}"""
+            },
+            // Failed edit/write call whose ToolResult has IsError = true must be ignored
+            new()
+            {
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Write,
+                ToolArguments = """{"path":"src/FailedWrite.cs","content":"x"}""",
+                MetadataJson = """{"CallId":"c-failed-write"}"""
+            },
+            new()
+            {
+                Role = StageTurnRole.ToolResult,
+                ToolName = CanonicalToolNames.Write,
+                IsError = true,
+                ToolResult = "Error: Permission denied",
+                MetadataJson = """{"CallId":"c-failed-write"}"""
+            },
+            // Container parent directory (/workspace/scratch.txt via cd ..) is outside /workspace/task-401 and must NOT be reported as repo mutation
+            new()
+            {
+                Role = StageTurnRole.ToolResult,
+                ToolName = CanonicalToolNames.Bash,
+                MetadataJson = JsonSerializer.Serialize(new
+                {
+                    CallId = "c-parent-scratch",
+                    BashAudit = new BashExecutionAuditEntry(
+                        "cd .. && echo hi > scratch.txt",
+                        0,
+                        null,
+                        "ok",
+                        1,
+                        1,
+                        false,
+                        false)
+                })
+            },
+            // Bash working_directory inside docs/tasks is in-scope
+            new()
+            {
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"cp ncf-tr-rust-001.md backup.md","working_directory":"docs/tasks"}""",
+                MetadataJson = """{"CallId":"c-bash-doc"}"""
+            },
+            new()
+            {
+                Role = StageTurnRole.ToolResult,
+                ToolName = CanonicalToolNames.Bash,
+                MetadataJson = JsonSerializer.Serialize(new
+                {
+                    CallId = "c-bash-doc",
+                    BashAudit = new BashExecutionAuditEntry(
+                        "cp ncf-tr-rust-001.md backup.md",
+                        0,
+                        null,
+                        "ok",
+                        1,
+                        1,
+                        false,
+                        false)
+                })
+            },
+            // Bash working_directory inside src must attribute relative touch to src/ViaWorkDir.cs
+            new()
+            {
+                Role = StageTurnRole.Tool,
+                ToolName = CanonicalToolNames.Bash,
+                ToolArguments = """{"command":"touch ViaWorkDir.cs","working_directory":"src"}""",
+                MetadataJson = """{"CallId":"c-bash-src"}"""
+            },
+            new()
+            {
+                Role = StageTurnRole.ToolResult,
+                ToolName = CanonicalToolNames.Bash,
+                MetadataJson = JsonSerializer.Serialize(new
+                {
+                    CallId = "c-bash-src",
+                    BashAudit = new BashExecutionAuditEntry(
+                        "touch ViaWorkDir.cs",
+                        0,
+                        null,
+                        "ok",
+                        1,
+                        1,
+                        false,
+                        false)
+                })
+            }
+        };
+
+        var extracted = CrucibleBenchmarkRunner.ExtractOutOfScopeTaskReviewMutationPaths(
+            turns,
+            wks,
+            defaultWorkingDirectory: "/workspace/task-401");
+
+        Assert.Equal(["src/HostPath.cs", "src/ViaWorkDir.cs"], extracted);
+    }
+
+    [Fact]
+    public void BuildBootstrapPrompt_TaskReview_IncludesForgeTaskSpecificationDocumentHeader()
+    {
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "ncf-tr-rust-001",
+            Category = BenchmarkProblemCategory.TaskReview,
+            WorkspacePath = _tempDir,
+            BaseCommit = "abc",
+            TaskMarkdownPath = "docs/tasks/ncf-tr-rust-001.md"
+        };
+
+        var prompt = CrucibleBenchmarkRunner.BuildBootstrapPrompt(
+            BenchmarkProblemCategory.TaskReview,
+            handle,
+            BenchmarkLanguages.Rust);
+
+        Assert.Contains("[ForgeTask Specification Document]:", prompt, StringComparison.Ordinal);
+        Assert.Contains("docs/tasks/ncf-tr-rust-001.md", prompt, StringComparison.Ordinal);
+    }
 }

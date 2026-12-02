@@ -35,6 +35,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
     [GeneratedRegex(@"\bcodecondenser\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CodeCondenserInvocationRegex();
 
+    [GeneratedRegex(@"^/workspace/task-\d+(?:/(?<rel>.*))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TaskWorktreeVirtualPathRegex();
+
     private static readonly JsonSerializerOptions ReportJsonOptions = new()
     {
         WriteIndented = true,
@@ -459,10 +462,11 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             };
             BenchmarkStagePolicyResolver.ConfigureWorkspaceSkills(ephemeralWorkspace, candidate.EnableStackSkills, instance.Language);
 
-            var (taskId, taskTitle) = ResolveEphemeralTaskMetadata(instance, category, workspace, _logger);
+            var (resolvedTaskId, taskTitle) = ResolveEphemeralTaskMetadata(instance, category, workspace, _logger);
+            int effectiveTaskId = ResolveEffectiveBenchmarkTaskId(resolvedTaskId);
             var ephemeralTask = new ForgeTask
             {
-                Id = taskId,
+                Id = effectiveTaskId,
                 WorkspaceId = 0,
                 Title = taskTitle,
                 Description = BuildTaskDescription(instance, category, request.IncludeHints, workspace),
@@ -490,7 +494,15 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 RoutingTarget = candidate.RoutingTarget
             };
 
-            scope = BuildExecutionScope(workspace.WorkspacePath, instance.CustomContainerImage, request.ExecutionMode, containerName, candidate.EnableStackSkills, instance.Language, category);
+            scope = BuildExecutionScope(
+                workspace.WorkspacePath,
+                instance.CustomContainerImage,
+                request.ExecutionMode,
+                containerName,
+                candidate.EnableStackSkills,
+                instance.Language,
+                category,
+                effectiveTaskId);
 
             var projectConfig = BenchmarkStagePolicyResolver.BuildProjectConfig(instance, workspace.WorkspacePath, request.ExecutionMode);
 
@@ -641,7 +653,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                     .Where(path => !path.Replace('\\', '/').StartsWith(BenchmarkPaths.DocsTasksPrefix, StringComparison.OrdinalIgnoreCase))
                     .ToList();
 
-                var candidateMutationPaths = ExtractOutOfScopeTaskReviewMutationPaths(capture.TurnSink.Turns, workspace.WorkspacePath);
+                var candidateMutationPaths = ExtractOutOfScopeTaskReviewMutationPaths(
+                    capture.TurnSink.Turns,
+                    workspace.WorkspacePath,
+                    scope.DefaultWorkingDirectory);
                 revertedOutOfScopeEdits = FilterRevertedOutOfScopeMutationPaths(candidateMutationPaths, modifiedOutsideDocsTasks);
                 if (revertedOutOfScopeEdits.Count > 0)
                 {
@@ -903,6 +918,15 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         return priorReport.Results;
     }
 
+    internal static int ResolveEffectiveBenchmarkTaskId(int resolvedTaskId) =>
+        resolvedTaskId > 0 ? resolvedTaskId : BenchmarkDefaults.DefaultBenchmarkTaskId;
+
+    internal static string BuildTaskContainerWorkingDirectory(int taskId)
+    {
+        int effectiveTaskId = ResolveEffectiveBenchmarkTaskId(taskId);
+        return $"{SandboxMountTable.WorkspaceVirtualRoot}/task-{effectiveTaskId}";
+    }
+
     internal static SandboxScopeDescriptor BuildExecutionScope(
         string workspacePath,
         string? customContainerImage,
@@ -910,29 +934,33 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         string containerName,
         bool enableStackSkills,
         string? language,
-        BenchmarkProblemCategory category = BenchmarkProblemCategory.Implementation)
+        BenchmarkProblemCategory category = BenchmarkProblemCategory.Implementation,
+        int taskId = BenchmarkDefaults.DefaultBenchmarkTaskId)
     {
+        int effectiveTaskId = ResolveEffectiveBenchmarkTaskId(taskId);
+        string taskVirtualPath = BuildTaskContainerWorkingDirectory(effectiveTaskId);
         bool isWslUnc = WslPathConverter.TryExtractWslUnc(workspacePath, out var wslDistro, out var wslLinuxPath);
         var mountTable = SandboxMountTable.ForWorkspace(
             hostWorkingDirectory: workspacePath,
             wslWorkingDirectory: isWslUnc ? wslLinuxPath : null,
-            isReadOnly: false);
+            isReadOnly: false,
+            taskId: effectiveTaskId);
 
         return new SandboxScopeDescriptor(
-            scopeKind: SandboxScopeKind.WorkspaceClone,
+            scopeKind: SandboxScopeKind.TaskWorktree,
             executionMode: executionMode,
             securityTier: SandboxSecurityTier.Standard,
             mountTable: mountTable,
             workspaceId: null,
-            taskId: null,
+            taskId: effectiveTaskId,
             wslDistribution: isWslUnc && !string.IsNullOrWhiteSpace(wslDistro) ? wslDistro : null,
             containerImage: customContainerImage,
             containerName: containerName,
             useWslForContainers: isWslUnc,
             repositoryPath: workspacePath,
             ext4MirrorPath: isWslUnc ? wslLinuxPath : null,
-            virtualRootPath: SandboxMountTable.WorkspaceVirtualRoot,
-            defaultWorkingDirectory: SandboxMountTable.WorkspaceVirtualRoot,
+            virtualRootPath: taskVirtualPath,
+            defaultWorkingDirectory: taskVirtualPath,
             scopeCacheKey: $"bench-run:{containerName}",
             hostWorkspacePath: workspacePath,
             canonicalClonePath: null,
@@ -1001,12 +1029,17 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
     internal static IReadOnlyList<string> ExtractOutOfScopeTaskReviewMutationPaths(
         IReadOnlyList<ConversationTurn>? turns,
-        string? workspacePath)
+        string? workspacePath,
+        string? defaultWorkingDirectory = null)
     {
         if (turns == null || turns.Count == 0)
         {
             return Array.Empty<string>();
         }
+
+        var effectiveWorkingDir = string.IsNullOrWhiteSpace(defaultWorkingDirectory)
+            ? SandboxMountTable.WorkspaceVirtualRoot
+            : defaultWorkingDirectory.TrimEnd('/');
 
         var normalizedWorkspace = string.IsNullOrWhiteSpace(workspacePath)
             ? null
@@ -1021,6 +1054,18 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
         var normalizedTempRoot = CanonicalizePosixPath(Path.GetTempPath().Replace('\\', '/')).TrimEnd('/');
         var outOfScopePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var failedToolCallIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var turn in turns)
+        {
+            if (turn.Role == StageTurnRole.ToolResult && turn.IsError)
+            {
+                var callId = CrucibleConversationCoordinator.ExtractCallId(turn);
+                if (!string.IsNullOrWhiteSpace(callId))
+                {
+                    failedToolCallIds.Add(callId);
+                }
+            }
+        }
 
         void TryAddCandidatePath(string? rawPath, string? workingDirForRelative, bool requireWorkspacePrefixForAbsolute)
         {
@@ -1053,6 +1098,20 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             else
             {
                 var slashed = trimmedRaw.Replace('\\', '/');
+                if (!requireWorkspacePrefixForAbsolute)
+                {
+                    while (slashed.StartsWith("./", StringComparison.Ordinal))
+                    {
+                        slashed = slashed[2..].TrimStart('/');
+                    }
+
+                    if (string.Equals(slashed, "workspace", StringComparison.OrdinalIgnoreCase) ||
+                        slashed.StartsWith("workspace/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        slashed = "/" + slashed;
+                    }
+                }
+
                 isAbsoluteLike = slashed.StartsWith('/') ||
                                  (slashed.Length >= 2 && char.IsLetter(slashed[0]) && slashed[1] == ':');
                 if (!isAbsoluteLike && !string.IsNullOrEmpty(workingDirForRelative))
@@ -1064,26 +1123,21 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 normalizedPath = CanonicalizePosixPath(slashed);
             }
 
-            if (normalizedPath.StartsWith("/tmp/", StringComparison.Ordinal) ||
-                string.Equals(normalizedPath, "/tmp", StringComparison.Ordinal) ||
-                normalizedPath.StartsWith("/dev/", StringComparison.Ordinal) ||
-                string.Equals(normalizedPath, "/dev", StringComparison.Ordinal) ||
-                (!string.IsNullOrWhiteSpace(normalizedTempRoot) &&
-                 (normalizedPath.StartsWith(normalizedTempRoot + "/", StringComparison.OrdinalIgnoreCase) ||
-                  string.Equals(normalizedPath, normalizedTempRoot, StringComparison.OrdinalIgnoreCase))))
-            {
-                return;
-            }
-
             bool matchedWorkspaceRoot = false;
-            if (normalizedPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot + "/", StringComparison.OrdinalIgnoreCase))
+            if (TryStripWorkspaceVirtualPrefix(
+                    normalizedPath,
+                    effectiveWorkingDir,
+                    allowLegacyWorkspaceRoot: !requireWorkspacePrefixForAbsolute,
+                    out var strippedVirtualRel,
+                    out var isExactVirtualRoot))
             {
-                normalizedPath = normalizedPath[(SandboxMountTable.WorkspaceVirtualRoot.Length + 1)..];
+                if (isExactVirtualRoot)
+                {
+                    return;
+                }
+
+                normalizedPath = strippedVirtualRel;
                 matchedWorkspaceRoot = true;
-            }
-            else if (string.Equals(normalizedPath, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
             }
             else if (!string.IsNullOrWhiteSpace(wslLinuxWorkspace) &&
                      normalizedPath.StartsWith(wslLinuxWorkspace + "/", StringComparison.OrdinalIgnoreCase))
@@ -1104,6 +1158,18 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             }
             else if (!string.IsNullOrWhiteSpace(normalizedWorkspace) &&
                      string.Equals(normalizedPath, normalizedWorkspace, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (!matchedWorkspaceRoot &&
+                (normalizedPath.StartsWith("/tmp/", StringComparison.Ordinal) ||
+                 string.Equals(normalizedPath, "/tmp", StringComparison.Ordinal) ||
+                 normalizedPath.StartsWith("/dev/", StringComparison.Ordinal) ||
+                 string.Equals(normalizedPath, "/dev", StringComparison.Ordinal) ||
+                 (!string.IsNullOrWhiteSpace(normalizedTempRoot) &&
+                  (normalizedPath.StartsWith(normalizedTempRoot + "/", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(normalizedPath, normalizedTempRoot, StringComparison.OrdinalIgnoreCase)))))
             {
                 return;
             }
@@ -1132,13 +1198,20 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 continue;
             }
 
+            var callId = CrucibleConversationCoordinator.ExtractCallId(turn);
+            if (!string.IsNullOrEmpty(callId) && failedToolCallIds.Contains(callId))
+            {
+                continue;
+            }
+
             var rawPath = ExtractMutationTargetPathFromArguments(turn.ToolArguments);
-            TryAddCandidatePath(rawPath, workingDirForRelative: SandboxMountTable.WorkspaceVirtualRoot, requireWorkspacePrefixForAbsolute: false);
+            TryAddCandidatePath(rawPath, workingDirForRelative: effectiveWorkingDir, requireWorkspacePrefixForAbsolute: false);
         }
 
-        foreach (var command in EnumerateExecutedBashCommands(turns))
+        foreach (var (command, rawWorkingDir) in EnumerateExecutedBashInvocations(turns))
         {
-            foreach (var (targetPath, workingDir) in ExtractBashMutationTargets(command, workspacePath))
+            var initialBashDir = ResolveInitialBashWorkingDirectory(rawWorkingDir, effectiveWorkingDir, normalizedWorkspace, wslLinuxWorkspace);
+            foreach (var (targetPath, workingDir) in ExtractBashMutationTargets(command, workspacePath, initialBashDir, effectiveWorkingDir))
             {
                 TryAddCandidatePath(targetPath, workingDirForRelative: workingDir, requireWorkspacePrefixForAbsolute: true);
             }
@@ -1151,12 +1224,14 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
     private static IReadOnlyList<(string TargetPath, string WorkingDir)> ExtractBashMutationTargets(
         string command,
-        string? workspacePath)
+        string? workspacePath,
+        string initialWorkingDirectory,
+        string effectiveWorkspaceVirtualRoot)
     {
         var results = new List<(string TargetPath, string WorkingDir)>();
         var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
-        var currentDir = SandboxMountTable.WorkspaceVirtualRoot;
-        var previousDir = SandboxMountTable.WorkspaceVirtualRoot;
+        var currentDir = initialWorkingDirectory;
+        var previousDir = initialWorkingDirectory;
 
         foreach (var ev in SplitShellCommandEvents(command))
         {
@@ -1312,7 +1387,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
                     bool isDirDest = dest.EndsWith('/') ||
                                      sources.Count > 1 ||
-                                     IsExistingWorkspaceDirectory(dest, currentDir, workspacePath);
+                                     IsExistingWorkspaceDirectory(dest, currentDir, workspacePath, effectiveWorkspaceVirtualRoot);
 
                     if (isDirDest)
                     {
@@ -1821,7 +1896,137 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         return null;
     }
 
-    private static bool IsExistingWorkspaceDirectory(string rawDest, string currentDir, string? workspacePath)
+    private static string ResolveInitialBashWorkingDirectory(
+        string? rawWorkingDir,
+        string effectiveWorkingDir,
+        string? normalizedWorkspace,
+        string? wslLinuxWorkspace)
+    {
+        if (string.IsNullOrWhiteSpace(rawWorkingDir))
+        {
+            return effectiveWorkingDir;
+        }
+
+        var trimmed = rawWorkingDir.Trim();
+        if (trimmed.Contains('$') || trimmed.StartsWith('~'))
+        {
+            return "/__unknown__";
+        }
+
+        if (WslPathConverter.TryExtractWslUnc(trimmed, out _, out var wslPath) &&
+            !string.IsNullOrWhiteSpace(wslPath))
+        {
+            trimmed = wslPath;
+        }
+
+        var slashed = trimmed.Replace('\\', '/').TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(wslLinuxWorkspace))
+        {
+            if (string.Equals(slashed, wslLinuxWorkspace, StringComparison.OrdinalIgnoreCase))
+            {
+                return effectiveWorkingDir;
+            }
+            if (slashed.StartsWith(wslLinuxWorkspace + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                var rel = slashed[(wslLinuxWorkspace.Length + 1)..];
+                return CanonicalizePosixPath($"{effectiveWorkingDir}/{rel}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(normalizedWorkspace))
+        {
+            if (string.Equals(slashed, normalizedWorkspace, StringComparison.OrdinalIgnoreCase))
+            {
+                return effectiveWorkingDir;
+            }
+            if (slashed.StartsWith(normalizedWorkspace + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                var rel = slashed[(normalizedWorkspace.Length + 1)..];
+                return CanonicalizePosixPath($"{effectiveWorkingDir}/{rel}");
+            }
+        }
+
+        return ResolveBashWorkingDirectory(effectiveWorkingDir, slashed);
+    }
+
+    private static bool TryStripWorkspaceVirtualPrefix(
+        string canonicalPath,
+        string effectiveWorkingDir,
+        bool allowLegacyWorkspaceRoot,
+        out string relativePath,
+        out bool isExactRoot)
+    {
+        if (TaskWorktreeVirtualPathRegex().IsMatch(effectiveWorkingDir))
+        {
+            if (string.Equals(canonicalPath, effectiveWorkingDir, StringComparison.OrdinalIgnoreCase))
+            {
+                relativePath = string.Empty;
+                isExactRoot = true;
+                return true;
+            }
+
+            var effectivePrefix = effectiveWorkingDir + "/";
+            if (canonicalPath.StartsWith(effectivePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                relativePath = canonicalPath[effectivePrefix.Length..];
+                isExactRoot = string.IsNullOrEmpty(relativePath);
+                return true;
+            }
+
+            if (!allowLegacyWorkspaceRoot)
+            {
+                relativePath = string.Empty;
+                isExactRoot = false;
+                return false;
+            }
+        }
+
+        if (allowLegacyWorkspaceRoot || !TaskWorktreeVirtualPathRegex().IsMatch(effectiveWorkingDir))
+        {
+            var taskMatch = TaskWorktreeVirtualPathRegex().Match(canonicalPath);
+            if (taskMatch.Success)
+            {
+                var relGroup = taskMatch.Groups["rel"];
+                if (relGroup.Success && !string.IsNullOrEmpty(relGroup.Value))
+                {
+                    relativePath = relGroup.Value;
+                    isExactRoot = false;
+                }
+                else
+                {
+                    relativePath = string.Empty;
+                    isExactRoot = true;
+                }
+
+                return true;
+            }
+        }
+
+        if (string.Equals(canonicalPath, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            relativePath = string.Empty;
+            isExactRoot = true;
+            return true;
+        }
+
+        var virtualRootPrefix = SandboxMountTable.WorkspaceVirtualRoot + "/";
+        if (canonicalPath.StartsWith(virtualRootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            relativePath = canonicalPath[virtualRootPrefix.Length..];
+            isExactRoot = string.IsNullOrEmpty(relativePath);
+            return true;
+        }
+
+        relativePath = string.Empty;
+        isExactRoot = false;
+        return false;
+    }
+
+    private static bool IsExistingWorkspaceDirectory(
+        string rawDest,
+        string currentDir,
+        string? workspacePath,
+        string effectiveWorkingDir)
     {
         var slashed = rawDest.Replace('\\', '/').Trim();
         if (slashed is "." or "..")
@@ -1833,7 +2038,12 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             ? slashed
             : $"{currentDir.TrimEnd('/')}/{slashed}";
         var canonical = CanonicalizePosixPath(combined);
-        if (string.Equals(canonical, SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
+        if (!TryStripWorkspaceVirtualPrefix(canonical, effectiveWorkingDir, allowLegacyWorkspaceRoot: false, out var rel, out var isExactRoot))
+        {
+            return false;
+        }
+
+        if (isExactRoot)
         {
             return true;
         }
@@ -1843,12 +2053,6 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             return false;
         }
 
-        if (!canonical.StartsWith(SandboxMountTable.WorkspaceVirtualRoot + "/", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var rel = canonical[(SandboxMountTable.WorkspaceVirtualRoot.Length + 1)..];
         var hostCandidate = Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar));
         return Directory.Exists(hostCandidate);
     }
@@ -1940,6 +2144,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
             BenchmarkProblemCategory.TaskReview =>
                 "Execute stage 'ForgeTask Review'.\n" +
+                (!string.IsNullOrWhiteSpace(workspace.TaskMarkdownPath)
+                    ? $"[ForgeTask Specification Document]:\n{workspace.TaskMarkdownPath}\n"
+                    : string.Empty) +
                 $"Please inspect the repository and enrich '{workspace.TaskMarkdownPath}' on disk with your technical architecture, affected files, step-by-step implementation plan, and acceptance criteria. " +
                 "If critical requirements are ambiguous or contradictory, call 'ask' instead of guessing." +
                 (sandboxGuidance != null ? $"\n\n{sandboxGuidance}" : string.Empty),
@@ -2292,14 +2499,34 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         };
     }
 
-    private static IReadOnlyList<string> EnumerateExecutedBashCommands(IReadOnlyList<ConversationTurn>? turns)
+    private static IReadOnlyList<string> EnumerateExecutedBashCommands(IReadOnlyList<ConversationTurn>? turns) =>
+        EnumerateExecutedBashInvocations(turns).Select(i => i.Command).ToList();
+
+    private static IReadOnlyList<(string Command, string? WorkingDirectory)> EnumerateExecutedBashInvocations(IReadOnlyList<ConversationTurn>? turns)
     {
         if (turns == null || turns.Count == 0)
         {
-            return Array.Empty<string>();
+            return Array.Empty<(string Command, string? WorkingDirectory)>();
         }
 
-        var commands = new List<string>();
+        var workingDirByCallId = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var turn in turns)
+        {
+            if (turn.Role != StageTurnRole.Tool ||
+                !string.Equals(turn.ToolName, CanonicalToolNames.Bash, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var callId = CrucibleConversationCoordinator.ExtractCallId(turn);
+            if (!string.IsNullOrEmpty(callId))
+            {
+                var (_, workingDir) = ExtractBashCommandAndWorkingDirectoryFromArguments(turn.ToolArguments);
+                workingDirByCallId[callId] = workingDir;
+            }
+        }
+
+        var invocations = new List<(string Command, string? WorkingDirectory)>();
         int auditedBashCount = 0;
         var auditedBashCallIds = new HashSet<string>(StringComparer.Ordinal);
 
@@ -2311,7 +2538,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 var (callId, auditedCommand) = ExtractBashAuditMetadata(turn.MetadataJson);
                 if (!string.IsNullOrWhiteSpace(auditedCommand))
                 {
-                    commands.Add(auditedCommand);
+                    string? workingDir = !string.IsNullOrEmpty(callId) && workingDirByCallId.TryGetValue(callId, out var matchedDir)
+                        ? matchedDir
+                        : null;
+                    invocations.Add((auditedCommand, workingDir));
                     if (!string.IsNullOrWhiteSpace(callId))
                     {
                         auditedBashCallIds.Add(callId);
@@ -2336,14 +2566,14 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 continue;
             }
 
-            var command = ExtractBashCommandFromArguments(turn.ToolArguments);
+            var (command, workingDir) = ExtractBashCommandAndWorkingDirectoryFromArguments(turn.ToolArguments);
             if (!string.IsNullOrWhiteSpace(command))
             {
-                commands.Add(command);
+                invocations.Add((command, workingDir));
             }
         }
 
-        return commands;
+        return invocations;
     }
 
     private static (string? CallId, string? BashAuditCommand) ExtractBashAuditMetadata(string? metadataJson)
@@ -2379,11 +2609,11 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         }
     }
 
-    private static string? ExtractBashCommandFromArguments(string? toolArguments)
+    private static (string? Command, string? WorkingDirectory) ExtractBashCommandAndWorkingDirectoryFromArguments(string? toolArguments)
     {
         if (string.IsNullOrWhiteSpace(toolArguments))
         {
-            return null;
+            return (null, null);
         }
 
         try
@@ -2391,15 +2621,19 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             using var doc = JsonDocument.Parse(toolArguments);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return null;
+                return (null, null);
             }
 
-            return TryGetStringPropertyIgnoreCase(doc.RootElement, "command");
+            var command = TryGetStringPropertyIgnoreCase(doc.RootElement, "command");
+            var workingDir = TryGetStringPropertyIgnoreCase(doc.RootElement, "working_directory")
+                ?? TryGetStringPropertyIgnoreCase(doc.RootElement, "workingDirectory")
+                ?? TryGetStringPropertyIgnoreCase(doc.RootElement, "cwd");
+            return (command, workingDir);
         }
         catch (JsonException)
         {
             // Justification: malformed tool argument JSON yields no bash command match.
-            return null;
+            return (null, null);
         }
     }
 

@@ -28,6 +28,12 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     private const int MinimumFileStemCorroborationLength = 5;
     private const int MaxZeroResultOutputTailChars = 400;
     private const int MaxZeroResultOutputTailLines = 5;
+    private const int MinTaskReviewSignificantBeforeLineChars = 20;
+    private const int MinTaskReviewMatchedWordSpanCount = 4;
+    private const string CSharpExtensionsStemSuffix = "Extensions";
+    private const int MaxAppendedJUnitFailureDetails = 20;
+    private const int MinJUnitDuplicateLineMatchChars = 12;
+    private const char Utf8BomChar = '\uFEFF';
     private const int PosixSignalExitCodeSigAbrt = 134;
     private const int PosixSignalExitCodeSigBus = 135;
     private const int PosixSignalExitCodeSigKill = 137;
@@ -73,6 +79,12 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
 
     [GeneratedRegex(@"\s*\[[^\]]+\.(?:csproj|fsproj|vbproj|sln|slnx|props|targets)(?:::TargetFramework=[^\]]+)?\]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MsBuildProjectBracketSuffixRegex();
+
+    [GeneratedRegex(@"^@@\s+-(?<oldStart>\d+)(?:,\d+)?\s+\+(?<newStart>\d+)(?:,\d+)?\s+@@", RegexOptions.CultureInvariant)]
+    private static partial Regex UnifiedHunkHeaderRegex();
+
+    [GeneratedRegex(@"^(?:>\s*|[-*+]\s+|\d+\.\s+)+", RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownLinePrefixRegex();
 
     private readonly IBenchmarkWorkspaceManager _workspaceManager;
     private readonly IContainerEnvironmentFactory _containerFactory;
@@ -459,12 +471,15 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 : (cmdResult.ExitCode != 0
                     ? $"Verification test command exited with code {cmdResult.ExitCode}."
                     : "Verification produced zero passing tests (all discovered tests were skipped).");
+            var zeroAssertionLog = !passed && format == TestResultFormat.JUnitXml
+                ? AppendMissingJUnitFailureDetails(combinedOutput, parsedOutcomes)
+                : combinedOutput;
             return new BenchmarkVerificationResult
             {
                 Passed = passed,
                 DeterministicScore = passed ? 1.0 : 0.0,
                 FailedTests = failed,
-                VerificationLog = combinedOutput,
+                VerificationLog = zeroAssertionLog,
                 ErrorMessage = errorMessage
             };
         }
@@ -494,6 +509,10 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             eval.PassToPassTotal,
             cmdResult.ExitCode);
 
+        var verificationLog = !eval.AllPassed && format == TestResultFormat.JUnitXml
+            ? AppendMissingJUnitFailureDetails(combinedOutput, parsedOutcomes)
+            : combinedOutput;
+
         return new BenchmarkVerificationResult
         {
             Passed = eval.AllPassed,
@@ -503,12 +522,75 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             PassToPassPassed = eval.PassToPassPassed,
             PassToPassTotal = eval.PassToPassTotal,
             FailedTests = eval.FailedTests,
-            VerificationLog = combinedOutput,
+            VerificationLog = verificationLog,
             ErrorMessage = eval.AllPassed
                 ? null
                 : BuildAssertionFailureMessage(cmdResult.ExitCode, parsedOutcomes.Count, finalAttemptOutput, eval.FailedTests)
         };
     }
+
+    private static string AppendMissingJUnitFailureDetails(
+        string combinedOutput,
+        IReadOnlyList<ParsedTestOutcome> parsedOutcomes)
+    {
+        if (parsedOutcomes.Count == 0)
+        {
+            return combinedOutput;
+        }
+
+        var missingDetails = new List<string>();
+        foreach (var outcome in parsedOutcomes)
+        {
+            if (outcome.Passed || outcome.Skipped || string.IsNullOrWhiteSpace(outcome.FailureDetail))
+            {
+                continue;
+            }
+
+            var detail = outcome.FailureDetail.Trim();
+            var detailLines = detail
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var candidateHeaderLines = detailLines
+                .Where(l => !IsStackTraceFrameLine(l) && l.Length >= MinJUnitDuplicateLineMatchChars)
+                .ToList();
+            var alreadyLogged =
+                combinedOutput.Contains($"{outcome.Name}: {detail}", StringComparison.OrdinalIgnoreCase) ||
+                candidateHeaderLines.Any(line => combinedOutput.Contains(line, StringComparison.OrdinalIgnoreCase));
+
+            if (alreadyLogged)
+            {
+                continue;
+            }
+
+            missingDetails.Add($"- {outcome.Name}: {detail}");
+            if (missingDetails.Count >= MaxAppendedJUnitFailureDetails)
+            {
+                break;
+            }
+        }
+
+        if (missingDetails.Count == 0)
+        {
+            return combinedOutput;
+        }
+
+        var sb = new StringBuilder(combinedOutput);
+        if (sb.Length > 0 && sb[^1] != '\n')
+        {
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("[JUnit Failure Details]");
+        foreach (var entry in missingDetails)
+        {
+            sb.AppendLine(entry);
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool IsStackTraceFrameLine(string line) =>
+        line.StartsWith("at ", StringComparison.Ordinal) ||
+        line.StartsWith("File \"", StringComparison.Ordinal);
 
     private static string BuildAssertionFailureMessage(
         int exitCode,
@@ -615,14 +697,26 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         var actualVerdict = ClassifyCodeReviewVerdict(outcome);
         bool verdictMatched = actualVerdict == expectedVerdict;
 
-        var combinedCorpus = string.Join(
-            "\n",
-            outcome.ReviewerFeedback ?? string.Empty,
-            outcome.ReviewerRejectionReason ?? string.Empty,
-            outcome.Summary ?? string.Empty,
-            outcome.ModelPatch ?? string.Empty);
+        double anchorScore;
+        IReadOnlyList<string> missingAnchors;
+        if (actualVerdict == CodeReviewVerdict.Approve && expectedVerdict != CodeReviewVerdict.Approve)
+        {
+            anchorScore = 0.0;
+            missingAnchors = instance.ExpectedFindings
+                .Select(f => f.FilePath ?? f.SymbolOrLineHint ?? f.Summary ?? "finding")
+                .ToList();
+        }
+        else
+        {
+            var combinedCorpus = string.Join(
+                "\n",
+                outcome.ReviewerFeedback ?? string.Empty,
+                outcome.ReviewerRejectionReason ?? string.Empty,
+                outcome.Summary ?? string.Empty,
+                outcome.ModelPatch ?? string.Empty);
 
-        var (anchorScore, missingAnchors) = EvaluateExpectedFindings(instance.ExpectedFindings, combinedCorpus);
+            (anchorScore, missingAnchors) = EvaluateExpectedFindings(instance.ExpectedFindings, combinedCorpus);
+        }
 
         bool minorFixTestsPassed = true;
         bool isInfrastructureError = false;
@@ -825,11 +919,12 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                     ? $"{q.Prompt} {q.Rationale}"
                     : $"{q.Prompt} {q.Rationale} {optionsText}";
             }));
-        var combinedCorpus = string.Join(
-            "\n",
-            outcome.UpdatedTaskMarkdown ?? string.Empty,
-            questionText,
-            outcome.Summary ?? string.Empty);
+        var addedTaskContent = actualVerdict == TaskReviewVerdict.Ready
+            ? ExtractTaskReviewAddedContent(outcome.TaskMarkdownBefore ?? instance.TaskSpecification, outcome.UpdatedTaskMarkdown)
+            : string.Empty;
+        var combinedCorpus = actualVerdict == TaskReviewVerdict.Ready
+            ? string.Join("\n", addedTaskContent, questionText, outcome.Summary ?? string.Empty)
+            : string.Join("\n", questionText, outcome.Summary ?? string.Empty);
 
         var (anchorScore, missingAnchors) = EvaluateExpectedFindings(instance.ExpectedFindings, combinedCorpus);
         if (instance.ExpectedFindings.Count > 0 && anchorScore < MinimumAnchorCoverageForPass)
@@ -915,6 +1010,150 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             ErrorMessage = passed ? null : string.Join(" ", failureReasons)
         };
     }
+
+    internal static string ExtractTaskReviewAddedContent(string? beforeMarkdown, string? afterMarkdown)
+    {
+        var (_, beforeBody) = ParseTaskMarkdown(beforeMarkdown);
+        var (_, afterBody) = ParseTaskMarkdown(afterMarkdown);
+        if (string.IsNullOrWhiteSpace(afterBody))
+        {
+            return string.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(beforeBody))
+        {
+            return afterBody;
+        }
+
+        var normalizedBefore = beforeBody.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var normalizedAfter = afterBody.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+        var beforeLineCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var significantBeforeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawLine in normalizedBefore.Split('\n'))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            beforeLineCounts[trimmed] = beforeLineCounts.TryGetValue(trimmed, out var count) ? count + 1 : 1;
+            if (trimmed.Length >= MinTaskReviewSignificantBeforeLineChars)
+            {
+                significantBeforeSet.Add(trimmed);
+            }
+        }
+
+        var significantBeforeLines = significantBeforeSet
+            .OrderByDescending(l => l.Length)
+            .ToList();
+
+        var addedLines = new List<string>();
+        foreach (var rawLine in normalizedAfter.Split('\n'))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (beforeLineCounts.TryGetValue(trimmed, out var remaining) && remaining > 0)
+            {
+                beforeLineCounts[trimmed] = remaining - 1;
+                continue;
+            }
+
+            foreach (var beforeLine in significantBeforeLines)
+            {
+                if (trimmed.Contains(beforeLine, StringComparison.OrdinalIgnoreCase))
+                {
+                    trimmed = trimmed.Replace(beforeLine, string.Empty, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            trimmed = trimmed.Trim();
+            if (trimmed.Length > 0)
+            {
+                addedLines.Add(trimmed);
+            }
+        }
+
+        return StripCopiedPromptWordSpans(normalizedBefore, addedLines);
+    }
+
+    private static string StripCopiedPromptWordSpans(string normalizedBefore, IReadOnlyList<string> candidateLines)
+    {
+        if (candidateLines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var beforeTokens = TokenizePromptWords(normalizedBefore);
+        if (beforeTokens.Count < MinTaskReviewMatchedWordSpanCount)
+        {
+            return string.Join('\n', candidateLines);
+        }
+
+        var strippedCandidateText = string.Join('\n', candidateLines.Select(StripMarkdownLinePrefix));
+        var afterTokens = TokenizePromptWords(strippedCandidateText);
+        if (afterTokens.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var keptTokens = new List<string>(afterTokens.Count);
+        int i = 0;
+        while (i < afterTokens.Count)
+        {
+            int bestLen = 0;
+            int bestSpanChars = 0;
+
+            for (int b = 0; b < beforeTokens.Count; b++)
+            {
+                if (!string.Equals(afterTokens[i], beforeTokens[b], StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                int len = 0;
+                int spanChars = 0;
+                while (i + len < afterTokens.Count &&
+                       b + len < beforeTokens.Count &&
+                       string.Equals(afterTokens[i + len], beforeTokens[b + len], StringComparison.OrdinalIgnoreCase))
+                {
+                    spanChars += afterTokens[i + len].Length + (len > 0 ? 1 : 0);
+                    len++;
+                }
+
+                if (len > bestLen)
+                {
+                    bestLen = len;
+                    bestSpanChars = spanChars;
+                }
+            }
+
+            if (bestLen >= MinTaskReviewMatchedWordSpanCount &&
+                bestSpanChars >= MinTaskReviewSignificantBeforeLineChars)
+            {
+                i += bestLen;
+            }
+            else
+            {
+                keptTokens.Add(afterTokens[i]);
+                i++;
+            }
+        }
+
+        return keptTokens.Count > 0 ? string.Join(' ', keptTokens) : string.Empty;
+    }
+
+    private static List<string> TokenizePromptWords(string text) =>
+        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    private static string StripMarkdownLinePrefix(string line) =>
+        MarkdownLinePrefixRegex().Replace(line.TrimStart(), string.Empty);
 
     internal static double ComputeImplementationDeterministicScore(
         int failToPassPassed,
@@ -1073,6 +1312,8 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         var addedAcc = new NormalizedCodeAccumulator();
         bool sawAnyDiffLine = false;
         bool inHunk = false;
+        int currentOldLine = 0;
+        int currentNewLine = 0;
         string? currentFilePath = null;
         bool isIndentationSensitive = false;
         bool isRustFile = false;
@@ -1087,6 +1328,8 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 }
 
                 inHunk = false;
+                currentOldLine = 0;
+                currentNewLine = 0;
                 currentFilePath = TryExtractDiffGitPath(line);
                 isIndentationSensitive = IsIndentationSensitivePath(currentFilePath);
                 isRustFile = IsRustPath(currentFilePath);
@@ -1100,6 +1343,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                     return false;
                 }
 
+                TryParseUnifiedHunkStartLines(line, out currentOldLine, out currentNewLine);
                 inHunk = true;
                 continue;
             }
@@ -1170,17 +1414,33 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 {
                     return false;
                 }
+                if (currentOldLine > 0)
+                {
+                    currentOldLine++;
+                }
+                if (currentNewLine > 0)
+                {
+                    currentNewLine++;
+                }
                 continue;
             }
 
             if (line[0] == '-')
             {
-                AppendNormalizedLine(line.AsSpan(1), removedAcc, isIndentationSensitive, isRustFile);
+                AppendNormalizedLine(line.AsSpan(1), removedAcc, isIndentationSensitive, isRustFile, isFirstLineOfFile: currentOldLine == 1);
+                if (currentOldLine > 0)
+                {
+                    currentOldLine++;
+                }
                 sawAnyDiffLine = true;
             }
             else if (line[0] == '+')
             {
-                AppendNormalizedLine(line.AsSpan(1), addedAcc, isIndentationSensitive, isRustFile);
+                AppendNormalizedLine(line.AsSpan(1), addedAcc, isIndentationSensitive, isRustFile, isFirstLineOfFile: currentNewLine == 1);
+                if (currentNewLine > 0)
+                {
+                    currentNewLine++;
+                }
                 sawAnyDiffLine = true;
             }
             else
@@ -1214,12 +1474,32 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         return true;
     }
 
+    private static void TryParseUnifiedHunkStartLines(string hunkHeader, out int oldLine, out int newLine)
+    {
+        var match = UnifiedHunkHeaderRegex().Match(hunkHeader);
+        if (match.Success &&
+            int.TryParse(match.Groups["oldStart"].Value, out oldLine) &&
+            int.TryParse(match.Groups["newStart"].Value, out newLine))
+        {
+            return;
+        }
+
+        oldLine = 0;
+        newLine = 0;
+    }
+
     private static void AppendNormalizedLine(
         ReadOnlySpan<char> line,
         NormalizedCodeAccumulator target,
         bool isIndentationSensitive,
-        bool isRustFile)
+        bool isRustFile,
+        bool isFirstLineOfFile)
     {
+        if (isFirstLineOfFile && !line.IsEmpty && line[0] == Utf8BomChar)
+        {
+            line = line[1..];
+        }
+
         if (isIndentationSensitive)
         {
             var trimmedEnd = line.TrimEnd();
@@ -1441,23 +1721,71 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         {
             bool hasFile = !string.IsNullOrWhiteSpace(finding.FilePath);
             bool hasSymbol = !string.IsNullOrWhiteSpace(finding.SymbolOrLineHint);
+            var trimmedSymbol = hasSymbol ? finding.SymbolOrLineHint!.Trim() : null;
+            string? normFile = null;
+            string? fileName = null;
+            string? fileStem = null;
+            string? compactStem = null;
+            if (hasFile)
+            {
+                normFile = finding.FilePath!.Replace('\\', '/').TrimStart('/');
+                fileName = Path.GetFileName(normFile);
+                fileStem = Path.GetFileNameWithoutExtension(fileName);
+                if (!string.IsNullOrWhiteSpace(fileStem) &&
+                    (fileStem.Contains('_', StringComparison.Ordinal) || fileStem.Contains('-', StringComparison.Ordinal)))
+                {
+                    compactStem = fileStem
+                        .Replace("_", string.Empty, StringComparison.Ordinal)
+                        .Replace("-", string.Empty, StringComparison.Ordinal);
+                }
+            }
+
             var nonEmptyKeywords = finding.Keywords.Where(k => !string.IsNullOrWhiteSpace(k)).ToList();
-            bool hasKeywords = nonEmptyKeywords.Count > 0;
+            var effectiveKeywords = nonEmptyKeywords
+                .Where(k =>
+                {
+                    var trimmedKeyword = k.Trim();
+                    if (trimmedSymbol != null && string.Equals(trimmedKeyword, trimmedSymbol, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    if (fileName != null && string.Equals(trimmedKeyword, fileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    if (fileStem != null && string.Equals(trimmedKeyword, fileStem, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    if (compactStem != null && string.Equals(trimmedKeyword, compactStem, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    return true;
+                })
+                .ToList();
+            if (effectiveKeywords.Count == 0)
+            {
+                effectiveKeywords = nonEmptyKeywords;
+            }
+            bool hasKeywords = effectiveKeywords.Count > 0;
 
             bool fileMatched = true;
             if (hasFile)
             {
-                var normFile = finding.FilePath!.Replace('\\', '/').TrimStart('/');
-                var fileName = Path.GetFileName(normFile);
-                fileMatched = normalizedCorpus.Contains(normFile, StringComparison.OrdinalIgnoreCase) ||
+                fileMatched = normalizedCorpus.Contains(normFile!, StringComparison.OrdinalIgnoreCase) ||
                               (!string.IsNullOrWhiteSpace(fileName) && normalizedCorpus.Contains(fileName, StringComparison.OrdinalIgnoreCase));
             }
 
             bool symbolMatched = !hasSymbol ||
-                                 normalizedCorpus.Contains(finding.SymbolOrLineHint!.Trim(), StringComparison.OrdinalIgnoreCase);
+                                 normalizedCorpus.Contains(trimmedSymbol!, StringComparison.OrdinalIgnoreCase);
 
             bool keywordsMatched = !hasKeywords ||
-                                   nonEmptyKeywords.Any(k => normalizedCorpus.Contains(k.Trim(), StringComparison.OrdinalIgnoreCase));
+                                   effectiveKeywords.Any(k => normalizedCorpus.Contains(k.Trim(), StringComparison.OrdinalIgnoreCase));
 
             bool summaryMatched = true;
             if (!hasFile && !hasSymbol && !hasKeywords)
@@ -1468,7 +1796,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             bool hasStrongKeywordCoverage = false;
             if (hasFile && hasKeywords)
             {
-                var (independentTotal, independentMatched) = CountIndependentKeywords(nonEmptyKeywords, normalizedCorpus);
+                var (independentTotal, independentMatched) = CountIndependentKeywords(effectiveKeywords, normalizedCorpus);
                 hasStrongKeywordCoverage = independentTotal >= 2 &&
                                            independentMatched >= Math.Max(2, (independentTotal + 1) / 2);
             }
@@ -1576,6 +1904,17 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         {
             var compactStem = stem.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal);
             if (IsEligibleStemForCorroboration(compactStem) && ContainsIdentifierBoundedToken(normalizedCorpus, compactStem))
+            {
+                return true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(stem) &&
+            stem.EndsWith(CSharpExtensionsStemSuffix, StringComparison.OrdinalIgnoreCase) &&
+            stem.Length > CSharpExtensionsStemSuffix.Length)
+        {
+            var baseStem = stem[..^CSharpExtensionsStemSuffix.Length];
+            if (IsEligibleStemForCorroboration(baseStem) && ContainsIdentifierBoundedToken(normalizedCorpus, baseStem))
             {
                 return true;
             }

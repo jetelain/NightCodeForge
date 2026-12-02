@@ -6,7 +6,7 @@ namespace NightCodeForge.Benchmark.Cli.Verification;
 /// <summary>
 /// Parsed test outcome from `.trx`, JUnit XML, or `cargo test` output.
 /// </summary>
-public sealed record ParsedTestOutcome(string Name, bool Passed, bool Skipped = false);
+public sealed record ParsedTestOutcome(string Name, bool Passed, bool Skipped = false, string? FailureDetail = null);
 
 /// <summary>
 /// Evaluates `FailToPass` and `PassToPass` test assertions against structured test execution outputs.
@@ -112,6 +112,8 @@ public static class TrxTestResultParser
 
 public static class JUnitXmlTestResultParser
 {
+    private const int MaxFailureDetailChars = 1000;
+
     public static IReadOnlyList<ParsedTestOutcome> ParseFile(string junitFilePath)
     {
         if (string.IsNullOrWhiteSpace(junitFilePath) || !File.Exists(junitFilePath))
@@ -157,16 +159,60 @@ public static class JUnitXmlTestResultParser
                 ? $"{className}.{name}"
                 : name;
 
-            bool hasFailure = testCase.Elements().Any(e =>
+            var failureElement = testCase.Elements().FirstOrDefault(e =>
                 string.Equals(e.Name.LocalName, "failure", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(e.Name.LocalName, "error", StringComparison.OrdinalIgnoreCase));
+            bool hasFailure = failureElement != null;
             bool isSkipped = !hasFailure && testCase.Elements().Any(e =>
                 string.Equals(e.Name.LocalName, "skipped", StringComparison.OrdinalIgnoreCase));
+            var failureDetail = failureElement != null ? ExtractFailureDetail(failureElement) : null;
 
-            outcomes.Add(new ParsedTestOutcome(fullName, Passed: !hasFailure && !isSkipped, Skipped: isSkipped));
+            outcomes.Add(new ParsedTestOutcome(fullName, Passed: !hasFailure && !isSkipped, Skipped: isSkipped, FailureDetail: failureDetail));
         }
 
         return outcomes;
+    }
+
+    private static string? ExtractFailureDetail(XElement failureElement)
+    {
+        var failureType = failureElement.Attribute("type")?.Value?.Trim();
+        var message = failureElement.Attribute("message")?.Value?.Trim();
+        var body = failureElement.Value?.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();
+
+        string? combined;
+        if (!string.IsNullOrWhiteSpace(message) && !string.IsNullOrWhiteSpace(body))
+        {
+            combined = body.Contains(message, StringComparison.OrdinalIgnoreCase)
+                ? body
+                : $"{message}\n{body}";
+        }
+        else if (!string.IsNullOrWhiteSpace(message))
+        {
+            combined = message;
+        }
+        else if (!string.IsNullOrWhiteSpace(body))
+        {
+            combined = body;
+        }
+        else if (!string.IsNullOrWhiteSpace(failureType))
+        {
+            combined = failureType;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(failureType) &&
+            !combined.Contains(failureType, StringComparison.OrdinalIgnoreCase))
+        {
+            combined = $"{failureType}: {combined}";
+        }
+
+        const string ellipsis = "...";
+        return combined.Length > MaxFailureDetailChars
+            ? combined[..(MaxFailureDetailChars - ellipsis.Length)] + ellipsis
+            : combined;
     }
 }
 

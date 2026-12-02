@@ -3781,6 +3781,622 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.False(result.IsInfrastructureError);
     }
 
+    [Fact]
+    public void Step1172_IsWhitespaceOnlyPatch_TreatsFileLevelUtf8BomAsNoOp_WhilePreservingBomLiterals()
+    {
+        const string bomStripPatch = """
+            diff --git a/test/Expectations/SecretValue.Output.verified.txt b/test/Expectations/SecretValue.Output.verified.txt
+            index 473c6d8..7257ccb 100644
+            --- a/test/Expectations/SecretValue.Output.verified.txt
+            +++ b/test/Expectations/SecretValue.Output.verified.txt
+            @@ -1 +1 @@
+            -﻿Favorite fruit? 
+            +Favorite fruit? 
+            """;
+        Assert.True(BenchmarkVerifier.IsWhitespaceOnlyPatch(bomStripPatch));
+        Assert.Equal(
+            CodeReviewVerdict.Approve,
+            BenchmarkVerifier.ClassifyCodeReviewVerdict(new BenchmarkAgentOutcome
+            {
+                RunStatus = AgentRunStatus.Completed,
+                ModelPatch = bomStripPatch
+            }));
+
+        const string pythonBomPatch = """
+            diff --git a/src/app.py b/src/app.py
+            index 1111111..2222222 100644
+            --- a/src/app.py
+            +++ b/src/app.py
+            @@ -1 +1 @@
+            -﻿def run():
+            +def run():
+            """;
+        Assert.True(BenchmarkVerifier.IsWhitespaceOnlyPatch(pythonBomPatch));
+
+        const string bomStringLiteralPatch = """
+            diff --git a/src/BomHelper.cs b/src/BomHelper.cs
+            index 1111111..2222222 100644
+            --- a/src/BomHelper.cs
+            +++ b/src/BomHelper.cs
+            @@ -1 +1 @@
+            -const string Bom = "";
+            +const string Bom = "\uFEFF";
+            """;
+        Assert.False(BenchmarkVerifier.IsWhitespaceOnlyPatch(bomStringLiteralPatch));
+        Assert.Equal(
+            CodeReviewVerdict.MinorFix,
+            BenchmarkVerifier.ClassifyCodeReviewVerdict(new BenchmarkAgentOutcome
+            {
+                RunStatus = AgentRunStatus.Completed,
+                ModelPatch = bomStringLiteralPatch
+            }));
+    }
+
+    [Fact]
+    public async Task Step1172_VerifyCodeReviewAsync_ZeroesAnchorCreditOnWrongApprove_AndFiltersSymbolDuplicateKeywords()
+    {
+        var finding = new BenchmarkExpectedFinding(
+            "src/Spectre.Console/Widgets/Rows.cs",
+            "Measure",
+            "minor",
+            "Updated Max to measurements.Max(c => c.Max) but left Min using measurements.Min(c => c.Min) instead of Max",
+            ["measurements.Min", "measurements.Max", "Measure"]);
+
+        // Repeating SymbolOrLineHint ("Measure") inside keywords must not satisfy keywordsMatched alone
+        var (symbolOnlyScore, symbolOnlyMissing) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [finding],
+            "Updated src/Spectre.Console/Widgets/Rows.cs in Measure.");
+        Assert.Equal(0.0, symbolOnlyScore);
+        Assert.Single(symbolOnlyMissing);
+
+        var (realKeywordScore, _) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [finding],
+            "Updated src/Spectre.Console/Widgets/Rows.cs Measure to fix measurements.Min.");
+        Assert.Equal(1.0, realKeywordScore);
+
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            new Mock<IContainerEnvironmentFactory>().Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "ncf-cr-csharp-004",
+            Category = BenchmarkProblemCategory.CodeReview,
+            Repo = "spectreconsole/spectre.console",
+            BaseCommit = "abc",
+            ProblemStatement = "Review PR",
+            CandidatePatch = "diff",
+            ExpectedVerdict = "MinorFix",
+            ExpectedFindings = [finding]
+        };
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "ncf-cr-csharp-004",
+            Category = BenchmarkProblemCategory.CodeReview,
+            WorkspacePath = _tempDir,
+            BaseCommit = "abc"
+        };
+
+        // Wrong Approve verdict echoing PR summary terms must score 0.0 (not 0.4)
+        var wrongApprove = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            Summary = "Reviewed src/Spectre.Console/Widgets/Rows.cs Measure using measurements.Min and measurements.Max; looks good."
+        };
+        var wrongApproveResult = await verifier.VerifyAsync(instance, handle, wrongApprove, ExecutionMode.BareHost, false, null);
+        Assert.False(wrongApproveResult.Passed);
+        Assert.Equal("Approve", wrongApproveResult.ActualVerdict);
+        Assert.Equal(0.0, wrongApproveResult.DeterministicScore, 4);
+
+        // RequestChanges (wrong verdict tier on MinorFix, but caught the real finding) still earns partial anchor credit (0.4)
+        var caughtViaRequestChanges = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            ReviewerFeedback = "In src/Spectre.Console/Widgets/Rows.cs Measure still calls measurements.Min instead of measurements.Max.",
+            TargetRouting = StandardStageIds.Implementation
+        };
+        var partialResult = await verifier.VerifyAsync(instance, handle, caughtViaRequestChanges, ExecutionMode.BareHost, false, null);
+        Assert.False(partialResult.Passed);
+        Assert.Equal("RequestChanges", partialResult.ActualVerdict);
+        Assert.Equal(0.4, partialResult.DeterministicScore, 4);
+    }
+
+    [Fact]
+    public async Task Step1172_VerifyTaskReviewAsync_EliminatesInitialSpecAnchorLeakage()
+    {
+        const string initialSpec = """
+            ---
+            id: 302
+            title: "Clarify caplog.clear() semantics across test phases"
+            status: Open
+            difficulty: standard
+            ---
+
+            When `caplog.clear()` runs during the call phase in `src/_pytest/logging.py`, `caplog.get_records('call')` becomes disconnected. Specify whether `clear()` should mutate only the active phase list or wipe setup records.
+            """;
+
+        var addedOnly = BenchmarkVerifier.ExtractTaskReviewAddedContent(
+            initialSpec,
+            initialSpec + "\n\n## Plan\nUpdate LogCaptureHandler.reset in src/_pytest/logging.py.");
+        Assert.DoesNotContain("caplog.get_records", addedOnly);
+        Assert.Contains("LogCaptureHandler.reset", addedOnly);
+
+        // Appending a trivial suffix onto an original prompt line must strip the original line substring
+        var inlineSuffixAdded = BenchmarkVerifier.ExtractTaskReviewAddedContent(
+            initialSpec,
+            """
+            ---
+            id: 302
+            title: "Clarify caplog.clear() semantics across test phases"
+            status: Open
+            difficulty: standard
+            ---
+
+            When `caplog.clear()` runs during the call phase in `src/_pytest/logging.py`, `caplog.get_records('call')` becomes disconnected. Specify whether `clear()` should mutate only the active phase list or wipe setup records. Confirmed.
+            """);
+        Assert.DoesNotContain("src/_pytest/logging.py", inlineSuffixAdded);
+        Assert.DoesNotContain("caplog.get_records", inlineSuffixAdded);
+
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            new Mock<IContainerEnvironmentFactory>().Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var needsClarificationInstance = new BenchmarkInstance
+        {
+            InstanceId = "ncf-tr-py-002",
+            Category = BenchmarkProblemCategory.TaskReview,
+            Repo = "pytest-dev/pytest",
+            BaseCommit = "abc",
+            ProblemStatement = "Define caplog.clear() behavior",
+            TaskSpecification = initialSpec,
+            ExpectedVerdict = "NeedsClarification",
+            ExpectedFindings = [new BenchmarkExpectedFinding("src/_pytest/logging.py", Keywords: ["caplog", "clear", "get_records", "setup"])]
+        };
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "ncf-tr-py-002",
+            Category = BenchmarkProblemCategory.TaskReview,
+            WorkspacePath = _tempDir,
+            BaseCommit = "abc"
+        };
+
+        // 1. Vacuous ask() with unmodified UpdatedTaskMarkdown on disk must fail anchor check (no leakage from UpdatedTaskMarkdown)
+        var vacuousAskOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.WaitingForHuman,
+            TaskMarkdownBefore = initialSpec,
+            UpdatedTaskMarkdown = initialSpec,
+            PendingQuestions = [new Question { Id = 1, Prompt = "Please clarify?", Rationale = "Need details.", OptionsJson = "[]" }]
+        };
+        var vacuousAskResult = await verifier.VerifyAsync(needsClarificationInstance, handle, vacuousAskOutcome, ExecutionMode.BareHost, false, null);
+        Assert.False(vacuousAskResult.Passed);
+        Assert.Contains("Missing expected finding anchors", vacuousAskResult.ErrorMessage);
+
+        // 2. Wrong Ready verdict with generic enrichment (not naming file/keywords in added content) must score 0.0 (not 0.5)
+        var wrongReadyBoilerplate = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            TaskMarkdownBefore = initialSpec,
+            UpdatedTaskMarkdown = initialSpec + "\n\n## Architecture & Plan\nImplement the requested fix cleanly, update the relevant test module, and run the test suite."
+        };
+        var wrongReadyResult = await verifier.VerifyAsync(needsClarificationInstance, handle, wrongReadyBoilerplate, ExecutionMode.BareHost, false, null);
+        Assert.False(wrongReadyResult.Passed);
+        Assert.Equal(0.0, wrongReadyResult.DeterministicScore, 4);
+
+        // 3. Ready task whose added enrichment genuinely names the target file & keywords still passes with 1.0
+        var readyInstance = needsClarificationInstance with
+        {
+            ExpectedVerdict = "Ready",
+            ExpectedDifficulty = "standard"
+        };
+        var genuineEnrichment = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            TaskMarkdownBefore = initialSpec,
+            UpdatedTaskMarkdown = initialSpec + "\n\n## Plan\nUpdate caplog.clear() in src/_pytest/logging.py to preserve setup records and keep get_records('call') in sync."
+        };
+        var genuineResult = await verifier.VerifyAsync(readyInstance, handle, genuineEnrichment, ExecutionMode.BareHost, false, null);
+        Assert.True(genuineResult.Passed);
+        Assert.Equal(1.0, genuineResult.DeterministicScore, 4);
+    }
+
+    [Fact]
+    public async Task Step1172_JUnitFailureDetails_AreParsedAndAppendedToVerificationLogWhenMissingFromStdout()
+    {
+        const string junitXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuites name="Mocha Tests" tests="2" failures="1">
+              <testsuite name="SSRF" tests="2" failures="1">
+                <testcase name="AxiosHeaders should support headers argument" classname="should support headers argument" />
+                <testcase name="Server-Side Request Forgery (SSRF) should not fetch bad server" classname="should not fetch bad server">
+                  <failure message="AssertionError [ERR_ASSERTION]: 'bad' === 'good'">AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+            'bad' !== 'good'</failure>
+                </testcase>
+              </testsuite>
+            </testsuites>
+            """;
+
+        var parsed = JUnitXmlTestResultParser.Parse(junitXml);
+        Assert.Equal(2, parsed.Count);
+        Assert.Null(parsed[0].FailureDetail);
+        Assert.NotNull(parsed[1].FailureDetail);
+        Assert.Contains("AssertionError [ERR_ASSERTION]", parsed[1].FailureDetail);
+        Assert.Contains("'bad' !== 'good'", parsed[1].FailureDetail);
+
+        var workspaceDir = Path.Combine(_tempDir, "wks-mocha-junit-detail");
+        var resultsDir = Path.Combine(workspaceDir, BenchmarkPaths.BenchmarkResultDirRelative);
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        string stdoutToReturn = "Running mocha ... --reporter mocha-junit-reporter";
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Directory.CreateDirectory(resultsDir);
+                File.WriteAllText(Path.Combine(resultsDir, "junit.xml"), junitXml);
+                return new CommandResult(1, stdoutToReturn, string.Empty, TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "axios__axios-6539",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.JavaScript,
+            Repo = "axios/axios",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix SSRF",
+            CustomTestCommand = "MOCHA_FILE=.ncf-bench-results/junit.xml npm run test:mocha -- --reporter mocha-junit-reporter",
+            TestResultFormat = TestResultFormat.JUnitXml,
+            FailToPass = ["Server-Side Request Forgery (SSRF) should not fetch bad server"],
+            PassToPass = ["AxiosHeaders should support headers argument"]
+        };
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "axios__axios-6539",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = workspaceDir,
+            BaseCommit = "abc"
+        };
+
+        var outcome = new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" };
+        var resultWithMissingDetail = await verifier.VerifyAsync(instance, handle, outcome, ExecutionMode.BareHost, verifyWithTests: true, judgeConfig: null);
+
+        Assert.False(resultWithMissingDetail.Passed);
+        Assert.NotNull(resultWithMissingDetail.VerificationLog);
+        Assert.Contains("[JUnit Failure Details]", resultWithMissingDetail.VerificationLog);
+        Assert.Contains("AssertionError [ERR_ASSERTION]", resultWithMissingDetail.VerificationLog);
+
+        // When stdout already prints the failure message, do not append a redundant [JUnit Failure Details] block
+        stdoutToReturn = "1) Server-Side Request Forgery (SSRF) should not fetch bad server\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n'bad' !== 'good'";
+        var resultWithStdoutDetail = await verifier.VerifyAsync(instance, handle, outcome, ExecutionMode.BareHost, verifyWithTests: true, judgeConfig: null);
+
+        Assert.False(resultWithStdoutDetail.Passed);
+        Assert.NotNull(resultWithStdoutDetail.VerificationLog);
+        Assert.DoesNotContain("[JUnit Failure Details]", resultWithStdoutDetail.VerificationLog);
+    }
+
+    [Fact]
+    public void IsWhitespaceOnlyPatch_RestrictsUtf8BomToFileLine1Column0()
+    {
+        // Removing or adding a leading U+FEFF on line 1 (e.g. BOM normalization) is non-substantive
+        const string line1BomAddPatch = """
+            diff --git a/test/Expectations/Output.verified.txt b/test/Expectations/Output.verified.txt
+            index 1111111..2222222 100644
+            --- a/test/Expectations/Output.verified.txt
+            +++ b/test/Expectations/Output.verified.txt
+            @@ -1,2 +1,2 @@
+            -First line
+            +﻿First line
+             Second line
+            """;
+        Assert.True(BenchmarkVerifier.IsWhitespaceOnlyPatch(line1BomAddPatch));
+
+        // Removing/adding an unquoted mid-line U+FEFF on line 1 is substantive
+        const string midLineBomPatch = """
+            diff --git a/test/Expectations/Output.verified.txt b/test/Expectations/Output.verified.txt
+            index 1111111..2222222 100644
+            --- a/test/Expectations/Output.verified.txt
+            +++ b/test/Expectations/Output.verified.txt
+            @@ -1 +1 @@
+            -Hello﻿World
+            +HelloWorld
+            """;
+        Assert.False(BenchmarkVerifier.IsWhitespaceOnlyPatch(midLineBomPatch));
+        Assert.Equal(
+            CodeReviewVerdict.MinorFix,
+            BenchmarkVerifier.ClassifyCodeReviewVerdict(new BenchmarkAgentOutcome
+            {
+                RunStatus = AgentRunStatus.Completed,
+                ModelPatch = midLineBomPatch
+            }));
+
+        // Removing/adding U+FEFF at index 0 of line > 1 is substantive (not a file-level BOM)
+        const string line5BomPatch = """
+            diff --git a/test/Expectations/Output.verified.txt b/test/Expectations/Output.verified.txt
+            index 1111111..2222222 100644
+            --- a/test/Expectations/Output.verified.txt
+            +++ b/test/Expectations/Output.verified.txt
+            @@ -5,1 +5,1 @@
+            -﻿Line five
+            +Line five
+            """;
+        Assert.False(BenchmarkVerifier.IsWhitespaceOnlyPatch(line5BomPatch));
+        Assert.Equal(
+            CodeReviewVerdict.MinorFix,
+            BenchmarkVerifier.ClassifyCodeReviewVerdict(new BenchmarkAgentOutcome
+            {
+                RunStatus = AgentRunStatus.Completed,
+                ModelPatch = line5BomPatch
+            }));
+    }
+
+    [Fact]
+    public async Task VerifyTaskReviewAsync_StripsWrappedAndInlineEditedPromptSpans_WhileKeepingGenuinePlan()
+    {
+        const string initialSpec = """
+            ---
+            id: 302
+            title: "Clarify caplog.clear() semantics across test phases"
+            status: Open
+            difficulty: standard
+            ---
+
+            When `caplog.clear()` runs during the call phase in `src/_pytest/logging.py`, `caplog.get_records('call')` becomes disconnected. Specify whether `clear()` should mutate only the active phase list or wipe setup records.
+            """;
+
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            new Mock<IContainerEnvironmentFactory>().Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "ncf-tr-py-002",
+            Category = BenchmarkProblemCategory.TaskReview,
+            Repo = "pytest-dev/pytest",
+            BaseCommit = "abc",
+            ProblemStatement = "Define caplog.clear() behavior",
+            TaskSpecification = initialSpec,
+            ExpectedVerdict = "NeedsClarification",
+            ExpectedFindings = [new BenchmarkExpectedFinding("src/_pytest/logging.py", Keywords: ["caplog", "clear", "get_records", "setup"])]
+        };
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "ncf-tr-py-002",
+            Category = BenchmarkProblemCategory.TaskReview,
+            WorkspacePath = _tempDir,
+            BaseCommit = "abc"
+        };
+
+        // 1. Re-wrapped initial specification at 70 columns + generic boilerplate must yield 0.0 anchor credit
+        const string wrappedPrompt = """
+            ---
+            id: 302
+            title: "Clarify caplog.clear() semantics across test phases"
+            status: Open
+            difficulty: standard
+            ---
+
+            When `caplog.clear()` runs during the call phase in
+            `src/_pytest/logging.py`, `caplog.get_records('call')` becomes
+            disconnected. Specify whether `clear()` should mutate only the active
+            phase list or wipe setup records.
+
+            ## Architecture & Plan
+            Implement the requested change cleanly and add unit tests.
+            """;
+        var wrappedOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            TaskMarkdownBefore = initialSpec,
+            UpdatedTaskMarkdown = wrappedPrompt
+        };
+        var wrappedRes = await verifier.VerifyAsync(instance, handle, wrappedOutcome, ExecutionMode.BareHost, false, null);
+        Assert.False(wrappedRes.Passed);
+        Assert.Equal(0.0, wrappedRes.DeterministicScore, 4);
+
+        // 2. Inline word edit inside original paragraph + generic boilerplate must not leak original file/keywords
+        const string inlineEditedPrompt = """
+            ---
+            id: 302
+            title: "Clarify caplog.clear() semantics across test phases"
+            status: Open
+            difficulty: standard
+            ---
+
+            When `caplog.clear()` runs during the call phase in `src/_pytest/logging.py`, `caplog.get_records('call')` becomes disconnected. Ensure that `clear()` should mutate only the active phase list or wipe setup records.
+
+            ## Architecture & Plan
+            Implement the requested change cleanly and add unit tests.
+            """;
+        var inlineEditedOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            TaskMarkdownBefore = initialSpec,
+            UpdatedTaskMarkdown = inlineEditedPrompt
+        };
+        var inlineEditedRes = await verifier.VerifyAsync(instance, handle, inlineEditedOutcome, ExecutionMode.BareHost, false, null);
+        Assert.False(inlineEditedRes.Passed);
+        Assert.Equal(0.0, inlineEditedRes.DeterministicScore, 4);
+
+        // 3. Genuine architectural plan below wrapped initial prose still scores 1.0
+        var readyInstance = instance with
+        {
+            ExpectedVerdict = "Ready",
+            ExpectedDifficulty = "standard"
+        };
+        var genuineOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            TaskMarkdownBefore = initialSpec,
+            UpdatedTaskMarkdown = wrappedPrompt + "\nUpdate LogCaptureHandler in src/_pytest/logging.py so caplog.clear() preserves setup records and updates get_records('call')."
+        };
+        var genuineRes = await verifier.VerifyAsync(readyInstance, handle, genuineOutcome, ExecutionMode.BareHost, false, null);
+        Assert.True(genuineRes.Passed);
+        Assert.Equal(1.0, genuineRes.DeterministicScore, 4);
+    }
+
+    [Fact]
+    public void EvaluateExpectedFindings_FiltersFileStemAndCompactStemDuplicates_AndMatchesExtensionsBaseStem()
+    {
+        // File stem duplicate keyword ("AnalyzerOptions") must not satisfy keywordsMatched alone
+        var analyzerFinding = new BenchmarkExpectedFinding(
+            "src/MessagePack.SourceGenerator/CodeAnalysis/AnalyzerOptions.cs",
+            Keywords: ["AnalyzerOptions", "MsgPack013", "abstract", "breaking"]);
+
+        var (stemOnlyScore, stemOnlyMissing) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [analyzerFinding],
+            "Please clarify AnalyzerOptions.cs behavior.");
+        Assert.Equal(0.0, stemOnlyScore);
+        Assert.Single(stemOnlyMissing);
+
+        var (analyzerMatchedScore, _) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [analyzerFinding],
+            "In AnalyzerOptions.cs, should abstract formatters emit MsgPack013?");
+        Assert.Equal(1.0, analyzerMatchedScore);
+
+        // Compact snake_case file stem duplicate keyword ("DelayQueue" for delay_queue.rs) must not satisfy keywordsMatched alone
+        var delayQueueFinding = new BenchmarkExpectedFinding(
+            "tokio-util/src/time/delay_queue.rs",
+            Keywords: ["DelayQueue", "waker", "slab"]);
+
+        var (compactOnlyScore, _) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [delayQueueFinding],
+            "Clarify DelayQueue in delay_queue.rs.");
+        Assert.Equal(0.0, compactOnlyScore);
+
+        var (compactMatchedScore, _) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [delayQueueFinding],
+            "Clarify DelayQueue::remove waker and slab behavior.");
+        Assert.Equal(1.0, compactMatchedScore);
+
+        // C# *Extensions.cs stem corroboration matches identifier-bounded base stem ("Recorder") but rejects "RecorderTests"
+        var recorderFinding = new BenchmarkExpectedFinding(
+            "src/Spectre.Console/Extensions/RecorderExtensions.cs",
+            Keywords: ["CSS", "inline", "SVG", "font"]);
+
+        var (baseStemScore, _) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [recorderFinding],
+            "Should Recorder ExportSvg emit inline style attributes or CSS classes with a default font?");
+        Assert.Equal(1.0, baseStemScore);
+
+        var (testStemScore, _) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [recorderFinding],
+            "See RecorderTests for CSS, inline, SVG, and font.");
+        Assert.Equal(0.0, testStemScore);
+    }
+
+    [Fact]
+    public async Task JUnitFailureDetails_HandlesTypeOnlyError_IgnoresStackFrames_AndAppliesToZeroAssertionRuns()
+    {
+        const string typeOnlyXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="py" tests="1" errors="1">
+              <testcase classname="test_mod" name="test_div">
+                <error type="ZeroDivisionError" />
+              </testcase>
+            </testsuite>
+            """;
+        var typeOnlyParsed = JUnitXmlTestResultParser.Parse(typeOnlyXml);
+        var typeOnlyOutcome = Assert.Single(typeOnlyParsed);
+        Assert.False(typeOnlyOutcome.Passed);
+        Assert.Equal("ZeroDivisionError", typeOnlyOutcome.FailureDetail);
+
+        const string stackOverlapXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="suite" tests="1" failures="1">
+              <testcase classname="suite" name="should fail cleanly">
+                <failure message="AssertionError: expected 200 got 500">AssertionError: expected 200 got 500
+                at processTicksAndRejections (node:internal/process/task_queues:95:5)</failure>
+              </testcase>
+            </testsuite>
+            """;
+
+        var workspaceDir = Path.Combine(_tempDir, "wks-junit-zero-assertion");
+        var resultsDir = Path.Combine(workspaceDir, BenchmarkPaths.BenchmarkResultDirRelative);
+        Directory.CreateDirectory(workspaceDir);
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        var judge = new Mock<IBenchmarkLlmJudge>();
+
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        // Stdout shares only a generic Node stack frame line, NOT the assertion message
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                Directory.CreateDirectory(resultsDir);
+                File.WriteAllText(Path.Combine(resultsDir, "junit.xml"), stackOverlapXml);
+                return new CommandResult(1, "Unhandled promise rejection\nat processTicksAndRejections (node:internal/process/task_queues:95:5)", string.Empty, TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            workspaceManager.Object,
+            containerFactory.Object,
+            envProvider.Object,
+            judge.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        // Zero-assertion instance (FailToPass and PassToPass both empty)
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "zero-assertion-junit",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.JavaScript,
+            Repo = "owner/repo",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix bug",
+            TestResultFormat = TestResultFormat.JUnitXml
+        };
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "zero-assertion-junit",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = workspaceDir,
+            BaseCommit = "abc"
+        };
+
+        var outcome = new BenchmarkAgentOutcome { RunStatus = AgentRunStatus.Completed, ModelPatch = "diff" };
+        var result = await verifier.VerifyAsync(instance, handle, outcome, ExecutionMode.BareHost, verifyWithTests: true, judgeConfig: null);
+
+        Assert.False(result.Passed);
+        Assert.NotNull(result.VerificationLog);
+        Assert.Contains("[JUnit Failure Details]", result.VerificationLog);
+        Assert.Contains("AssertionError: expected 200 got 500", result.VerificationLog);
+    }
+
     private static string RunGit(string workingDir, params string[] args)
     {
         using var process = new System.Diagnostics.Process();

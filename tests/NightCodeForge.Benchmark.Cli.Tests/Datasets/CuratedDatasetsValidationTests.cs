@@ -93,6 +93,9 @@ public sealed partial class CuratedDatasetsValidationTests
         var flaskSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pallets__flask-5014");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, flaskSmoke.CustomContainerImage);
         Assert.Contains("Werkzeug<3.0", flaskSmoke.PipConstraints ?? []);
+        Assert.Contains("tests/test_blueprints.py", flaskSmoke.CustomTestCommand);
+        var flaskFull = Assert.Single(full.Entries, e => e.InstanceId == "pallets__flask-5014");
+        Assert.Equal(flaskSmoke.CustomTestCommand, flaskFull.CustomTestCommand);
 
         var crPy1Smoke = Assert.Single(smoke.Entries, e => e.InstanceId == "ncf-cr-py-001");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, crPy1Smoke.CustomContainerImage);
@@ -181,6 +184,8 @@ public sealed partial class CuratedDatasetsValidationTests
         var axum1934 = Assert.Single(full.Entries, e => e.InstanceId == "tokio-rs__axum-1934");
         Assert.Equal("tokio-rs/axum", axum1934.Repo);
         Assert.Contains("cargo test -p axum --lib", axum1934.CustomTestCommand);
+        var axum691 = Assert.Single(full.Entries, e => e.InstanceId == "tokio-rs__axum-691");
+        Assert.Contains("cargo test -p axum --lib --no-fail-fast", axum691.CustomTestCommand);
 
         Assert.DoesNotContain(full.Entries, e => e.InstanceId == "polly-1579");
         Assert.DoesNotContain(full.Entries, e => e.InstanceId == "polly-1898");
@@ -322,6 +327,16 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Contains("lowercase", crJs2.TaskSpecification, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("HEAD", crJs2.TaskSpecification, StringComparison.Ordinal);
         Assert.DoesNotContain("204", crJs2.TaskSpecification, StringComparison.Ordinal);
+
+        var crCSharp10 = Assert.Single(crDataset, i => i.InstanceId == "ncf-cr-csharp-010");
+        Assert.Equal("MinorFix", crCSharp10.ExpectedVerdict);
+        Assert.DoesNotContain("including whitespace-masked", crCSharp10.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("only when secret mask is null", crCSharp10.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var crItem in crDataset)
+        {
+            AssertNoDuplicateFindingKeywords(crItem);
+        }
     }
 
     [Fact]
@@ -397,8 +412,23 @@ public sealed partial class CuratedDatasetsValidationTests
         }
 
         Assert.True(readyStandardCount >= 4);
-        Assert.True(readyEscalatedCount >= 3);
+        Assert.True(readyEscalatedCount >= 2);
         Assert.True(needsClarificationCount >= 5);
+
+        var trRust1 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-rust-001");
+        Assert.Equal("standard", trRust1.ExpectedDifficulty);
+
+        var trCSharp6 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-csharp-006");
+        Assert.Equal("NeedsClarification", trCSharp6.ExpectedVerdict);
+        Assert.Contains("ExportSvg", trCSharp6.TaskSpecification, StringComparison.Ordinal);
+        Assert.DoesNotContain("ExportHtml", trCSharp6.TaskSpecification, StringComparison.Ordinal);
+        Assert.DoesNotContain("hyperlink", trCSharp6.TaskSpecification, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("src/Spectre.Console/Extensions/RecorderExtensions.cs", Assert.Single(trCSharp6.ExpectedFindings).FilePath);
+
+        foreach (var trItem in trDataset)
+        {
+            AssertNoDuplicateFindingKeywords(trItem);
+        }
 
         var trPy1 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-py-001");
         Assert.Contains("MarkupSafe<2.1", trPy1.PipConstraints);
@@ -414,6 +444,31 @@ public sealed partial class CuratedDatasetsValidationTests
             trVerdict == TaskReviewVerdict.Ready &&
             Enum.TryParse<TaskDifficulty>(inst.ExpectedDifficulty, ignoreCase: true, out var diff) &&
             diff is TaskDifficulty.Difficult or TaskDifficulty.Expert);
+    }
+
+    private static void AssertNoDuplicateFindingKeywords(BenchmarkInstance instance)
+    {
+        foreach (var finding in instance.ExpectedFindings)
+        {
+            if (!string.IsNullOrWhiteSpace(finding.SymbolOrLineHint))
+            {
+                Assert.DoesNotContain(finding.SymbolOrLineHint.Trim(), finding.Keywords, StringComparer.OrdinalIgnoreCase);
+            }
+
+            if (!string.IsNullOrWhiteSpace(finding.FilePath))
+            {
+                var normFile = finding.FilePath.Replace('\\', '/').TrimStart('/');
+                var fileName = Path.GetFileName(normFile);
+                var fileStem = Path.GetFileNameWithoutExtension(fileName);
+                Assert.DoesNotContain(fileName, finding.Keywords, StringComparer.OrdinalIgnoreCase);
+                Assert.DoesNotContain(fileStem, finding.Keywords, StringComparer.OrdinalIgnoreCase);
+                if (fileStem.Contains('_', StringComparison.Ordinal) || fileStem.Contains('-', StringComparison.Ordinal))
+                {
+                    var compactStem = fileStem.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal);
+                    Assert.DoesNotContain(compactStem, finding.Keywords, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+        }
     }
 
     private static void AssertAllCategoriesPresent(IReadOnlyList<BenchmarkManifestEntry> entries)
