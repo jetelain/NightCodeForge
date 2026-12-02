@@ -13,6 +13,7 @@
 @inject ITaskRepository TaskRepository
 @inject ITaskReviewService TaskReviewService
 @inject IGitHubPullRequestDeliveryService GitHubPrDeliveryService
+@inject ISecuritySettingsService SecuritySettingsService
 @inject IOptions<SecurityOptions> SecurityOptions
 @inject ReviewCommentStateService CommentState
 @inject ToastService ToastService
@@ -86,6 +87,13 @@
                         @string.Format(ConflictResolutionConstants.ReReviewBannerMessageFormat, _snapshot.BaseBranch)
                     </div>
                 </div>
+            </div>
+        }
+
+        @if (SecurityPresentationHelper.TryBuildAlertBanner(_snapshot.SecurityReport) is { } securityAlert)
+        {
+            <div class="security-alert-banner @securityAlert.CssClass mb-3" id="alert-security-review" role="alert">
+                <span>@securityAlert.Message</span>
             </div>
         }
 
@@ -192,11 +200,36 @@
                     <span class="gate-value">@_snapshot.GateMetrics.PassedTests / @_snapshot.GateMetrics.TotalTests</span>
                     <span class="gate-delta text-muted">@(_snapshot.GateMetrics.DurationMs)ms</span>
                 </div>
+
+                @if (_snapshot.SecurityReport is { HasAnyExecution: true })
+                {
+                    var securityCard = SecurityPresentationHelper.BuildGateCard(_snapshot.SecurityReport);
+                    <div class="gate-card @securityCard.StatusCssClass" id="card-metric-security">
+                        <span class="gate-title">Security</span>
+                        <span class="gate-value">@securityCard.ValueText</span>
+                        <span class="gate-delta gate-subtitle">@securityCard.Subtitle</span>
+                    </div>
+                }
             </div>
         </div>
 
+        @if (_snapshot.SecurityReport is { HasAnyExecution: true })
+        {
+            <SecurityReviewPanel @key="_snapshot.TaskId"
+                                 Report="_snapshot.SecurityReport"
+                                 TaskId="_snapshot.TaskId"
+                                 IsPendingReview="TaskReviewService.IsPendingReview(_snapshot)"
+                                 IsActionBusy="_isSecurityActionBusy"
+                                 OnSelectFile="HandleSelectSecurityFile"
+                                 OnContextualAction="HandleSecurityContextualActionAsync"
+                                 OnDraftReviewComment="HandleDraftSecurityComment" />
+        }
+
         <!-- 2. Diff Navigation & DiffPlex Canvas -->
-        <DiffWorkspace Files="_snapshot.Files" SelectedFile="_selectedFile" SelectedFileChanged="SelectFile" />
+        <DiffWorkspace Files="_snapshot.Files"
+                       SelectedFile="_selectedFile"
+                       SelectedFileChanged="SelectFile"
+                       SecurityFindingCountsByFile="_securityFindingCountsByFile" />
     }
 </div>
 
@@ -224,12 +257,14 @@
 
     private TaskReviewSnapshot? _snapshot;
     private IReadOnlyList<TaskReviewSnapshot> _pendingReviews = Array.Empty<TaskReviewSnapshot>();
+    private IReadOnlyDictionary<string, int> _securityFindingCountsByFile = new Dictionary<string, int>();
     private FileDiffSummary? _selectedFile;
     private bool _showChangeRequestModal;
     private bool _showApproveModal;
     private bool _isLoading = true;
     private bool _isPrDeliveryAvailable;
     private bool _isPrActionBusy;
+    private bool _isSecurityActionBusy;
     private bool _disposed;
     private int _lastKnownPendingReviewCount = -1;
 
@@ -338,6 +373,8 @@
                 _selectedFile = null;
             }
 
+            _securityFindingCountsByFile = SecurityPresentationHelper.CountFindingsByNormalizedFile(_snapshot?.SecurityReport?.AllFindings);
+
             var (_, globalReviewCount) = await TaskBadgeCounter.ComputeCountsAsync(TaskRepository);
             _lastKnownPendingReviewCount = globalReviewCount;
             WorkerState.UpdatePendingReviews(globalReviewCount);
@@ -351,6 +388,90 @@
     private void SelectFile(FileDiffSummary file)
     {
         _selectedFile = file;
+    }
+
+    private void HandleSelectSecurityFile(string filePath)
+    {
+        var match = SecurityPresentationHelper.FindMatchingDiffFile(_snapshot?.Files, filePath);
+        if (match != null)
+        {
+            _selectedFile = match;
+            return;
+        }
+
+        ToastService.Show(
+            "File Not in Current Diff",
+            $"'{filePath}' is not present in the current diff (it may have been reverted or excluded).",
+            ToastLevel.Info);
+    }
+
+    private async Task HandleSecurityContextualActionAsync((SecurityFinding Finding, SecurityFindingActionDescriptor Action) payload)
+    {
+        if (_snapshot == null || _isSecurityActionBusy)
+        {
+            return;
+        }
+
+        _isSecurityActionBusy = true;
+        try
+        {
+            var workspaceId = _snapshot.WorkspaceId > 0 ? _snapshot.WorkspaceId : (int?)null;
+            switch (payload.Action.Kind)
+            {
+                case SecurityActionKind.AllowDomain:
+                    await SecuritySettingsService.AddWellKnownDomainAsync(payload.Action.TargetValue, workspaceId);
+                    break;
+                case SecurityActionKind.AllowPackage:
+                    await SecuritySettingsService.AddWellKnownPackageAsync(payload.Action.TargetValue, workspaceId);
+                    break;
+                case SecurityActionKind.IgnoreSastRule:
+                    await SecuritySettingsService.AddSastIgnoredRuleAsync(payload.Action.TargetValue, workspaceId);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(payload), $"Unsupported security action '{payload.Action.Kind}'.");
+            }
+
+            ToastService.Show(payload.Action.SuccessTitle, payload.Action.SuccessMessage, ToastLevel.Success);
+        }
+        catch (Exception ex)
+        {
+            ToastService.Show("Security Settings Update Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSecurityActionBusy = false;
+        }
+    }
+
+    private void HandleDraftSecurityComment(SecurityFinding finding)
+    {
+        if (_snapshot == null ||
+            !TaskReviewService.IsPendingReview(_snapshot) ||
+            !SecurityPresentationHelper.CanDraftReviewComment(finding, isPendingReview: true))
+        {
+            return;
+        }
+
+        var match = SecurityPresentationHelper.FindMatchingDiffFile(_snapshot.Files, finding.FilePath);
+        var targetFilePath = match?.Path ?? SecurityPresentationHelper.NormalizeRepoPath(finding.FilePath);
+        var targetLine = SecurityPresentationHelper.ResolveCommentLineNumber(finding);
+        var commentText = SecurityPresentationHelper.FormatDraftReviewComment(finding);
+
+        CommentState.AddComment(
+            targetFilePath,
+            targetLine,
+            finding.Snippet ?? string.Empty,
+            commentText);
+
+        if (match != null)
+        {
+            _selectedFile = match;
+        }
+
+        ToastService.Show(
+            "Draft Review Comment Added",
+            $"Drafted inline comment on {targetFilePath} for Request Changes.",
+            ToastLevel.Success);
     }
 
     private void SwitchTask(int taskId)

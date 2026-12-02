@@ -4,6 +4,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 
@@ -148,6 +149,7 @@ public class TaskReviewService : ITaskReviewService
         var files = await LoadChangedFilesAsync(task, baseBranch, cancellationToken);
         var bag = PipelineDataBag.FromJson(task.PipelineDataJson);
         var hasResolvedConflict = bag.Get<bool?>(PipelineDataBagKeys.HasResolvedConflict) ?? false;
+        var securityReport = TaskSecurityReportExtractor.Extract(bag);
 
         return new TaskReviewSnapshot(
             TaskId: task.Id,
@@ -163,7 +165,9 @@ public class TaskReviewService : ITaskReviewService
             PullRequestNumber: task.PullRequestNumber,
             PullRequestUrl: task.PullRequestUrl,
             ExternalSource: task.ExternalSource,
-            ExternalReferenceId: task.ExternalReferenceId);
+            ExternalReferenceId: task.ExternalReferenceId,
+            WorkspaceId: task.WorkspaceId,
+            SecurityReport: securityReport);
     }
 
     public async Task<IReadOnlyList<TaskReviewSnapshot>> GetPendingReviewsAsync(int? workspaceId = null, CancellationToken cancellationToken = default)

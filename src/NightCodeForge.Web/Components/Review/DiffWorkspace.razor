@@ -45,6 +45,7 @@
     [Parameter] public IEnumerable<FileDiffSummary>? Files { get; set; }
     [Parameter] public FileDiffSummary? SelectedFile { get; set; }
     [Parameter] public EventCallback<FileDiffSummary?> SelectedFileChanged { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, int>? SecurityFindingCountsByFile { get; set; }
     [Parameter] public string EmptyMessage { get; set; } = "No file modifications recorded in diff.";
     [Parameter] public string NoFileSelectedMessage { get; set; } = "Select a file on the left to inspect diff and add inline comments.";
 
@@ -53,14 +54,34 @@
     private FileDiffSummary? _activeFile;
     private FileDiffSummary? _lastPassedSelectedFile;
     private IEnumerable<FileDiffSummary>? _lastFiles;
+    private IReadOnlyDictionary<string, int>? _lastSecurityFindingCounts;
     private IReadOnlyList<FileDiffSummary> _filesList = Array.Empty<FileDiffSummary>();
     private readonly HashSet<string> _collapsedDirectories = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, int> _normalizedSecurityCounts = new(StringComparer.OrdinalIgnoreCase);
 
     protected override void OnParametersSet()
     {
         _filesList = Files != null
             ? (Files as IReadOnlyList<FileDiffSummary> ?? Files.ToList())
             : Array.Empty<FileDiffSummary>();
+
+        if (!ReferenceEquals(_lastSecurityFindingCounts, SecurityFindingCountsByFile))
+        {
+            _lastSecurityFindingCounts = SecurityFindingCountsByFile;
+            _normalizedSecurityCounts.Clear();
+            if (SecurityFindingCountsByFile != null)
+            {
+                foreach (var kvp in SecurityFindingCountsByFile)
+                {
+                    if (kvp.Value <= 0) continue;
+                    var normalized = SecurityPresentationHelper.NormalizeRepoPath(kvp.Key);
+                    if (string.IsNullOrEmpty(normalized)) continue;
+                    _normalizedSecurityCounts[normalized] = _normalizedSecurityCounts.TryGetValue(normalized, out var existing)
+                        ? existing + kvp.Value
+                        : kvp.Value;
+                }
+            }
+        }
 
         if (!ReferenceEquals(_lastFiles, Files) || (_treeNodes.Count == 0 && _filesList.Count > 0))
         {
@@ -163,9 +184,17 @@
             var changeType = node.File?.ChangeType.ToString() ?? string.Empty;
             var changeTypeClass = changeType.ToLowerInvariant();
             var changeTypeInitial = changeType.Length > 0 ? changeType[0].ToString() : string.Empty;
+            var normalizedPath = SecurityPresentationHelper.NormalizeRepoPath(node.File?.Path);
+            var securityCount = !string.IsNullOrEmpty(normalizedPath) && _normalizedSecurityCounts.TryGetValue(normalizedPath, out var count)
+                ? count
+                : 0;
             <div class="review-file-node file-item @(isSelected ? "active" : "")" @onclick="() => SelectFileAsync(node.File!)">
                 <span class="file-type badge-@changeTypeClass">@changeTypeInitial</span>
                 <span class="review-file-name file-path" title="@node.File?.Path">@node.Name</span>
+                @if (securityCount > 0)
+                {
+                    <span class="file-security-badge" title="@($"{securityCount} security finding(s)")">🛡️ @securityCount</span>
+                }
                 <span class="file-counts text-muted small">+@node.File?.Additions -@node.File?.Deletions</span>
             </div>
         }

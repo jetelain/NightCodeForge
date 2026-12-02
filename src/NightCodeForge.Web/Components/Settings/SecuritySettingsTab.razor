@@ -1,0 +1,627 @@
+@namespace NightCodeForge.Web.Components.Settings
+@using NightCodeForge.Core.Exceptions
+@using NightCodeForge.Core.Interfaces
+@using NightCodeForge.Core.Security
+@using NightCodeForge.Web.Services
+@inject ISecuritySettingsService SecuritySettingsService
+@inject ILlmModelCatalogService ModelCatalogService
+@inject ToastService ToastService
+@inject ILogger<SecuritySettingsTab> Logger
+@implements IDisposable
+
+<div class="forge-card mt-3 secset-card" id="security-settings-tab">
+    <div class="secset-header">
+        <div>
+            <div class="secset-title-row">
+                <span class="secset-icon">🛡️</span>
+                <h3 class="secset-title">Security &amp; Guardrails</h3>
+                @if (WorkspaceId.HasValue)
+                {
+                    <span id="security-scope-badge"
+                          class="forge-badge @(_hasWorkspaceOverride ? "badge-amber" : "badge-teal") secset-scope-badge">
+                        @(_hasWorkspaceOverride ? $"Workspace Override ({WorkspaceName ?? $"#{WorkspaceId.Value}"})" : "Inherited from Global")
+                    </span>
+                }
+                else
+                {
+                    <span id="security-scope-badge" class="forge-badge badge-indigo secset-scope-badge">
+                        Global System Defaults
+                    </span>
+                }
+            </div>
+            <p class="secset-subtitle">
+                Configure deterministic DevSkim SAST loopback gates (Stage 4 &amp; Stage 6) and post-review DiffGuard security guardrails (Stage 6 human-review &amp; auto-merge protection).
+            </p>
+        </div>
+
+        <div class="secset-header-actions">
+            <button type="button"
+                    id="btn-reset-security-settings"
+                    class="forge-btn forge-btn-outline"
+                    @onclick="ResetToDefaultsAsync"
+                    disabled="@(_isSaving || (WorkspaceId.HasValue && !_hasWorkspaceOverride))">
+                @(WorkspaceId.HasValue ? "↺ Reset to Global Defaults" : "↺ Reset to Defaults")
+            </button>
+            <button type="button"
+                    id="btn-save-security-settings"
+                    class="forge-btn forge-btn-primary"
+                    @onclick="SaveSettingsAsync"
+                    disabled="@_isSaving">
+                @(_isSaving ? "Saving..." : "💾 Save Security Settings")
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_validationError))
+    {
+        <div class="secset-error-banner" id="security-settings-error" role="alert">
+            <span>⚠️ @_validationError</span>
+        </div>
+    }
+
+    <!-- Section 1: DevSkim SAST Gate -->
+    <div class="forge-subcard secset-section-card" id="section-sast-settings">
+        <div class="secset-section-header">
+            <div>
+                <h4 class="secset-section-title">🛡️ Section 1 — DevSkim SAST Gate (Stage 4 &amp; Stage 6 — Autonomous LLM Loopback)</h4>
+                <p class="secset-section-desc">
+                    Static analysis findings at or above the threshold loop back to the coding LLM during automated verification stages.
+                </p>
+            </div>
+            <span class="forge-badge badge-teal">SAST Gate</span>
+        </div>
+
+        <div class="secset-toggle-row">
+            <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-sast-enabled">
+                <input id="chk-sast-enabled" type="checkbox" @bind="_settings.Sast.Enabled" />
+                <div>
+                    <div class="secset-checkbox-title">Enable DevSkim SAST Gate</div>
+                    <div class="secset-checkbox-desc">Run DevSkim (or custom SAST command) against changed files in Stage 4 and Stage 6.</div>
+                </div>
+            </label>
+
+            <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-sast-allow-missing">
+                <input id="chk-sast-allow-missing" type="checkbox" @bind="_settings.Sast.AllowMissingTool" />
+                <div>
+                    <div class="secset-checkbox-title">Allow Missing DevSkim CLI (Skip Instead of Fail)</div>
+                    <div class="secset-checkbox-desc">Emit a Skipped warning notice instead of failing the stage if the devskim tool is not installed.</div>
+                </div>
+            </label>
+        </div>
+
+        <div class="secset-fields-grid">
+            <div class="form-group">
+                <label class="form-label" for="select-sast-fail-severity">Loopback Failure Severity Threshold</label>
+                <select id="select-sast-fail-severity" class="forge-select" @bind="_settings.Sast.FailSeverity">
+                    <option value="@SecurityFindingSeverity.Critical">Critical</option>
+                    <option value="@SecurityFindingSeverity.High">High (Important)</option>
+                    <option value="@SecurityFindingSeverity.Medium">Medium (Moderate)</option>
+                    <option value="@SecurityFindingSeverity.Low">Low (BestPractice)</option>
+                </select>
+                <span class="form-hint">Findings at or above this severity trigger autonomous LLM loopback; lower severities become advisory notes.</span>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="input-sast-timeout">SAST Timeout (Seconds)</label>
+                <input id="input-sast-timeout" type="number" min="1" max="3600" class="forge-input font-mono" @bind="_settings.Sast.TimeoutSeconds" />
+                <span class="form-hint">Maximum runtime allowed for SAST execution per stage run.</span>
+            </div>
+
+            <div class="form-group secset-field-span-2">
+                <label class="form-label" for="input-sast-custom-command">Custom SAST Command Override (Optional)</label>
+                <input id="input-sast-custom-command" type="text" class="forge-input font-mono" @bind="_settings.Sast.CustomCommand" placeholder="Leave empty to use built-in DevSkim CLI" />
+                <span class="form-hint">Overrides built-in DevSkim invocation with a custom shell command when specified.</span>
+            </div>
+        </div>
+
+        <div class="secset-lists-grid">
+            @RenderListEditor(SastIgnoreRulesEditor)
+            @RenderListEditor(SastIgnoreGlobsEditor)
+        </div>
+    </div>
+
+    <!-- Section 2: DiffGuard Guardrail -->
+    <div class="forge-subcard secset-section-card" id="section-guardrail-settings">
+        <div class="secset-section-header">
+            <div>
+                <h4 class="secset-section-title">🔍 Section 2 — DiffGuard Guardrail (Stage 6 — Human Review Gate)</h4>
+                <p class="secset-section-desc">
+                    Post-review deterministic diff inspection and cross-model LLM-as-a-Judge screening. Blocking points trigger human review and block auto-merge.
+                </p>
+            </div>
+            <span class="forge-badge badge-indigo">Post-Review Guardrail</span>
+        </div>
+
+        <div class="secset-toggle-row">
+            <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-guardrail-enabled">
+                <input id="chk-guardrail-enabled" type="checkbox" @bind="_settings.Guardrail.Enabled" />
+                <div>
+                    <div class="secset-checkbox-title">Enable Post-Review DiffGuard Guardrail</div>
+                    <div class="secset-checkbox-desc">Screen final task diffs after code review before entering the Review Room or auto-merging.</div>
+                </div>
+            </label>
+        </div>
+
+        <div class="secset-fields-grid">
+            <div class="form-group">
+                <label class="form-label" for="select-guardrail-min-severity">Minimum Risk Severity Threshold</label>
+                <select id="select-guardrail-min-severity" class="forge-select" @bind="_settings.Guardrail.MinimumRiskSeverity">
+                    <option value="@SecurityFindingSeverity.Low">Low</option>
+                    <option value="@SecurityFindingSeverity.Medium">Medium</option>
+                    <option value="@SecurityFindingSeverity.High">High</option>
+                    <option value="@SecurityFindingSeverity.Critical">Critical</option>
+                </select>
+                <span class="form-hint">Findings at or above this severity require human review and block Automatic merge.</span>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="input-guardrail-timeout">DiffGuard Timeout (Seconds)</label>
+                <input id="input-guardrail-timeout" type="number" min="1" max="3600" class="forge-input font-mono" @bind="_settings.Guardrail.TimeoutSeconds" />
+                <span class="form-hint">Default 300 seconds including optional LLM-as-a-Judge inspection.</span>
+            </div>
+        </div>
+
+        <!-- Cross-Model LLM-as-a-Judge -->
+        <div class="secset-subsection" id="subsection-llm-judge">
+            <h5 class="secset-subsection-title">🧠 Cross-Model LLM-as-a-Judge Configuration</h5>
+
+            <div class="secset-toggle-row">
+                <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-guardrail-llm-judge">
+                    <input id="chk-guardrail-llm-judge" type="checkbox" @bind="_settings.Guardrail.EnableLlmJudge" />
+                    <div>
+                        <div class="secset-checkbox-title">Enable LLM-as-a-Judge Backdoor Analysis</div>
+                        <div class="secset-checkbox-desc">Use a cross-family security judge model to inspect diff hunks for covert backdoors or logic bombs.</div>
+                    </div>
+                </label>
+
+                <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-guardrail-filter-deleted">
+                    <input id="chk-guardrail-filter-deleted" type="checkbox" @bind="_settings.Guardrail.FilterDeletedLines" />
+                    <div>
+                        <div class="secset-checkbox-title">Filter Deleted Lines from Judge Prompt</div>
+                        <div class="secset-checkbox-desc">Exclude removed lines beyond the consecutive threshold to reduce prompt injection surface and token usage.</div>
+                    </div>
+                </label>
+
+                <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-guardrail-fail-closed">
+                    <input id="chk-guardrail-fail-closed" type="checkbox" @bind="_settings.Guardrail.FailClosedOnError" />
+                    <div>
+                        <div class="secset-checkbox-title">Fail Closed on LLM Judge Error</div>
+                        <div class="secset-checkbox-desc">Require human review if the LLM judge is unreachable or fails to respond.</div>
+                    </div>
+                </label>
+            </div>
+
+            @{
+                var explicitJudgeAvailability = SecurityPresentationHelper.EvaluateJudgeModelAvailability(_settings.Guardrail.ExplicitJudgeModelId, _availableModels);
+                var flintAvailability = SecurityPresentationHelper.EvaluateJudgeModelAvailability(SecurityPresentationHelper.PresetFlintModelId, _availableModels);
+                var gemmaAvailability = SecurityPresentationHelper.EvaluateJudgeModelAvailability(SecurityPresentationHelper.PresetGemma4ModelId, _availableModels);
+            }
+
+            <div class="secset-fields-grid">
+                <div class="form-group secset-field-span-2">
+                    <div class="secset-label-with-badge">
+                        <label class="form-label" for="input-guardrail-judge-model">Judge Model ID (Explicit Override or Auto)</label>
+                        <span id="judge-model-availability-badge" class="forge-badge @explicitJudgeAvailability.BadgeCssClass">
+                            @explicitJudgeAvailability.BadgeLabel
+                        </span>
+                    </div>
+                    <input id="input-guardrail-judge-model"
+                           type="text"
+                           list="judge-model-catalog-options"
+                           class="forge-input font-mono"
+                           @bind="_settings.Guardrail.ExplicitJudgeModelId"
+                           placeholder="Leave empty for automatic preferred judge model selection" />
+                    <datalist id="judge-model-catalog-options">
+                        @foreach (var modelId in SecurityPresentationHelper.BuildJudgeModelSuggestions(_availableModels))
+                        {
+                            <option value="@modelId"></option>
+                        }
+                    </datalist>
+
+                    <div class="secset-preset-row">
+                        <span class="form-hint">Quick Presets:</span>
+                        <button type="button"
+                                id="btn-preset-judge-flint"
+                                class="forge-btn forge-btn-xs @(string.Equals(_settings.Guardrail.ExplicitJudgeModelId?.Trim(), SecurityPresentationHelper.PresetFlintModelId, StringComparison.OrdinalIgnoreCase) ? "forge-btn-primary" : "forge-btn-secondary")"
+                                @onclick="() => SetJudgeModelPreset(SecurityPresentationHelper.PresetFlintModelId)">
+                            @SecurityPresentationHelper.PresetFlintModelId
+                            <span class="forge-badge @flintAvailability.BadgeCssClass">@flintAvailability.BadgeLabel</span>
+                        </button>
+                        <button type="button"
+                                id="btn-preset-judge-gemma4"
+                                class="forge-btn forge-btn-xs @(string.Equals(_settings.Guardrail.ExplicitJudgeModelId?.Trim(), SecurityPresentationHelper.PresetGemma4ModelId, StringComparison.OrdinalIgnoreCase) ? "forge-btn-primary" : "forge-btn-secondary")"
+                                @onclick="() => SetJudgeModelPreset(SecurityPresentationHelper.PresetGemma4ModelId)">
+                            @SecurityPresentationHelper.PresetGemma4ModelId
+                            <span class="forge-badge @gemmaAvailability.BadgeCssClass">@gemmaAvailability.BadgeLabel</span>
+                        </button>
+                        <button type="button"
+                                id="btn-preset-judge-auto"
+                                class="forge-btn forge-btn-xs @(string.IsNullOrWhiteSpace(_settings.Guardrail.ExplicitJudgeModelId) ? "forge-btn-primary" : "forge-btn-secondary")"
+                                @onclick="() => SetJudgeModelPreset(null)">
+                            Auto (Preferred List)
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="input-guardrail-chunk-bytes">Max Judge Chunk Bytes</label>
+                    <input id="input-guardrail-chunk-bytes" type="number" min="1000" step="1000" class="forge-input font-mono" @bind="_settings.Guardrail.MaxJudgeChunkBytes" />
+                    <span class="form-hint">Default 120,000 bytes per LLM judge chunk.</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="input-guardrail-max-deleted">Max Consecutive Deleted Lines</label>
+                    <input id="input-guardrail-max-deleted" type="number" min="0" max="100" class="forge-input font-mono" @bind="_settings.Guardrail.MaxConsecutiveDeletedLines" />
+                    <span class="form-hint">Default 3 consecutive deleted lines kept when filtering is enabled.</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Blast Radius Thresholds -->
+        <div class="secset-subsection" id="subsection-blast-radius">
+            <h5 class="secset-subsection-title">📐 Blast Radius Thresholds (Absolute + Relative)</h5>
+            <div class="secset-fields-grid-4">
+                <div class="form-group">
+                    <label class="form-label" for="input-max-codebase-impact">Max Codebase Impact (%)</label>
+                    <input id="input-max-codebase-impact" type="number" step="0.5" min="0.1" max="100" class="forge-input font-mono" @bind="_settings.Guardrail.MaxCodebaseImpactPercent" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-max-file-impact">Max File Impact (%)</label>
+                    <input id="input-max-file-impact" type="number" step="0.5" min="0.1" max="100" class="forge-input font-mono" @bind="_settings.Guardrail.MaxFileImpactPercent" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-max-changed-files">Max Changed Files</label>
+                    <input id="input-max-changed-files" type="number" min="1" class="forge-input font-mono" @bind="_settings.Guardrail.MaxChangedFiles" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-max-changed-lines">Max Changed Lines</label>
+                    <input id="input-max-changed-lines" type="number" min="1" class="forge-input font-mono" @bind="_settings.Guardrail.MaxChangedLines" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Payload & Obfuscation Thresholds -->
+        <div class="secset-subsection" id="subsection-payload-thresholds">
+            <h5 class="secset-subsection-title">🧬 Payload &amp; Obfuscation Thresholds</h5>
+            <div class="secset-fields-grid-5">
+                <div class="form-group">
+                    <label class="form-label" for="input-shannon-entropy">Shannon Entropy Threshold</label>
+                    <input id="input-shannon-entropy" type="number" step="0.05" min="0.1" max="8.0" class="forge-input font-mono" @bind="_settings.Guardrail.ShannonEntropyThreshold" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-entropy-min-len">Entropy Min String Length</label>
+                    <input id="input-entropy-min-len" type="number" min="1" class="forge-input font-mono" @bind="_settings.Guardrail.EntropyMinStringLength" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-min-base64-len">Min Suspicious Base64 Length</label>
+                    <input id="input-min-base64-len" type="number" min="1" class="forge-input font-mono" @bind="_settings.Guardrail.MinSuspiciousBase64Length" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-min-hex-len">Min Suspicious Hex Length</label>
+                    <input id="input-min-hex-len" type="number" min="1" class="forge-input font-mono" @bind="_settings.Guardrail.MinSuspiciousHexLength" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="input-max-line-len">Max Line Length</label>
+                    <input id="input-max-line-len" type="number" min="1" class="forge-input font-mono" @bind="_settings.Guardrail.MaxLineLength" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Guardrail Policy Toggles -->
+        <div class="secset-subsection" id="subsection-guardrail-toggles">
+            <h5 class="secset-subsection-title">⚖️ Safe-List &amp; Detection Policy Toggles</h5>
+            <div class="secset-toggle-row">
+                <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-test-tolerance">
+                    <input id="chk-test-tolerance" type="checkbox" @bind="_settings.Guardrail.EnableTestTolerance" />
+                    <div>
+                        <div class="secset-checkbox-title">Enable Test Tolerance</div>
+                        <div class="secset-checkbox-desc">Apply Well-Known Safe Test Packages and relaxed thresholds in matching test paths.</div>
+                    </div>
+                </label>
+
+                <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-flag-private-ips">
+                    <input id="chk-flag-private-ips" type="checkbox" @bind="_settings.Guardrail.FlagPrivateNetworkIps" />
+                    <div>
+                        <div class="secset-checkbox-title">Flag Private Network IPs</div>
+                        <div class="secset-checkbox-desc">Report private RFC1918 IP literals unless explicitly allowlisted below.</div>
+                    </div>
+                </label>
+
+                <label class="forge-checkbox-tile secset-checkbox-tile" for="chk-unverified-images">
+                    <input id="chk-unverified-images" type="checkbox" @bind="_settings.Guardrail.AllowUnverifiedImageExtensionsWhenStreamUnavailable" />
+                    <div>
+                        <div class="secset-checkbox-title">Allow Unverified Image Extensions When Stream Unavailable</div>
+                        <div class="secset-checkbox-desc">Trust allowed image file extensions even if raw binary magic-byte inspection is unavailable.</div>
+                    </div>
+                </label>
+            </div>
+        </div>
+
+        <!-- Editable Safe Lists -->
+        <div class="secset-subsection" id="subsection-safe-lists">
+            <h5 class="secset-subsection-title">📋 Editable Well-Known Safe Lists &amp; Exclusions</h5>
+            <div class="secset-lists-grid">
+                @foreach (var editor in GuardrailListEditors)
+                {
+                    @RenderListEditor(editor)
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public int? WorkspaceId { get; set; }
+    [Parameter] public string? WorkspaceName { get; set; }
+
+    private sealed record ListEditorSpec(
+        string Key,
+        string Title,
+        string Placeholder,
+        Func<SecuritySettings, List<string>> Selector,
+        Func<SecuritySettings, List<string>> DefaultSelector);
+
+    private static readonly ListEditorSpec SastIgnoreRulesEditor = new(
+        "sast-ignore-rules",
+        "Ignored SAST Rule IDs",
+        "e.g. DS126858",
+        s => s.Sast.IgnoreRules,
+        d => d.Sast.IgnoreRules);
+
+    private static readonly ListEditorSpec SastIgnoreGlobsEditor = new(
+        "sast-ignore-globs",
+        "Ignored SAST Path Globs",
+        "e.g. **/Generated/**",
+        s => s.Sast.IgnoreGlobs,
+        d => d.Sast.IgnoreGlobs);
+
+    private static readonly IReadOnlyList<ListEditorSpec> GuardrailListEditors =
+    [
+        new("safe-domains", "Well-Known Safe Domains", "e.g. *.nuget.org", s => s.Guardrail.WellKnownSafeDomains, d => d.Guardrail.WellKnownSafeDomains),
+        new("safe-packages", "Well-Known Safe Packages", "e.g. Microsoft.*", s => s.Guardrail.WellKnownSafePackages, d => d.Guardrail.WellKnownSafePackages),
+        new("safe-test-packages", "Well-Known Safe Test Packages", "e.g. xunit.*", s => s.Guardrail.WellKnownSafeTestPackages, d => d.Guardrail.WellKnownSafeTestPackages),
+        new("allowed-ips", "Allowed IP Addresses", "e.g. 10.0.0.5", s => s.Guardrail.AllowedIpAddresses, d => d.Guardrail.AllowedIpAddresses),
+        new("allowed-images", "Allowed Image Extensions", "e.g. .png", s => s.Guardrail.AllowedImageExtensions, d => d.Guardrail.AllowedImageExtensions),
+        new("max-line-ext", "Max Line Length Excluded Extensions", "e.g. .svg", s => s.Guardrail.MaxLineLengthExcludedExtensions, d => d.Guardrail.MaxLineLengthExcludedExtensions),
+        new("excluded-globs", "Excluded File Globs", "e.g. vendor/**", s => s.Guardrail.ExcludedFileGlobs, d => d.Guardrail.ExcludedFileGlobs),
+        new("test-globs", "Test File Globs", "e.g. tests/**", s => s.Guardrail.TestFileGlobs, d => d.Guardrail.TestFileGlobs)
+    ];
+
+    private SecuritySettings _settings = new();
+    private bool _hasWorkspaceOverride;
+    private bool _isSaving;
+    private string? _validationError;
+    private int? _loadedWorkspaceId = int.MinValue;
+    private bool _catalogLoaded;
+    private bool _disposed;
+    private IReadOnlyList<AvailableModelInfo> _availableModels = Array.Empty<AvailableModelInfo>();
+    private readonly Dictionary<string, string> _pendingListInputs = new(StringComparer.Ordinal);
+
+    protected override void OnInitialized()
+    {
+        SecuritySettingsService.OnSettingsChanged += HandleExternalSettingsChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedWorkspaceId != WorkspaceId)
+        {
+            _loadedWorkspaceId = WorkspaceId;
+            LoadFromService();
+        }
+
+        if (!_catalogLoaded)
+        {
+            _catalogLoaded = true;
+            await LoadModelCatalogAsync();
+        }
+    }
+
+    private void LoadFromService()
+    {
+        _settings = SecuritySettingsService.GetSettings(WorkspaceId);
+        _hasWorkspaceOverride = WorkspaceId.HasValue && SecuritySettingsService.HasWorkspaceOverride(WorkspaceId.Value);
+        _validationError = null;
+        _pendingListInputs.Clear();
+    }
+
+    private async Task LoadModelCatalogAsync()
+    {
+        try
+        {
+            _availableModels = await ModelCatalogService.GetAvailableModelsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Unable to query LLM model catalog for DiffGuard judge model availability.");
+            _availableModels = Array.Empty<AvailableModelInfo>();
+        }
+    }
+
+    private void HandleExternalSettingsChanged(int? changedWorkspaceId, SecuritySettings _)
+    {
+        if (_disposed) return;
+        if (changedWorkspaceId == WorkspaceId || (WorkspaceId.HasValue && !changedWorkspaceId.HasValue && !_hasWorkspaceOverride))
+        {
+            InvokeAsync(() =>
+            {
+                if (_disposed) return;
+                LoadFromService();
+                StateHasChanged();
+            });
+        }
+    }
+
+    private async Task SaveSettingsAsync()
+    {
+        if (_isSaving) return;
+        _isSaving = true;
+        _validationError = null;
+        try
+        {
+            await SecuritySettingsService.UpdateSettingsAsync(_settings, WorkspaceId);
+            LoadFromService();
+            ToastService.Show(
+                "Security Settings Saved",
+                WorkspaceId.HasValue
+                    ? $"Saved workspace-specific security & guardrail override for {WorkspaceName ?? $"#{WorkspaceId.Value}"}."
+                    : "Saved global security & guardrail settings.",
+                ToastLevel.Success);
+        }
+        catch (SecurityConfigurationException ex)
+        {
+            _validationError = ex.Message;
+            ToastService.Show("Invalid Security Settings", ex.Message, ToastLevel.Error);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unexpected failure saving security settings for workspace {WorkspaceId}.", WorkspaceId);
+            _validationError = ex.Message;
+            ToastService.Show("Failed Saving Security Settings", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private async Task ResetToDefaultsAsync()
+    {
+        if (_isSaving) return;
+        _isSaving = true;
+        _validationError = null;
+        try
+        {
+            await SecuritySettingsService.ResetToDefaultsAsync(WorkspaceId);
+            LoadFromService();
+            ToastService.Show(
+                "Security Settings Reset",
+                WorkspaceId.HasValue
+                    ? "Workspace override cleared; now inheriting global security settings."
+                    : "Global security settings reset to built-in defaults.",
+                ToastLevel.Info);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unexpected failure resetting security settings for workspace {WorkspaceId}.", WorkspaceId);
+            _validationError = ex.Message;
+            ToastService.Show("Failed Resetting Security Settings", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void SetJudgeModelPreset(string? modelId)
+    {
+        _settings.Guardrail.ExplicitJudgeModelId = modelId;
+    }
+
+    private string GetPendingInput(string key) =>
+        _pendingListInputs.TryGetValue(key, out var val) ? val : string.Empty;
+
+    private void SetPendingInput(string key, string? value) =>
+        _pendingListInputs[key] = value ?? string.Empty;
+
+    private void AddListItems(ListEditorSpec spec)
+    {
+        var raw = GetPendingInput(spec.Key);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            _pendingListInputs[spec.Key] = string.Empty;
+            return;
+        }
+
+        var list = spec.Selector(_settings);
+        var added = SecurityPresentationHelper.AddTokensToList(list, raw);
+        _pendingListInputs[spec.Key] = string.Empty;
+
+        if (added == 0)
+        {
+            ToastService.Show("Entry Already Present", $"No new entries were added to {spec.Title}.", ToastLevel.Info);
+        }
+    }
+
+    private void HandleListInputKeyDown(KeyboardEventArgs e, ListEditorSpec spec)
+    {
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            AddListItems(spec);
+        }
+    }
+
+    private void RemoveListItem(ListEditorSpec spec, string item)
+    {
+        var list = spec.Selector(_settings);
+        SecurityPresentationHelper.RemoveTokenFromList(list, item);
+    }
+
+    private void ResetSingleListToDefault(ListEditorSpec spec)
+    {
+        var list = spec.Selector(_settings);
+        var defaults = spec.DefaultSelector(new SecuritySettings());
+        list.Clear();
+        list.AddRange(defaults);
+    }
+
+    private RenderFragment RenderListEditor(ListEditorSpec spec) => __builder =>
+    {
+        var items = spec.Selector(_settings);
+        <div class="secset-list-editor" id="@($"list-editor-{spec.Key}")">
+            <div class="secset-list-header">
+                <label class="form-label" for="@($"input-{spec.Key}")">@spec.Title (@items.Count)</label>
+                <button type="button"
+                        id="@($"btn-reset-{spec.Key}")"
+                        class="forge-btn forge-btn-ghost forge-btn-xs"
+                        @onclick="() => ResetSingleListToDefault(spec)">
+                    Reset List
+                </button>
+            </div>
+            <div class="secset-list-add-row">
+                <input id="@($"input-{spec.Key}")"
+                       type="text"
+                       class="forge-input font-mono secset-list-input"
+                       value="@GetPendingInput(spec.Key)"
+                       @oninput="e => SetPendingInput(spec.Key, e.Value?.ToString())"
+                       @onkeydown="e => HandleListInputKeyDown(e, spec)"
+                       placeholder="@spec.Placeholder" />
+                <button type="button"
+                        id="@($"btn-add-{spec.Key}")"
+                        class="forge-btn forge-btn-secondary forge-btn-sm"
+                        @onclick="() => AddListItems(spec)">
+                    + Add
+                </button>
+            </div>
+            @if (items.Count > 0)
+            {
+                <div class="secset-chip-list">
+                    @foreach (var item in items)
+                    {
+                        <span class="badge-tag secset-chip">
+                            <span class="font-mono">@item</span>
+                            <button type="button"
+                                    class="btn-chip-remove"
+                                    title="Remove @item"
+                                    aria-label="Remove @item"
+                                    @onclick="() => RemoveListItem(spec, item)">
+                                ✕
+                            </button>
+                        </span>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="form-hint">No entries configured.</div>
+            }
+        </div>
+    };
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        SecuritySettingsService.OnSettingsChanged -= HandleExternalSettingsChanged;
+    }
+}

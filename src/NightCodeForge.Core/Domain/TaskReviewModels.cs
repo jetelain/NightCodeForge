@@ -1,3 +1,5 @@
+using NightCodeForge.Core.Security;
+
 namespace NightCodeForge.Core.Domain;
 
 /// <summary>
@@ -17,7 +19,9 @@ public record TaskReviewSnapshot(
     int? PullRequestNumber = null,
     string? PullRequestUrl = null,
     string? ExternalSource = null,
-    string? ExternalReferenceId = null);
+    string? ExternalReferenceId = null,
+    int WorkspaceId = 0,
+    TaskSecurityReport? SecurityReport = null);
 
 /// <summary>
 /// Quality gate metrics associated with a task review.

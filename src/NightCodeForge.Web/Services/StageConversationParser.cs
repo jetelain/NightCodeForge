@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Web.Services;
@@ -858,6 +859,16 @@ public static class StageConversationParser
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Extracts an embedded <see cref="SecurityScannerReport"/> from a paired tool result turn
+    /// (falling back to the tool turn's metadata JSON).
+    /// </summary>
+    public static SecurityScannerReport? ExtractSecurityReport(ConversationTurn? turn, ConversationTurn? pairedResult)
+    {
+        return SecurityTurnMetadataSerializer.TryDeserialize(pairedResult?.MetadataJson)
+            ?? SecurityTurnMetadataSerializer.TryDeserialize(turn?.MetadataJson);
     }
 }
 

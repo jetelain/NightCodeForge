@@ -2,7 +2,9 @@
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Memory
 @using NightCodeForge.Core.Repositories
+@using NightCodeForge.Core.Security
 @using NightCodeForge.Core.Workflow
+@using NightCodeForge.Web.Components.Review
 @using NightCodeForge.Web.Components.Transcripts
 @using NightCodeForge.Web.Services
 @using System.Text.Json
@@ -277,6 +279,7 @@
 
                                 var isToolError = isAskError || turn.IsError || (pairedResult?.IsError ?? false);
                                 var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(turn.ToolName, turn.ToolArguments, liveResult, isToolError);
+                                var securityReport = StageConversationParser.ExtractSecurityReport(turn, pairedResult);
 
                                 <div class="chat-bubble assistant turn-tool">
                                     <div class="chat-avatar">⚙️</div>
@@ -292,6 +295,29 @@
                                                       MemoryBadgeText="@memoryTarget?.BadgeText"
                                                       MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
                                                       OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
+
+                                        @if (securityReport != null)
+                                        {
+                                            var securityStatusBadge = SecurityPresentationHelper.GetScanStatusBadge(securityReport.Status);
+                                            var securityFindings = SecurityPresentationHelper.FilterAndOrderFindings(securityReport.Findings, SecurityFilterTab.All);
+                                            <details class="scv-security-findings" open="@SecurityPresentationHelper.ShouldAutoExpandScannerReport(securityReport)">
+                                                <summary class="scv-security-summary">
+                                                    <span class="scv-security-title">🛡️ Security Findings — @SecurityPresentationHelper.GetScannerDisplayName(securityReport)</span>
+                                                    <span class="forge-badge @securityStatusBadge.CssClass scv-badge-sm">@securityStatusBadge.Label</span>
+                                                    <span class="badge-tag font-mono">@securityFindings.Count finding(s)</span>
+                                                </summary>
+                                                <div class="scv-security-body">
+                                                    @if (!string.IsNullOrWhiteSpace(securityReport.Notice))
+                                                    {
+                                                        <div class="scv-security-notice">ℹ️ @securityReport.Notice</div>
+                                                    }
+                                                    <SecurityFindingsList Findings="@securityFindings"
+                                                                          AutoMergeDowngraded="@securityReport.AutoMergeDowngraded"
+                                                                          Interactive="false"
+                                                                          EmptyMessage="No security findings recorded for this scanner run." />
+                                                </div>
+                                            </details>
+                                        }
                                     </div>
                                 </div>
                             }

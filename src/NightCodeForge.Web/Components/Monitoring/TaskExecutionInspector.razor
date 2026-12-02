@@ -2,6 +2,7 @@
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Core.Repositories
+@using NightCodeForge.Core.Security
 @using NightCodeForge.Core.Workflow
 @using NightCodeForge.Web.Services
 @using NightCodeForge.Web.Components.Review
@@ -411,7 +412,10 @@
                 }
                 else
                 {
-                    <DiffWorkspace Files="_diffFiles" SelectedFile="_selectedDiffFile" SelectedFileChanged="f => _selectedDiffFile = f" />
+                    <DiffWorkspace Files="_diffFiles"
+                                   SelectedFile="_selectedDiffFile"
+                                   SelectedFileChanged="f => _selectedDiffFile = f"
+                                   SecurityFindingCountsByFile="_securityFindingCountsByFile" />
                 }
             </div>
         }
@@ -450,6 +454,7 @@
     private TaskDiffResult? _diffResult;
     private List<FileDiffSummary> _diffFiles = new();
     private FileDiffSummary? _selectedDiffFile;
+    private IReadOnlyDictionary<string, int>? _securityFindingCountsByFile;
 
     private string _activeTab = "conversations";
     private bool _isLoading = true;
@@ -605,9 +610,13 @@
         _diffResult = null;
         _diffFiles.Clear();
         _selectedDiffFile = null;
+        _securityFindingCountsByFile = null;
         try
         {
             _task = await TaskRepository.GetByIdAsync(TaskId);
+            _securityFindingCountsByFile = _task != null
+                ? SecurityPresentationHelper.CountFindingsByNormalizedFile(TaskSecurityReportExtractor.Extract(_task).AllFindings)
+                : null;
             if (_task != null)
             {
                 if (TaskInspectorPresentationHelper.ShouldLoadWorkflowStages(_task))

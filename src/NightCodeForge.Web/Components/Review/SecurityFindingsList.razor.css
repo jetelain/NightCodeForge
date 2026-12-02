@@ -1,0 +1,126 @@
+.security-findings-empty {
+    padding: 1rem;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    background: var(--bg-canvas);
+    border: 1px dashed var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.security-findings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.security-finding-row {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.85rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.security-finding-row.finding-human-review {
+    border-left: 4px solid var(--accent-crimson);
+}
+
+.security-finding-row.finding-agent-loopback {
+    border-left: 4px solid var(--accent-amber);
+}
+
+.security-finding-row.finding-advisory {
+    border-left: 4px solid var(--border-medium);
+}
+
+.finding-header-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.finding-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.finding-location-btn {
+    color: var(--text-indigo-soft);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.finding-location-btn:hover {
+    color: var(--text-primary);
+    background: var(--tint-indigo-sm);
+}
+
+.finding-location-text {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    word-break: break-all;
+}
+
+.finding-title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.finding-message {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.finding-recommendation {
+    font-size: 0.8rem;
+    color: var(--text-slate-light);
+    background: var(--surface-tint-subtle);
+    border-left: 2px solid var(--border-accent);
+    padding: 0.4rem 0.65rem;
+    border-radius: var(--radius-xs);
+}
+
+.finding-snippet {
+    margin: 0.15rem 0 0 0;
+    padding: 0.55rem 0.75rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
+    color: var(--text-code);
+    font-size: 0.78rem;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.finding-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+@media (max-width: 767.98px) {
+    .finding-header-row {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .security-finding-row {
+        padding: 0.7rem 0.75rem;
+    }
+}

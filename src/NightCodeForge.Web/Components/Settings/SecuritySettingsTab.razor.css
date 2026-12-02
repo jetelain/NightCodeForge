@@ -1,0 +1,254 @@
+.secset-card {
+    padding: 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.secset-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+}
+
+.secset-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 0.35rem;
+}
+
+.secset-icon {
+    font-size: 1.65rem;
+}
+
+.secset-title {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.secset-scope-badge {
+    font-size: 0.8rem;
+}
+
+.secset-subtitle {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--text-secondary);
+    line-height: 1.55;
+    max-width: 860px;
+}
+
+.secset-header-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.secset-error-banner {
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-md);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-soft);
+    font-size: 0.88rem;
+    font-weight: 500;
+}
+
+.secset-section-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.secset-section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.secset-section-title {
+    margin: 0 0 0.25rem 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.secset-section-desc {
+    margin: 0;
+    font-size: 0.86rem;
+    color: var(--text-secondary);
+}
+
+.secset-subsection {
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.secset-subsection-title {
+    margin: 0;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.secset-toggle-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.85rem;
+}
+
+.secset-checkbox-tile {
+    align-items: flex-start;
+}
+
+.secset-checkbox-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.secset-checkbox-desc {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    margin-top: 0.15rem;
+    line-height: 1.4;
+}
+
+.secset-fields-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.secset-fields-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.85rem;
+}
+
+.secset-fields-grid-5 {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.85rem;
+}
+
+.secset-field-span-2 {
+    grid-column: span 2;
+}
+
+.secset-label-with-badge {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.secset-preset-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.35rem;
+}
+
+.secset-lists-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.secset-list-editor {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.secset-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.secset-list-add-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.secset-list-input {
+    flex: 1;
+    min-height: 36px;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.84rem;
+}
+
+.secset-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.secset-chip {
+    font-size: 0.75rem;
+}
+
+@media (max-width: 1024px) {
+    .secset-card {
+        padding: 1.5rem;
+    }
+
+    .secset-fields-grid-4,
+    .secset-fields-grid-5 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 767.98px) {
+    .secset-card {
+        padding: 1.1rem;
+    }
+
+    .secset-fields-grid,
+    .secset-lists-grid,
+    .secset-fields-grid-4,
+    .secset-fields-grid-5 {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .secset-field-span-2 {
+        grid-column: span 1;
+    }
+
+    .secset-header-actions {
+        width: 100%;
+    }
+
+    .secset-header-actions .forge-btn {
+        flex: 1 1 auto;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .secset-list-add-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}

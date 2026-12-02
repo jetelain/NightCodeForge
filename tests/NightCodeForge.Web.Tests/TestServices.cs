@@ -6,12 +6,14 @@ using Moq;
 using NightCodeForge.Agents.Acp;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Core.Workflow.Configuration;
 using NightCodeForge.Web.Services;
 using NightCodeForge.Web.Tests.Fixtures;
 using Pmad.Markitdown;
@@ -50,6 +52,14 @@ public static class TestServices
         services.TryAddSingleton<IGitHubTaskMirrorService>(new Mock<IGitHubTaskMirrorService>().Object);
         services.TryAddSingleton<IGitHubPullRequestDeliveryService>(new Mock<IGitHubPullRequestDeliveryService>().Object);
         services.TryAddSingleton<IOptions<SecurityOptions>>(Options.Create(new SecurityOptions { AirGappedMode = false }));
+        services.TryAddSingleton<ISecuritySettingsService, InMemorySecuritySettingsService>();
+        services.TryAddSingleton<ILlmModelCatalogService>(_ =>
+        {
+            var mock = new Mock<ILlmModelCatalogService>();
+            mock.Setup(m => m.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Array.Empty<AvailableModelInfo>());
+            return mock.Object;
+        });
         services.TryAddSingleton<IApiKeySecretStore, FakeApiKeySecretStore>();
         services.TryAddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
         services.TryAddSingleton<IWorkspacePathResolver>(_ =>
@@ -219,5 +229,224 @@ public static class TestServices
             companionDraftStore ?? new CompanionTriageDraftStore(TimeProvider.System),
             effectiveAttachmentUi,
             NullLogger<IdeationSessionState>.Instance);
+    }
+}
+
+public sealed class InMemorySecuritySettingsService : ISecuritySettingsService
+{
+    private readonly object _lock = new();
+    private SecuritySettings _global = new();
+    private readonly Dictionary<int, SecuritySettings> _workspaceOverrides = new();
+
+    public event Action<int?, SecuritySettings>? OnSettingsChanged;
+
+    public SecuritySettings GetSettings(int? workspaceId = null)
+    {
+        lock (_lock)
+        {
+            if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var ws))
+            {
+                return ws.Clone();
+            }
+
+            return _global.Clone();
+        }
+    }
+
+    public bool HasWorkspaceOverride(int workspaceId)
+    {
+        lock (_lock)
+        {
+            return _workspaceOverrides.ContainsKey(workspaceId);
+        }
+    }
+
+    public SecuritySastOptions ResolveEffectiveSastOptions(
+        int? workspaceId,
+        WorkspaceProjectConfig? repoConfig = null,
+        DeterministicStageConfig? stageConfig = null,
+        PipelineDataBag? dataBag = null,
+        string? constructorCommandOverride = null)
+    {
+        SecuritySastOptions globalCopy;
+        SecuritySastOptions? wsCopy = null;
+        lock (_lock)
+        {
+            globalCopy = _global.Sast.Clone();
+            if (workspaceId.HasValue && _workspaceOverrides.TryGetValue(workspaceId.Value, out var ws))
+            {
+                wsCopy = ws.Sast.Clone();
+            }
+        }
+
+        return SecuritySastOptionsResolver.Resolve(globalCopy, wsCopy, repoConfig, stageConfig, dataBag, constructorCommandOverride);
+    }
+
+    public Task<SecuritySettings> LoadSettingsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(GetSettings());
+
+    public Task UpdateSettingsAsync(
+        SecuritySettings settings,
+        int? workspaceId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ValidateWorkspaceId(workspaceId);
+        var cloned = settings.Clone();
+        ValidateSettingsOrThrow(cloned);
+
+        lock (_lock)
+        {
+            if (workspaceId.HasValue)
+            {
+                _workspaceOverrides[workspaceId.Value] = cloned.Clone();
+            }
+            else
+            {
+                _global = cloned.Clone();
+            }
+        }
+
+        OnSettingsChanged?.Invoke(workspaceId, cloned);
+        return Task.CompletedTask;
+    }
+
+    public Task AddSastIgnoredRuleAsync(string ruleId, int? workspaceId = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ruleId);
+        return AddEntryAsync(ruleId.Trim(), s => s.Sast.IgnoreRules, workspaceId);
+    }
+
+    public Task AddWellKnownDomainAsync(string domain, int? workspaceId = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(domain);
+        return AddEntryAsync(domain.Trim().ToLowerInvariant(), s => s.Guardrail.WellKnownSafeDomains, workspaceId);
+    }
+
+    public Task AddWellKnownPackageAsync(string packagePattern, int? workspaceId = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packagePattern);
+        return AddEntryAsync(packagePattern.Trim(), s => s.Guardrail.WellKnownSafePackages, workspaceId);
+    }
+
+    public Task ResetToDefaultsAsync(int? workspaceId = null, CancellationToken cancellationToken = default)
+    {
+        ValidateWorkspaceId(workspaceId);
+        SecuritySettings changed;
+        lock (_lock)
+        {
+            if (workspaceId.HasValue)
+            {
+                _workspaceOverrides.Remove(workspaceId.Value);
+                changed = _global.Clone();
+            }
+            else
+            {
+                _global = new SecuritySettings();
+                changed = _global.Clone();
+            }
+        }
+
+        OnSettingsChanged?.Invoke(workspaceId, changed);
+        return Task.CompletedTask;
+    }
+
+    private Task AddEntryAsync(string value, Func<SecuritySettings, List<string>> selector, int? workspaceId)
+    {
+        ValidateWorkspaceId(workspaceId);
+        SecuritySettings? updated = null;
+        lock (_lock)
+        {
+            var current = GetSettings(workspaceId);
+            var list = selector(current);
+            if (!list.Contains(value, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(value);
+                if (workspaceId.HasValue)
+                {
+                    _workspaceOverrides[workspaceId.Value] = current.Clone();
+                }
+                else
+                {
+                    _global = current.Clone();
+                }
+                updated = current.Clone();
+            }
+        }
+
+        if (updated != null)
+        {
+            OnSettingsChanged?.Invoke(workspaceId, updated);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static void ValidateWorkspaceId(int? workspaceId)
+    {
+        if (workspaceId.HasValue && workspaceId.Value <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(workspaceId), "Workspace ID must be positive when specified.");
+        }
+    }
+
+    private static void ValidateSettingsOrThrow(SecuritySettings settings)
+    {
+        if (settings.Sast.TimeoutSeconds <= 0)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid SAST timeout '{settings.Sast.TimeoutSeconds}' for '{nameof(SecuritySastOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+        }
+
+        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), settings.Sast.FailSeverity))
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid SAST severity '{settings.Sast.FailSeverity}' for '{nameof(SecuritySastOptions.FailSeverity)}'.");
+        }
+
+        var g = settings.Guardrail;
+        if (g.TimeoutSeconds <= 0)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail timeout '{g.TimeoutSeconds}' for '{nameof(SecurityGuardrailOptions.TimeoutSeconds)}'. Timeout must be greater than 0 seconds.");
+        }
+
+        if (!Enum.IsDefined(typeof(SecurityFindingSeverity), g.MinimumRiskSeverity))
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid guardrail severity '{g.MinimumRiskSeverity}' for '{nameof(SecurityGuardrailOptions.MinimumRiskSeverity)}'.");
+        }
+
+        if (!double.IsFinite(g.MaxCodebaseImpactPercent) || g.MaxCodebaseImpactPercent <= 0 || g.MaxCodebaseImpactPercent > 100)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid '{nameof(SecurityGuardrailOptions.MaxCodebaseImpactPercent)}' value '{g.MaxCodebaseImpactPercent}'. Value must be in (0, 100].");
+        }
+
+        if (!double.IsFinite(g.MaxFileImpactPercent) || g.MaxFileImpactPercent <= 0 || g.MaxFileImpactPercent > 100)
+        {
+            throw new SecurityConfigurationException(
+                $"Invalid '{nameof(SecurityGuardrailOptions.MaxFileImpactPercent)}' value '{g.MaxFileImpactPercent}'. Value must be in (0, 100].");
+        }
+
+        if (g.MaxChangedFiles <= 0 || g.MaxChangedLines <= 0)
+        {
+            throw new SecurityConfigurationException(
+                "Blast radius limits (MaxChangedFiles and MaxChangedLines) must be greater than 0.");
+        }
+
+        if (!double.IsFinite(g.ShannonEntropyThreshold) || g.ShannonEntropyThreshold <= 0 ||
+            g.EntropyMinStringLength <= 0 || g.MinSuspiciousBase64Length <= 0 ||
+            g.MinSuspiciousHexLength <= 0 || g.MaxLineLength <= 0)
+        {
+            throw new SecurityConfigurationException(
+                "Payload and entropy thresholds must be positive.");
+        }
+
+        if (g.MaxJudgeChunkBytes <= 0 || g.MaxConsecutiveDeletedLines < 0)
+        {
+            throw new SecurityConfigurationException(
+                "LLM judge chunk limit must be positive and MaxConsecutiveDeletedLines must be non-negative.");
+        }
     }
 }

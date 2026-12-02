@@ -90,6 +90,21 @@
     color: var(--text-muted);
 }
 
+.file-security-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-xs);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-soft);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
 .review-dir-node {
     margin-bottom: 0.25rem;
 }

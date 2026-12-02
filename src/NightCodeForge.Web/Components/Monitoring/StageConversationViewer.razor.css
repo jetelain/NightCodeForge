@@ -194,3 +194,42 @@
 .scv-chars-count {
     margin-left: 0.4rem;
 }
+
+.scv-security-findings {
+    margin-top: 0.65rem;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.55rem 0.85rem;
+}
+
+.scv-security-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.scv-security-title {
+    color: var(--text-primary);
+}
+
+.scv-security-body {
+    margin-top: 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.scv-security-notice {
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-xs);
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber-soft);
+    font-size: 0.8rem;
+}
