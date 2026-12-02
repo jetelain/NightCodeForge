@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Hubs;
@@ -836,6 +837,37 @@ public class SignalRActivityBridgeServiceTests
             }));
 
         Assert.Equal(SignalRActivityBridgeService.DeterministicCpuHardwareTarget, telemetry.GetActiveTask(88)?.HardwareTarget);
+    }
+
+    [Fact]
+    public async Task DispatchActivityEventAsync_DeterministicGateResult_RoutesToTaskGroup()
+    {
+        var fakeHubContext = new FakeHubContext();
+        var bridge = CreateBridge(fakeHubContext);
+
+        var evt = new AgentActivityEvent(
+            SessionId: "sess-sast",
+            TaskId: 64,
+            StageId: StandardStageIds.PostImplementationGates,
+            Kind: AgentActivityKind.DeterministicGateResult,
+            Content: "1 blocking, 2 advisory across 3 file(s)",
+            Timestamp: DateTime.UtcNow,
+            Metadata: new Dictionary<string, object?>
+            {
+                [AgentActivityMetadataKeys.GateName] = SecurityConstants.SastGateName,
+                [AgentActivityMetadataKeys.GatePassed] = false,
+                [AgentActivityMetadataKeys.MetricsSummary] = "1 blocking, 2 advisory across 3 file(s)"
+            });
+
+        await bridge.DispatchActivityEventAsync(evt);
+
+        var groupClient = fakeHubContext.GetGroupClient("task-64");
+        Assert.NotNull(groupClient);
+        var gateResult = Assert.Single(groupClient.GateResults);
+        Assert.Equal(64, gateResult.TaskId);
+        Assert.Equal("sast", gateResult.GateName);
+        Assert.False(gateResult.Passed);
+        Assert.Equal("1 blocking, 2 advisory across 3 file(s)", gateResult.MetricsSummary);
     }
 
     private class FakeHubContext : IHubContext<OrchestratorHub, IOrchestratorHubClient>

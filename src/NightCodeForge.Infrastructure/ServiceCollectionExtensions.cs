@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ITaskAttachmentRepository, EfCoreTaskAttachmentRepository>();
         services.TryAddSingleton<IGlobalOptimizationSettingsService, GlobalOptimizationSettingsService>();
         services.TryAddSingleton<IWebSearchSettingsService, WebSearchSettingsService>();
+        services.TryAddSingleton<ISecuritySettingsService, SecuritySettingsService>();
         services.TryAddSingleton<IOperationsStateStore, OperationsStateStore>();
         services.TryAddSingleton<IWorkerStateService, Telemetry.TelemetryWorkerStateService>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Services.OperationsControlOptions>(
@@ -171,6 +172,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IWslMetadataService, Execution.WslMetadataService>();
         services.TryAddSingleton<IHostSdkDiscoveryService, Execution.HostSdkDiscoveryService>();
         services.TryAddSingleton<ICompanionToolInstaller, Execution.CompanionToolInstaller>();
+        services.TryAddSingleton<IDevSkimSastRunner, Execution.DevSkimSastRunner>();
         services.TryAddSingleton<IHostUserIdentityResolver, Execution.HostUserIdentityResolver>();
         services.TryAddSingleton<IWorkspacePathResolver, Execution.WorkspacePathResolver>();
         services.TryAddSingleton<Execution.BareHostExecutionEnvironment>();

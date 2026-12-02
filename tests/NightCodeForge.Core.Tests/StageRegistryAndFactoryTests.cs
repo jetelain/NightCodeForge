@@ -4,6 +4,7 @@ using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Core.Workflow.Configuration;
@@ -63,6 +64,8 @@ public class StageRegistryAndFactoryTests
         _serviceProvider.AddService<NightCodeForge.Core.Execution.IBackgroundTaskRunner>(new NightCodeForge.Core.Execution.BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Core.Execution.BackgroundTaskRunner>.Instance));
         _serviceProvider.AddService<IAgentActivityStreamer>(new Mock<IAgentActivityStreamer>().Object);
         _serviceProvider.AddService<ITaskRepository>(new Mock<ITaskRepository>().Object);
+        _serviceProvider.AddService<IDevSkimSastRunner>(new Mock<IDevSkimSastRunner>().Object);
+        _serviceProvider.AddService<ISecuritySettingsService>(new Mock<ISecuritySettingsService>().Object);
         _registry = new WorkflowStageRegistry();
         _factory = new WorkflowStageFactory(_registry, _serviceProvider);
     }

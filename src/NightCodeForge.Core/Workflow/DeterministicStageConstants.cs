@@ -23,7 +23,7 @@ public static class DeterministicStageConstants
     public const string DefaultFormatCommand = "dotnet format --verify-no-changes";
     public const string DefaultTestCommand = "dotnet test --no-build";
     public const string DefaultCoverageCommand = "dotnet test --collect:\"XPlat Code Coverage\"";
-    public const string DefaultSastCommand = "devskim analyze --source .";
+    public const string DefaultSastCommand = "devskim analyze -I . -f sarif";
 
     public const string CommandChainSeparator = " && ";
     public const string PrimingSectionHeaderPrefix = "=== [";

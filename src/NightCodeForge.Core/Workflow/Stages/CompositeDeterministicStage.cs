@@ -143,6 +143,9 @@ public class CompositeDeterministicStage : IWorkflowStage
                 _logger.LogDebug(ex, "Failed recording execution log for {SubStage} in task #{TaskId}", key, context.ForgeTask.Id);
             }
 
+            var subMetadataKey = PipelineDataBagKeys.StageToolResultMetadata(subStage.StageId);
+            context.DataBag.Remove(subMetadataKey);
+
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var result = await subStage.ExecuteAsync(context, cancellationToken);
             sw.Stop();
@@ -150,6 +153,7 @@ public class CompositeDeterministicStage : IWorkflowStage
             var actualCmd = context.DataBag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? initialCmd;
             var subOut = context.DataBag.Get<string>(PipelineDataBagKeys.StageOutput(subStage.StageId))
                          ?? (result.IsSuccess ? "Verification completed successfully." : result.ErrorMessage ?? "Deterministic step failed.");
+            var subMetadataJson = context.DataBag.Get<string>(subMetadataKey);
 
             commandList.Add(new StageCommandExecution(actualCmd, subOut, key, result.IsSuccess, sw.ElapsedMilliseconds));
 
@@ -166,6 +170,7 @@ public class CompositeDeterministicStage : IWorkflowStage
                         toolResult: subOut,
                         durationMs: (int)sw.ElapsedMilliseconds,
                         isError: !result.IsSuccess,
+                        metadataJson: subMetadataJson,
                         cancellationToken: cancellationToken);
                 }
                 catch (Exception ex)

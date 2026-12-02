@@ -808,12 +808,18 @@ public class TaskOrchestrator : ITaskOrchestrator
                                 }
                             }
 
+                            if (isStandaloneDeterministic)
+                            {
+                                pipelineContext.DataBag.Remove(PipelineDataBagKeys.StageToolResultMetadata(stage.StageId));
+                            }
+
                             result = await stage.ExecuteAsync(pipelineContext, cancellationToken);
 
                             if (isStandaloneDeterministic && deterministicConv != null)
                             {
                                 var standaloneOut = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.StageOutput(stage.StageId))
                                     ?? (result.IsSuccess ? "Completed successfully." : result.ErrorMessage ?? "Deterministic step failed.");
+                                var standaloneMetadataJson = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.StageToolResultMetadata(stage.StageId));
                                 var standaloneDuration = (int)(DateTime.UtcNow - startedAt).TotalMilliseconds;
 
                                 try
@@ -826,6 +832,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                                         toolResult: standaloneOut,
                                         durationMs: standaloneDuration,
                                         isError: !result.IsSuccess,
+                                        metadataJson: standaloneMetadataJson,
                                         cancellationToken: cancellationToken);
                                 }
                                 catch (Exception ex)

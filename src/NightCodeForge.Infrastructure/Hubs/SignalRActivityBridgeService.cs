@@ -311,6 +311,31 @@ public class SignalRActivityBridgeService : BackgroundService
                         await _hubContext.Clients.All.ReceiveBacklogMutation(evt.TaskId, noticeToolName, evt.Content);
                     }
                     break;
+
+                case AgentActivityKind.DeterministicGateResult:
+                    var gateName = evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.GateName, out var gnObj) == true && gnObj != null
+                        ? gnObj.ToString()!
+                        : evt.StageId;
+                    var gatePassed = false;
+                    if (evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.GatePassed, out var gpObj) == true && gpObj != null)
+                    {
+                        if (gpObj is bool gpBool)
+                        {
+                            gatePassed = gpBool;
+                        }
+                        else if (bool.TryParse(gpObj.ToString(), out var parsedGp))
+                        {
+                            gatePassed = parsedGp;
+                        }
+                    }
+
+                    var metricsSummary = evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.MetricsSummary, out var msObj) == true && msObj != null
+                        ? msObj.ToString()!
+                        : (evt.Content ?? string.Empty);
+
+                    await _hubContext.Clients.Group(groupName)
+                        .ReceiveDeterministicGateResult(evt.TaskId, gateName, gatePassed, metricsSummary);
+                    break;
             }
         }
         catch (Exception ex)

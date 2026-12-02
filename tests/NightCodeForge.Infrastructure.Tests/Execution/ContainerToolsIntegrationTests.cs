@@ -226,7 +226,10 @@ public class ContainerToolsIntegrationTests : IDisposable
             : new Mock<IWslMetadataService>().Object;
         var pathResolver = new WorkspacePathResolver(wslMetadataService, envOptions);
         var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadataService, envOptions, NullLogger<HostSdkDiscoveryService>.Instance);
-        var companionInstaller = new CompanionToolInstaller(processRunner, NullLogger<CompanionToolInstaller>.Instance);
+        var companionInstaller = new CompanionToolInstaller(
+            processRunner,
+            Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+            NullLogger<CompanionToolInstaller>.Instance);
         var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
 
         var provider = new TestExecutionEnvironmentProviderBuilder

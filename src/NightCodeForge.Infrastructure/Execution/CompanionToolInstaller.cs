@@ -1,14 +1,15 @@
 using System.Collections.Concurrent;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
-/// Probes and auto-installs companion CLI tools (csnav, mdfetch, codecondenser) on the host or inside WSL2.
-/// Guarantees that tool binaries exist before Docker creates volume mounts, avoiding empty root-owned mounts.
+/// Probes and auto-installs companion CLI tools (csnav, mdfetch, codecondenser, devskim) on the host or inside WSL2.
+/// Guarantees that tool binaries exist before execution or container volume mounts, avoiding empty root-owned mounts.
 /// </summary>
 public class CompanionToolInstaller : ICompanionToolInstaller
 {
@@ -25,10 +26,15 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         new(
             ToolCommand: "codecondenser",
             PackageId: "Pmad.CodeCondenser",
-            ApplicableStacks: new[] { CodeStack.DotNet })
+            ApplicableStacks: new[] { CodeStack.DotNet }),
+        new(
+            ToolCommand: SecurityConstants.DevSkimToolCommand,
+            PackageId: SecurityConstants.DevSkimPackageId,
+            ApplicableStacks: new[] { CodeStack.Universal })
     };
 
     private readonly IProcessRunner _processRunner;
+    private readonly IOptions<SecurityOptions> _securityOptions;
     private readonly ILogger<CompanionToolInstaller> _logger;
     private readonly ConcurrentDictionary<string, bool> _ensuredEnvironments = new(StringComparer.OrdinalIgnoreCase);
 
@@ -41,9 +47,11 @@ public class CompanionToolInstaller : ICompanionToolInstaller
 
     public CompanionToolInstaller(
         IProcessRunner processRunner,
+        IOptions<SecurityOptions> securityOptions,
         ILogger<CompanionToolInstaller> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -55,7 +63,6 @@ public class CompanionToolInstaller : ICompanionToolInstaller
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
 
-        // Check via 'dotnet tool list -g'
         ProcessStartSpec spec;
         if (useWsl)
         {
@@ -85,7 +92,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             var result = await _processRunner.RunAsync(spec, ct).ConfigureAwait(false);
             if (result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput))
             {
-                // dotnet tool list -g output columns: Package Id, Version, Commands
+                var known = DefaultKnownTools.FirstOrDefault(k => string.Equals(k.ToolCommand, command, StringComparison.OrdinalIgnoreCase));
                 var lines = result.StandardOutput.Split('\n');
                 foreach (var line in lines)
                 {
@@ -95,15 +102,12 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                         continue;
                     }
 
-                    // Look for command in line
                     var tokens = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     if (tokens.Any(t => string.Equals(t, command, StringComparison.OrdinalIgnoreCase)))
                     {
                         return true;
                     }
 
-                    // Check if package id matches tool
-                    var known = DefaultKnownTools.FirstOrDefault(k => string.Equals(k.ToolCommand, command, StringComparison.OrdinalIgnoreCase));
                     if (known != null && tokens.Any(t => string.Equals(t, known.PackageId, StringComparison.OrdinalIgnoreCase)))
                     {
                         return true;
@@ -132,7 +136,76 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             return;
         }
 
-        // Guarantee tools directory exists under user ownership prior to container volume mounting
+        await EnsureToolsDirectoryExistsAsync(useWsl, wslDistribution, ct).ConfigureAwait(false);
+
+        if (_securityOptions.Value.AirGappedMode)
+        {
+            _logger.LogWarning(
+                "Air-gapped mode enabled (Security:AirGappedMode): skipping automatic 'dotnet tool install' downloads for stack '{Stack}'.",
+                normalizedStack);
+            return;
+        }
+
+        var applicableTools = DefaultKnownTools
+            .Where(t => t.ApplicableStacks.Any(s =>
+                CodeStack.NormalizeStack(s) == CodeStack.Universal ||
+                CodeStack.NormalizeStack(s) == normalizedStack))
+            .ToList();
+
+        var allEnsured = true;
+        foreach (var tool in applicableTools)
+        {
+            ct.ThrowIfCancellationRequested();
+            allEnsured &= await EnsureSingleToolCoreAsync(tool, useWsl, wslDistribution, ct).ConfigureAwait(false);
+        }
+
+        if (allEnsured)
+        {
+            _ensuredEnvironments[cacheKey] = true;
+        }
+    }
+
+    public async Task EnsureToolInstalledAsync(
+        string command,
+        bool useWsl = false,
+        string? wslDistribution = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(command);
+
+        var tool = DefaultKnownTools.FirstOrDefault(t =>
+            string.Equals(t.ToolCommand, command.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (tool == null)
+        {
+            throw new ArgumentException($"Unknown companion tool '{command}'.", nameof(command));
+        }
+
+        var cacheKey = $"tool:{tool.ToolCommand}:{useWsl}:{wslDistribution ?? "default"}";
+        if (_ensuredEnvironments.ContainsKey(cacheKey))
+        {
+            return;
+        }
+
+        await EnsureToolsDirectoryExistsAsync(useWsl, wslDistribution, ct).ConfigureAwait(false);
+
+        if (_securityOptions.Value.AirGappedMode)
+        {
+            _logger.LogWarning(
+                "Air-gapped mode enabled (Security:AirGappedMode): skipping automatic 'dotnet tool install' for '{ToolCommand}' ({PackageId}).",
+                tool.ToolCommand,
+                tool.PackageId);
+            return;
+        }
+
+        var ensured = await EnsureSingleToolCoreAsync(tool, useWsl, wslDistribution, ct).ConfigureAwait(false);
+        if (ensured)
+        {
+            _ensuredEnvironments[cacheKey] = true;
+        }
+    }
+
+    private async Task EnsureToolsDirectoryExistsAsync(bool useWsl, string? wslDistribution, CancellationToken ct)
+    {
         if (useWsl)
         {
             var mkdirArgs = !string.IsNullOrWhiteSpace(wslDistribution)
@@ -168,79 +241,72 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                 }
             }
         }
+    }
 
-        var applicableTools = DefaultKnownTools
-            .Where(t => t.ApplicableStacks.Any(s =>
-                CodeStack.NormalizeStack(s) == CodeStack.Universal ||
-                CodeStack.NormalizeStack(s) == normalizedStack))
-            .ToList();
-
-        foreach (var tool in applicableTools)
+    private async Task<bool> EnsureSingleToolCoreAsync(
+        CompanionToolSpec tool,
+        bool useWsl,
+        string? wslDistribution,
+        CancellationToken ct)
+    {
+        var isInstalled = await IsToolInstalledAsync(tool.ToolCommand, useWsl, wslDistribution, ct).ConfigureAwait(false);
+        if (isInstalled)
         {
-            ct.ThrowIfCancellationRequested();
-
-            var isInstalled = await IsToolInstalledAsync(tool.ToolCommand, useWsl, wslDistribution, ct).ConfigureAwait(false);
-            if (isInstalled)
-            {
-                _logger.LogDebug("Companion tool '{ToolCommand}' is already installed (useWsl={UseWsl}).", tool.ToolCommand, useWsl);
-                continue;
-            }
-
-            _logger.LogInformation("Auto-installing companion tool '{ToolCommand}' ({PackageId}) [useWsl={UseWsl}, distro={Distro}]...",
-                tool.ToolCommand, tool.PackageId, useWsl, wslDistribution ?? "default");
-
-            ProcessStartSpec installSpec;
-            if (useWsl)
-            {
-                var args = !string.IsNullOrWhiteSpace(wslDistribution)
-                    ? $"-d {wslDistribution} dotnet tool install -g {tool.PackageId}"
-                    : $"dotnet tool install -g {tool.PackageId}";
-
-                installSpec = new ProcessStartSpec
-                {
-                    FileName = "wsl.exe",
-                    Arguments = args,
-                    TimeoutSeconds = 120
-                };
-            }
-            else
-            {
-                installSpec = new ProcessStartSpec
-                {
-                    FileName = "dotnet",
-                    Arguments = $"tool install -g {tool.PackageId}",
-                    TimeoutSeconds = 120
-                };
-            }
-
-            try
-            {
-                var installResult = await _processRunner.RunAsync(installSpec, ct).ConfigureAwait(false);
-                if (installResult.ExitCode != 0)
-                {
-                    // "already installed" message in stdout or stderr is acceptable
-                    var combinedOutput = $"{installResult.StandardOutput}\n{installResult.StandardError}";
-                    if (!combinedOutput.Contains("is already installed", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _logger.LogWarning("Failed to install companion tool '{ToolCommand}': ExitCode={ExitCode}, Error={Error}",
-                            tool.ToolCommand, installResult.ExitCode, installResult.StandardError);
-                    }
-                    else
-                    {
-                        _logger.LogInformation("Companion tool '{ToolCommand}' was already installed.", tool.ToolCommand);
-                    }
-                }
-                else
-                {
-                    _logger.LogInformation("Successfully installed companion tool '{ToolCommand}'.", tool.ToolCommand);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Exception occurred while installing companion tool '{ToolCommand}'", tool.ToolCommand);
-            }
+            _logger.LogDebug("Companion tool '{ToolCommand}' is already installed (useWsl={UseWsl}).", tool.ToolCommand, useWsl);
+            return true;
         }
 
-        _ensuredEnvironments[cacheKey] = true;
+        _logger.LogInformation("Auto-installing companion tool '{ToolCommand}' ({PackageId}) [useWsl={UseWsl}, distro={Distro}]...",
+            tool.ToolCommand, tool.PackageId, useWsl, wslDistribution ?? "default");
+
+        ProcessStartSpec installSpec;
+        if (useWsl)
+        {
+            var args = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? $"-d {wslDistribution} dotnet tool install -g {tool.PackageId}"
+                : $"dotnet tool install -g {tool.PackageId}";
+
+            installSpec = new ProcessStartSpec
+            {
+                FileName = "wsl.exe",
+                Arguments = args,
+                TimeoutSeconds = 120
+            };
+        }
+        else
+        {
+            installSpec = new ProcessStartSpec
+            {
+                FileName = "dotnet",
+                Arguments = $"tool install -g {tool.PackageId}",
+                TimeoutSeconds = 120
+            };
+        }
+
+        try
+        {
+            var installResult = await _processRunner.RunAsync(installSpec, ct).ConfigureAwait(false);
+            if (installResult.ExitCode != 0)
+            {
+                var combinedOutput = $"{installResult.StandardOutput}\n{installResult.StandardError}";
+                if (!combinedOutput.Contains("is already installed", StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogWarning("Failed to install companion tool '{ToolCommand}': ExitCode={ExitCode}, Error={Error}",
+                        tool.ToolCommand, installResult.ExitCode, installResult.StandardError);
+                    return false;
+                }
+
+                _logger.LogInformation("Companion tool '{ToolCommand}' was already installed.", tool.ToolCommand);
+                return true;
+            }
+
+            _logger.LogInformation("Successfully installed companion tool '{ToolCommand}'.", tool.ToolCommand);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception occurred while installing companion tool '{ToolCommand}'", tool.ToolCommand);
+            return false;
+        }
     }
 }

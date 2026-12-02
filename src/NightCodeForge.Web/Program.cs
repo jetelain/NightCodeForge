@@ -267,6 +267,9 @@ try
         var webSearchSettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IWebSearchSettingsService>();
         await webSearchSettings.LoadSettingsAsync();
 
+        var securitySettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.ISecuritySettingsService>();
+        await securitySettings.LoadSettingsAsync();
+
         if (showcaseOverlayProvider.IsShowcaseEnabled)
         {
             app.Logger.LogInformation(

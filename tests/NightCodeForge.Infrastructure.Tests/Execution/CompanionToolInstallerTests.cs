@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Execution;
 
 namespace NightCodeForge.Infrastructure.Tests.Execution;
@@ -9,6 +11,12 @@ public class CompanionToolInstallerTests
 {
     private readonly Mock<IProcessRunner> _processRunnerMock = new();
 
+    private CompanionToolInstaller CreateInstaller(bool airGappedMode = false) =>
+        new(
+            _processRunnerMock.Object,
+            Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
+            NullLogger<CompanionToolInstaller>.Instance);
+
     [Fact]
     public async Task IsToolInstalledAsync_HostMode_ReturnsTrue_WhenOutputContainsTool()
     {
@@ -16,7 +24,7 @@ public class CompanionToolInstallerTests
             .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments == "tool list -g"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\npmad.csharpnav  1.2.0        csnav\n", ""));
 
-        var installer = new CompanionToolInstaller(_processRunnerMock.Object, NullLogger<CompanionToolInstaller>.Instance);
+        var installer = CreateInstaller();
         var installed = await installer.IsToolInstalledAsync("csnav", useWsl: false);
 
         Assert.True(installed);
@@ -31,7 +39,7 @@ public class CompanionToolInstallerTests
                 s.Arguments == "-d Ubuntu-22.04 dotnet tool list -g"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\nmarkdownfetch   0.9.0        mdfetch\n", ""));
 
-        var installer = new CompanionToolInstaller(_processRunnerMock.Object, NullLogger<CompanionToolInstaller>.Instance);
+        var installer = CreateInstaller();
         var installed = await installer.IsToolInstalledAsync("mdfetch", useWsl: true, wslDistribution: "Ubuntu-22.04");
 
         Assert.True(installed);
@@ -55,13 +63,14 @@ public class CompanionToolInstallerTests
                 return new ProcessExecutionResult(0, "Installed successfully", "");
             });
 
-        var installer = new CompanionToolInstaller(_processRunnerMock.Object, NullLogger<CompanionToolInstaller>.Instance);
+        var installer = CreateInstaller();
         await installer.EnsureToolsInstalledAsync("dotnet", useWsl: false);
 
         Assert.Contains("tool install -g Pmad.CSharpNav", installCommands);
         Assert.Contains("tool install -g Pmad.MarkdownFetch", installCommands);
         Assert.Contains("tool install -g Pmad.CodeCondenser", installCommands);
-        Assert.Equal(3, installCommands.Count);
+        Assert.Contains("tool install -g Microsoft.CST.DevSkim.CLI", installCommands);
+        Assert.Equal(4, installCommands.Count);
     }
 
     [Fact]
@@ -80,12 +89,13 @@ public class CompanionToolInstallerTests
                 return new ProcessExecutionResult(0, "Installed", "");
             });
 
-        var installer = new CompanionToolInstaller(_processRunnerMock.Object, NullLogger<CompanionToolInstaller>.Instance);
+        var installer = CreateInstaller();
         await installer.EnsureToolsInstalledAsync("node", useWsl: true, wslDistribution: "Ubuntu");
 
-        // node stack only gets universal tools (Pmad.MarkdownFetch)
-        Assert.Single(installCommands);
-        Assert.Contains("-d Ubuntu dotnet tool install -g Pmad.MarkdownFetch", installCommands[0]);
+        // node stack gets universal tools (Pmad.MarkdownFetch + Microsoft.CST.DevSkim.CLI)
+        Assert.Equal(2, installCommands.Count);
+        Assert.Contains("-d Ubuntu dotnet tool install -g Pmad.MarkdownFetch", installCommands);
+        Assert.Contains("-d Ubuntu dotnet tool install -g Microsoft.CST.DevSkim.CLI", installCommands);
     }
 
     [Fact]
@@ -93,9 +103,9 @@ public class CompanionToolInstallerTests
     {
         _processRunnerMock
             .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments == "tool list -g"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\npmad.csharpnav  1.2.0        csnav\nmarkdownfetch   0.9.0        mdfetch\npmad.codecondenser 1.0.0 codecondenser\n", ""));
+            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\npmad.csharpnav  1.2.0        csnav\nmarkdownfetch   0.9.0        mdfetch\npmad.codecondenser 1.0.0 codecondenser\nmicrosoft.cst.devskim.cli 1.0.0 devskim\n", ""));
 
-        var installer = new CompanionToolInstaller(_processRunnerMock.Object, NullLogger<CompanionToolInstaller>.Instance);
+        var installer = CreateInstaller();
 
         // First call probes tools
         await installer.EnsureToolsInstalledAsync("dotnet", useWsl: false);
@@ -109,6 +119,73 @@ public class CompanionToolInstallerTests
         installer.ClearCache();
         await installer.EnsureToolsInstalledAsync("dotnet", useWsl: false);
         _processRunnerMock.Verify(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task EnsureToolInstalledAsync_InstallsDevSkim_AndRespectsAirGappedMode()
+    {
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments == "tool list -g"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\n", ""));
+
+        var installCommands = new List<string>();
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments!.StartsWith("tool install -g")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                installCommands.Add(spec.Arguments!);
+                return new ProcessExecutionResult(0, "Installed", "");
+            });
+
+        // Air-gapped mode blocks downloads
+        var airGappedInstaller = CreateInstaller(airGappedMode: true);
+        await airGappedInstaller.EnsureToolInstalledAsync("devskim", useWsl: false);
+        await airGappedInstaller.EnsureToolsInstalledAsync("dotnet", useWsl: false);
+        Assert.Empty(installCommands);
+
+        // Non-air-gapped installs devskim via Microsoft.CST.DevSkim.CLI
+        var onlineInstaller = CreateInstaller(airGappedMode: false);
+        await onlineInstaller.EnsureToolInstalledAsync("devskim", useWsl: false);
+        Assert.Single(installCommands);
+        Assert.Equal("tool install -g Microsoft.CST.DevSkim.CLI", installCommands[0]);
+    }
+
+    [Fact]
+    public async Task EnsureToolsInstalledAsync_DoesNotCacheFailure_AndRetriesOnNextCall()
+    {
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments == "tool list -g"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\n", ""));
+
+        var installAttempts = 0;
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments!.StartsWith("tool install -g")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                installAttempts++;
+                if (spec.Arguments!.Contains("Microsoft.CST.DevSkim.CLI", StringComparison.Ordinal) && installAttempts <= 2)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "transient network failure");
+                }
+
+                return new ProcessExecutionResult(0, "Installed", string.Empty);
+            });
+
+        var installer = CreateInstaller();
+
+        // First call fails to install devskim -> must NOT mark environment as cached
+        await installer.EnsureToolsInstalledAsync("node", useWsl: false);
+        var attemptsAfterFirst = installAttempts;
+        Assert.Equal(2, attemptsAfterFirst);
+
+        // Second call must retry because first call did not succeed for all tools
+        await installer.EnsureToolsInstalledAsync("node", useWsl: false);
+        Assert.True(installAttempts > attemptsAfterFirst);
+
+        // Third call after full success hits cache
+        var attemptsAfterSecond = installAttempts;
+        await installer.EnsureToolsInstalledAsync("node", useWsl: false);
+        Assert.Equal(attemptsAfterSecond, installAttempts);
     }
 }
 

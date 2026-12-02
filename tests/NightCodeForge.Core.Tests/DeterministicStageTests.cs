@@ -1,7 +1,10 @@
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
+using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Core.Workflow.Configuration;
 using NightCodeForge.Core.Workflow.Stages;
 
 namespace NightCodeForge.Core.Tests;
@@ -27,6 +30,36 @@ public class DeterministicStageTests
         IExecutionEnvironmentProvider env,
         ILlmModelPreloadService? preloadService = null) =>
         new(env, preloadService, TestRunner, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance);
+
+    private static DeterministicSastStage CreateSastStage(
+        IExecutionEnvironmentProvider env,
+        string? customCommand = null,
+        string stageId = DeterministicSastStage.DefaultStageId,
+        string displayName = "SAST")
+    {
+        var devSkimRunner = new Moq.Mock<IDevSkimSastRunner>();
+        var settingsService = new Moq.Mock<ISecuritySettingsService>();
+        settingsService
+            .Setup(s => s.ResolveEffectiveSastOptions(
+                Moq.It.IsAny<int?>(),
+                Moq.It.IsAny<WorkspaceProjectConfig?>(),
+                Moq.It.IsAny<DeterministicStageConfig?>(),
+                Moq.It.IsAny<PipelineDataBag?>(),
+                Moq.It.IsAny<string?>()))
+            .Returns((int? _, WorkspaceProjectConfig? repoCfg, DeterministicStageConfig? stageCfg, PipelineDataBag? bag, string? cmdOverride) =>
+                SecuritySastOptionsResolver.Resolve(new SecuritySastOptions(), null, repoCfg, stageCfg, bag, cmdOverride));
+        var streamer = new Moq.Mock<IAgentActivityStreamer>();
+        var stageConfig = new DeterministicStageConfig { Command = customCommand };
+        return new DeterministicSastStage(
+            env,
+            devSkimRunner.Object,
+            settingsService.Object,
+            streamer.Object,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance,
+            stageConfig,
+            stageId,
+            displayName);
+    }
 
     private class FakeExecutionEnvironment : IExecutionEnvironment, IExecutionEnvironmentProvider
     {
@@ -333,7 +366,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(0, "All rules passed.", string.Empty, TimeSpan.FromMilliseconds(50))
         };
-        var stage = new DeterministicSastStage(fakeEnv, "dotnet-sonar-scanner", DeterministicSastStage.DefaultStageId, "SAST");
+        var stage = CreateSastStage(fakeEnv, "dotnet-sonar-scanner", DeterministicSastStage.DefaultStageId, "SAST");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -583,7 +616,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(0, "CodeQL SAST scan passed with 0 findings.", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicSastStage(fakeEnv, "codeql analyze", DeterministicSastStage.DefaultStageId, "Deterministic SAST Gate");
+        var stage = CreateSastStage(fakeEnv, "codeql analyze", DeterministicSastStage.DefaultStageId, "Deterministic SAST Gate");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);

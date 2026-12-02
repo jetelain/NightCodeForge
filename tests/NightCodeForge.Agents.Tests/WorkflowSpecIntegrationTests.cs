@@ -19,6 +19,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
@@ -381,6 +382,32 @@ public class WorkflowSpecIntegrationTests
         services.AddSingleton<ITaskRepository>(taskRepo);
         services.AddSingleton<ITaskAttachmentRepository>(new EfCoreTaskAttachmentRepository(dbFactory));
         services.AddSingleton<IWorkflowRepository>(new EfCoreWorkflowRepository(dbFactory));
+        var devSkimMock = new Mock<IDevSkimSastRunner>();
+        devSkimMock
+            .Setup(r => r.RunAsync(It.IsAny<DevSkimScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevSkimScanResult(
+                SecurityScanStatus.Passed,
+                "sast (no changed files)",
+                0,
+                5,
+                Array.Empty<SecurityFinding>(),
+                0,
+                0,
+                null));
+        services.AddSingleton<IDevSkimSastRunner>(devSkimMock.Object);
+
+        var securitySettingsMock = new Mock<ISecuritySettingsService>();
+        securitySettingsMock
+            .Setup(s => s.ResolveEffectiveSastOptions(
+                It.IsAny<int?>(),
+                It.IsAny<WorkspaceProjectConfig?>(),
+                It.IsAny<DeterministicStageConfig?>(),
+                It.IsAny<PipelineDataBag?>(),
+                It.IsAny<string?>()))
+            .Returns((int? _, WorkspaceProjectConfig? repoCfg, DeterministicStageConfig? stageCfg, PipelineDataBag? bag, string? cmdOverride) =>
+                SecuritySastOptionsResolver.Resolve(new SecuritySastOptions(), null, repoCfg, stageCfg, bag, cmdOverride));
+        services.AddSingleton<ISecuritySettingsService>(securitySettingsMock.Object);
+
         services.AddSingleton<IWorkflowStageRegistry, WorkflowStageRegistry>();
         services.AddSingleton<IWorkflowStageFactory, WorkflowStageFactory>();
         services.AddSingleton<IWorkflowPipelineProvider, DatabaseWorkflowPipelineProvider>();

@@ -1,8 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Core.Workflow.Configuration;
@@ -376,6 +378,45 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         Assert.Equal("dotnet format", fakeEnv.LastCommand);
     }
 
+    private static DeterministicSastStage CreateSastStage(
+        IExecutionEnvironmentProvider env,
+        string? customCommand = null,
+        string stageId = DeterministicSastStage.DefaultStageId,
+        string displayName = "SAST",
+        bool enabled = true,
+        bool allowMissingTool = false,
+        IDevSkimSastRunner? devSkimRunner = null)
+    {
+        var runner = devSkimRunner ?? new Moq.Mock<IDevSkimSastRunner>().Object;
+        var settingsService = new Moq.Mock<ISecuritySettingsService>();
+        settingsService
+            .Setup(s => s.ResolveEffectiveSastOptions(
+                Moq.It.IsAny<int?>(),
+                Moq.It.IsAny<WorkspaceProjectConfig?>(),
+                Moq.It.IsAny<DeterministicStageConfig?>(),
+                Moq.It.IsAny<PipelineDataBag?>(),
+                Moq.It.IsAny<string?>()))
+            .Returns((int? _, WorkspaceProjectConfig? repoCfg, DeterministicStageConfig? stageCfg, PipelineDataBag? bag, string? cmdOverride) =>
+                SecuritySastOptionsResolver.Resolve(
+                    new SecuritySastOptions { Enabled = enabled, AllowMissingTool = allowMissingTool },
+                    null,
+                    repoCfg,
+                    stageCfg,
+                    bag,
+                    cmdOverride));
+        var streamer = new Moq.Mock<IAgentActivityStreamer>();
+        var stageConfig = new DeterministicStageConfig { Command = customCommand };
+        return new DeterministicSastStage(
+            env,
+            runner,
+            settingsService.Object,
+            streamer.Object,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance,
+            stageConfig,
+            stageId,
+            displayName);
+    }
+
     [Fact]
     public async Task DeterministicSastStage_ExecutesConfiguredAnalyzer()
     {
@@ -383,7 +424,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "0 vulnerabilities found.", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicSastStage(fakeEnv, "sonar-scanner", DeterministicSastStage.DefaultStageId, "SAST");
+        var stage = CreateSastStage(fakeEnv, "sonar-scanner", DeterministicSastStage.DefaultStageId, "SAST");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -508,20 +549,43 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
     }
 
     [Fact]
-    public async Task DeterministicSastStage_SkipsGracefully_WhenNoCommandConfigured()
+    public async Task DeterministicSastStage_SkipsGracefully_WhenDisabledOrToolMissingWithAllowMissingTool()
     {
         var fakeEnv = new FakeEnv();
-        var stage = new DeterministicSastStage(fakeEnv, null, "deterministic-sast", "SAST Gate");
+        var disabledStage = CreateSastStage(fakeEnv, null, "deterministic-sast", "SAST Gate", enabled: false);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
-        var context = new PipelineContext(task, workspace);
+        var disabledContext = new PipelineContext(task, workspace);
 
-        var result = await stage.ExecuteAsync(context);
+        var disabledResult = await disabledStage.ExecuteAsync(disabledContext);
 
-        Assert.True(result.IsSuccess);
+        Assert.True(disabledResult.IsSuccess);
         Assert.Null(fakeEnv.LastCommand);
-        Assert.True(context.DataBag.TryGet<string>(PipelineDataBagKeys.StageOutput("deterministic-sast"), out var output));
-        Assert.Contains("skipped", output);
+        Assert.Equal(SecurityConstants.SastGateStatusDisabled, disabledContext.DataBag.Get<string>(PipelineDataBagKeys.SastGateStatus));
+        Assert.True(disabledContext.DataBag.TryGet<string>(PipelineDataBagKeys.StageOutput("deterministic-sast"), out var disabledOutput));
+        Assert.Contains("disabled", disabledOutput, StringComparison.OrdinalIgnoreCase);
+
+        var skipRunnerMock = new Moq.Mock<IDevSkimSastRunner>();
+        skipRunnerMock
+            .Setup(r => r.RunAsync(Moq.It.IsAny<DevSkimScanRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevSkimScanResult(
+                SecurityScanStatus.Skipped,
+                "sast (unavailable)",
+                0,
+                12,
+                Array.Empty<SecurityFinding>(),
+                0,
+                0,
+                null,
+                "DevSkim CLI missing; skipped."));
+        var skippedStage = CreateSastStage(fakeEnv, null, "deterministic-sast", "SAST Gate", enabled: true, allowMissingTool: true, devSkimRunner: skipRunnerMock.Object);
+        var skippedContext = new PipelineContext(task, workspace);
+
+        var skippedResult = await skippedStage.ExecuteAsync(skippedContext);
+
+        Assert.True(skippedResult.IsSuccess);
+        Assert.Equal(SecurityConstants.SastGateStatusSkipped, skippedContext.DataBag.Get<string>(PipelineDataBagKeys.SastGateStatus));
+        Assert.Equal("sast (unavailable)", skippedContext.DataBag.Get<string>(PipelineDataBagKeys.StageCommand("deterministic-sast")));
     }
 
     [Fact]
@@ -538,6 +602,32 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         sp.AddService<IWorkflowStageRegistry>(new WorkflowStageRegistry());
         sp.AddService<IAgentActivityStreamer>(new Moq.Mock<IAgentActivityStreamer>().Object);
         sp.AddService<ITaskRepository>(new Moq.Mock<ITaskRepository>().Object);
+
+        var devSkimMock = new Moq.Mock<IDevSkimSastRunner>();
+        devSkimMock
+            .Setup(r => r.RunAsync(Moq.It.IsAny<DevSkimScanRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevSkimScanResult(
+                SecurityScanStatus.Passed,
+                "devskim analyze -I /repo -O /tmp/out.sarif -f sarif",
+                2,
+                25,
+                Array.Empty<SecurityFinding>(),
+                0,
+                0,
+                string.Empty));
+        sp.AddService<IDevSkimSastRunner>(devSkimMock.Object);
+
+        var securitySettingsMock = new Moq.Mock<ISecuritySettingsService>();
+        securitySettingsMock
+            .Setup(s => s.ResolveEffectiveSastOptions(
+                Moq.It.IsAny<int?>(),
+                Moq.It.IsAny<WorkspaceProjectConfig?>(),
+                Moq.It.IsAny<DeterministicStageConfig?>(),
+                Moq.It.IsAny<PipelineDataBag?>(),
+                Moq.It.IsAny<string?>()))
+            .Returns((int? _, WorkspaceProjectConfig? repoCfg, DeterministicStageConfig? stageCfg, PipelineDataBag? bag, string? cmdOverride) =>
+                SecuritySastOptionsResolver.Resolve(new SecuritySastOptions(), null, repoCfg, stageCfg, bag, cmdOverride));
+        sp.AddService<ISecuritySettingsService>(securitySettingsMock.Object);
 
         var config = new DeterministicStageConfig
         {
@@ -565,7 +655,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         Assert.Equal("test-with-coverage", list[2].StageName);
         Assert.Contains("dotnet test", list[2].Command);
         Assert.Equal("sast", list[3].StageName);
-        Assert.Equal("sast (skipped)", list[3].Command);
+        Assert.Equal("devskim analyze -I /repo -O /tmp/out.sarif -f sarif", list[3].Command);
     }
 
     [Fact]
