@@ -186,19 +186,35 @@ public static class AgentProfileSettingsPresentationHelper
             return "#";
         }
 
-        if (Uri.TryCreate(currentUri, UriKind.Absolute, out var absoluteUri))
+        var trimmedAnchor = anchorId.Trim();
+        var trimmedUri = currentUri?.Trim();
+        if (string.IsNullOrEmpty(trimmedUri))
         {
-            return $"{absoluteUri.PathAndQuery}#{anchorId}";
+            return $"#{trimmedAnchor}";
         }
 
-        if (!string.IsNullOrWhiteSpace(currentUri))
+        if (Uri.TryCreate(trimmedUri, UriKind.Absolute, out var absoluteUri))
         {
-            var hashIdx = currentUri.IndexOf('#');
-            var basePath = hashIdx >= 0 ? currentUri[..hashIdx] : currentUri;
-            return $"{basePath}#{anchorId}";
+            if (string.Equals(absoluteUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(absoluteUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{absoluteUri.PathAndQuery}#{trimmedAnchor}";
+            }
+
+            if (!(trimmedUri.StartsWith('/') && !trimmedUri.StartsWith("//", StringComparison.Ordinal)))
+            {
+                return $"#{trimmedAnchor}";
+            }
         }
 
-        return $"#{anchorId}";
+        if (trimmedUri.StartsWith("//", StringComparison.Ordinal))
+        {
+            return $"#{trimmedAnchor}";
+        }
+
+        var hashIdx = trimmedUri.IndexOf('#');
+        var basePath = hashIdx >= 0 ? trimmedUri[..hashIdx] : trimmedUri;
+        return $"{basePath}#{trimmedAnchor}";
     }
 
     public static void ApplyDiscoveredContextWindowIfUnchanged(

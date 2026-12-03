@@ -59,48 +59,85 @@ public class SystemProcessRunnerIntegrationTests : IDisposable
     [Fact]
     public async Task Streaming_ProgressiveEvents_EmittedInRealTimeWithCorrectTimestamps()
     {
-        // Arrange: Script that progressively emits 5 stdout events and 2 stderr events separated by 100ms pauses
+        // Arrange: Script emits STDOUT_EVENT_1 immediately, waits on a gate file created by the test
+        // consumer after receiving STDOUT_EVENT_1, then emits STDOUT_EVENT_2..5 and STDERR_EVENT_2,4.
+        // This proves real-time streaming deterministically without fragile wall-clock sleep races.
+        var gatePath = Path.Combine(_tempDir, "release.gate");
         var (exe, args) = CreateCrossPlatformScriptCommand(
             "progressive_stream",
             """
-param([int]$Count = 5, [int]$DelayMs = 100)
-for ($i = 1; $i -le $Count; $i++) {
+param([string]$GatePath)
+[Console]::Out.WriteLine("STDOUT_EVENT_1")
+[Console]::Out.Flush()
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+while (-not (Test-Path -LiteralPath $GatePath) -and [DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 10
+}
+if (-not (Test-Path -LiteralPath $GatePath)) {
+    [Console]::Error.WriteLine("GATE_TIMEOUT")
+    [Console]::Error.Flush()
+    exit 1
+}
+for ($i = 2; $i -le 5; $i++) {
     [Console]::Out.WriteLine("STDOUT_EVENT_$i")
     [Console]::Out.Flush()
     if ($i % 2 -eq 0) {
         [Console]::Error.WriteLine("STDERR_EVENT_$i")
         [Console]::Error.Flush()
     }
-    Start-Sleep -Milliseconds $DelayMs
 }
 """,
             """
-import sys, time
-for i in range(1, 6):
+import os, sys, time
+gate_path = sys.argv[1]
+sys.stdout.write("STDOUT_EVENT_1\n")
+sys.stdout.flush()
+deadline = time.monotonic() + 10.0
+while not os.path.exists(gate_path) and time.monotonic() < deadline:
+    time.sleep(0.01)
+if not os.path.exists(gate_path):
+    sys.stderr.write("GATE_TIMEOUT\n")
+    sys.stderr.flush()
+    sys.exit(1)
+for i in range(2, 6):
     sys.stdout.write(f"STDOUT_EVENT_{i}\n")
     sys.stdout.flush()
     if i % 2 == 0:
         sys.stderr.write(f"STDERR_EVENT_{i}\n")
         sys.stderr.flush()
-    time.sleep(0.1)
-""");
+""",
+            gatePath);
 
         var chunks = new List<(ProcessStreamChunk Chunk, TimeSpan Elapsed)>();
+        var stdoutAccumulator = new StringBuilder();
+        var gateReleased = false;
         var sw = Stopwatch.StartNew();
 
-        // Act: Stream the events
+        // Act: Stream the events and release the gate only after STDOUT_EVENT_1 arrives
         await foreach (var chunk in _runner.RunStreamingAsync(
             exe,
             args,
             timeoutSeconds: 15))
         {
             chunks.Add((chunk, sw.Elapsed));
+            if (chunk.Kind == ProcessStreamKind.StandardOutput)
+            {
+                stdoutAccumulator.Append(chunk.Text);
+                var currentStdout = stdoutAccumulator.ToString();
+                if (!gateReleased && currentStdout.Contains("STDOUT_EVENT_1", StringComparison.Ordinal))
+                {
+                    Assert.DoesNotContain("STDOUT_EVENT_2", currentStdout, StringComparison.Ordinal);
+                    gateReleased = true;
+                    File.WriteAllText(gatePath, "go");
+                }
+            }
         }
 
         sw.Stop();
 
         // Assert:
         Assert.NotEmpty(chunks);
+        Assert.True(gateReleased, "First stdout event must be emitted in real time before releasing the child process gate.");
 
         // 1. Verify stdout chunks
         var stdoutChunks = chunks.Where(c => c.Chunk.Kind == ProcessStreamKind.StandardOutput).ToList();
@@ -113,6 +150,7 @@ for i in range(1, 6):
         // 2. Verify stderr chunks
         var stderrChunks = chunks.Where(c => c.Chunk.Kind == ProcessStreamKind.StandardError).ToList();
         var allStderr = string.Concat(stderrChunks.Select(c => c.Chunk.Text));
+        Assert.DoesNotContain("GATE_TIMEOUT", allStderr);
         Assert.Contains("STDERR_EVENT_2", allStderr);
         Assert.Contains("STDERR_EVENT_4", allStderr);
 
@@ -121,11 +159,12 @@ for i in range(1, 6):
         Assert.NotNull(exitChunk.Chunk);
         Assert.Equal(0, exitChunk.Chunk.ExitCode);
 
-        // 4. Verify progressive streaming (first stdout chunk arrived before remaining events finished)
+        // 4. Verify progressive streaming (multiple stdout chunks and first stdout strictly before exit)
         var firstStdout = stdoutChunks.FirstOrDefault();
         Assert.NotNull(firstStdout.Chunk);
-        Assert.True(firstStdout.Elapsed <= sw.Elapsed - TimeSpan.FromMilliseconds(100),
-            $"First chunk elapsed ({firstStdout.Elapsed.TotalMilliseconds}ms) should be earlier than total ({sw.ElapsedMilliseconds}ms)");
+        Assert.True(stdoutChunks.Count >= 2, $"Expected at least 2 progressive stdout chunks, got {stdoutChunks.Count}");
+        Assert.True(firstStdout.Elapsed < exitChunk.Elapsed,
+            $"First stdout chunk ({firstStdout.Elapsed.TotalMilliseconds}ms) must arrive strictly before exit ({exitChunk.Elapsed.TotalMilliseconds}ms).");
     }
 
     [Fact]

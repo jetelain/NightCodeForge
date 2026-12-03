@@ -716,12 +716,44 @@ public class Step125BDifficultyUiTests : BunitContext
             AgentProfileSettingsPresentationHelper.BuildJumpHref("/w/7/settings#stale", "profile-card-ideation"));
 
         Assert.Equal(
+            "/w/7/settings?tab=profiles#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("/w/7/settings?tab=profiles#stale", "profile-card-ideation"));
+
+        Assert.Equal(
             "#profile-card-triage",
             AgentProfileSettingsPresentationHelper.BuildJumpHref(null, "profile-card-triage"));
 
         Assert.Equal(
             "#",
             AgentProfileSettingsPresentationHelper.BuildJumpHref("http://localhost/settings", ""));
+    }
+
+    [Fact]
+    public void AgentProfileSettingsPresentationHelper_BuildJumpHref_RejectsUnsafeSchemesAndProtocolRelativeUrls_AndTrimsInputs()
+    {
+        Assert.Equal(
+            "#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("javascript:alert(1)", "profile-card-ideation"));
+
+        Assert.Equal(
+            "#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("file:///w/7/settings?tab=profiles#stale", "profile-card-ideation"));
+
+        Assert.Equal(
+            "#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("data:text/html,hi", "profile-card-ideation"));
+
+        Assert.Equal(
+            "#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("//evil.example/settings#stale", "profile-card-ideation"));
+
+        Assert.Equal(
+            "/w/7/settings?tab=profiles#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("  /w/7/settings?tab=profiles#stale  ", "  profile-card-ideation  "));
+
+        Assert.Equal(
+            "w/7/settings?tab=profiles#profile-card-ideation",
+            AgentProfileSettingsPresentationHelper.BuildJumpHref("w/7/settings?tab=profiles#stale", "profile-card-ideation"));
     }
 
     [Fact]

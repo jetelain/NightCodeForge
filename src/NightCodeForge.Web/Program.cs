@@ -23,9 +23,10 @@ using Serilog.Extensions.Logging;
 
 HostLifecycleMonitor.ConfigureConsoleWindow();
 
+var hostArgs = TailscaleCommandLine.StripArguments(ShowcaseCommandLine.StripArguments(args));
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = args,
+    Args = hostArgs,
     ContentRootPath = AppContext.BaseDirectory
 });
 

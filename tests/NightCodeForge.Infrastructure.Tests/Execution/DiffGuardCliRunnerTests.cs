@@ -123,13 +123,20 @@ public class DiffGuardCliRunnerTests : IDisposable
                 ImplementationModelId: "qwen3.8",
                 ModelFamilyWarningNotice: null));
 
+        IGitCliRunner gitCliRunner = new GitCliRunner(
+            new NightCodeForge.Core.Execution.SystemProcessRunner(),
+            pathResolverMock.Object,
+            wslMetadata.Object,
+            NullLogger<GitCliRunner>.Instance);
+
+        if (useWslOverride && !OperatingSystem.IsWindows())
+        {
+            gitCliRunner = new SimulatedWslUncGitCliRunner(gitCliRunner);
+        }
+
         return new DiffGuardCliRunner(
             processRunner,
-            new GitCliRunner(
-                new NightCodeForge.Core.Execution.SystemProcessRunner(),
-                pathResolverMock.Object,
-                wslMetadata.Object,
-                NullLogger<GitCliRunner>.Instance),
+            gitCliRunner,
             gitWorkspaceMock.Object,
             pathResolverMock.Object,
             installer ?? installerMock.Object,
@@ -899,5 +906,89 @@ public class DiffGuardCliRunnerTests : IDisposable
         Assert.Equal(SecurityConstants.DiffGuardRiskDetectedRuleId, finding.RuleId);
         Assert.Equal(SecurityFindingSeverity.Low, finding.Severity);
         Assert.Equal(SecurityFindingDisposition.HumanReviewRequired, finding.Disposition);
+    }
+
+    [Fact]
+    public async Task SimulatedWslUncGitCliRunner_ExtractsLinuxPathFromWslUncWorkingDirectory()
+    {
+        const string uncLocalhostPath = @"\\wsl.localhost\Ubuntu\tmp\ncf-repo";
+        const string uncDollarPath = @"\\wsl$\Ubuntu\tmp\ncf-repo";
+        const string expectedLinuxPath = "/tmp/ncf-repo";
+        const string nativePath = "/tmp/native-repo";
+        var env = new Dictionary<string, string> { ["GIT_TERMINAL_PROMPT"] = "0" };
+
+        var innerMock = new Mock<IGitCliRunner>();
+        innerMock
+            .Setup(g => g.ExecuteAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, "ok", string.Empty, TimeSpan.Zero));
+        innerMock
+            .Setup(g => g.ExecuteAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), 30, env, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, "ok-env", string.Empty, TimeSpan.Zero));
+        innerMock
+            .Setup(g => g.ExecuteRawAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitRawCommandResult(0, [1, 2], string.Empty, TimeSpan.Zero));
+        innerMock
+            .Setup(g => g.ExecuteRawAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), 45, env, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitRawCommandResult(0, [3, 4], string.Empty, TimeSpan.Zero));
+        innerMock
+            .Setup(g => g.ExecuteAsync(nativePath, It.IsAny<IEnumerable<string>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, "native", string.Empty, TimeSpan.Zero));
+
+        var sim = new SimulatedWslUncGitCliRunner(innerMock.Object);
+
+        var res = await sim.ExecuteAsync(uncLocalhostPath, ["status"]);
+        var resDollarEnv = await sim.ExecuteAsync(uncDollarPath, ["status"], 30, env);
+        var raw = await sim.ExecuteRawAsync(uncLocalhostPath, ["ls-files", "-z"]);
+        var rawDollarEnv = await sim.ExecuteRawAsync(uncDollarPath, ["ls-files", "-z"], 45, env);
+        var nativeRes = await sim.ExecuteAsync(nativePath, ["status"]);
+
+        Assert.Equal("ok", res.StandardOutput);
+        Assert.Equal("ok-env", resDollarEnv.StandardOutput);
+        Assert.Equal([1, 2], raw.StandardOutputBytes);
+        Assert.Equal([3, 4], rawDollarEnv.StandardOutputBytes);
+        Assert.Equal("native", nativeRes.StandardOutput);
+        innerMock.Verify(g => g.ExecuteAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        innerMock.Verify(g => g.ExecuteAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), 30, env, It.IsAny<CancellationToken>()), Times.Once);
+        innerMock.Verify(g => g.ExecuteRawAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        innerMock.Verify(g => g.ExecuteRawAsync(expectedLinuxPath, It.IsAny<IEnumerable<string>>(), 45, env, It.IsAny<CancellationToken>()), Times.Once);
+        innerMock.Verify(g => g.ExecuteAsync(nativePath, It.IsAny<IEnumerable<string>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private sealed class SimulatedWslUncGitCliRunner(IGitCliRunner inner) : IGitCliRunner
+    {
+        public Task<GitCommandResult> ExecuteAsync(
+            string workingDirectory,
+            IEnumerable<string> argumentsList,
+            int? timeoutSeconds = null,
+            CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(NormalizeWorkingDirectory(workingDirectory), argumentsList, timeoutSeconds, cancellationToken);
+
+        public Task<GitCommandResult> ExecuteAsync(
+            string workingDirectory,
+            IEnumerable<string> argumentsList,
+            int? timeoutSeconds,
+            IReadOnlyDictionary<string, string>? environmentVariables,
+            CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(NormalizeWorkingDirectory(workingDirectory), argumentsList, timeoutSeconds, environmentVariables, cancellationToken);
+
+        public Task<GitRawCommandResult> ExecuteRawAsync(
+            string workingDirectory,
+            IEnumerable<string> argumentsList,
+            int? timeoutSeconds = null,
+            CancellationToken cancellationToken = default) =>
+            inner.ExecuteRawAsync(NormalizeWorkingDirectory(workingDirectory), argumentsList, timeoutSeconds, cancellationToken);
+
+        public Task<GitRawCommandResult> ExecuteRawAsync(
+            string workingDirectory,
+            IEnumerable<string> argumentsList,
+            int? timeoutSeconds,
+            IReadOnlyDictionary<string, string>? environmentVariables,
+            CancellationToken cancellationToken = default) =>
+            inner.ExecuteRawAsync(NormalizeWorkingDirectory(workingDirectory), argumentsList, timeoutSeconds, environmentVariables, cancellationToken);
+
+        private static string NormalizeWorkingDirectory(string workingDirectory) =>
+            WslPathConverter.TryExtractWslUnc(workingDirectory, out _, out var linuxPath)
+                ? linuxPath
+                : workingDirectory;
     }
 }

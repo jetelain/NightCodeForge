@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using NightCodeForge.Web.Lifecycle;
 
 namespace NightCodeForge.Web.Tailscale;
 
@@ -219,28 +220,43 @@ public static class TailscaleCommandLine
     public const string EnableFlag = "--tailscale";
     public const string ServiceFlag = "--tailscale-service";
     public const string PortFlag = "--tailscale-port";
+    private const string ServiceValueDescription = "service name";
+    private const string PortValueDescription = "port value";
+
+    public const string AutoServeConfigKey = $"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.AutoServe)}";
+    public const string ServiceNameConfigKey = $"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.ServiceName)}";
+    public const string ListenPortConfigKey = $"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.ListenPort)}";
+
+    private static readonly string[] SwitchFlags = [EnableFlag];
+    private static readonly string[] ValueFlags = [ServiceFlag, PortFlag];
 
     public static IReadOnlyDictionary<string, string?> ToConfiguration(IReadOnlyList<string> args)
     {
-        var values = new Dictionary<string, string?>();
+        ArgumentNullException.ThrowIfNull(args);
+
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < args.Count; i++)
         {
-            switch (args[i])
+            var arg = args[i];
+            if (string.Equals(arg, EnableFlag, StringComparison.OrdinalIgnoreCase))
             {
-                case EnableFlag:
-                    values[$"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.AutoServe)}"] = bool.TrueString;
-                    break;
-                case ServiceFlag when i + 1 < args.Count:
-                    values[$"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.ServiceName)}"] = args[++i];
-                    values[$"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.AutoServe)}"] = bool.TrueString;
-                    break;
-                case PortFlag when i + 1 < args.Count:
-                    values[$"{TailscaleOptions.SectionName}:{nameof(TailscaleOptions.ListenPort)}"] = args[++i];
-                    break;
+                values[AutoServeConfigKey] = bool.TrueString;
+            }
+            else if (HostCommandLineFlagHelper.TryReadFlagValue(args, ref i, ServiceFlag, ServiceValueDescription, out var serviceName))
+            {
+                values[ServiceNameConfigKey] = serviceName;
+                values[AutoServeConfigKey] = bool.TrueString;
+            }
+            else if (HostCommandLineFlagHelper.TryReadFlagValue(args, ref i, PortFlag, PortValueDescription, out var portValue))
+            {
+                values[ListenPortConfigKey] = portValue;
             }
         }
 
         return values;
     }
+
+    public static string[] StripArguments(IReadOnlyList<string> args) =>
+        HostCommandLineFlagHelper.StripArguments(args, SwitchFlags, ValueFlags);
 }
 
