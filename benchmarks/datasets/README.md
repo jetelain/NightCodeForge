@@ -245,8 +245,8 @@ For multi-day unattended sweeps against a local Ollama instance on Ubuntu Server
 ./benchmarks/setup-ubuntu.sh
 # Reconnect SSH (or run `newgrp docker`) if your user was just added to the docker group.
 
-# 2. Copy materialized datasets from your workstation (if not importing locally)
-scp ~/.nightcodeforge/benchmarks/datasets/v1-*.jsonl user@server:~/.nightcodeforge/benchmarks/datasets/
+# 2. Materialize datasets directly on the server (downloads & caches upstream HuggingFace sources, or scp v1-*.jsonl from your workstation)
+./benchmarks/build-datasets.sh
 
 # 2b. Provide build-time SixLabors license (or OPENROUTER_API_KEY) in ~/.config/ncf-bench/env (sourced automatically by the .sh scripts)
 install -d -m 700 ~/.config/ncf-bench
@@ -262,6 +262,9 @@ tmux new -s bench
 
 # Resume an interrupted run
 ./benchmarks/run-benchmark.sh --provider ollama --models "Flint:latest" --suite v1-full --resume ~/.nightcodeforge/benchmarks/results/v1-full-Flint-latest-<timestamp> --clean-containers
+
+# Update NightCodeForge on the server (pulls latest, rebuilds CLI, auto-rebuilds datasets on manifest changes, refreshes aged Docker images)
+./benchmarks/update-server.sh
 ```
 
 
