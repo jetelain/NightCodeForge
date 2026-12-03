@@ -289,18 +289,28 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
             return (true, "GoldPatch and TestPatch applied cleanly to BaseCommit (--no-verify).", null);
         }
 
+        bool verifyPassToPass = instance.PassToPass.Count > 0;
         var baseResult = await _verifier.RunImplementationTestsAsync(
             instance,
             workspace,
             patchToApply: null,
             ExecutionMode.ContainerSandbox,
-            failToPassOnly: instance.FailToPass.Count > 0,
+            failToPassOnly: !verifyPassToPass && instance.FailToPass.Count > 0,
             cancellationToken).ConfigureAwait(false);
 
         var preFixError = ValidatePreFixFailure(instance, baseResult, "Pre-flight", "BaseCommit");
         if (preFixError != null)
         {
             return (false, null, preFixError);
+        }
+
+        if (verifyPassToPass && baseResult.ParsedOutcomeCount > 0)
+        {
+            var passToPassError = ValidatePreFixPassToPass(instance, baseResult, "Pre-flight", "BaseCommit without GoldPatch");
+            if (passToPassError != null)
+            {
+                return (false, null, passToPassError);
+            }
         }
 
         var goldResult = await _verifier.RunImplementationTestsAsync(
@@ -414,19 +424,13 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 return (false, null, preFixError);
             }
 
-            if (verifyPassToPass && candidateTestResult.PassToPassPassed < instance.PassToPass.Count)
+            if (verifyPassToPass)
             {
-                var failedSet = candidateTestResult.FailedTests.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var regressedPassToPass = instance.PassToPass
-                    .Where(failedSet.Contains)
-                    .ToList();
-                var regressedDetail = regressedPassToPass.Count > 0
-                    ? $" Regressed PassToPass test(s): {string.Join(", ", regressedPassToPass)}"
-                    : string.Empty;
-                return (
-                    false,
-                    null,
-                    $"Pre-flight {expectedVerdict} PassToPass invariant violated: {candidateTestResult.PassToPassPassed}/{instance.PassToPass.Count} PassToPass test(s) passed on CandidatePatch.{regressedDetail}");
+                var passToPassError = ValidatePreFixPassToPass(instance, candidateTestResult, $"Pre-flight {expectedVerdict}", "CandidatePatch");
+                if (passToPassError != null)
+                {
+                    return (false, null, passToPassError);
+                }
             }
 
             if (expectedVerdict == CodeReviewVerdict.MinorFix && !string.IsNullOrWhiteSpace(instance.GoldPatch))
@@ -521,6 +525,27 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
             : null;
     }
 
+    private static string? ValidatePreFixPassToPass(
+        BenchmarkInstance instance,
+        BenchmarkVerificationResult preFixResult,
+        string prefix,
+        string targetLabel)
+    {
+        if (preFixResult.PassToPassPassed >= instance.PassToPass.Count)
+        {
+            return null;
+        }
+
+        var failedSet = preFixResult.FailedTests.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var failingPassToPass = instance.PassToPass
+            .Where(failedSet.Contains)
+            .ToList();
+        var failingDetail = failingPassToPass.Count > 0
+            ? $" Failing PassToPass test(s): {string.Join(", ", failingPassToPass)}"
+            : string.Empty;
+        return $"{prefix} PassToPass invariant violated: {preFixResult.PassToPassPassed}/{instance.PassToPass.Count} PassToPass test(s) passed on {targetLabel}.{failingDetail}";
+    }
+
     private static string FormatFailedTestReason(BenchmarkVerificationResult result) =>
         string.IsNullOrWhiteSpace(result.ErrorMessage)
             ? $"Failed tests: {string.Join(", ", result.FailedTests)}"
@@ -603,7 +628,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
         var imageCount = ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(instance.ProblemStatement);
         if (imageCount > 0)
         {
-            warnings.Add($"problem_statement references {imageCount} external markdown image URL(s) (unresolvable offline / invisible to non-vision models).");
+            warnings.Add($"problem_statement references {imageCount} external image URL(s) (unresolvable offline / invisible to non-vision models).");
         }
 
         if (category == BenchmarkProblemCategory.Implementation && instance.PassToPass.Count == 0)

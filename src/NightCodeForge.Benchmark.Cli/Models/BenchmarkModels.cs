@@ -257,6 +257,7 @@ public sealed record BenchmarkVerificationResult
     public int FailToPassTotal { get; init; }
     public int PassToPassPassed { get; init; }
     public int PassToPassTotal { get; init; }
+    public int ParsedOutcomeCount { get; init; }
     public IReadOnlyList<string> FailedTests { get; init; } = Array.Empty<string>();
     public string? TaskDifficultyResult { get; init; }
     public double? JudgeScore { get; init; }

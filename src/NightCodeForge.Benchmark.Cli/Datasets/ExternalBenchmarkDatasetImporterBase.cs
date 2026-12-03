@@ -11,11 +11,26 @@ namespace NightCodeForge.Benchmark.Cli.Datasets;
 /// </summary>
 public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkDatasetImporter
 {
+    private const int MinFenceBackticksOrTildes = 3;
+    private const int MinPrefixDuplicateBlockChars = 30;
+    private const int MinPrefixDuplicateNonEmptyLines = 2;
+    private const string HtmlCommentStart = "<!--";
+    private const string HtmlCommentEnd = "-->";
+
     [GeneratedRegex(@"!\[[^\]]*\]\(https?://[^\s)]+(?:\s+[^)]*)?\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExternalMarkdownImageRegex();
 
-    [GeneratedRegex(@"(?:^|\n)[ \t]*(?:\*\*Screenshots\*\*|#{1,6}[ \t]*Screenshots\b[^\n]*)[ \t]*(?=\n[ \t]*$|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EmptyScreenshotsSectionRegex();
+    [GeneratedRegex(@"<img\b(?:[^>""']|""[^""]*""|'[^']*')*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlImgTagRegex();
+
+    [GeneratedRegex(@"\bsrc\s*=\s*(?:""https?://[^""]+""|'https?://[^']+')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlImgExternalSrcRegex();
+
+    [GeneratedRegex(@"(?:^|\n+)[ \t]*(?:\*\*(?:[^*\n]*\b)?Screenshots\b[^*\n]*\*\*|#{1,6}[ \t]*(?:[^\n]*\b)?Screenshots\b[^\n]*)[ \t]*(?=\n[ \t]*$|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyScreenshotsAtEofRegex();
+
+    [GeneratedRegex(@"(?:^|\n+)[ \t]*(?:\*\*(?:[^*\n]*\b)?Screenshots\b[^*\n]*\*\*|#{1,6}[ \t]*(?:[^\n]*\b)?Screenshots\b[^\n]*)[ \t]*\n+(?=[ \t]*(?:#{1,6}[ \t]+\S|\*\*[^*\n]+\*\*[ \t]*(?:\n|$)))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyScreenshotsBeforeHeadingRegex();
 
     [GeneratedRegex(@"\n{3,}", RegexOptions.CultureInvariant)]
     private static partial Regex ExcessiveBlankLinesRegex();
@@ -144,7 +159,8 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         var baseCommit = ExtractBaseCommit(raw, inputPath, instanceId);
         var problemStatement = ApplyManifestProblemStatementOverrides(
             CollapseVerbatimDuplicateProblemStatement(
-                ExtractProblemStatement(raw, inputPath, instanceId)),
+                StripHtmlCommentsOutsideCode(
+                    ExtractProblemStatement(raw, inputPath, instanceId))),
             manifestEntry);
 
         var hintsText = NullIfWhiteSpace(BenchmarkDatasetLoader.GetOptionalString(raw, BenchmarkDatasetConstants.FieldHintsText, inputPath, instanceId));
@@ -478,6 +494,13 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
             return false;
         }
 
+        return TryCollapseExactHalvesProblemStatement(trimmed, out collapsed) ||
+               TryCollapsePrefixedDuplicateProblemStatement(trimmed, out collapsed);
+    }
+
+    private static bool TryCollapseExactHalvesProblemStatement(string trimmed, out string collapsed)
+    {
+        collapsed = string.Empty;
         int mid = trimmed.Length / 2;
         if (trimmed.Length % 2 == 1)
         {
@@ -516,24 +539,383 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         return false;
     }
 
-    internal static int CountExternalMarkdownImages(string? problemStatement) =>
-        string.IsNullOrWhiteSpace(problemStatement)
-            ? 0
-            : ExternalMarkdownImageRegex().Count(problemStatement);
+    private static bool TryCollapsePrefixedDuplicateProblemStatement(string trimmed, out string collapsed)
+    {
+        collapsed = string.Empty;
+        int firstNewline = trimmed.IndexOf('\n');
+        if (firstNewline < 0)
+        {
+            return false;
+        }
+
+        var firstLine = trimmed[..firstNewline];
+        var marker = $"\n{firstLine}\n";
+        int searchFrom = firstNewline;
+
+        while (searchFrom < trimmed.Length)
+        {
+            int markerIndex = trimmed.IndexOf(marker, searchFrom, StringComparison.Ordinal);
+            if (markerIndex < 0)
+            {
+                break;
+            }
+
+            int secondStart = markerIndex + 1;
+            int leftEnd = secondStart - 1;
+            while (leftEnd >= 0 && char.IsWhiteSpace(trimmed[leftEnd]))
+            {
+                leftEnd--;
+            }
+
+            int leftLen = leftEnd + 1;
+            if (leftLen >= MinPrefixDuplicateBlockChars &&
+                secondStart + leftLen <= trimmed.Length &&
+                CountNonEmptyLines(trimmed.AsSpan(0, leftLen)) >= MinPrefixDuplicateNonEmptyLines &&
+                trimmed.AsSpan(0, leftLen).SequenceEqual(trimmed.AsSpan(secondStart, leftLen)))
+            {
+                int secondEnd = secondStart + leftLen;
+                if (secondEnd == trimmed.Length || trimmed[secondEnd] == '\n')
+                {
+                    var firstCopy = trimmed[..leftLen];
+                    var tail = trimmed[secondEnd..].Trim();
+                    collapsed = string.IsNullOrEmpty(tail) ? firstCopy : $"{firstCopy}\n\n{tail}";
+                    return true;
+                }
+            }
+
+            searchFrom = secondStart + 1;
+        }
+
+        return false;
+    }
+
+    private static int CountNonEmptyLines(ReadOnlySpan<char> span)
+    {
+        int count = 0;
+        int lineStart = 0;
+        for (int i = 0; i <= span.Length; i++)
+        {
+            if (i == span.Length || span[i] == '\n')
+            {
+                if (!span[lineStart..i].IsWhiteSpace())
+                {
+                    count++;
+                }
+
+                lineStart = i + 1;
+            }
+        }
+
+        return count;
+    }
+
+    internal static int CountExternalMarkdownImages(string? problemStatement)
+    {
+        if (string.IsNullOrWhiteSpace(problemStatement))
+        {
+            return 0;
+        }
+
+        var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
+        return CountOutsideMarkdownCode(normalized, CountExternalImagesInSegment);
+    }
 
     internal static string StripExternalMarkdownImages(string problemStatement)
     {
-        if (string.IsNullOrWhiteSpace(problemStatement) ||
-            !ExternalMarkdownImageRegex().IsMatch(problemStatement))
+        if (CountExternalMarkdownImages(problemStatement) == 0)
         {
             return problemStatement;
         }
 
         var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var withoutImages = ExternalMarkdownImageRegex().Replace(normalized, string.Empty);
+        var withoutImages = TransformOutsideMarkdownCode(normalized, StripExternalImagesInSegment);
         var collapsed = ExcessiveBlankLinesRegex().Replace(withoutImages, "\n\n").TrimEnd();
-        var withoutOrphanHeading = EmptyScreenshotsSectionRegex().Replace(collapsed, string.Empty);
-        return withoutOrphanHeading.TrimEnd();
+        var withoutMidOrphan = EmptyScreenshotsBeforeHeadingRegex().Replace(
+            collapsed,
+            m => m.Value.StartsWith('\n') ? "\n\n" : string.Empty);
+        var withoutEofOrphan = EmptyScreenshotsAtEofRegex().Replace(withoutMidOrphan, string.Empty);
+        return ExcessiveBlankLinesRegex().Replace(withoutEofOrphan, "\n\n").TrimStart('\n').TrimEnd();
+    }
+
+    internal static string StripHtmlCommentsOutsideCode(string problemStatement)
+    {
+        if (string.IsNullOrWhiteSpace(problemStatement) ||
+            !problemStatement.Contains(HtmlCommentStart, StringComparison.Ordinal))
+        {
+            return problemStatement;
+        }
+
+        var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var sb = new System.Text.StringBuilder(normalized.Length);
+        bool changed = false;
+        int i = 0;
+
+        while (i < normalized.Length)
+        {
+            if ((i == 0 || normalized[i - 1] == '\n') &&
+                TryMatchFencedCodeBlock(normalized, i, out int fenceEnd))
+            {
+                sb.Append(normalized, i, fenceEnd - i);
+                i = fenceEnd;
+                continue;
+            }
+
+            if (normalized[i] == '`')
+            {
+                int tickLen = CountRepeatedChar(normalized, i, '`');
+                int inlineEnd = FindClosingInlineCodeSpan(normalized, i + tickLen, tickLen);
+                int copyEnd = inlineEnd >= 0 ? inlineEnd : i + tickLen;
+                sb.Append(normalized, i, copyEnd - i);
+                i = copyEnd;
+                continue;
+            }
+
+            if (normalized.AsSpan(i).StartsWith(HtmlCommentStart, StringComparison.Ordinal))
+            {
+                int closeIdx = normalized.IndexOf(HtmlCommentEnd, i + HtmlCommentStart.Length, StringComparison.Ordinal);
+                if (closeIdx >= 0)
+                {
+                    changed = true;
+                    i = closeIdx + HtmlCommentEnd.Length;
+                    continue;
+                }
+            }
+
+            sb.Append(normalized[i]);
+            i++;
+        }
+
+        if (!changed)
+        {
+            return problemStatement;
+        }
+
+        return ExcessiveBlankLinesRegex().Replace(sb.ToString(), "\n\n").Trim();
+    }
+
+    private static int CountExternalImagesInSegment(string segment)
+    {
+        int count = ExternalMarkdownImageRegex().Count(segment);
+        if (segment.Contains("<img", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (Match match in HtmlImgTagRegex().Matches(segment))
+            {
+                if (IsExternalHtmlImageTag(match.Value))
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private static string StripExternalImagesInSegment(string segment)
+    {
+        var result = ExternalMarkdownImageRegex().Replace(segment, string.Empty);
+        if (result.Contains("<img", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HtmlImgTagRegex().Replace(
+                result,
+                match => IsExternalHtmlImageTag(match.Value) ? string.Empty : match.Value);
+        }
+
+        return result;
+    }
+
+    private static bool IsExternalHtmlImageTag(string tag) =>
+        HtmlImgExternalSrcRegex().IsMatch(tag);
+
+    private static int CountOutsideMarkdownCode(string normalizedText, Func<string, int> counter)
+    {
+        int total = 0;
+        foreach (var (text, isCode) in EnumerateMarkdownCodeSegments(normalizedText))
+        {
+            if (!isCode)
+            {
+                total += counter(text);
+            }
+        }
+
+        return total;
+    }
+
+    private static string TransformOutsideMarkdownCode(string normalizedText, Func<string, string> transform)
+    {
+        var sb = new System.Text.StringBuilder(normalizedText.Length);
+        foreach (var (text, isCode) in EnumerateMarkdownCodeSegments(normalizedText))
+        {
+            sb.Append(isCode ? text : transform(text));
+        }
+
+        return sb.ToString();
+    }
+
+    private static IReadOnlyList<(string Text, bool IsCode)> EnumerateMarkdownCodeSegments(string text)
+    {
+        var segments = new List<(string Text, bool IsCode)>();
+        int proseStart = 0;
+        int i = 0;
+
+        while (i < text.Length)
+        {
+            if ((i == 0 || text[i - 1] == '\n') &&
+                TryMatchFencedCodeBlock(text, i, out int fenceEnd))
+            {
+                if (i > proseStart)
+                {
+                    segments.Add((text[proseStart..i], false));
+                }
+
+                segments.Add((text[i..fenceEnd], true));
+                i = fenceEnd;
+                proseStart = i;
+                continue;
+            }
+
+            if (text[i] == '`')
+            {
+                int tickLen = CountRepeatedChar(text, i, '`');
+                int inlineEnd = FindClosingInlineCodeSpan(text, i + tickLen, tickLen);
+                if (inlineEnd >= 0)
+                {
+                    if (i > proseStart)
+                    {
+                        segments.Add((text[proseStart..i], false));
+                    }
+
+                    segments.Add((text[i..inlineEnd], true));
+                    i = inlineEnd;
+                    proseStart = i;
+                    continue;
+                }
+
+                i += tickLen;
+                continue;
+            }
+
+            i++;
+        }
+
+        if (proseStart < text.Length)
+        {
+            segments.Add((text[proseStart..], false));
+        }
+
+        return segments;
+    }
+
+    private static bool TryMatchFencedCodeBlock(string text, int lineStart, out int blockEnd)
+    {
+        blockEnd = -1;
+        int pos = lineStart;
+        while (pos < text.Length && (text[pos] == ' ' || text[pos] == '\t'))
+        {
+            pos++;
+        }
+
+        if (pos >= text.Length || (text[pos] != '`' && text[pos] != '~'))
+        {
+            return false;
+        }
+
+        char fenceChar = text[pos];
+        int fenceLen = CountRepeatedChar(text, pos, fenceChar);
+        if (fenceLen < MinFenceBackticksOrTildes)
+        {
+            return false;
+        }
+
+        int openLineEnd = text.IndexOf('\n', pos + fenceLen);
+        if (openLineEnd < 0)
+        {
+            openLineEnd = text.Length;
+        }
+
+        if (fenceChar == '`' &&
+            text.AsSpan(pos + fenceLen, openLineEnd - (pos + fenceLen)).IndexOf('`') >= 0)
+        {
+            return false;
+        }
+
+        if (openLineEnd == text.Length)
+        {
+            blockEnd = text.Length;
+            return true;
+        }
+
+        int cursor = openLineEnd + 1;
+        while (cursor < text.Length)
+        {
+            int nextNewline = text.IndexOf('\n', cursor);
+            int curLineEnd = nextNewline < 0 ? text.Length : nextNewline;
+
+            int closePos = cursor;
+            while (closePos < curLineEnd && (text[closePos] == ' ' || text[closePos] == '\t'))
+            {
+                closePos++;
+            }
+
+            if (closePos < curLineEnd && text[closePos] == fenceChar)
+            {
+                int closeLen = CountRepeatedChar(text, closePos, fenceChar);
+                if (closeLen >= fenceLen &&
+                    text.AsSpan(closePos + closeLen, curLineEnd - (closePos + closeLen)).IsWhiteSpace())
+                {
+                    blockEnd = curLineEnd;
+                    return true;
+                }
+            }
+
+            if (nextNewline < 0)
+            {
+                break;
+            }
+
+            cursor = nextNewline + 1;
+        }
+
+        blockEnd = text.Length;
+        return true;
+    }
+
+    private static int FindClosingInlineCodeSpan(string text, int startIndex, int tickLen)
+    {
+        int i = startIndex;
+        while (i < text.Length)
+        {
+            if (text[i] == '\n' && i + 1 < text.Length && text[i + 1] == '\n')
+            {
+                return -1;
+            }
+
+            if (text[i] == '`')
+            {
+                int runLen = CountRepeatedChar(text, i, '`');
+                if (runLen == tickLen)
+                {
+                    return i + runLen;
+                }
+
+                i += runLen;
+                continue;
+            }
+
+            i++;
+        }
+
+        return -1;
+    }
+
+    private static int CountRepeatedChar(string text, int startIndex, char ch)
+    {
+        int i = startIndex;
+        while (i < text.Length && text[i] == ch)
+        {
+            i++;
+        }
+
+        return i - startIndex;
     }
 
     internal static string ApplyManifestProblemStatementOverrides(

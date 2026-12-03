@@ -69,16 +69,12 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, trPy1Smoke.CustomContainerImage);
         Assert.Contains("MarkupSafe<2.1", trPy1Smoke.PipConstraints ?? []);
 
-        var serilog1903 = Assert.Single(full.Entries, e => e.InstanceId == "serilog__serilog-1903");
-        Assert.Equal(
-            [
-                "Serilog.Tests.Debugging.SelfLogTests.SelfLogReportsErrorWhenPositionalParameterCountIsMismatched",
-                "Serilog.Tests.Debugging.SelfLogTests.SelfLogDoesNotReportErrorWhenPositionalParameterIsRepeated"
-            ],
-            serilog1903.FailToPass ?? []);
-        Assert.Equal(
-            ["Serilog.Tests.Capturing.GettablePropertyFinderTests.GetPropertiesRecursiveIntegerTypeYieldNoResult"],
-            serilog1903.PassToPass ?? []);
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "serilog__serilog-1903");
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "serilog__serilog-1955");
+        var serilog1890 = Assert.Single(full.Entries, e => e.InstanceId == "serilog__serilog-1890");
+        Assert.Equal("serilog/serilog", serilog1890.Repo);
+        Assert.NotEmpty(serilog1890.PassToPass ?? []);
+        Assert.False(string.IsNullOrWhiteSpace(serilog1890.ProblemStatementAddendum));
 
         var axiosSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "axios__axios-5892");
         Assert.Equal(TestResultFormat.JUnitXml, axiosSmoke.TestResultFormat);
@@ -88,7 +84,9 @@ public sealed partial class CuratedDatasetsValidationTests
         var pytestSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pytest-dev__pytest-10081");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, pytestSmoke.CustomContainerImage);
         Assert.Contains("testing/test_unittest.py", pytestSmoke.CustomTestCommand);
-        Assert.Contains(full.Entries, e => e.InstanceId == "pytest-dev__pytest-10356");
+        var pytest10356 = Assert.Single(full.Entries, e => e.InstanceId == "pytest-dev__pytest-10356");
+        Assert.False(string.IsNullOrWhiteSpace(pytest10356.ProblemStatementAddendum));
+        Assert.Contains("get_unpacked_marks", pytest10356.ProblemStatementAddendum, StringComparison.Ordinal);
 
         var flaskSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pallets__flask-5014");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, flaskSmoke.CustomContainerImage);
@@ -164,13 +162,10 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Contains("Autofac.Specification.Test.Features.PropertyInjectionTests.WithPropertyNamedAllowsNullValue", autofac1428.PassToPass ?? []);
         Assert.Contains("Autofac.Specification.Test.Features.PropertyInjectionTests.WithPropertyTypedAllowsNullValue", autofac1428.PassToPass ?? []);
 
-        var moq1076 = Assert.Single(full.Entries, e => e.InstanceId == "devlooped__moq-1076");
-        Assert.Equal(
-            ["Moq.Tests.ComCompatibilityFixture.Can_create_mock_of_Excel_Workbook_using_Mock_Of_2"],
-            moq1076.FailToPass ?? []);
-        Assert.Equal(
-            ["Moq.Tests.ComCompatibilityFixture.Can_create_mock_of_Excel_Workbook_using_Mock_Of_1"],
-            moq1076.PassToPass ?? []);
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "devlooped__moq-1076");
+        var moq1077 = Assert.Single(full.Entries, e => e.InstanceId == "devlooped__moq-1077");
+        Assert.Equal("devlooped/moq", moq1077.Repo);
+        Assert.NotEmpty(moq1077.PassToPass ?? []);
 
         var moq1081 = Assert.Single(full.Entries, e => e.InstanceId == "devlooped__moq-1081");
         Assert.Equal(
@@ -206,15 +201,57 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Contains("--filter FullyQualifiedName~DownloadFileTests", restSharp1962.CustomTestCommand);
         Assert.Contains("xunit.parallelizeTestCollections=false", restSharp1962.CustomTestCommand);
 
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "spectreconsole__spectre-console-1503");
+        Assert.DoesNotContain(full.Entries, e => e.InstanceId == "axios__axios-6539");
+
+        var mp1842 = Assert.Single(full.Entries, e => e.InstanceId == "messagepack-csharp__messagepack-csharp-1842");
+        Assert.Equal("MessagePack-CSharp/MessagePack-CSharp", mp1842.Repo);
+        Assert.Equal(["MessagePackAnalyzerTests.AddAttributeToField_WithComment"], mp1842.FailToPass ?? []);
+        Assert.NotEmpty(mp1842.PassToPass ?? []);
+
+        var mp1798 = Assert.Single(full.Entries, e => e.InstanceId == "messagepack-csharp__messagepack-csharp-1798");
+        Assert.Equal("MessagePack-CSharp/MessagePack-CSharp", mp1798.Repo);
+        Assert.NotEmpty(mp1798.PassToPass ?? []);
+
+        var axios4738 = Assert.Single(full.Entries, e => e.InstanceId == "axios__axios-4738");
+        Assert.Equal("axios/axios", axios4738.Repo);
+        Assert.True(axios4738.StripExternalImages);
+
+        var spectre1308 = Assert.Single(full.Entries, e => e.InstanceId == "spectreconsole__spectre-console-1308");
+        Assert.True(spectre1308.StripExternalImages);
+        Assert.False(string.IsNullOrWhiteSpace(spectre1308.ProblemStatementAddendum));
+        Assert.Equal(6, spectre1308.FailToPass?.Count);
+        Assert.Contains("Spectre.Console.Tests.Unit.TextPathTests.Should_Behave_As_Expected_When_Rendering_Inside_Panel_Columns", spectre1308.FailToPass ?? []);
+        Assert.Contains("Spectre.Console.Tests.Unit.TextPathTests.Should_Right_Align_Correctly", spectre1308.FailToPass ?? []);
+        Assert.Equal(5, spectre1308.PassToPass?.Count);
+        Assert.DoesNotContain(spectre1308.PassToPass ?? [], p => p.Contains("TextPathTests", StringComparison.Ordinal));
+
+        var polly1316 = Assert.Single(full.Entries, e => e.InstanceId == "polly-1316");
+        Assert.Equal(
+            [
+                "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.ShouldHandle_EnsureDefaults",
+                "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.Ctor_Defaults",
+                "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.Ctor_Generic_Defaults"
+            ],
+            polly1316.FailToPass ?? []);
+        Assert.NotEmpty(polly1316.PassToPass ?? []);
+        Assert.DoesNotContain("Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.Ctor_Defaults", polly1316.PassToPass ?? []);
+        Assert.DoesNotContain("Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.Ctor_Generic_Defaults", polly1316.PassToPass ?? []);
+
+        var vue11899 = Assert.Single(full.Entries, e => e.InstanceId == "vuejs__core-11899");
+        Assert.False(string.IsNullOrWhiteSpace(vue11899.ProblemStatementAddendum));
+
         foreach (var backfilledId in new[]
                  {
                      "spectreconsole__spectre-console-1308",
-                     "spectreconsole__spectre-console-1503",
                      "spectreconsole__spectre-console-1513",
                      "spectreconsole__spectre-console-1552",
-                     "serilog__serilog-1955",
+                     "serilog__serilog-1890",
+                     "messagepack-csharp__messagepack-csharp-1842",
+                     "messagepack-csharp__messagepack-csharp-1798",
+                     "devlooped__moq-1077",
+                     "polly-1316",
                      "autofac__autofac-1451",
-                     "axios__axios-6539",
                      "tokio-rs__axum-691"
                  })
         {
@@ -233,6 +270,8 @@ public sealed partial class CuratedDatasetsValidationTests
         var immutable2005Full = Assert.Single(full.Entries, e => e.InstanceId == "immutable-js__immutable-js-2005");
         Assert.True(spectre1338Smoke.StripExternalImages);
         Assert.True(spectre1338Full.StripExternalImages);
+        Assert.False(string.IsNullOrWhiteSpace(spectre1338Smoke.ProblemStatementAddendum));
+        Assert.Equal(spectre1338Smoke.ProblemStatementAddendum, spectre1338Full.ProblemStatementAddendum);
         Assert.True(spectre1513Full.StripExternalImages);
         Assert.True(immutable2005Full.StripExternalImages);
         Assert.False(string.IsNullOrWhiteSpace(immutable2005Full.ProblemStatementAddendum));

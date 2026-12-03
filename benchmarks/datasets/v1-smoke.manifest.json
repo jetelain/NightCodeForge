@@ -40,6 +40,7 @@
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
       "strip_external_images": true,
+      "problem_statement_addendum": "Visual context (transcribed from the screenshot) & expected sizing behavior: In the screenshot, a `Panel` wrapping a `Rows` widget containing items of different widths shrinks to the narrowest row's width instead of expanding to fit the widest row, causing longer lines to wrap unnecessarily. `Rows.Measure` should compute both its minimum and maximum width as the maximum across its child measurements so a `Panel` containing `Rows` fits its widest row without breaking lines.",
       "pass_to_pass": [
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows",
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows_Correctly_Inside_Other_Widget",

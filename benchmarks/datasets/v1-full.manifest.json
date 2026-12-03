@@ -40,6 +40,7 @@
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
       "strip_external_images": true,
+      "problem_statement_addendum": "Visual context (transcribed from the screenshot) & expected sizing behavior: In the screenshot, a `Panel` wrapping a `Rows` widget containing items of different widths shrinks to the narrowest row's width instead of expanding to fit the widest row, causing longer lines to wrap unnecessarily. `Rows.Measure` should compute both its minimum and maximum width as the maximum across its child measurements so a `Panel` containing `Rows` fits its widest row without breaking lines.",
       "pass_to_pass": [
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows",
         "Spectre.Console.Tests.Unit.RowsTests.Should_Render_Rows_Correctly_Inside_Other_Widget",
@@ -142,7 +143,8 @@
       "repo": "pytest-dev/pytest",
       "custom_container_image": "ncf-bench-python-3.11:v1",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "pytest testing/test_mark.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "pytest testing/test_mark.py --junitxml=/workspace/.ncf-bench-results/junit.xml",
+      "problem_statement_addendum": "API contract clarification: Update `get_unpacked_marks(obj, *, consider_mro: bool = True)` in `_pytest.mark.structures` so that when `obj` is a class and `consider_mro` is `True` (default), it collects marks across `obj.__mro__` in MRO precedence order (most-derived class first); when `consider_mro=False`, it returns only marks applied directly to `obj`."
     },
     {
       "instance_id": "pallets__flask-5014",
@@ -185,21 +187,21 @@
       "custom_test_command": "dotnet test test/Serilog.Tests/Serilog.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
     },
     {
-      "instance_id": "serilog__serilog-1903",
+      "instance_id": "serilog__serilog-1890",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
       "repo": "serilog/serilog",
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test test/Serilog.Tests/Serilog.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
-      "fail_to_pass": [
-        "Serilog.Tests.Debugging.SelfLogTests.SelfLogReportsErrorWhenPositionalParameterCountIsMismatched",
-        "Serilog.Tests.Debugging.SelfLogTests.SelfLogDoesNotReportErrorWhenPositionalParameterIsRepeated"
-      ],
+      "problem_statement_addendum": "API contract clarification: Add a LoggerSinkConfiguration.Logger overload accepting the disposal flag as the second parameter — Logger(ILogger logger, bool attemptDispose = false, LogEventLevel restrictedToMinimumLevel = LevelAlias.Minimum) — while preserving the legacy two-argument overload Logger(ILogger logger, LogEventLevel restrictedToMinimumLevel) (not disposing the child logger), and support both synchronous Dispose() and asynchronous DisposeAsync().",
       "pass_to_pass": [
-        "Serilog.Tests.Capturing.GettablePropertyFinderTests.GetPropertiesRecursiveIntegerTypeYieldNoResult"
+        "Serilog.Tests.Core.LoggerTests.ASingleSinkIsDisposedWhenLoggerIsDisposed",
+        "Serilog.Tests.Core.LoggerTests.AggregatedSinksAreDisposedWhenLoggerIsDisposed",
+        "Serilog.Tests.Core.LoggerTests.WrappedSinksAreDisposedWhenLoggerIsDisposed",
+        "Serilog.Tests.Core.LoggerTests.ASingleSinkIsDisposedWhenLoggerIsDisposedAsync"
       ],
-      "notes": "Reclassify renamed unrelated GettablePropertyFinderTests.GetPropertiesRecursiveIntegerTypeYieldNoResult from fail_to_pass to pass_to_pass (upstream SWE-Sharp-Bench rename artifact)."
+      "notes": "Replaces serilog__serilog-1903 (dead-code gold patch and single unrelated renamed pass_to_pass test) with a verified serilog/serilog instance."
     },
     {
       "instance_id": "serilog__serilog-1897",
@@ -249,28 +251,40 @@
       "repo": "spectreconsole/spectre.console",
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test test/Spectre.Console.Tests/Spectre.Console.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
-      "pass_to_pass": [
+      "strip_external_images": true,
+      "problem_statement_addendum": "Visual context (transcribed from the screenshot) & expected behavior:\n- In the screenshot, the top example renders the \"Foo\" and \"Bar\" panels side-by-side tightly fitted to their content on 3 lines, whereas the bottom example renders the \"Qux\" `TextPath` panel stretching across the available width with an extra blank line below \"Qux\".\n- `TextPath` must neither report a greedy `Max` width in `Measure` (it should report its measured path length capped by `maxWidth`) nor emit a trailing newline (`\\n`) when rendered (superseding `Should_Insert_Line_Break_At_End_Of_Path`).",
+      "fail_to_pass": [
+        "Spectre.Console.Tests.Unit.TextPathTests.Should_Behave_As_Expected_When_Rendering_Inside_Panel_Columns",
         "Spectre.Console.Tests.Unit.TextPathTests.Should_Use_Last_Segments_If_Less_Than_Three",
         "Spectre.Console.Tests.Unit.TextPathTests.Should_Render_Full_Path_If_Possible",
         "Spectre.Console.Tests.Unit.TextPathTests.Should_Pop_Segments_From_Left",
         "Spectre.Console.Tests.Unit.TextPathTests.Should_Right_Align_Correctly",
         "Spectre.Console.Tests.Unit.TextPathTests.Should_Center_Align_Correctly"
-      ]
+      ],
+      "pass_to_pass": [
+        "Spectre.Console.Tests.Unit.TextTests.Should_Consider_The_Longest_Word_As_Minimum_Width",
+        "Spectre.Console.Tests.Unit.TextTests.Should_Consider_The_Longest_Line_As_Maximum_Width",
+        "Spectre.Console.Tests.Unit.TextTests.Should_Render_Unstyled_Text_As_Expected",
+        "Spectre.Console.Tests.Unit.PanelTests.Should_Render_Panel",
+        "Spectre.Console.Tests.Unit.ColumnsTests.Should_Render_Columns_Correctly"
+      ],
+      "notes": "Reclassify the 5 test_patch-modified TextPathTests out of pass_to_pass into fail_to_pass alongside GH-1307, backfill unmodified pass_to_pass tests, strip external HTML img tag, and transcribe screenshot behavior."
     },
     {
-      "instance_id": "spectreconsole__spectre-console-1503",
+      "instance_id": "messagepack-csharp__messagepack-csharp-1798",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
-      "repo": "spectreconsole/spectre.console",
+      "repo": "MessagePack-CSharp/MessagePack-CSharp",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Spectre.Console.Cli.Tests/Spectre.Console.Cli.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "custom_test_command": "dotnet test tests/MessagePack.SourceGenerator.Tests/MessagePack.SourceGenerator.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
       "pass_to_pass": [
-        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Root_Correctly",
-        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Root_Command_Correctly",
-        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Skip_Hidden_Commands",
-        "Spectre.Console.Tests.Unit.Cli.CommandAppTests+Help.Should_Output_Branch_Correctly"
-      ]
+        "MessagePackAnalyzerTests.NoMessagePackReference",
+        "MessagePackAnalyzerTests.MessageFormatterAttribute",
+        "MessagePackAnalyzerTests.InvalidMessageFormatterType",
+        "MessagePackAnalyzerTests.AddAttributesToMembers"
+      ],
+      "notes": "Replaces underspecified spectreconsole__spectre-console-1503 whose gold test_patch checked unmentioned CommandApp XML output."
     },
     {
       "instance_id": "autofac__autofac-1362",
@@ -307,7 +321,19 @@
       "language": "csharp",
       "repo": "App-vNext/Polly",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Polly.Core.Tests/Polly.Core.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results"
+      "custom_test_command": "dotnet test test/Polly.Core.Tests/Polly.Core.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "fail_to_pass": [
+        "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.ShouldHandle_EnsureDefaults",
+        "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.Ctor_Defaults",
+        "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.Ctor_Generic_Defaults"
+      ],
+      "pass_to_pass": [
+        "Polly.Core.Tests.CircuitBreaker.AdvancedCircuitBreakerOptionsTests.InvalidOptions_Validate",
+        "Polly.Core.Tests.CircuitBreaker.CircuitBreakerResilienceStrategyTests.Ctor_Ok",
+        "Polly.Core.Tests.CircuitBreaker.CircuitBreakerResilienceStrategyTests.Execute_HandledException_OnFailureCalled",
+        "Polly.Core.Tests.CircuitBreaker.BrokenCircuitExceptionTests.Ctor_Ok"
+      ],
+      "notes": "Reclassify test_patch-modified AdvancedCircuitBreakerOptionsTests.Ctor_Defaults and Ctor_Generic_Defaults from pass_to_pass into fail_to_pass alongside ShouldHandle_EnsureDefaults, and backfill unmodified pass_to_pass tests."
     },
     {
       "instance_id": "devlooped__moq-1079",
@@ -370,19 +396,24 @@
       "notes": "SWE-Sharp-Bench C# Roslyn analyzer fix (MsgPack013/MsgPack009 ignore abstract formatters); replaces underspecified 2045"
     },
     {
-      "instance_id": "serilog__serilog-1955",
+      "instance_id": "messagepack-csharp__messagepack-csharp-1842",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
-      "repo": "serilog/serilog",
+      "repo": "MessagePack-CSharp/MessagePack-CSharp",
       "test_result_format": "Trx",
-      "custom_test_command": "dotnet test test/Serilog.Tests/Serilog.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "custom_test_command": "dotnet test tests/MessagePack.SourceGenerator.Tests/MessagePack.SourceGenerator.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
+      "fail_to_pass": [
+        "MessagePackAnalyzerTests.AddAttributeToField_WithComment"
+      ],
       "pass_to_pass": [
-        "Serilog.Tests.Formatting.Display.MessageTemplateTextFormatterTests.UsesFormatProvider",
-        "Serilog.Tests.Formatting.Display.MessageTemplateTextFormatterTests.MessageTemplatesContainingFormatStringPropertiesRenderCorrectly",
-        "Serilog.Tests.Formatting.Json.JsonFormatterTests.JsonFormattedEventsIncludeTimestamp",
-        "Serilog.Tests.Formatting.Json.JsonFormatterTests.AnIntegerPropertySerializesAsIntegerValue"
-      ]
+        "MessagePackAnalyzerTests.AddAttributeToTypeForRecord1",
+        "MessagePackAnalyzerTests.AddAttributeToTypeForRecord2",
+        "MessagePackAnalyzerTests.AddAttributeToType",
+        "MessagePackAnalyzerTests.AddAttributesToMembers",
+        "MessagePackAnalyzerTests.MessageFormatterAttribute"
+      ],
+      "notes": "Replaces open-ended discussion serilog__serilog-1955 with a self-contained Roslyn code-fix bug; excludes AddAttributeToTypeForRecord1 from fail_to_pass because it already passes on BaseCommit."
     },
     {
       "instance_id": "polly-2068",
@@ -450,20 +481,21 @@
       ]
     },
     {
-      "instance_id": "devlooped__moq-1076",
+      "instance_id": "devlooped__moq-1077",
       "source": "swe-sharp-bench",
       "category": "Implementation",
       "language": "csharp",
       "repo": "devlooped/moq",
       "test_result_format": "Trx",
       "custom_test_command": "dotnet test tests/Moq.Tests/Moq.Tests.csproj --nologo --logger trx --results-directory /workspace/.ncf-bench-results",
-      "fail_to_pass": [
-        "Moq.Tests.ComCompatibilityFixture.Can_create_mock_of_Excel_Workbook_using_Mock_Of_2"
-      ],
       "pass_to_pass": [
-        "Moq.Tests.ComCompatibilityFixture.Can_create_mock_of_Excel_Workbook_using_Mock_Of_1"
+        "Moq.Tests.InvocationsFixture.MockInvocationsAreRecorded",
+        "Moq.Tests.InvocationsFixture.MockInvocationsIncludeInvokedMethod",
+        "Moq.Tests.InvocationsFixture.MockInvocationsIncludeArguments",
+        "Moq.Tests.InvocationsFixture.MockInvocationsCanBeEnumerated",
+        "Moq.Tests.InvocationsFixture.MockInvocationsCanBeCleared"
       ],
-      "notes": "Reclassify GoodWorkbook control test Can_create_mock_of_Excel_Workbook_using_Mock_Of_1 from fail_to_pass to pass_to_pass (already passes on BaseCommit)."
+      "notes": "Replaces devlooped__moq-1076 which depended on Windows-only Microsoft.Office.Interop.Excel COM PIA metadata."
     },
     {
       "instance_id": "devlooped__moq-1081",
@@ -540,22 +572,19 @@
       "language": "typescript",
       "repo": "vuejs/core",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "npx vitest run -c vitest.unit.config.ts --reporter=default --reporter=junit --outputFile.junit=/workspace/.ncf-bench-results/junit.xml",
+      "problem_statement_addendum": "Formatting note: When wrapping direct declarations of a parent rule or at-rule inside a generated `&` nesting selector block, keep CSS comments that appear directly inside that rule grouped together with its declarations inside the `&` wrapper block."
     },
     {
-      "instance_id": "axios__axios-6539",
+      "instance_id": "axios__axios-4738",
       "source": "swebench-multilingual",
       "category": "Implementation",
       "language": "javascript",
       "repo": "axios/axios",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "MOCHA_FILE=/workspace/.ncf-bench-results/junit.xml npm run test:mocha -- --reporter mocha-junit-reporter",
-      "pass_to_pass": [
-        "AxiosHeaders should support headers argument",
-        "AxiosHeaders set should support adding a single header",
-        "AxiosHeaders set should support adding multiple headers",
-        "AxiosHeaders set should support adding multiple headers from raw headers string"
-      ]
+      "custom_test_command": "MOCHA_FILE=/workspace/.ncf-bench-results/junit.xml npx mocha test/unit/adapters/http.js --timeout 30000 --exit --reporter mocha-junit-reporter",
+      "strip_external_images": true,
+      "notes": "Replaces contradictory axios__axios-6539 whose prompt expected Invalid URL while gold test_patch asserted success."
     },
     {
       "instance_id": "axios__axios-5085",

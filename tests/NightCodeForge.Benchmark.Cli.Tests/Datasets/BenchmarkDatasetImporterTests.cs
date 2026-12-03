@@ -846,4 +846,182 @@ public sealed class BenchmarkDatasetImporterTests : IDisposable
         await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
             BenchmarkDatasetManifestLoader.LoadAsync(invalidManifestPath));
     }
+
+    [Fact]
+    public async Task ExternalHtmlImgTags_CountStripAndProtectCodeBlocksAndOrphanHeadings()
+    {
+        var promptWithHtmlImages = """
+            TextPath behaves strangely
+
+            **Screenshots**
+
+            <img width="667" alt="image" src="https://github.com/spectreconsole/spectre.console/assets/357872/3cfaa951.png">
+
+            ### Details
+
+            Before mid heading:
+
+            <img
+              alt='single quoted'
+              src='http://example.com/shot.jpg'
+              width="300" />
+
+            #### Additional context/Screenshots
+            ![md](https://user-images.githubusercontent.com/1/2.png)
+
+            ## Next Section
+
+            Keep local image <img src="./local.png" alt="local" /> and fenced/inline code:
+
+            ```html
+            <img src="https://example.com/in-backtick-fence.png" />
+            ![inside-fence](https://example.com/fence.png)
+            ```
+
+            ~~~markdown
+            <img src='https://example.com/in-tilde-fence.png'>
+            ~~~
+
+            Inline `<img src="https://example.com/inline.png">` and `` `![inline](https://example.com/inline2.png)` `` stay intact.
+            """;
+
+        Assert.Equal(3, ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(promptWithHtmlImages));
+
+        var stripped = ExternalBenchmarkDatasetImporterBase.StripExternalMarkdownImages(promptWithHtmlImages);
+        Assert.Equal(0, ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(stripped));
+        Assert.DoesNotContain("3cfaa951.png", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("shot.jpg", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("user-images.githubusercontent.com", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("**Screenshots**", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("Additional context/Screenshots", stripped, StringComparison.Ordinal);
+        Assert.Contains("### Details", stripped, StringComparison.Ordinal);
+        Assert.Contains("## Next Section", stripped, StringComparison.Ordinal);
+        Assert.Contains("<img src=\"./local.png\" alt=\"local\" />", stripped, StringComparison.Ordinal);
+        Assert.Contains("<img src=\"https://example.com/in-backtick-fence.png\" />", stripped, StringComparison.Ordinal);
+        Assert.Contains("![inside-fence](https://example.com/fence.png)", stripped, StringComparison.Ordinal);
+        Assert.Contains("<img src='https://example.com/in-tilde-fence.png'>", stripped, StringComparison.Ordinal);
+        Assert.Contains("`<img src=\"https://example.com/inline.png\">`", stripped, StringComparison.Ordinal);
+        Assert.Contains("`` `![inline](https://example.com/inline2.png)` ``", stripped, StringComparison.Ordinal);
+
+        // Non-image text under **Screenshots** keeps the heading
+        var withCaption = "Bug\n\n**Screenshots**\n\nSee trace below:\n<img src=\"https://example.com/x.png\">";
+        var strippedWithCaption = ExternalBenchmarkDatasetImporterBase.StripExternalMarkdownImages(withCaption);
+        Assert.Contains("**Screenshots**", strippedWithCaption, StringComparison.Ordinal);
+        Assert.Contains("See trace below:", strippedWithCaption, StringComparison.Ordinal);
+        Assert.DoesNotContain("x.png", strippedWithCaption, StringComparison.Ordinal);
+
+        // Import strips HTML <img> and EOF orphan heading cleanly via manifest strip_external_images
+        var manifest = new BenchmarkDatasetManifest
+        {
+            SuiteName = "html-img-import",
+            Version = "1.0.0",
+            Entries =
+            [
+                new BenchmarkManifestEntry
+                {
+                    InstanceId = "spectre-html-img",
+                    Source = BenchmarkDatasetConstants.SourceSweSharpBench,
+                    Language = BenchmarkLanguages.CSharp,
+                    StripExternalImages = true
+                }
+            ]
+        };
+        var inputPath = Path.Combine(_tempDir, "html-img.jsonl");
+        await File.WriteAllTextAsync(inputPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "spectre-html-img",
+            repo = "spectreconsole/spectre.console",
+            base_commit = "2af3f7fa",
+            problem_statement = "Bug\n\n**Screenshots**\n\n<img width=\"667\" src=\"https://github.com/org/repo/assets/1/2.png\">\n",
+            patch = "diff"
+        }));
+
+        var imported = await new SweSharpBenchImporter().ImportAsync(inputPath, manifest);
+        Assert.Equal("Bug", Assert.Single(imported).ProblemStatement);
+    }
+
+    [Fact]
+    public async Task Importers_StripOutsideCodeHtmlCommentsAndCollapsePrefixedDuplicates_AtImportTimeOnly()
+    {
+        var duplicatedIssue = "Consider MRO when obtaining marks for classes\n" +
+                              "When using pytest markers in two baseclasses, inheriting from both loses markers.\n\n" +
+                              "```python\n# Keep comment inside code\n```\n";
+        var prTitleAndComment = "\nFix missing marks when inheritance from multiple classes\n\n" +
+                                "<!--\nThanks for submitting a PR!\n- [ ] Checklist item with `changelog` and ``closes #XYZW``\n-->\n";
+        var rawProblemStatement = $"{duplicatedIssue}{duplicatedIssue}{prTitleAndComment}";
+
+        Assert.True(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(rawProblemStatement));
+
+        var manifest = new BenchmarkDatasetManifest
+        {
+            SuiteName = "prefix-dup-test",
+            Version = "1.0.0",
+            Entries =
+            [
+                new BenchmarkManifestEntry
+                {
+                    InstanceId = "pytest-dup",
+                    Source = BenchmarkDatasetConstants.SourceSweBenchVerified,
+                    Language = BenchmarkLanguages.Python,
+                    ProblemStatementAddendum = "API note."
+                },
+                new BenchmarkManifestEntry
+                {
+                    InstanceId = "code-comment",
+                    Source = BenchmarkDatasetConstants.SourceSweBenchVerified,
+                    Language = BenchmarkLanguages.Python
+                }
+            ]
+        };
+
+        var codeWithComments = "Template bug\n\n<!-- PR boilerplate to strip -->\n\n```html\n<!-- keep fenced comment -->\n<div>hi</div>\n```\n\nInline `<!-- keep inline comment -->` stays.";
+        var inputPath = Path.Combine(_tempDir, "prefix-dup.jsonl");
+        await File.WriteAllLinesAsync(inputPath,
+        [
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "pytest-dup",
+                repo = "pytest-dev/pytest",
+                base_commit = "3c153494",
+                problem_statement = rawProblemStatement,
+                patch = "diff"
+            }),
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "code-comment",
+                repo = "pytest-dev/pytest",
+                base_commit = "3c153494",
+                problem_statement = codeWithComments,
+                patch = "diff"
+            })
+        ]);
+
+        var imported = await new SweBenchVerifiedImporter().ImportAsync(inputPath, manifest);
+
+        var pytestDup = Assert.Single(imported, i => i.InstanceId == "pytest-dup");
+        Assert.False(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(pytestDup.ProblemStatement));
+        Assert.DoesNotContain("Checklist item", pytestDup.ProblemStatement, StringComparison.Ordinal);
+        Assert.Contains("Fix missing marks when inheritance from multiple classes", pytestDup.ProblemStatement, StringComparison.Ordinal);
+        Assert.Contains("API note.", pytestDup.ProblemStatement, StringComparison.Ordinal);
+        Assert.Equal(1, pytestDup.ProblemStatement.Split("Consider MRO when obtaining marks for classes").Length - 1);
+
+        var codeCommentInst = Assert.Single(imported, i => i.InstanceId == "code-comment");
+        Assert.DoesNotContain("PR boilerplate to strip", codeCommentInst.ProblemStatement, StringComparison.Ordinal);
+        Assert.Contains("<!-- keep fenced comment -->", codeCommentInst.ProblemStatement, StringComparison.Ordinal);
+        Assert.Contains("`<!-- keep inline comment -->`", codeCommentInst.ProblemStatement, StringComparison.Ordinal);
+
+        // Runtime ApplyManifestEntryOverrides must NOT strip HTML comments or collapse duplicates on un-reimported JSONL
+        var rawRuntimeInstance = new BenchmarkInstance
+        {
+            InstanceId = "pytest-dup",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.Python,
+            Repo = "pytest-dev/pytest",
+            BaseCommit = "3c153494",
+            ProblemStatement = rawProblemStatement
+        };
+        var overlaid = BenchmarkDatasetLoader.ApplyManifestEntryOverrides(rawRuntimeInstance, manifest.Entries[0]);
+        Assert.Contains("Checklist item", overlaid.ProblemStatement, StringComparison.Ordinal);
+        Assert.True(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(overlaid.ProblemStatement));
+    }
 }

@@ -4395,6 +4395,76 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.NotNull(result.VerificationLog);
         Assert.Contains("[JUnit Failure Details]", result.VerificationLog);
         Assert.Contains("AssertionError: expected 200 got 500", result.VerificationLog);
+        Assert.Equal(1, result.ParsedOutcomeCount);
+    }
+
+    [Fact]
+    public async Task RunImplementationTestsAsync_PopulatesParsedOutcomeCount_ForParsedAndCompileErrorRuns()
+    {
+        var workspaceDir = Path.Combine(_tempDir, "wks-parsed-count");
+        var resultsDir = Path.Combine(workspaceDir, BenchmarkPaths.BenchmarkResultDirRelative);
+        Directory.CreateDirectory(workspaceDir);
+
+        var envProvider = new Mock<IExecutionEnvironmentProvider>();
+        var execEnv = new Mock<IExecutionEnvironment>();
+        envProvider.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(execEnv.Object);
+
+        bool writeXml = false;
+        execEnv.Setup(e => e.ExecuteAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                if (writeXml)
+                {
+                    Directory.CreateDirectory(resultsDir);
+                    File.WriteAllText(Path.Combine(resultsDir, "junit.xml"), """
+                        <?xml version="1.0" encoding="UTF-8"?>
+                        <testsuite name="suite" tests="2" failures="1">
+                          <testcase classname="suite" name="TestFail"><failure message="boom">boom</failure></testcase>
+                          <testcase classname="suite" name="TestPass" />
+                        </testsuite>
+                        """);
+                }
+                return new CommandResult(1, "error CS1503", string.Empty, TimeSpan.FromSeconds(1));
+            });
+
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            new Mock<IContainerEnvironmentFactory>().Object,
+            envProvider.Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "parsed-count-test",
+            Category = BenchmarkProblemCategory.Implementation,
+            Language = BenchmarkLanguages.JavaScript,
+            Repo = "owner/repo",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix bug",
+            TestResultFormat = TestResultFormat.JUnitXml,
+            FailToPass = ["TestFail"],
+            PassToPass = ["TestPass"]
+        };
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "parsed-count-test",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = workspaceDir,
+            BaseCommit = "abc"
+        };
+
+        var compileErrorResult = await verifier.RunImplementationTestsAsync(instance, handle, null, ExecutionMode.BareHost);
+        Assert.False(compileErrorResult.Passed);
+        Assert.Equal(0, compileErrorResult.ParsedOutcomeCount);
+
+        writeXml = true;
+        var parsedResult = await verifier.RunImplementationTestsAsync(instance, handle, null, ExecutionMode.BareHost);
+        Assert.False(parsedResult.Passed);
+        Assert.Equal(2, parsedResult.ParsedOutcomeCount);
+        Assert.Equal(1, parsedResult.PassToPassPassed);
     }
 
     private static string RunGit(string workingDir, params string[] args)

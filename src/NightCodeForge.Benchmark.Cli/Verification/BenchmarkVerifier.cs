@@ -454,6 +454,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 DeterministicScore = 0.0,
                 FailToPassTotal = instance.FailToPass.Count,
                 PassToPassTotal = instance.PassToPass.Count,
+                ParsedOutcomeCount = parsedOutcomes.Count,
                 FailedTests = instance.FailToPass.Concat(instance.PassToPass).ToList(),
                 VerificationLog = combinedOutput,
                 ErrorMessage = infraErrorMessage
@@ -478,6 +479,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             {
                 Passed = passed,
                 DeterministicScore = passed ? 1.0 : 0.0,
+                ParsedOutcomeCount = parsedOutcomes.Count,
                 FailedTests = failed,
                 VerificationLog = zeroAssertionLog,
                 ErrorMessage = errorMessage
@@ -495,6 +497,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 FailToPassTotal = instance.FailToPass.Count,
                 PassToPassPassed = exitOk ? instance.PassToPass.Count : 0,
                 PassToPassTotal = instance.PassToPass.Count,
+                ParsedOutcomeCount = parsedOutcomes.Count,
                 FailedTests = exitOk ? Array.Empty<string>() : instance.FailToPass.Concat(instance.PassToPass).ToList(),
                 VerificationLog = combinedOutput,
                 ErrorMessage = exitOk ? null : $"Test command exited with code {cmdResult.ExitCode}."
@@ -521,6 +524,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             FailToPassTotal = eval.FailToPassTotal,
             PassToPassPassed = eval.PassToPassPassed,
             PassToPassTotal = eval.PassToPassTotal,
+            ParsedOutcomeCount = parsedOutcomes.Count,
             FailedTests = eval.FailedTests,
             VerificationLog = verificationLog,
             ErrorMessage = eval.AllPassed
@@ -722,6 +726,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         bool isInfrastructureError = false;
         int f2pPassed = 0, f2pTotal = 0;
         int p2pPassed = 0, p2pTotal = 0;
+        int parsedOutcomeCount = 0;
         IReadOnlyList<string> failedTests = Array.Empty<string>();
         string? testLog = null;
         string? testError = null;
@@ -776,6 +781,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                     f2pTotal = testRes.FailToPassTotal;
                     p2pPassed = testRes.PassToPassPassed;
                     p2pTotal = testRes.PassToPassTotal;
+                    parsedOutcomeCount = testRes.ParsedOutcomeCount;
                     failedTests = testRes.FailedTests;
                     testLog = testRes.VerificationLog;
                     testError = testRes.ErrorMessage;
@@ -823,6 +829,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             FailToPassTotal = f2pTotal,
             PassToPassPassed = p2pPassed,
             PassToPassTotal = p2pTotal,
+            ParsedOutcomeCount = parsedOutcomeCount,
             FailedTests = failedTests,
             JudgeScore = judgeResult?.Score,
             JudgeRationale = judgeResult?.Rationale,

@@ -53,7 +53,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
 
         var verifier = new Mock<IBenchmarkVerifier>();
         verifier
-            .Setup(v => v.RunImplementationTestsAsync(It.IsAny<BenchmarkInstance>(), handle, null, ExecutionMode.ContainerSandbox, true, It.IsAny<CancellationToken>()))
+            .Setup(v => v.RunImplementationTestsAsync(It.IsAny<BenchmarkInstance>(), handle, null, ExecutionMode.ContainerSandbox, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BenchmarkVerificationResult
             {
                 Passed = false,
@@ -61,6 +61,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
                 FailToPassTotal = 1,
                 PassToPassPassed = 1,
                 PassToPassTotal = 1,
+                ParsedOutcomeCount = 2,
                 FailedTests = ["TestA"]
             });
         verifier
@@ -1353,7 +1354,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
         Assert.True(warned.Passed);
         Assert.Equal(3, warned.Warnings.Count);
         Assert.Contains(warned.Warnings, w => w.Contains("verbatim duplicated", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(warned.Warnings, w => w.Contains("external markdown image URL", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(warned.Warnings, w => w.Contains("external image URL", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(warned.Warnings, w => w.Contains("zero pass_to_pass", StringComparison.OrdinalIgnoreCase));
 
         Assert.Empty(report.Results[1].Warnings);
@@ -1438,7 +1439,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             manifestPath: unstrippedManifestPath);
         Assert.True(unstrippedReport.AllPassed);
         Assert.Equal(1, unstrippedReport.WarningCount);
-        Assert.Contains(unstrippedReport.Results[0].Warnings, w => w.Contains("external markdown image URL", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(unstrippedReport.Results[0].Warnings, w => w.Contains("external image URL", StringComparison.OrdinalIgnoreCase));
 
         var strippedReport = await validator.ValidateAsync(
             datasetPath,
@@ -1454,5 +1455,184 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
 
         var overlaid = await _loader.LoadAsync(datasetPath, manifestPath: strippedManifestPath);
         Assert.Equal("Bug\n\nText repro added.", overlaid[0].ProblemStatement);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_Implementation_GuardsPassToPassOnBaseWhenParsedOutcomesExistAndToleratesZeroParsedOutcomes()
+    {
+        var datasetPath = Path.Combine(_tempDir, "impl-p2p-guard.jsonl");
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            """{"instance_id":"impl-p2p-fails","category":"Implementation","language":"csharp","repo":"owner/repo","base_commit":"abc","problem_statement":"Bug","patch":"diff gold1","test_patch":"diff test1","fail_to_pass":["F2P"],"pass_to_pass":["P2P_Modified","P2P_Ok"]}""",
+            """{"instance_id":"impl-base-compile-err","category":"Implementation","language":"csharp","repo":"owner/repo","base_commit":"abc","problem_statement":"Bug","patch":"diff gold2","test_patch":"diff test2","fail_to_pass":["F2P"],"pass_to_pass":["P2P_Ok"]}"""
+        ]));
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager
+            .Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((BenchmarkInstance inst, BenchmarkProblemCategory cat, string? _, CancellationToken _) => new BenchmarkWorkspaceHandle
+            {
+                InstanceId = inst.InstanceId,
+                Category = cat,
+                WorkspacePath = Path.Combine(_tempDir, inst.InstanceId),
+                BaseCommit = "abc"
+            });
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier
+            .Setup(v => v.RunImplementationTestsAsync(
+                It.Is<BenchmarkInstance>(i => i.InstanceId == "impl-p2p-fails"),
+                It.IsAny<BenchmarkWorkspaceHandle>(),
+                null,
+                ExecutionMode.ContainerSandbox,
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult
+            {
+                Passed = false,
+                FailToPassPassed = 0,
+                FailToPassTotal = 1,
+                PassToPassPassed = 1,
+                PassToPassTotal = 2,
+                ParsedOutcomeCount = 3,
+                FailedTests = ["F2P", "P2P_Modified"]
+            });
+
+        verifier
+            .Setup(v => v.RunImplementationTestsAsync(
+                It.Is<BenchmarkInstance>(i => i.InstanceId == "impl-base-compile-err"),
+                It.IsAny<BenchmarkWorkspaceHandle>(),
+                null,
+                ExecutionMode.ContainerSandbox,
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult
+            {
+                Passed = false,
+                FailToPassPassed = 0,
+                FailToPassTotal = 1,
+                PassToPassPassed = 0,
+                PassToPassTotal = 1,
+                ParsedOutcomeCount = 0,
+                FailedTests = ["F2P", "P2P_Ok"],
+                ErrorMessage = "Test command exited with code 1 and produced no parsed test results."
+            });
+
+        verifier
+            .Setup(v => v.RunImplementationTestsAsync(
+                It.Is<BenchmarkInstance>(i => i.InstanceId == "impl-base-compile-err"),
+                It.IsAny<BenchmarkWorkspaceHandle>(),
+                "diff gold2",
+                ExecutionMode.ContainerSandbox,
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult
+            {
+                Passed = true,
+                FailToPassPassed = 1,
+                FailToPassTotal = 1,
+                PassToPassPassed = 1,
+                PassToPassTotal = 1,
+                ParsedOutcomeCount = 2
+            });
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            verifier.Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
+
+        Assert.False(report.AllPassed);
+        Assert.False(report.Results[0].Passed);
+        Assert.Contains("PassToPass invariant violated", report.Results[0].ErrorMessage);
+        Assert.Contains("P2P_Modified", report.Results[0].ErrorMessage);
+        verifier.Verify(
+            v => v.RunImplementationTestsAsync(
+                It.Is<BenchmarkInstance>(i => i.InstanceId == "impl-p2p-fails"),
+                It.IsAny<BenchmarkWorkspaceHandle>(),
+                "diff gold1",
+                ExecutionMode.ContainerSandbox,
+                false,
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+
+        Assert.True(report.Results[1].Passed);
+        verifier.Verify(
+            v => v.RunImplementationTestsAsync(
+                It.Is<BenchmarkInstance>(i => i.InstanceId == "impl-base-compile-err"),
+                It.IsAny<BenchmarkWorkspaceHandle>(),
+                "diff gold2",
+                ExecutionMode.ContainerSandbox,
+                false,
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_EmitsWarningsForHtmlImgAndPrefixDuplicate_AndIgnoresCodeBlockImages()
+    {
+        var datasetPath = Path.Combine(_tempDir, "html-and-prefix-hygiene.jsonl");
+        var issueBlock = "First line of a multi-line bug report\nSecond line describing the reproduction steps.";
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                instance_id = "warn-html-prefix",
+                category = "Implementation",
+                language = "python",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = $"{issueBlock}\n{issueBlock}\nTrailing PR title\n\n<img alt=\"shot\" src=\"https://example.com/a.png\">",
+                patch = "diff gold",
+                fail_to_pass = new[] { "T1" },
+                pass_to_pass = new[] { "P1" }
+            }),
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                instance_id = "clean-code-img",
+                category = "Implementation",
+                language = "typescript",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = "HTML example:\n\n```html\n<img src=\"https://example.com/example.png\">\n```\n\nInline `<img src='https://example.com/inline.png'>`.",
+                patch = "diff gold",
+                fail_to_pass = new[] { "T1" },
+                pass_to_pass = new[] { "P1" }
+            })
+        ]));
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager
+            .Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((BenchmarkInstance inst, BenchmarkProblemCategory cat, string? _, CancellationToken _) =>
+            {
+                var wks = Path.Combine(_tempDir, $"wks-{inst.InstanceId}");
+                Directory.CreateDirectory(wks);
+                return new BenchmarkWorkspaceHandle
+                {
+                    InstanceId = inst.InstanceId,
+                    Category = cat,
+                    WorkspacePath = wks,
+                    BaseCommit = "abc"
+                };
+            });
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            Mock.Of<IBenchmarkVerifier>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
+
+        Assert.True(report.AllPassed);
+        Assert.Equal(2, report.Results[0].Warnings.Count);
+        Assert.Contains(report.Results[0].Warnings, w => w.Contains("verbatim duplicated", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(report.Results[0].Warnings, w => w.Contains("1 external image URL", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(report.Results[1].Warnings);
     }
 }
