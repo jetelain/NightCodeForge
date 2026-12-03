@@ -236,3 +236,32 @@ Free-tier caveats:
 - Use `-Resume <out-dir>` (or `--resume <out-dir>`) to continue interrupted or rate-limited sweeps without re-running already-completed `(candidate, instance)` pairs.
 - Free `:free` models may be rotated or retired by upstream providers; inspect `https://openrouter.ai/api/v1/models` if a model ID returns HTTP 404.
 
+## Running on Ubuntu Server (Linux)
+
+For multi-day unattended sweeps against a local Ollama instance on Ubuntu Server, native bash scripts are provided alongside the PowerShell wrappers:
+
+```bash
+# 1. One-time server provisioning (Docker, .NET 8/10 SDKs, rustup, companion tools, base images)
+./benchmarks/setup-ubuntu.sh
+# Reconnect SSH (or run `newgrp docker`) if your user was just added to the docker group.
+
+# 2. Copy materialized datasets from your workstation (if not importing locally)
+scp ~/.nightcodeforge/benchmarks/datasets/v1-*.jsonl user@server:~/.nightcodeforge/benchmarks/datasets/
+
+# 2b. Provide build-time SixLabors license (or OPENROUTER_API_KEY) in ~/.config/ncf-bench/env (sourced automatically by the .sh scripts)
+install -d -m 700 ~/.config/ncf-bench
+printf 'export SixLaborsLicenseKey=%q\n' "$SixLaborsLicenseKey" > ~/.config/ncf-bench/env
+chmod 600 ~/.config/ncf-bench/env
+
+# 3. Validate golden patches
+./benchmarks/validate-golden.sh --suite v1-smoke --clean-containers
+
+# 4. Run benchmarks inside tmux against local Ollama (http://localhost:11434)
+tmux new -s bench
+./benchmarks/run-benchmark.sh --provider ollama --models "Flint:latest" --suite v1-full --clean-containers
+
+# Resume an interrupted run
+./benchmarks/run-benchmark.sh --provider ollama --models "Flint:latest" --suite v1-full --resume ~/.nightcodeforge/benchmarks/results/v1-full-Flint-latest-<timestamp> --clean-containers
+```
+
+
