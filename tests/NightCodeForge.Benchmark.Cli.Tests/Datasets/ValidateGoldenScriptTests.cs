@@ -406,6 +406,7 @@ public sealed class ValidateGoldenScriptTests : IDisposable
         var psi = new ProcessStartInfo
         {
             FileName = "powershell.exe",
+            WorkingDirectory = FindRepoRoot(),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
