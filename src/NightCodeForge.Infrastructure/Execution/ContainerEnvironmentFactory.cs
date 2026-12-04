@@ -785,15 +785,13 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 }
 
                 var scriptStatements = pendingWslTargets.Select(t =>
-                    t.IsNcfOwned
-                        ? $"d={t.ShellExpr}; if [ ! -L \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi"
-                        : $"d={t.ShellExpr}; if [ ! -L \"$d\" ] && [ ! -e \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi");
+                    BuildWslPackageCacheSetupStatement(t.ShellExpr, t.IsNcfOwned));
                 var wslArgs = new List<string>();
                 if (!string.IsNullOrWhiteSpace(options.WslDistribution))
                 {
                     wslArgs.AddRange(["-d", options.WslDistribution.Trim()]);
                 }
-                wslArgs.AddRange(["--", "sh", "-c", $"rc=0; {string.Join("; ", scriptStatements)}; exit $rc"]);
+                wslArgs.AddRange(["--exec", "sh", "-c", $"rc=0; {string.Join("; ", scriptStatements)}; exit $rc"]);
 
                 try
                 {
@@ -872,11 +870,23 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
                         var existed = Directory.Exists(resolved);
                         Directory.CreateDirectory(resolved);
+                        var cacheTargetVerified = true;
                         if (!OperatingSystem.IsWindows() && (!existed || isNcfOwned))
                         {
                             try
                             {
                                 File.SetUnixFileMode(resolved, SharedMemoryDirectoryUnixMode);
+                            }
+                            catch (UnauthorizedAccessException modeEx) when (existed && isNcfOwned)
+                            {
+                                if (!TryRecreateEmptyUnwritableCacheDirectory(resolved))
+                                {
+                                    cacheTargetVerified = false;
+                                    _containerLogger.LogWarning(
+                                        modeEx,
+                                        "Host package cache directory '{HostCacheDir}' is not writable/owned by current user and could not be recreated.",
+                                        resolved);
+                                }
                             }
                             catch (Exception modeEx) when (modeEx is IOException or UnauthorizedAccessException or NotSupportedException)
                             {
@@ -884,7 +894,10 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                             }
                         }
 
-                        _verifiedPackageCacheTargets[targetKey] = true;
+                        if (cacheTargetVerified)
+                        {
+                            _verifiedPackageCacheTargets[targetKey] = true;
+                        }
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
                     {
@@ -896,6 +909,36 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         finally
         {
             _packageCacheLock.Release();
+        }
+    }
+
+    internal static string BuildWslPackageCacheSetupStatement(string shellExpr, bool isNcfOwned) =>
+        isNcfOwned
+            ? $"d={shellExpr}; if [ ! -L \"$d\" ]; then if [ -d \"$d\" ] && [ ! -w \"$d\" ]; then rmdir \"$d\" 2>/dev/null || true; fi; if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; [ -w \"$d\" ] || {{ echo \"Package cache directory is not writable: $d\" >&2; rc=1; }}; else rc=1; fi; fi"
+            : $"d={shellExpr}; if [ ! -L \"$d\" ]; then if [ -d \"$d\" ] && [ ! -w \"$d\" ]; then if rmdir \"$d\" 2>/dev/null; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi; elif [ ! -e \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi; fi";
+
+    private bool TryRecreateEmptyUnwritableCacheDirectory(string resolvedPath)
+    {
+        try
+        {
+            if (Directory.EnumerateFileSystemEntries(resolvedPath).Any())
+            {
+                return false;
+            }
+
+            Directory.Delete(resolvedPath, recursive: false);
+            Directory.CreateDirectory(resolvedPath);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(resolvedPath, SharedMemoryDirectoryUnixMode);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _containerLogger.LogWarning(ex, "Failed to recreate empty unwritable host cache directory at {HostCacheDir}", resolvedPath);
+            return false;
         }
     }
 

@@ -628,7 +628,41 @@
         "Werkzeug<2.1"
       ],
       "test_result_format": "JUnitXml",
-      "custom_test_command": "pytest tests/test_requests.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "pytest tests/test_requests.py::TestRequests::test_invalid_url tests/test_requests.py::TestPreparingURLs --junitxml=/workspace/.ncf-bench-results/junit.xml",
+      "pass_to_pass": [
+        "tests/test_requests.py::TestRequests::test_invalid_url[MissingSchema-hiwpefhipowhefopw]",
+        "tests/test_requests.py::TestRequests::test_invalid_url[InvalidSchema-localhost:3128]",
+        "tests/test_requests.py::TestRequests::test_invalid_url[InvalidSchema-localhost.localdomain:3128/]",
+        "tests/test_requests.py::TestRequests::test_invalid_url[InvalidSchema-10.122.1.1:3128/]",
+        "tests/test_requests.py::TestRequests::test_invalid_url[InvalidURL-http://]",
+        "tests/test_requests.py::TestRequests::test_invalid_url[InvalidURL-http://*example.com]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://google.com-http://google.com/]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://\\u30b8\\u30a7\\u30fc\\u30d4\\u30fc\\u30cb\\u30c3\\u30af.jp-http://xn--hckqz9bzb1cyrb.jp/]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://xn--n3h.net/-http://xn--n3h.net/0]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://\\xe3\\x82\\xb8\\xe3\\x82\\xa7\\xe3\\x83\\xbc\\xe3\\x83\\x94\\xe3\\x83\\xbc\\xe3\\x83\\x8b\\xe3\\x83\\x83\\xe3\\x82\\xaf.jp-http://xn--hckqz9bzb1cyrb.jp/]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://stra\\xdfe.de/stra\\xdfe-http://xn--strae-oqa.de/stra%C3%9Fe]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://stra\\xc3\\x9fe.de/stra\\xc3\\x9fe-http://xn--strae-oqa.de/stra%C3%9Fe]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://K\\xf6nigsg\\xe4\\xdfchen.de/stra\\xdfe-http://xn--knigsgchen-b4a3dun.de/stra%C3%9Fe]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://K\\xc3\\xb6nigsg\\xc3\\xa4\\xc3\\x9fchen.de/stra\\xc3\\x9fe-http://xn--knigsgchen-b4a3dun.de/stra%C3%9Fe]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://xn--n3h.net/-http://xn--n3h.net/1]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://[1200:0000:ab00:1234:0000:2552:7777:1313]:12345/-http://[1200:0000:ab00:1234:0000:2552:7777:1313]:12345/0]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://[1200:0000:ab00:1234:0000:2552:7777:1313]:12345/-http://[1200:0000:ab00:1234:0000:2552:7777:1313]:12345/1]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_bad_url[http://*.google.com0]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_bad_url[http://*0]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_bad_url[http://*.google.com1]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_bad_url[http://*1]",
+        "tests/test_requests.py::TestPreparingURLs::test_preparing_bad_url[http://\\u2603.net/]",
+        "tests/test_requests.py::TestPreparingURLs::test_url_mutation[http+unix://%2Fvar%2Frun%2Fsocket/path%7E-http+unix://%2Fvar%2Frun%2Fsocket/path~0]",
+        "tests/test_requests.py::TestPreparingURLs::test_url_mutation[http+unix://%2Fvar%2Frun%2Fsocket/path%7E-http+unix://%2Fvar%2Frun%2Fsocket/path~1]",
+        "tests/test_requests.py::TestPreparingURLs::test_url_mutation[mailto:user@example.org-mailto:user@example.org0]",
+        "tests/test_requests.py::TestPreparingURLs::test_url_mutation[mailto:user@example.org-mailto:user@example.org1]",
+        "tests/test_requests.py::TestPreparingURLs::test_url_mutation[data:SSDimaUgUHl0aG9uIQ==-data:SSDimaUgUHl0aG9uIQ==]",
+        "tests/test_requests.py::TestPreparingURLs::test_parameters_for_nonstandard_schemes[http+unix://%2Fvar%2Frun%2Fsocket/path-params0-http+unix://%2Fvar%2Frun%2Fsocket/path?key=value]",
+        "tests/test_requests.py::TestPreparingURLs::test_parameters_for_nonstandard_schemes[http+unix://%2Fvar%2Frun%2Fsocket/path-params1-http+unix://%2Fvar%2Frun%2Fsocket/path?key=value]",
+        "tests/test_requests.py::TestPreparingURLs::test_parameters_for_nonstandard_schemes[mailto:user@example.org-params2-mailto:user@example.org]",
+        "tests/test_requests.py::TestPreparingURLs::test_parameters_for_nonstandard_schemes[mailto:user@example.org-params3-mailto:user@example.org]"
+      ],
+      "notes": "Scope custom_test_command and pass_to_pass to the deterministic offline URL preparation and validation tests exercising requests/models.py:prepare_url. Excludes TestTimeout TARPIT (10.255.255.1) tests, which depend on host/NAT network topology and fail immediately with EHOSTUNREACH instead of ConnectTimeout on WSL2/NAT hosts."
     },
     {
       "instance_id": "pytest-dev__pytest-10081",
@@ -658,7 +692,32 @@
       "repo": "pylint-dev/pylint",
       "custom_container_image": "ncf-bench-python-3.11:v1",
       "test_result_format": "JUnitXml",
-      "custom_test_command": "pytest tests/config/test_config.py --junitxml=/workspace/.ncf-bench-results/junit.xml"
+      "custom_test_command": "pytest tests/config/test_config.py --junitxml=/workspace/.ncf-bench-results/junit.xml",
+      "fail_to_pass": [
+        "tests/config/test_config.py::test_csv_regex_error",
+        "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo, bar{1,3}-expected3]"
+      ],
+      "pass_to_pass": [
+        "tests/config/test_config.py::test_can_read_toml_env_variable",
+        "tests/config/test_config.py::test_unknown_message_id",
+        "tests/config/test_config.py::test_unknown_option_name",
+        "tests/config/test_config.py::test_unknown_short_option_name",
+        "tests/config/test_config.py::test_unknown_confidence",
+        "tests/config/test_config.py::test_empty_confidence",
+        "tests/config/test_config.py::test_unknown_yes_no",
+        "tests/config/test_config.py::test_unknown_py_version",
+        "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo-expected0]",
+        "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo,bar-expected1]",
+        "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo, bar-expected2]",
+        "tests/config/test_config.py::test_regex_error",
+        "tests/config/test_config.py::test_short_verbose",
+        "tests/config/test_config.py::test_argument_separator",
+        "tests/config/test_config.py::test_clear_cache_post_run",
+        "tests/config/test_config.py::test_enable_all_disable_all_mutually_exclusive",
+        "tests/config/test_config.py::test_disable_before_enable_all_takes_effect",
+        "tests/config/test_config.py::test_enable_before_disable_all_takes_effect"
+      ],
+      "notes": "Replaces upstream SWE-bench Verified whitespace-truncated 'test_csv_regex_comma_in_quantifier[foo,' entry with exact parameterized pytest node IDs (moving the failing quantifier case 'expected3' to fail_to_pass and keeping 'expected2' in pass_to_pass)."
     },
     {
       "instance_id": "sympy__sympy-24213",

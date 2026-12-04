@@ -586,7 +586,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
         {
             if (preFixResult.FailToPassPassed > 0 || preFixResult.Passed)
             {
-                var failedSet = preFixResult.FailedTests.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var failedSet = preFixResult.FailedTests.ToHashSet(StringComparer.Ordinal);
                 var passedBeforeFix = instance.FailToPass
                     .Where(t => !failedSet.Contains(t))
                     .ToList();
@@ -615,7 +615,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
             return null;
         }
 
-        var failedSet = preFixResult.FailedTests.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var failedSet = preFixResult.FailedTests.ToHashSet(StringComparer.Ordinal);
         var failingPassToPass = instance.PassToPass
             .Where(failedSet.Contains)
             .ToList();

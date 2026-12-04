@@ -362,7 +362,9 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         await wslFactory.CreateContainerEnvironmentAsync(scope);
 
         Assert.NotNull(capturedWslSpec);
-        var cmdArg = capturedWslSpec!.ArgumentList!.Last();
+        Assert.Contains("--exec", capturedWslSpec!.ArgumentList!);
+        Assert.DoesNotContain("--", capturedWslSpec.ArgumentList!);
+        var cmdArg = capturedWslSpec.ArgumentList!.Last();
         Assert.Contains("mkdir -p", cmdArg);
         Assert.Contains("/home/wsluser/.cache/ncf-cargo", cmdArg);
         Assert.Contains("chmod 777", cmdArg);
@@ -423,7 +425,9 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         await factory.EnsureHostPackageCacheDirectoriesOnceAsync(options);
 
         Assert.NotNull(capturedWslSpec);
-        var cmdArg = capturedWslSpec!.ArgumentList!.Last();
+        Assert.Contains("--exec", capturedWslSpec!.ArgumentList!);
+        Assert.DoesNotContain("--", capturedWslSpec.ArgumentList!);
+        var cmdArg = capturedWslSpec.ArgumentList!.Last();
         Assert.Contains("\"$HOME\"/'.cache/ncf-$USER-cargo'", cmdArg);
         Assert.DoesNotContain("\"$HOME\" ", cmdArg);
         Assert.DoesNotContain("\"$HOME\"\"", cmdArg);
@@ -501,10 +505,16 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         Assert.Contains("2>/dev/null || true", firstCmd);
         Assert.StartsWith("rc=0; ", firstCmd);
         Assert.EndsWith("; exit $rc", firstCmd);
-        // Shared NuGet cache must only be chmod-widened on fresh creation ([ ! -e "$d" ]),
-        // while NCF-owned cargo cache may ensure permissions directly.
-        Assert.Contains("d='/home/wsluser/.nuget/packages'; if [ ! -L \"$d\" ] && [ ! -e \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi", firstCmd);
-        Assert.Contains("d='/home/wsluser/.cache/ncf-cargo'; if [ ! -L \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi", firstCmd);
+        // Shared NuGet cache must only be chmod-widened on fresh creation or empty unwritable stub recovery,
+        // while NCF-owned cargo cache self-heals empty unwritable stubs and fails if still unwritable.
+        Assert.Contains(
+            ContainerEnvironmentFactory.BuildWslPackageCacheSetupStatement("'/home/wsluser/.nuget/packages'", isNcfOwned: false),
+            firstCmd);
+        Assert.Contains(
+            ContainerEnvironmentFactory.BuildWslPackageCacheSetupStatement("'/home/wsluser/.cache/ncf-cargo'", isNcfOwned: true),
+            firstCmd);
+        Assert.Contains("if [ -d \"$d\" ] && [ ! -w \"$d\" ]; then rmdir \"$d\"", firstCmd);
+        Assert.Contains("Package cache directory is not writable: $d", firstCmd);
 
         // Introducing a custom per-option cache path under the same WSL distro must still execute setup ONLY for the new target.
         // Any ncf-* cache directory (even on non-Cargo cache options) is treated as NCF-owned, while ~/.cargo is treated as shared.
@@ -526,9 +536,60 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
 
         await factory.EnsureHostPackageCacheDirectoriesOnceAsync(customCargoOptions);
         Assert.Equal(2, capturedCommands.Count);
-        Assert.Contains("d='/home/wsluser/.cache/ncf-npm'; if [ ! -L \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi", capturedCommands[1]);
-        Assert.Contains("d='/home/wsluser/.cargo'; if [ ! -L \"$d\" ] && [ ! -e \"$d\" ]; then if mkdir -p \"$d\"; then chmod 777 \"$d\" 2>/dev/null || true; else rc=1; fi; fi", capturedCommands[1]);
+        Assert.Contains(
+            ContainerEnvironmentFactory.BuildWslPackageCacheSetupStatement("'/home/wsluser/.cache/ncf-npm'", isNcfOwned: true),
+            capturedCommands[1]);
+        Assert.Contains(
+            ContainerEnvironmentFactory.BuildWslPackageCacheSetupStatement("'/home/wsluser/.cargo'", isNcfOwned: false),
+            capturedCommands[1]);
         Assert.DoesNotContain(".nuget/packages", capturedCommands[1]);
+    }
+
+    [Fact]
+    public async Task EnsureHostPackageCacheDirectoriesOnceAsync_WslFailureOnUnwritableDir_RetriesInsteadOfCaching()
+    {
+        var callCount = 0;
+        var processRunnerMock = new Mock<IProcessRunner>();
+        processRunnerMock
+            .Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return callCount == 1
+                    ? new ProcessExecutionResult(1, string.Empty, "Package cache directory is not writable: /home/wsluser/.cache/ncf-cargo")
+                    : new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var factory = CreateContainerFactory(processRunnerMock.Object, useWsl: true);
+        var options = new ContainerExecutorOptions
+        {
+            UseWsl = true,
+            WslExecutable = "wsl.exe",
+            WslDistribution = "Ubuntu-24.04",
+            WslUserName = "wsluser",
+            MountPackageCaches = true,
+            NugetPackageCachePath = null,
+            NpmCachePath = null,
+            PnpmCachePath = null,
+            UvCachePath = null,
+            MavenCachePath = null,
+            PlaywrightCachePath = null,
+            CargoCachePath = ContainerExecutorOptions.DefaultCargoCachePath
+        };
+
+        await factory.EnsureHostPackageCacheDirectoriesOnceAsync(options);
+        await factory.EnsureHostPackageCacheDirectoriesOnceAsync(options);
+        await factory.EnsureHostPackageCacheDirectoriesOnceAsync(options);
+
+        Assert.Equal(2, callCount);
+
+        var ownedStatement = ContainerEnvironmentFactory.BuildWslPackageCacheSetupStatement("'/home/wsluser/.cache/ncf-cargo'", isNcfOwned: true);
+        Assert.Contains("[ -w \"$d\" ]", ownedStatement);
+        Assert.Contains("rmdir \"$d\" 2>/dev/null || true", ownedStatement);
+
+        var sharedStatement = ContainerEnvironmentFactory.BuildWslPackageCacheSetupStatement("'/home/wsluser/.cargo'", isNcfOwned: false);
+        Assert.Contains("if rmdir \"$d\" 2>/dev/null; then", sharedStatement);
+        Assert.Contains("elif [ ! -e \"$d\" ]; then", sharedStatement);
     }
 
     [Fact]

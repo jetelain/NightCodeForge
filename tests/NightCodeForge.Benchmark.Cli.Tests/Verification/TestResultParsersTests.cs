@@ -401,4 +401,110 @@ public sealed class TestResultParsersTests
             numericBoundaryOutcomes);
         Assert.False(numericBoundaryEval.AllPassed);
     }
+
+    [Fact]
+    public void TestAssertionEvaluator_PrefersCaseSensitiveMatchWhenSiblingTestsDifferOnlyByCase()
+    {
+        var baseOutcomes = new[]
+        {
+            new ParsedTestOutcome("supports http with nodejs compression algorithms gzip decompression should support decompression", Passed: true),
+            new ParsedTestOutcome("supports http with nodejs compression algorithms gzip decompression should not fail if response content-length header is missing (gzip)", Passed: true),
+            new ParsedTestOutcome("supports http with nodejs compression algorithms gzip decompression should not fail with chunked responses (without Content-Length header)", Passed: true),
+            new ParsedTestOutcome("supports http with nodejs compression algorithms GZIP decompression should support decompression", Passed: false),
+            new ParsedTestOutcome("supports http with nodejs compression algorithms GZIP decompression should not fail if response content-length header is missing (GZIP)", Passed: false),
+            new ParsedTestOutcome("supports http with nodejs compression algorithms GZIP decompression should not fail with chunked responses (without Content-Length header)", Passed: false)
+        };
+
+        var failToPass = new[]
+        {
+            "supports http with nodejs compression algorithms GZIP decompression should support decompression",
+            "supports http with nodejs compression algorithms GZIP decompression should not fail if response content-length header is missing (GZIP)",
+            "supports http with nodejs compression algorithms GZIP decompression should not fail with chunked responses (without Content-Length header)"
+        };
+        var passToPass = new[]
+        {
+            "supports http with nodejs compression algorithms gzip decompression should support decompression",
+            "supports http with nodejs compression algorithms gzip decompression should not fail if response content-length header is missing (gzip)",
+            "supports http with nodejs compression algorithms gzip decompression should not fail with chunked responses (without Content-Length header)"
+        };
+
+        var baseEval = TestAssertionEvaluator.Evaluate(failToPass, passToPass, baseOutcomes);
+        Assert.False(baseEval.AllPassed);
+        Assert.Equal(0, baseEval.FailToPassPassed);
+        Assert.Equal(3, baseEval.PassToPassPassed);
+        Assert.Equal(failToPass, baseEval.FailedTests);
+
+        // Also verify Mocha " > " space-normalized matching prefers exact Ordinal case when both exist
+        var mochaSpaceOutcomes = new[]
+        {
+            new ParsedTestOutcome("supports http with nodejs > compression > algorithms > gzip decompression > should support decompression", Passed: true),
+            new ParsedTestOutcome("supports http with nodejs > compression > algorithms > GZIP decompression > should support decompression", Passed: false)
+        };
+        var mochaBaseEval = TestAssertionEvaluator.Evaluate(
+            ["supports http with nodejs compression algorithms GZIP decompression should support decompression"],
+            ["supports http with nodejs compression algorithms gzip decompression should support decompression"],
+            mochaSpaceOutcomes);
+        Assert.False(mochaBaseEval.AllPassed);
+        Assert.Equal(0, mochaBaseEval.FailToPassPassed);
+        Assert.Equal(1, mochaBaseEval.PassToPassPassed);
+
+        // When GoldPatch makes both gzip and GZIP pass, evaluation succeeds
+        var goldOutcomes = baseOutcomes.Select(o => o with { Passed = true }).ToArray();
+        var goldEval = TestAssertionEvaluator.Evaluate(failToPass, passToPass, goldOutcomes);
+        Assert.True(goldEval.AllPassed);
+        Assert.Equal(3, goldEval.FailToPassPassed);
+        Assert.Equal(3, goldEval.PassToPassPassed);
+
+        // Case-insensitive fallback still works when no case-exact match exists
+        var fallbackEval = TestAssertionEvaluator.Evaluate(
+            ["Ns.MyTest"],
+            [],
+            [new ParsedTestOutcome("ns.mytest", Passed: true)]);
+        Assert.True(fallbackEval.AllPassed);
+    }
+
+    [Fact]
+    public void TestAssertionEvaluator_MatchesPylint8898ExactParameterizedNodeIdsWithSpacesAndBraces()
+    {
+        const string baseJUnitXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <testsuites>
+              <testsuite name="pytest" tests="5" failures="2">
+                <testcase classname="tests.config.test_config" name="test_csv_regex_comma_in_quantifier[foo-expected0]" time="0.01" />
+                <testcase classname="tests.config.test_config" name="test_csv_regex_comma_in_quantifier[foo,bar-expected1]" time="0.01" />
+                <testcase classname="tests.config.test_config" name="test_csv_regex_comma_in_quantifier[foo, bar-expected2]" time="0.01" />
+                <testcase classname="tests.config.test_config" name="test_csv_regex_comma_in_quantifier[foo, bar{1,3}-expected3]" time="0.01">
+                  <failure message="AssertionError">re.error</failure>
+                </testcase>
+                <testcase classname="tests.config.test_config" name="test_csv_regex_error" time="0.01">
+                  <failure message="AssertionError">Failed</failure>
+                </testcase>
+              </testsuite>
+            </testsuites>
+            """;
+
+        var f2p = new[]
+        {
+            "tests/config/test_config.py::test_csv_regex_error",
+            "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo, bar{1,3}-expected3]"
+        };
+        var p2p = new[]
+        {
+            "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo-expected0]",
+            "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo,bar-expected1]",
+            "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo, bar-expected2]"
+        };
+
+        var baseEval = TestAssertionEvaluator.Evaluate(f2p, p2p, JUnitXmlTestResultParser.Parse(baseJUnitXml));
+        Assert.False(baseEval.AllPassed);
+        Assert.Equal(0, baseEval.FailToPassPassed);
+        Assert.Equal(3, baseEval.PassToPassPassed);
+        Assert.Equal(f2p, baseEval.FailedTests);
+
+        var goldOutcomes = JUnitXmlTestResultParser.Parse(baseJUnitXml).Select(o => o with { Passed = true }).ToArray();
+        var goldEval = TestAssertionEvaluator.Evaluate(f2p, p2p, goldOutcomes);
+        Assert.True(goldEval.AllPassed);
+        Assert.Equal(2, goldEval.FailToPassPassed);
+        Assert.Equal(3, goldEval.PassToPassPassed);
+    }
 }

@@ -2274,4 +2274,77 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
                 progressCallback: null,
                 onInstanceCompleted: null));
     }
+
+    [Fact]
+    public async Task ValidateAsync_Implementation_DistinguishesCaseOnlyFailToPassAndPassToPassSiblingsOnBaseCommit()
+    {
+        var datasetPath = Path.Combine(_tempDir, "case-only-f2p-p2p.jsonl");
+        const string f2pName = "supports http with nodejs compression algorithms GZIP decompression should support decompression";
+        const string p2pName = "supports http with nodejs compression algorithms gzip decompression should support decompression";
+
+        await File.WriteAllTextAsync(datasetPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "axios__axios-5892",
+            category = "Implementation",
+            language = "javascript",
+            repo = "axios/axios",
+            base_commit = "abc",
+            problem_statement = "Support uppercase GZIP header",
+            patch = "diff gold",
+            fail_to_pass = new[] { f2pName },
+            pass_to_pass = new[] { p2pName }
+        }));
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "axios__axios-5892",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = Path.Combine(_tempDir, "wks-axios"),
+            BaseCommit = "abc"
+        };
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager
+            .Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(handle);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        verifier
+            .Setup(v => v.RunImplementationTestsAsync(It.IsAny<BenchmarkInstance>(), handle, null, ExecutionMode.ContainerSandbox, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult
+            {
+                Passed = false,
+                ParsedOutcomeCount = 2,
+                FailToPassPassed = 0,
+                FailToPassTotal = 1,
+                PassToPassPassed = 1,
+                PassToPassTotal = 1,
+                FailedTests = [f2pName]
+            });
+        verifier
+            .Setup(v => v.RunImplementationTestsAsync(It.IsAny<BenchmarkInstance>(), handle, "diff gold", ExecutionMode.ContainerSandbox, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult
+            {
+                Passed = true,
+                ParsedOutcomeCount = 2,
+                FailToPassPassed = 1,
+                FailToPassTotal = 1,
+                PassToPassPassed = 1,
+                PassToPassTotal = 1,
+                FailedTests = Array.Empty<string>()
+            });
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            verifier.Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
+
+        Assert.True(report.AllPassed, Assert.Single(report.Results).ErrorMessage);
+        var result = Assert.Single(report.Results);
+        Assert.True(result.Passed);
+    }
 }

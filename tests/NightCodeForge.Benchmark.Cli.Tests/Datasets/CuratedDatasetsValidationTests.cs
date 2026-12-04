@@ -184,6 +184,24 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Contains("Autofac.Specification.Test.Features.PropertyInjectionTests.WithPropertyNamedAllowsNullValue", autofac1428.PassToPass ?? []);
         Assert.Contains("Autofac.Specification.Test.Features.PropertyInjectionTests.WithPropertyTypedAllowsNullValue", autofac1428.PassToPass ?? []);
 
+        var pylint8898 = Assert.Single(full.Entries, e => e.InstanceId == "pylint-dev__pylint-8898");
+        Assert.Equal(
+            [
+                "tests/config/test_config.py::test_csv_regex_error",
+                "tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo, bar{1,3}-expected3]"
+            ],
+            pylint8898.FailToPass ?? []);
+        Assert.Contains("tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo, bar-expected2]", pylint8898.PassToPass ?? []);
+        Assert.DoesNotContain("tests/config/test_config.py::test_csv_regex_comma_in_quantifier[foo,", pylint8898.PassToPass ?? []);
+
+        var requests5414 = Assert.Single(full.Entries, e => e.InstanceId == "psf__requests-5414");
+        Assert.Contains("tests/test_requests.py::TestRequests::test_invalid_url", requests5414.CustomTestCommand);
+        Assert.Contains("tests/test_requests.py::TestPreparingURLs", requests5414.CustomTestCommand);
+        Assert.Equal(31, requests5414.PassToPass?.Count);
+        Assert.Contains("tests/test_requests.py::TestRequests::test_invalid_url[InvalidURL-http://]", requests5414.PassToPass ?? []);
+        Assert.Contains("tests/test_requests.py::TestPreparingURLs::test_preparing_url[http://google.com-http://google.com/]", requests5414.PassToPass ?? []);
+        Assert.DoesNotContain(requests5414.PassToPass ?? [], t => t.Contains("TestTimeout", StringComparison.Ordinal));
+
         Assert.DoesNotContain(full.Entries, e => e.InstanceId == "devlooped__moq-1076");
         var moq1077 = Assert.Single(full.Entries, e => e.InstanceId == "devlooped__moq-1077");
         Assert.Equal("devlooped/moq", moq1077.Repo);

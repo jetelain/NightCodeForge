@@ -330,18 +330,20 @@ public static partial class TestAssertionEvaluator
             return false;
         }
 
-        var exact = outcomes
-            .Where(o => string.Equals(NormalizeMochaSpaceIdentifier(o.Name), normalizedExpected, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var exact = FindMatchesWithCaseFallback(
+            outcomes,
+            static o => NormalizeMochaSpaceIdentifier(o.Name),
+            (candidate, comparison) => string.Equals(candidate, normalizedExpected, comparison));
         if (exact.Count > 0)
         {
             return exact.All(o => o.Passed);
         }
 
         var spaceSuffix = " " + normalizedExpected;
-        var suffixMatches = outcomes
-            .Where(o => NormalizeMochaSpaceIdentifier(o.Name).EndsWith(spaceSuffix, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var suffixMatches = FindMatchesWithCaseFallback(
+            outcomes,
+            static o => NormalizeMochaSpaceIdentifier(o.Name),
+            (candidate, comparison) => candidate.EndsWith(spaceSuffix, comparison));
         return suffixMatches.Count > 0 && suffixMatches.All(o => o.Passed);
     }
 
@@ -358,7 +360,10 @@ public static partial class TestAssertionEvaluator
             return null;
         }
 
-        var exact = outcomes.Where(o => string.Equals(nameSelector(o), target, StringComparison.OrdinalIgnoreCase)).ToList();
+        var exact = FindMatchesWithCaseFallback(
+            outcomes,
+            nameSelector,
+            (candidate, comparison) => string.Equals(candidate, target, comparison));
         if (exact.Count > 0)
         {
             return exact.All(o => o.Passed);
@@ -367,14 +372,14 @@ public static partial class TestAssertionEvaluator
         var suffixDot = "." + target;
         var suffixColon = "::" + target;
         var suffixSlash = "/" + target;
-        var suffixMatches = outcomes.Where(o =>
-        {
-            var candidate = nameSelector(o);
-            return candidate.EndsWith(suffixDot, StringComparison.OrdinalIgnoreCase) ||
-                   candidate.EndsWith(suffixColon, StringComparison.OrdinalIgnoreCase) ||
-                   candidate.EndsWith(suffixSlash, StringComparison.OrdinalIgnoreCase) ||
-                   target.EndsWith("." + candidate, StringComparison.OrdinalIgnoreCase);
-        }).ToList();
+        var suffixMatches = FindMatchesWithCaseFallback(
+            outcomes,
+            nameSelector,
+            (candidate, comparison) =>
+                candidate.EndsWith(suffixDot, comparison) ||
+                candidate.EndsWith(suffixColon, comparison) ||
+                candidate.EndsWith(suffixSlash, comparison) ||
+                target.EndsWith("." + candidate, comparison));
 
         if (suffixMatches.Count > 0)
         {
@@ -384,14 +389,14 @@ public static partial class TestAssertionEvaluator
         // Handle parameterized test names (e.g. xUnit/NUnit Method(args) or pytest test_name[args])
         var parenPrefix = target + "(";
         var bracketPrefix = target + "[";
-        var paramMatches = outcomes.Where(o =>
-        {
-            var candidate = nameSelector(o);
-            return candidate.StartsWith(parenPrefix, StringComparison.OrdinalIgnoreCase) ||
-                   candidate.Contains("." + parenPrefix, StringComparison.OrdinalIgnoreCase) ||
-                   candidate.StartsWith(bracketPrefix, StringComparison.OrdinalIgnoreCase) ||
-                   candidate.Contains("." + bracketPrefix, StringComparison.OrdinalIgnoreCase);
-        }).ToList();
+        var paramMatches = FindMatchesWithCaseFallback(
+            outcomes,
+            nameSelector,
+            (candidate, comparison) =>
+                candidate.StartsWith(parenPrefix, comparison) ||
+                candidate.Contains("." + parenPrefix, comparison) ||
+                candidate.StartsWith(bracketPrefix, comparison) ||
+                candidate.Contains("." + bracketPrefix, comparison));
 
         if (paramMatches.Count > 0)
         {
@@ -402,9 +407,10 @@ public static partial class TestAssertionEvaluator
         // or commas, leaving an unbalanced '[' prefix (e.g. "test_foo[hello" for "test_foo[hello world]").
         if (HasUnbalancedOpenBracket(target))
         {
-            var truncatedMatches = outcomes
-                .Where(o => MatchesTruncatedBracketCandidate(nameSelector(o), target))
-                .ToList();
+            var truncatedMatches = FindMatchesWithCaseFallback(
+                outcomes,
+                nameSelector,
+                (candidate, comparison) => MatchesTruncatedBracketCandidate(candidate, target, comparison));
 
             if (truncatedMatches.Count > 0)
             {
@@ -415,7 +421,38 @@ public static partial class TestAssertionEvaluator
         return null;
     }
 
-    private static bool MatchesTruncatedBracketCandidate(string candidate, string target)
+    private static List<ParsedTestOutcome> FindMatchesWithCaseFallback(
+        IReadOnlyList<ParsedTestOutcome> outcomes,
+        Func<ParsedTestOutcome, string> nameSelector,
+        Func<string, StringComparison, bool> predicate)
+    {
+        var ordinalMatches = new List<ParsedTestOutcome>();
+        foreach (var outcome in outcomes)
+        {
+            if (predicate(nameSelector(outcome), StringComparison.Ordinal))
+            {
+                ordinalMatches.Add(outcome);
+            }
+        }
+
+        if (ordinalMatches.Count > 0)
+        {
+            return ordinalMatches;
+        }
+
+        var ignoreCaseMatches = new List<ParsedTestOutcome>();
+        foreach (var outcome in outcomes)
+        {
+            if (predicate(nameSelector(outcome), StringComparison.OrdinalIgnoreCase))
+            {
+                ignoreCaseMatches.Add(outcome);
+            }
+        }
+
+        return ignoreCaseMatches;
+    }
+
+    private static bool MatchesTruncatedBracketCandidate(string candidate, string target, StringComparison comparison)
     {
         if (!candidate.EndsWith(']'))
         {
@@ -423,14 +460,14 @@ public static partial class TestAssertionEvaluator
         }
 
         int nextIndex = -1;
-        if (candidate.StartsWith(target, StringComparison.OrdinalIgnoreCase))
+        if (candidate.StartsWith(target, comparison))
         {
             nextIndex = target.Length;
         }
         else
         {
             var dottedTarget = "." + target;
-            int matchIndex = candidate.IndexOf(dottedTarget, StringComparison.OrdinalIgnoreCase);
+            int matchIndex = candidate.IndexOf(dottedTarget, comparison);
             if (matchIndex >= 0)
             {
                 nextIndex = matchIndex + dottedTarget.Length;
