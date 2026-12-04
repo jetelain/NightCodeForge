@@ -717,4 +717,73 @@ public sealed class RunBenchmarkCommandTests : IDisposable
         Assert.Equal(2, doc.RootElement.GetProperty("runs").GetArrayLength());
         Assert.Equal(2, doc.RootElement.GetProperty("comparisons").GetArrayLength());
     }
+
+    [Theory]
+    [InlineData("Flint:latest", 48, "Flint-latest")]
+    [InlineData("...", 48, "model")]
+    [InlineData("abc..", 4, "abc")]
+    [InlineData("", 48, "model")]
+    public void FormatSafeSlug_ProducesDotSafeBoundedSlugs(string raw, int maxLen, string expected)
+    {
+        Assert.Equal(expected, RunBenchmarkCommand.FormatSafeSlug(raw, maxLen));
+    }
+
+    [Fact]
+    public void ResolveOutputDirectory_WithResultsRoot_GeneratesSuiteModelTimestampPath()
+    {
+        var resultsRoot = Path.Combine(_tempDir, "results-root");
+        var multiModelOpts = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ModelsCsv = "qwen3:8b,deepseek-coder:6.7b,phi4",
+            ResultsRoot = resultsRoot
+        };
+
+        var multiOut = RunBenchmarkCommand.ResolveOutputDirectory(multiModelOpts, "v1-smoke");
+        Assert.StartsWith(Path.GetFullPath(resultsRoot), multiOut, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("v1-smoke-qwen3-8b-plus2-", Path.GetFileName(multiOut), StringComparison.Ordinal);
+
+        var cfgOpts = new RunCommandOptions
+        {
+            DatasetPath = "ds.jsonl",
+            ConfigPath = Path.Combine(_tempDir, "openrouter-free.candidates.json"),
+            ResultsRoot = resultsRoot
+        };
+
+        var cfgOut = RunBenchmarkCommand.ResolveOutputDirectory(cfgOpts, "v1-full");
+        Assert.Contains("v1-full-openrouter-free-", Path.GetFileName(cfgOut), StringComparison.Ordinal);
+
+        var unsafeSuiteOut = RunBenchmarkCommand.ResolveOutputDirectory(multiModelOpts, "../bad/suite:name");
+        var unsafeDirName = Path.GetFileName(unsafeSuiteOut);
+        Assert.StartsWith("bad-suite-name-qwen3-8b-plus2-", unsafeDirName, StringComparison.Ordinal);
+        Assert.Equal(Path.GetFullPath(resultsRoot), Path.GetDirectoryName(unsafeSuiteOut));
+    }
+
+    [Fact]
+    public async Task ResolveRunPaths_PrefersAdjacentManifestOverRepoManifest()
+    {
+        var dsDir = Path.Combine(_tempDir, "adj-ds");
+        var repoManifestDir = Path.Combine(_tempDir, "repo-manifests");
+        Directory.CreateDirectory(dsDir);
+        Directory.CreateDirectory(repoManifestDir);
+
+        var datasetPath = Path.Combine(dsDir, "custom.jsonl");
+        var adjacentManifestPath = Path.Combine(dsDir, "custom.manifest.json");
+        var repoManifestPath = Path.Combine(repoManifestDir, "custom.manifest.json");
+
+        await File.WriteAllTextAsync(datasetPath, """{"instance_id":"1"}""");
+        await File.WriteAllTextAsync(adjacentManifestPath, """{"suite_name":"custom","version":"1.0.0","entries":[]}""");
+        await File.WriteAllTextAsync(repoManifestPath, """{"suite_name":"custom","version":"1.0.0","entries":[]}""");
+
+        var opts = new RunCommandOptions
+        {
+            DatasetPath = datasetPath,
+            DatasetExplicit = true,
+            ManifestDirectory = repoManifestDir
+        };
+
+        RunBenchmarkCommand.ResolveRunPaths(opts);
+
+        Assert.Equal(Path.GetFullPath(adjacentManifestPath), opts.ManifestPath);
+    }
 }

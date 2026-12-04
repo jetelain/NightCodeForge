@@ -106,6 +106,28 @@ public sealed partial class CuratedDatasetsValidationTests
 
         foreach (var manifest in new[] { smoke, full })
         {
+            foreach (var entry in manifest.Entries)
+            {
+                var failToPass = entry.FailToPass ?? [];
+                var passToPass = entry.PassToPass ?? [];
+
+                var f2pSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var test in failToPass)
+                {
+                    Assert.True(f2pSet.Add(test),
+                        $"Manifest '{manifest.SuiteName}' entry '{entry.InstanceId}' contains duplicate fail_to_pass test '{test}'.");
+                }
+
+                var p2pSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var test in passToPass)
+                {
+                    Assert.True(p2pSet.Add(test),
+                        $"Manifest '{manifest.SuiteName}' entry '{entry.InstanceId}' contains duplicate pass_to_pass test '{test}'.");
+                    Assert.False(f2pSet.Contains(test),
+                        $"Manifest '{manifest.SuiteName}' entry '{entry.InstanceId}' overlaps test '{test}' between fail_to_pass and pass_to_pass.");
+                }
+            }
+
             var pythonEntries = manifest.Entries
                 .Where(e => string.Equals(BenchmarkLanguages.Normalize(e.Language), BenchmarkLanguages.Python, StringComparison.OrdinalIgnoreCase))
                 .ToList();

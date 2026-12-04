@@ -16,6 +16,12 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
     private const int MinPrefixDuplicateNonEmptyLines = 2;
     private const string HtmlCommentStart = "<!--";
     private const string HtmlCommentEnd = "-->";
+    private const string HtmlImgTagPrefix = "<img";
+    private const string SrcAttributeName = "src";
+    private const string HttpSchemePrefix = "http://";
+    private const string HttpsSchemePrefix = "https://";
+    private const string CodePlaceholderBasePrefix = "NCFCODEBLOCK";
+    private const string CodePlaceholderSuffix = "TOKEN";
 
     [GeneratedRegex(@"!\[[^\]]*\]\(https?://[^\s)]+(?:\s+[^)]*)?\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExternalMarkdownImageRegex();
@@ -23,14 +29,14 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
     [GeneratedRegex(@"<img\b(?:[^>""']|""[^""]*""|'[^']*')*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HtmlImgTagRegex();
 
-    [GeneratedRegex(@"\bsrc\s*=\s*(?:""https?://[^""]+""|'https?://[^']+')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex HtmlImgExternalSrcRegex();
-
-    [GeneratedRegex(@"(?:^|\n+)[ \t]*(?:\*\*(?:[^*\n]*\b)?Screenshots\b[^*\n]*\*\*|#{1,6}[ \t]*(?:[^\n]*\b)?Screenshots\b[^\n]*)[ \t]*(?=\n[ \t]*$|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|\n+)[ \t]*(?:\*\*(?:[^*\n]*\b)?Screenshots?\b[^*\n]*\*\*|#{1,6}[ \t]*(?:[^\n]*\b)?Screenshots?\b[^\n]*)[ \t]*(?=\n[ \t]*$|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmptyScreenshotsAtEofRegex();
 
-    [GeneratedRegex(@"(?:^|\n+)[ \t]*(?:\*\*(?:[^*\n]*\b)?Screenshots\b[^*\n]*\*\*|#{1,6}[ \t]*(?:[^\n]*\b)?Screenshots\b[^\n]*)[ \t]*\n+(?=[ \t]*(?:#{1,6}[ \t]+\S|\*\*[^*\n]+\*\*[ \t]*(?:\n|$)))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|\n+)[ \t]*(?:\*\*(?:[^*\n]*\b)?Screenshots?\b[^*\n]*\*\*|#{1,6}[ \t]*(?:[^\n]*\b)?Screenshots?\b[^\n]*)[ \t]*\n+(?=[ \t]*(?:#{1,6}[ \t]+\S|\*\*[^*\n]+\*\*[ \t]*(?:\n|$)))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmptyScreenshotsBeforeHeadingRegex();
+
+    [GeneratedRegex(@"(?<=^|\n)[ \t]+(?=\n|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex WhitespaceOnlyLineRegex();
 
     [GeneratedRegex(@"\n{3,}", RegexOptions.CultureInvariant)]
     private static partial Regex ExcessiveBlankLinesRegex();
@@ -573,11 +579,34 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
                 CountNonEmptyLines(trimmed.AsSpan(0, leftLen)) >= MinPrefixDuplicateNonEmptyLines &&
                 trimmed.AsSpan(0, leftLen).SequenceEqual(trimmed.AsSpan(secondStart, leftLen)))
             {
-                int secondEnd = secondStart + leftLen;
+                int secondEnd = AdvancePastHorizontalWhitespace(trimmed, secondStart + leftLen);
                 if (secondEnd == trimmed.Length || trimmed[secondEnd] == '\n')
                 {
                     var firstCopy = trimmed[..leftLen];
-                    var tail = trimmed[secondEnd..].Trim();
+                    int nextStart = secondEnd;
+                    while (nextStart < trimmed.Length)
+                    {
+                        int candidateStart = nextStart;
+                        while (candidateStart < trimmed.Length && char.IsWhiteSpace(trimmed[candidateStart]))
+                        {
+                            candidateStart++;
+                        }
+
+                        if (candidateStart + leftLen <= trimmed.Length &&
+                            trimmed.AsSpan(0, leftLen).SequenceEqual(trimmed.AsSpan(candidateStart, leftLen)))
+                        {
+                            int candidateEnd = AdvancePastHorizontalWhitespace(trimmed, candidateStart + leftLen);
+                            if (candidateEnd == trimmed.Length || trimmed[candidateEnd] == '\n')
+                            {
+                                nextStart = candidateEnd;
+                                continue;
+                            }
+                        }
+
+                        break;
+                    }
+
+                    var tail = trimmed[nextStart..].Trim();
                     collapsed = string.IsNullOrEmpty(tail) ? firstCopy : $"{firstCopy}\n\n{tail}";
                     return true;
                 }
@@ -587,6 +616,17 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         }
 
         return false;
+    }
+
+    private static int AdvancePastHorizontalWhitespace(string text, int index)
+    {
+        int i = index;
+        while (i < text.Length && (text[i] == ' ' || text[i] == '\t'))
+        {
+            i++;
+        }
+
+        return i;
     }
 
     private static int CountNonEmptyLines(ReadOnlySpan<char> span)
@@ -628,13 +668,33 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         }
 
         var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var withoutImages = TransformOutsideMarkdownCode(normalized, StripExternalImagesInSegment);
-        var collapsed = ExcessiveBlankLinesRegex().Replace(withoutImages, "\n\n").TrimEnd();
+        var placeholderPrefix = CreateUniqueCodePlaceholderPrefix(normalized);
+        var codeSegments = new List<string>();
+        var masked = new System.Text.StringBuilder(normalized.Length);
+
+        foreach (var (text, isCode) in EnumerateMarkdownCodeSegments(normalized))
+        {
+            if (isCode)
+            {
+                masked.Append(placeholderPrefix)
+                    .Append(codeSegments.Count)
+                    .Append(CodePlaceholderSuffix);
+                codeSegments.Add(text);
+            }
+            else
+            {
+                masked.Append(StripExternalImagesInSegment(text));
+            }
+        }
+
+        var withoutWhitespaceLines = WhitespaceOnlyLineRegex().Replace(masked.ToString(), string.Empty);
+        var collapsed = ExcessiveBlankLinesRegex().Replace(withoutWhitespaceLines, "\n\n").TrimEnd();
         var withoutMidOrphan = EmptyScreenshotsBeforeHeadingRegex().Replace(
             collapsed,
             m => m.Value.StartsWith('\n') ? "\n\n" : string.Empty);
         var withoutEofOrphan = EmptyScreenshotsAtEofRegex().Replace(withoutMidOrphan, string.Empty);
-        return ExcessiveBlankLinesRegex().Replace(withoutEofOrphan, "\n\n").TrimStart('\n').TrimEnd();
+        var cleaned = ExcessiveBlankLinesRegex().Replace(withoutEofOrphan, "\n\n").TrimStart('\n').TrimEnd();
+        return RestoreCodePlaceholders(cleaned, placeholderPrefix, codeSegments);
     }
 
     internal static string StripHtmlCommentsOutsideCode(string problemStatement)
@@ -646,6 +706,8 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         }
 
         var normalized = problemStatement.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var placeholderPrefix = CreateUniqueCodePlaceholderPrefix(normalized);
+        var codeSegments = new List<string>();
         var sb = new System.Text.StringBuilder(normalized.Length);
         bool changed = false;
         int i = 0;
@@ -655,7 +717,10 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
             if ((i == 0 || normalized[i - 1] == '\n') &&
                 TryMatchFencedCodeBlock(normalized, i, out int fenceEnd))
             {
-                sb.Append(normalized, i, fenceEnd - i);
+                sb.Append(placeholderPrefix)
+                    .Append(codeSegments.Count)
+                    .Append(CodePlaceholderSuffix);
+                codeSegments.Add(normalized[i..fenceEnd]);
                 i = fenceEnd;
                 continue;
             }
@@ -665,7 +730,18 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
                 int tickLen = CountRepeatedChar(normalized, i, '`');
                 int inlineEnd = FindClosingInlineCodeSpan(normalized, i + tickLen, tickLen);
                 int copyEnd = inlineEnd >= 0 ? inlineEnd : i + tickLen;
-                sb.Append(normalized, i, copyEnd - i);
+                if (inlineEnd >= 0)
+                {
+                    sb.Append(placeholderPrefix)
+                        .Append(codeSegments.Count)
+                        .Append(CodePlaceholderSuffix);
+                    codeSegments.Add(normalized[i..copyEnd]);
+                }
+                else
+                {
+                    sb.Append(normalized, i, copyEnd - i);
+                }
+
                 i = copyEnd;
                 continue;
             }
@@ -690,7 +766,9 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
             return problemStatement;
         }
 
-        return ExcessiveBlankLinesRegex().Replace(sb.ToString(), "\n\n").Trim();
+        var withoutWhitespaceLines = WhitespaceOnlyLineRegex().Replace(sb.ToString(), string.Empty);
+        var collapsed = ExcessiveBlankLinesRegex().Replace(withoutWhitespaceLines, "\n\n").Trim();
+        return RestoreCodePlaceholders(collapsed, placeholderPrefix, codeSegments);
     }
 
     private static int CountExternalImagesInSegment(string segment)
@@ -723,8 +801,184 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         return result;
     }
 
-    private static bool IsExternalHtmlImageTag(string tag) =>
-        HtmlImgExternalSrcRegex().IsMatch(tag);
+    private static bool IsExternalHtmlImageTag(string tag)
+    {
+        if (!tag.StartsWith(HtmlImgTagPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        int i = HtmlImgTagPrefix.Length;
+        while (i < tag.Length)
+        {
+            while (i < tag.Length && char.IsWhiteSpace(tag[i]))
+            {
+                i++;
+            }
+
+            if (i >= tag.Length || tag[i] == '>')
+            {
+                break;
+            }
+
+            if (tag[i] == '/')
+            {
+                i++;
+                continue;
+            }
+
+            int nameStart = i;
+            while (i < tag.Length && !char.IsWhiteSpace(tag[i]) && tag[i] != '=' && tag[i] != '>' && tag[i] != '/')
+            {
+                i++;
+            }
+
+            var attrName = tag.AsSpan(nameStart, i - nameStart);
+            if (attrName.IsEmpty)
+            {
+                i++;
+                continue;
+            }
+
+            while (i < tag.Length && char.IsWhiteSpace(tag[i]))
+            {
+                i++;
+            }
+
+            if (i >= tag.Length || tag[i] != '=')
+            {
+                continue;
+            }
+
+            i++;
+            while (i < tag.Length && char.IsWhiteSpace(tag[i]))
+            {
+                i++;
+            }
+
+            if (i >= tag.Length || tag[i] == '>')
+            {
+                break;
+            }
+
+            ReadOnlySpan<char> attrValue;
+            if (tag[i] is '"' or '\'')
+            {
+                char quote = tag[i++];
+                int valStart = i;
+                while (i < tag.Length && tag[i] != quote)
+                {
+                    i++;
+                }
+
+                attrValue = tag.AsSpan(valStart, i - valStart);
+                if (i < tag.Length && tag[i] == quote)
+                {
+                    i++;
+                }
+            }
+            else
+            {
+                int valStart = i;
+                while (i < tag.Length && !char.IsWhiteSpace(tag[i]) && tag[i] != '>')
+                {
+                    i++;
+                }
+
+                int valEnd = i;
+                if (i < tag.Length && tag[i] == '>' && valEnd > valStart && tag[valEnd - 1] == '/')
+                {
+                    valEnd--;
+                }
+
+                attrValue = tag.AsSpan(valStart, valEnd - valStart);
+            }
+
+            if (attrName.Equals(SrcAttributeName, StringComparison.OrdinalIgnoreCase) &&
+                IsExternalHttpUrl(attrValue))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsExternalHttpUrl(ReadOnlySpan<char> value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith(HttpsSchemePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed.Length > HttpsSchemePrefix.Length;
+        }
+
+        if (trimmed.StartsWith(HttpSchemePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed.Length > HttpSchemePrefix.Length;
+        }
+
+        return false;
+    }
+
+    private static string CreateUniqueCodePlaceholderPrefix(string text)
+    {
+        var prefix = CodePlaceholderBasePrefix;
+        while (text.Contains(prefix, StringComparison.Ordinal))
+        {
+            prefix += "X";
+        }
+
+        return prefix;
+    }
+
+    private static string RestoreCodePlaceholders(
+        string text,
+        string prefix,
+        IReadOnlyList<string> codeSegments)
+    {
+        if (codeSegments.Count == 0)
+        {
+            return text;
+        }
+
+        var sb = new System.Text.StringBuilder(text.Length + codeSegments.Sum(s => s.Length));
+        int pos = 0;
+
+        while (pos < text.Length)
+        {
+            int idx = text.IndexOf(prefix, pos, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                sb.Append(text, pos, text.Length - pos);
+                break;
+            }
+
+            sb.Append(text, pos, idx - pos);
+            int numStart = idx + prefix.Length;
+            int numEnd = numStart;
+            while (numEnd < text.Length && char.IsAsciiDigit(text[numEnd]))
+            {
+                numEnd++;
+            }
+
+            if (numEnd > numStart &&
+                text.AsSpan(numEnd).StartsWith(CodePlaceholderSuffix, StringComparison.Ordinal) &&
+                int.TryParse(text.AsSpan(numStart, numEnd - numStart), System.Globalization.CultureInfo.InvariantCulture, out int segIndex) &&
+                segIndex >= 0 &&
+                segIndex < codeSegments.Count)
+            {
+                sb.Append(codeSegments[segIndex]);
+                pos = numEnd + CodePlaceholderSuffix.Length;
+            }
+            else
+            {
+                sb.Append(prefix);
+                pos = numStart;
+            }
+        }
+
+        return sb.ToString();
+    }
 
     private static int CountOutsideMarkdownCode(string normalizedText, Func<string, int> counter)
     {
@@ -738,17 +992,6 @@ public abstract partial class ExternalBenchmarkDatasetImporterBase : IBenchmarkD
         }
 
         return total;
-    }
-
-    private static string TransformOutsideMarkdownCode(string normalizedText, Func<string, string> transform)
-    {
-        var sb = new System.Text.StringBuilder(normalizedText.Length);
-        foreach (var (text, isCode) in EnumerateMarkdownCodeSegments(normalizedText))
-        {
-            sb.Append(isCode ? text : transform(text));
-        }
-
-        return sb.ToString();
     }
 
     private static IReadOnlyList<(string Text, bool IsCode)> EnumerateMarkdownCodeSegments(string text)

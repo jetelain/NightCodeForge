@@ -70,9 +70,19 @@ public static class BenchmarkDatasetConstants
 
     public const string JsonExtension = ".json";
     public const string JsonlExtension = ".jsonl";
+    public const string CsvExtension = ".csv";
+    public const string ParquetExtension = ".parquet";
     public const string ManifestFileSuffix = ".manifest.json";
     public const string CraftedCodeReviewFileName = "v1-code-review.jsonl";
     public const string CraftedTaskReviewFileName = "v1-task-review.jsonl";
+
+    public const string SplitSuffixCSharp = "csharp";
+    public const string SplitSuffixMultilingual = "multilingual";
+    public const string SplitSuffixPython = "python";
+
+    public const string UpstreamSweSharpBenchUrl = "https://huggingface.co/datasets/microsoft/SWE-Sharp-Bench/resolve/main/swe-sharp-bench.csv";
+    public const string UpstreamSweBenchMultilingualUrl = "https://huggingface.co/datasets/SWE-bench/SWE-bench_Multilingual/resolve/main/data/test-00000-of-00001.parquet";
+    public const string UpstreamSweBenchVerifiedUrl = "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/main/data/test-00000-of-00001.parquet";
 
     public const string StatusPass = "PASS";
     public const string StatusFail = "FAIL";
@@ -128,6 +138,7 @@ public sealed record BenchmarkInstanceValidationResult
     public required string InstanceId { get; init; }
     public BenchmarkProblemCategory Category { get; init; }
     public required string Language { get; init; }
+    public string Repo { get; init; } = string.Empty;
     public bool Passed { get; init; }
     public string? Summary { get; init; }
     public string? ErrorMessage { get; init; }

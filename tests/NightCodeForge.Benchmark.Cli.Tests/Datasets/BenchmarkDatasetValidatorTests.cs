@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Benchmark.Cli.Cli;
@@ -333,7 +334,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
                 ]
             });
 
-        var command = new DatasetValidateCommand(validator.Object);
+        var command = new DatasetValidateCommand(validator.Object, _loader);
         var lines = new List<string>();
         var exitCode = await command.ExecuteAsync(
             new DatasetValidateCommandOptions { DatasetPath = "ds.jsonl", VerifyWithTests = false },
@@ -590,7 +591,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
     [Fact]
     public async Task DatasetValidateCommand_ExecuteAsync_ThrowsBenchmarkDatasetExceptionOnEmptyDatasetPath()
     {
-        var command = new DatasetValidateCommand(new Mock<IBenchmarkDatasetValidator>().Object);
+        var command = new DatasetValidateCommand(new Mock<IBenchmarkDatasetValidator>().Object, _loader);
         await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
             command.ExecuteAsync(new DatasetValidateCommandOptions { DatasetPath = "   " }, _ => { }));
     }
@@ -676,7 +677,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
                 ]
             });
 
-        var command = new DatasetValidateCommand(validatorMock.Object);
+        var command = new DatasetValidateCommand(validatorMock.Object, _loader);
         var exitCode = await command.ExecuteAsync(
             new DatasetValidateCommandOptions { DatasetPath = "ds.jsonl", ManifestPath = manifestPath, VerifyWithTests = false },
             _ => { });
@@ -1363,7 +1364,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
         Assert.Contains(progress, l => l.StartsWith("[PASS] impl-warnings ", StringComparison.Ordinal));
         Assert.Equal(3, progress.Count(l => l.StartsWith("[WARN] impl-warnings:", StringComparison.Ordinal)));
 
-        var command = new DatasetValidateCommand(validator);
+        var command = new DatasetValidateCommand(validator, _loader);
         var cmdLines = new List<string>();
         var exitCode = await command.ExecuteAsync(
             new DatasetValidateCommandOptions { DatasetPath = datasetPath, VerifyWithTests = false },
@@ -1634,5 +1635,643 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
         Assert.Contains(report.Results[0].Warnings, w => w.Contains("verbatim duplicated", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(report.Results[0].Warnings, w => w.Contains("1 external image URL", StringComparison.OrdinalIgnoreCase));
         Assert.Empty(report.Results[1].Warnings);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_HtmlImgAttributeAndTrailingSpaceDuplicateHygieneWarnings()
+    {
+        var datasetPath = Path.Combine(_tempDir, "html-attr-and-trailing-dup.jsonl");
+        var issueWithTrailingSpaces = "First line of a multi-line bug report\nSecond line with trailing spaces   ";
+        await File.WriteAllTextAsync(datasetPath, string.Join(Environment.NewLine,
+        [
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                instance_id = "local-img-attrs",
+                category = "Implementation",
+                language = "typescript",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = "Local lazy <img src=\"./local.png\" data-src=\"https://example.com/lazy.png\" /> and alt <img src=\"./local2.png\" alt=\"src='https://example.com/x.png'\" />.",
+                patch = "diff gold",
+                fail_to_pass = new[] { "T1" },
+                pass_to_pass = new[] { "P1" }
+            }),
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                instance_id = "unquoted-img-and-trailing-dup",
+                category = "Implementation",
+                language = "csharp",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = $"{issueWithTrailingSpaces}\n{issueWithTrailingSpaces}\nTrailing PR title\n\n<img src=https://example.com/shot.png>",
+                patch = "diff gold",
+                fail_to_pass = new[] { "T1" },
+                pass_to_pass = new[] { "P1" }
+            })
+        ]));
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager
+            .Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((BenchmarkInstance inst, BenchmarkProblemCategory cat, string? _, CancellationToken _) =>
+            {
+                var wks = Path.Combine(_tempDir, $"wks-{inst.InstanceId}");
+                Directory.CreateDirectory(wks);
+                return new BenchmarkWorkspaceHandle
+                {
+                    InstanceId = inst.InstanceId,
+                    Category = cat,
+                    WorkspacePath = wks,
+                    BaseCommit = "abc"
+                };
+            });
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            Mock.Of<IBenchmarkVerifier>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
+
+        Assert.True(report.AllPassed);
+        Assert.Empty(report.Results[0].Warnings);
+        Assert.Equal(2, report.Results[1].Warnings.Count);
+        Assert.Contains(report.Results[1].Warnings, w => w.Contains("verbatim duplicated", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(report.Results[1].Warnings, w => w.Contains("1 external image URL", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_WriteSummary_FiltersByLanguageAndStopsOnFailure()
+    {
+        var datasetPath = Path.Combine(_tempDir, "multi-lang.jsonl");
+        var outDir = Path.Combine(_tempDir, "summary-out");
+        await File.WriteAllLinesAsync(datasetPath,
+        [
+            """{"instance_id":"py-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix 1","patch":"diff1"}""",
+            """{"instance_id":"py-2","category":"Implementation","language":"python","repo":"p/2","base_commit":"abc","problem_statement":"Fix 2","patch":"diff2"}""",
+            """{"instance_id":"cs-1","category":"Implementation","language":"csharp","repo":"c/1","base_commit":"abc","problem_statement":"Fix 3","patch":"diff3"}"""
+        ]);
+
+        var validatorMock = new Mock<IBenchmarkDatasetValidator>();
+        validatorMock
+            .Setup(v => v.ValidateInstancesAsync(
+                It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<BenchmarkInstance>>(),
+                It.IsAny<BenchmarkProblemCategory?>(),
+                It.IsAny<bool>(),
+                It.IsAny<int>(),
+                It.IsAny<bool>(),
+                It.IsAny<Action<string>?>(),
+                It.IsAny<Action<BenchmarkInstanceValidationResult>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<string, IReadOnlyList<BenchmarkInstance>, BenchmarkProblemCategory?, bool, int, bool, Action<string>?, Action<BenchmarkInstanceValidationResult>?, CancellationToken>(
+                (_, instances, _, _, _, stopOnFailure, progress, onCompleted, _) =>
+                {
+                    var results = new List<BenchmarkInstanceValidationResult>();
+                    foreach (var inst in instances)
+                    {
+                        var passed = inst.InstanceId != "py-1";
+                        var r = new BenchmarkInstanceValidationResult
+                        {
+                            InstanceId = inst.InstanceId,
+                            Category = BenchmarkProblemCategory.Implementation,
+                            Language = inst.Language,
+                            Repo = inst.Repo,
+                            Passed = passed,
+                            Summary = passed ? "ok" : null,
+                            ErrorMessage = passed ? null : "boom",
+                            DurationMs = 50
+                        };
+                        results.Add(r);
+                        progress?.Invoke($"[{(passed ? "PASS" : "FAIL")}] {inst.InstanceId} (Implementation, {inst.Language}, 50 ms): {(passed ? "ok" : "boom")}");
+                        onCompleted?.Invoke(r);
+                        if (stopOnFailure && !passed)
+                        {
+                            break;
+                        }
+                    }
+
+                    return Task.FromResult(new BenchmarkDatasetValidationReport
+                    {
+                        DatasetPath = datasetPath,
+                        Results = results
+                    });
+                });
+
+        var command = new DatasetValidateCommand(validatorMock.Object, _loader);
+        var logs = new List<string>();
+        var exitCode = await command.ExecuteAsync(
+            new DatasetValidateCommandOptions
+            {
+                DatasetPath = datasetPath,
+                DatasetExplicit = true,
+                OutputDirectory = outDir,
+                VerifyWithTests = false,
+                VerifyFlagExplicit = true,
+                StopOnFailure = true,
+                WriteSummary = true,
+                RerunCommandPrefix = "./benchmarks/validate-golden.sh",
+                LanguageFilters = { "python" }
+            },
+            logs.Add);
+
+        Assert.Equal(BenchmarkCliConstants.ExitFailure, exitCode);
+        Assert.Contains(logs, l => l.StartsWith("OUT_DIR=", StringComparison.Ordinal));
+
+        using var doc = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(outDir, "summary.json")));
+        var root = doc.RootElement;
+        Assert.Equal(2, root.GetProperty("total_selected").GetInt32());
+        Assert.Equal(0, root.GetProperty("passed").GetInt32());
+        Assert.Equal(1, root.GetProperty("failed").GetInt32());
+        Assert.Equal(1, root.GetProperty("pending").GetInt32());
+
+        var summaryMd = await File.ReadAllTextAsync(Path.Combine(outDir, "summary.md"));
+        Assert.Contains("```bash", summaryMd);
+        Assert.Contains("./benchmarks/validate-golden.sh", summaryMd);
+        Assert.DoesNotContain("cs-1", summaryMd);
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_ResumeNoVerifyWithExplicitVerify_ThrowsBenchmarkDatasetException()
+    {
+        var datasetPath = Path.Combine(_tempDir, "resume-noverify.jsonl");
+        var resumeDir = Path.Combine(_tempDir, "resume-noverify-dir");
+        Directory.CreateDirectory(resumeDir);
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix","patch":"diff"}""");
+
+        await File.WriteAllTextAsync(Path.Combine(resumeDir, "summary.json"), JsonSerializer.Serialize(new
+        {
+            suite = "resume-noverify",
+            dataset = datasetPath,
+            manifest = "",
+            verify_with_tests = false,
+            results = Array.Empty<object>()
+        }));
+
+        var command = new DatasetValidateCommand(Mock.Of<IBenchmarkDatasetValidator>(), _loader);
+        var ex = await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
+            command.ExecuteAsync(
+                new DatasetValidateCommandOptions
+                {
+                    ResumeFrom = resumeDir,
+                    VerifyWithTests = true,
+                    VerifyFlagExplicit = true
+                },
+                _ => { }));
+
+        Assert.Contains("--no-verify", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_ResumeVerifyWithExplicitNoVerify_WritesToNewOutDirWithoutClobberingSource()
+    {
+        var datasetPath = Path.Combine(_tempDir, "resume-verify-downgrade.jsonl");
+        var sourceOutDir = Path.Combine(_tempDir, "source-verify-dir");
+        Directory.CreateDirectory(sourceOutDir);
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix","patch":"diff"}""");
+
+        var sourceSummaryPath = Path.Combine(sourceOutDir, "summary.json");
+        await File.WriteAllTextAsync(sourceSummaryPath, JsonSerializer.Serialize(new
+        {
+            suite = "resume-verify-downgrade",
+            dataset = datasetPath,
+            manifest = "",
+            verify_with_tests = true,
+            results = new[]
+            {
+                new { instance_id = "inst-1", category = "Implementation", language = "python", repo = "p/1", status = "Passed", duration_ms = 10, resumed = false, detail = "ok" }
+            }
+        }));
+
+        var command = new DatasetValidateCommand(Mock.Of<IBenchmarkDatasetValidator>(), _loader);
+        var logs = new List<string>();
+        string? generatedOutDir = null;
+        try
+        {
+            var exitCode = await command.ExecuteAsync(
+                new DatasetValidateCommandOptions
+                {
+                    ResumeFrom = sourceOutDir,
+                    VerifyWithTests = false,
+                    VerifyFlagExplicit = true,
+                    WriteSummary = true
+                },
+                logs.Add);
+
+            Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
+            var outLine = Assert.Single(logs, l => l.StartsWith("OUT_DIR=", StringComparison.Ordinal));
+            generatedOutDir = outLine["OUT_DIR=".Length..].Trim();
+            Assert.NotEqual(Path.GetFullPath(sourceOutDir), Path.GetFullPath(generatedOutDir));
+
+            using var sourceDoc = JsonDocument.Parse(await File.ReadAllTextAsync(sourceSummaryPath));
+            Assert.True(sourceDoc.RootElement.GetProperty("verify_with_tests").GetBoolean());
+
+            using var newDoc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(generatedOutDir, "summary.json")));
+            Assert.False(newDoc.RootElement.GetProperty("verify_with_tests").GetBoolean());
+        }
+        finally
+        {
+            if (!string.IsNullOrWhiteSpace(generatedOutDir) && Directory.Exists(generatedOutDir))
+            {
+                Directory.Delete(generatedOutDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_ResumeWithEmptyManifest_DoesNotAutoDiscoverAdjacentManifest()
+    {
+        var suiteDir = Path.Combine(_tempDir, "adj-resume");
+        Directory.CreateDirectory(suiteDir);
+        var datasetPath = Path.Combine(suiteDir, "custom-suite.jsonl");
+        var adjacentManifestPath = Path.Combine(suiteDir, "custom-suite.manifest.json");
+        var outDir = Path.Combine(_tempDir, "adj-resume-out");
+        Directory.CreateDirectory(outDir);
+
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Original prompt","patch":"diff"}""");
+        await File.WriteAllTextAsync(adjacentManifestPath, """
+        {
+          "suite_name": "custom-suite",
+          "version": "1.0.0",
+          "entries": [
+            {
+              "instance_id": "inst-1",
+              "category": "Implementation",
+              "language": "python",
+              "problem_statement_addendum": "Should not be overlaid when resume has empty manifest"
+            }
+          ]
+        }
+        """);
+
+        await File.WriteAllTextAsync(Path.Combine(outDir, "summary.json"), JsonSerializer.Serialize(new
+        {
+            suite = "custom-suite",
+            dataset = datasetPath,
+            manifest = "",
+            verify_with_tests = false,
+            results = Array.Empty<object>()
+        }));
+
+        IReadOnlyList<BenchmarkInstance>? validatedInstances = null;
+        var validatorMock = new Mock<IBenchmarkDatasetValidator>();
+        validatorMock
+            .Setup(v => v.ValidateInstancesAsync(
+                It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<BenchmarkInstance>>(),
+                It.IsAny<BenchmarkProblemCategory?>(),
+                It.IsAny<bool>(),
+                It.IsAny<int>(),
+                It.IsAny<bool>(),
+                It.IsAny<Action<string>?>(),
+                It.IsAny<Action<BenchmarkInstanceValidationResult>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<string, IReadOnlyList<BenchmarkInstance>, BenchmarkProblemCategory?, bool, int, bool, Action<string>?, Action<BenchmarkInstanceValidationResult>?, CancellationToken>(
+                (_, instances, _, _, _, _, _, onCompleted, _) =>
+                {
+                    validatedInstances = instances;
+                    var r = new BenchmarkInstanceValidationResult
+                    {
+                        InstanceId = instances[0].InstanceId,
+                        Category = BenchmarkProblemCategory.Implementation,
+                        Language = instances[0].Language,
+                        Repo = instances[0].Repo,
+                        Passed = true,
+                        Summary = "ok",
+                        DurationMs = 5
+                    };
+                    onCompleted?.Invoke(r);
+                    return Task.FromResult(new BenchmarkDatasetValidationReport { DatasetPath = datasetPath, Results = [r] });
+                });
+
+        var command = new DatasetValidateCommand(validatorMock.Object, _loader);
+        var exitCode = await command.ExecuteAsync(
+            new DatasetValidateCommandOptions
+            {
+                ResumeFrom = outDir,
+                WriteSummary = true
+            },
+            _ => { });
+
+        Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
+        Assert.NotNull(validatedInstances);
+        var inst = Assert.Single(validatedInstances);
+        Assert.Equal("Original prompt", inst.ProblemStatement);
+
+        using var summaryDoc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(outDir, "summary.json")));
+        Assert.Equal(string.Empty, summaryDoc.RootElement.GetProperty("manifest").GetString());
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_AdjacentManifest_PreferredAndRecordedInSummary()
+    {
+        var suiteDir = Path.Combine(_tempDir, "adj-manifest");
+        Directory.CreateDirectory(suiteDir);
+        var datasetPath = Path.Combine(suiteDir, "local-suite.jsonl");
+        var adjacentManifestPath = Path.Combine(suiteDir, "local-suite.manifest.json");
+        var outDir = Path.Combine(_tempDir, "adj-manifest-out");
+
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Original prompt","patch":"diff"}""");
+        await File.WriteAllTextAsync(adjacentManifestPath, """
+        {
+          "suite_name": "local-suite",
+          "version": "1.0.0",
+          "entries": [
+            {
+              "instance_id": "inst-1",
+              "category": "Implementation",
+              "language": "python",
+              "problem_statement_addendum": "Adjacent addendum"
+            }
+          ]
+        }
+        """);
+
+        IReadOnlyList<BenchmarkInstance>? validatedInstances = null;
+        var validatorMock = new Mock<IBenchmarkDatasetValidator>();
+        validatorMock
+            .Setup(v => v.ValidateInstancesAsync(
+                It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<BenchmarkInstance>>(),
+                It.IsAny<BenchmarkProblemCategory?>(),
+                It.IsAny<bool>(),
+                It.IsAny<int>(),
+                It.IsAny<bool>(),
+                It.IsAny<Action<string>?>(),
+                It.IsAny<Action<BenchmarkInstanceValidationResult>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<string, IReadOnlyList<BenchmarkInstance>, BenchmarkProblemCategory?, bool, int, bool, Action<string>?, Action<BenchmarkInstanceValidationResult>?, CancellationToken>(
+                (_, instances, _, _, _, _, _, onCompleted, _) =>
+                {
+                    validatedInstances = instances;
+                    var r = new BenchmarkInstanceValidationResult
+                    {
+                        InstanceId = instances[0].InstanceId,
+                        Category = BenchmarkProblemCategory.Implementation,
+                        Language = instances[0].Language,
+                        Repo = instances[0].Repo,
+                        Passed = true,
+                        Summary = "ok",
+                        DurationMs = 5
+                    };
+                    onCompleted?.Invoke(r);
+                    return Task.FromResult(new BenchmarkDatasetValidationReport { DatasetPath = datasetPath, Results = [r] });
+                });
+
+        var command = new DatasetValidateCommand(validatorMock.Object, _loader);
+        var exitCode = await command.ExecuteAsync(
+            new DatasetValidateCommandOptions
+            {
+                DatasetPath = datasetPath,
+                DatasetExplicit = true,
+                OutputDirectory = outDir,
+                VerifyWithTests = false,
+                VerifyFlagExplicit = true,
+                WriteSummary = true
+            },
+            _ => { });
+
+        Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
+        Assert.NotNull(validatedInstances);
+        Assert.Contains("Adjacent addendum", Assert.Single(validatedInstances).ProblemStatement, StringComparison.Ordinal);
+
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(outDir, "summary.json")));
+        Assert.Equal(Path.GetFullPath(adjacentManifestPath), doc.RootElement.GetProperty("manifest").GetString());
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_ResumeWithDifferentDataset_ResolvesNewTargetAndDoesNotClobberResumeDir()
+    {
+        var dataset1 = Path.Combine(_tempDir, "ds1.jsonl");
+        var dataset2 = Path.Combine(_tempDir, "ds2.jsonl");
+        var sourceOutDir = Path.Combine(_tempDir, "resume-source");
+        Directory.CreateDirectory(sourceOutDir);
+
+        await File.WriteAllTextAsync(dataset1,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix 1","patch":"diff"}""");
+        await File.WriteAllTextAsync(dataset2,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix 1","patch":"diff"}""");
+
+        var sourceSummaryPath = Path.Combine(sourceOutDir, "summary.json");
+        await File.WriteAllTextAsync(sourceSummaryPath, JsonSerializer.Serialize(new
+        {
+            suite = "ds1",
+            dataset = dataset1,
+            manifest = "",
+            verify_with_tests = false,
+            results = Array.Empty<object>()
+        }));
+
+        var options = new DatasetValidateCommandOptions
+        {
+            ResumeFrom = sourceOutDir,
+            DatasetPath = dataset2,
+            DatasetExplicit = true
+        };
+
+        var context = DatasetValidateCommand.ResolveValidationContext(options);
+        Assert.Equal(Path.GetFullPath(dataset2), context.DatasetPath);
+        Assert.Equal("ds2", context.Suite);
+        Assert.NotEqual(Path.GetFullPath(sourceOutDir), Path.GetFullPath(context.OutDirectory));
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_InvalidFilter_DoesNotCreateOrphanOutputDirectory()
+    {
+        var datasetPath = Path.Combine(_tempDir, "filter-fail.jsonl");
+        var outDir = Path.Combine(_tempDir, "should-not-exist-out");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"inst-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix","patch":"diff"}""");
+
+        var command = new DatasetValidateCommand(Mock.Of<IBenchmarkDatasetValidator>(), _loader);
+
+        await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
+            command.ExecuteAsync(
+                new DatasetValidateCommandOptions
+                {
+                    DatasetPath = datasetPath,
+                    DatasetExplicit = true,
+                    OutputDirectory = outDir,
+                    WriteSummary = true,
+                    VerifyWithTests = false,
+                    VerifyFlagExplicit = true,
+                    FilterInstanceIds = { "nonexistent-id" }
+                },
+                _ => { }));
+
+        Assert.False(Directory.Exists(outDir));
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_LanguageFilterWithoutWriteSummaryOrOutDir_DoesNotPersistArtifacts()
+    {
+        var datasetPath = Path.Combine(_tempDir, "no-persist.jsonl");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"py-1","category":"Implementation","language":"python","repo":"p/1","base_commit":"abc","problem_statement":"Fix","patch":"diff"}""");
+
+        var validatorMock = new Mock<IBenchmarkDatasetValidator>();
+        validatorMock
+            .Setup(v => v.ValidateInstancesAsync(
+                It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<BenchmarkInstance>>(),
+                It.IsAny<BenchmarkProblemCategory?>(),
+                It.IsAny<bool>(),
+                It.IsAny<int>(),
+                It.IsAny<bool>(),
+                It.IsAny<Action<string>?>(),
+                It.IsAny<Action<BenchmarkInstanceValidationResult>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<string, IReadOnlyList<BenchmarkInstance>, BenchmarkProblemCategory?, bool, int, bool, Action<string>?, Action<BenchmarkInstanceValidationResult>?, CancellationToken>(
+                (_, instances, _, _, _, _, _, onCompleted, _) =>
+                {
+                    var r = new BenchmarkInstanceValidationResult
+                    {
+                        InstanceId = instances[0].InstanceId,
+                        Category = BenchmarkProblemCategory.Implementation,
+                        Language = instances[0].Language,
+                        Repo = instances[0].Repo,
+                        Passed = true,
+                        Summary = "ok",
+                        DurationMs = 5
+                    };
+                    onCompleted?.Invoke(r);
+                    return Task.FromResult(new BenchmarkDatasetValidationReport { DatasetPath = datasetPath, Results = [r] });
+                });
+
+        var command = new DatasetValidateCommand(validatorMock.Object, _loader);
+        var logs = new List<string>();
+        var exitCode = await command.ExecuteAsync(
+            new DatasetValidateCommandOptions
+            {
+                DatasetPath = datasetPath,
+                DatasetExplicit = true,
+                VerifyWithTests = false,
+                VerifyFlagExplicit = true,
+                WriteSummary = false,
+                LanguageFilters = { "python" }
+            },
+            logs.Add);
+
+        Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
+        Assert.DoesNotContain(logs, l => l.StartsWith("OUT_DIR=", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs, l => l.Contains("Summary JSON:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DatasetValidateCommand_ResolveEffectiveVerifyWithTests_InheritsNoVerifyFromResumeSummary()
+    {
+        var resumeDir = Path.Combine(_tempDir, "resume-effective-verify");
+        Directory.CreateDirectory(resumeDir);
+        await File.WriteAllTextAsync(Path.Combine(resumeDir, "summary.json"), JsonSerializer.Serialize(new
+        {
+            suite = "s",
+            dataset = "d.jsonl",
+            manifest = "",
+            verify_with_tests = false,
+            results = Array.Empty<object>()
+        }));
+
+        var inherited = DatasetValidateCommand.ResolveEffectiveVerifyWithTests(new DatasetValidateCommandOptions
+        {
+            ResumeFrom = resumeDir,
+            VerifyWithTests = true,
+            VerifyFlagExplicit = false
+        });
+        Assert.False(inherited);
+
+        var overridden = DatasetValidateCommand.ResolveEffectiveVerifyWithTests(new DatasetValidateCommandOptions
+        {
+            ResumeFrom = resumeDir,
+            VerifyWithTests = true,
+            VerifyFlagExplicit = true
+        });
+        Assert.True(overridden);
+    }
+
+    [Fact]
+    public async Task ValidationSummaryWriter_LoadResumeSummary_HandlesCaseInsensitiveManifestProperty()
+    {
+        var resumeDir = Path.Combine(_tempDir, "resume-ci-manifest");
+        Directory.CreateDirectory(resumeDir);
+        await File.WriteAllTextAsync(Path.Combine(resumeDir, "summary.json"), """
+        {
+          "Suite": "s",
+          "Dataset": "d.jsonl",
+          "Manifest": "",
+          "Verify_With_Tests": false,
+          "Results": []
+        }
+        """);
+
+        var state = BenchmarkDatasetValidationSummaryWriter.LoadResumeSummary(resumeDir);
+        Assert.True(state.HasManifestProperty);
+        Assert.Equal(string.Empty, state.Manifest);
+        Assert.False(state.VerifyWithTests);
+    }
+
+    [Fact]
+    public void ValidationSummaryWriter_FormatRerunCommand_EscapesPowerShellMetacharactersAndClampsNegativeDuration()
+    {
+        Assert.Equal("0 ms", BenchmarkDatasetValidationSummaryWriter.FormatDurationText(-42));
+
+        var cmd = BenchmarkDatasetValidationSummaryWriter.FormatRerunCommand(
+            @".\benchmarks\validate-golden.ps1",
+            "my suite $x",
+            @"C:\tmp\my `dir\$test\ds"".jsonl",
+            @"C:\tmp\m$1.manifest.json",
+            useDatasetFlag: true,
+            emitManifestFlag: true,
+            verifyWithTests: false,
+            filterCsv: "id$1",
+            resumeDir: null,
+            concurrency: 2);
+
+        Assert.Contains("-Dataset \"C:\\tmp\\my ``dir\\`$test\\ds`\".jsonl\"", cmd, StringComparison.Ordinal);
+        Assert.Contains("-Manifest \"C:\\tmp\\m`$1.manifest.json\"", cmd, StringComparison.Ordinal);
+        Assert.Contains("-Filter \"id`$1\"", cmd, StringComparison.Ordinal);
+        Assert.Contains("-Concurrency 2", cmd, StringComparison.Ordinal);
+        Assert.Contains("-NoVerify", cmd, StringComparison.Ordinal);
+
+        var suiteCmd = BenchmarkDatasetValidationSummaryWriter.FormatRerunCommand(
+            @".\benchmarks\validate-golden.ps1",
+            "my suite $x",
+            "ds.jsonl",
+            string.Empty,
+            useDatasetFlag: false,
+            emitManifestFlag: false,
+            verifyWithTests: true,
+            filterCsv: null,
+            resumeDir: null,
+            concurrency: 1);
+
+        Assert.Contains("-Suite \"my suite `$x\"", suiteCmd, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ValidateInstancesAsync_EmptyDatasetPath_ThrowsBenchmarkDatasetException()
+    {
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            Mock.Of<IBenchmarkWorkspaceManager>(),
+            Mock.Of<IBenchmarkVerifier>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
+            validator.ValidateInstancesAsync(
+                string.Empty,
+                Array.Empty<BenchmarkInstance>(),
+                categoryOverride: null,
+                verifyWithTests: false,
+                concurrency: 1,
+                stopOnFailure: false,
+                progressCallback: null,
+                onInstanceCompleted: null));
     }
 }

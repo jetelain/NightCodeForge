@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using NightCodeForge.Benchmark.Cli.Cli;
+using NightCodeForge.Benchmark.Cli.Datasets;
 using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Benchmark.Cli.Reporting;
@@ -13,6 +15,12 @@ namespace NightCodeForge.Benchmark.Cli.Commands;
 /// </summary>
 public sealed class RunBenchmarkCommand
 {
+    private const string DefaultModelSlug = "model";
+    private const int MaxModelSlugLength = 48;
+    private const int MultiModelPrimarySlugMaxLength = 38;
+    private const string CandidatesFileSuffix = ".candidates";
+    private const string TimestampFormat = "yyyyMMdd-HHmmss";
+
     private readonly ICrucibleBenchmarkRunner _runner;
     private readonly Func<string, string?> _getEnvironmentVariable;
 
@@ -63,6 +71,7 @@ public sealed class RunBenchmarkCommand
             ProgressCallback = writeLine
         };
 
+        writeLine($"OUT_DIR={outputDir}");
         writeLine($"[{BenchmarkCliConstants.ToolName}] Running suite '{suiteName}' against {candidates.Count} candidate(s) using {options.Provider} ({endpoint})...");
 
         var report = await _runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
@@ -139,6 +148,131 @@ public sealed class RunBenchmarkCommand
                host.EndsWith("." + BenchmarkCliConstants.OpenRouterHost, StringComparison.OrdinalIgnoreCase);
     }
 
+    public static void ResolveRunPaths(RunCommandOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (!string.IsNullOrWhiteSpace(options.ConfigPath))
+        {
+            var trimmedConfig = options.ConfigPath.Trim();
+            if (!File.Exists(trimmedConfig))
+            {
+                throw new BenchmarkException($"Candidate config file not found: '{Path.GetFullPath(trimmedConfig)}'.");
+            }
+
+            options.ConfigPath = Path.GetFullPath(trimmedConfig);
+        }
+
+        var defaultDatasetsDir = Path.Combine(BenchmarkPaths.GetDefaultBenchmarkRoot(), BenchmarkPaths.DatasetsSubdir);
+        if (string.IsNullOrWhiteSpace(options.DatasetPath))
+        {
+            var suite = string.IsNullOrWhiteSpace(options.SuiteName)
+                ? BenchmarkCliConstants.SuiteV1Smoke
+                : options.SuiteName.Trim();
+            options.DatasetPath = Path.Combine(defaultDatasetsDir, $"{suite}{BenchmarkDatasetConstants.JsonlExtension}");
+        }
+        else
+        {
+            options.DatasetPath = options.DatasetPath.Trim();
+        }
+
+        if (!File.Exists(options.DatasetPath))
+        {
+            throw new BenchmarkDatasetException($"Benchmark dataset not found: {options.DatasetPath}", options.DatasetPath);
+        }
+
+        options.DatasetPath = Path.GetFullPath(options.DatasetPath);
+
+        if (string.IsNullOrWhiteSpace(options.ManifestPath))
+        {
+            var datasetStem = Path.GetFileNameWithoutExtension(options.DatasetPath);
+            var manifestSuite = (options.DatasetExplicit && !options.SuiteExplicit)
+                ? datasetStem
+                : options.SuiteName?.Trim();
+            if (!string.IsNullOrWhiteSpace(manifestSuite))
+            {
+                var datasetDir = Path.GetDirectoryName(options.DatasetPath);
+                var adjacentManifest = !string.IsNullOrWhiteSpace(datasetDir) &&
+                                       (!options.SuiteExplicit || string.Equals(manifestSuite, datasetStem, StringComparison.OrdinalIgnoreCase))
+                    ? Path.Combine(datasetDir, $"{manifestSuite}{BenchmarkDatasetConstants.ManifestFileSuffix}")
+                    : null;
+
+                if (!string.IsNullOrWhiteSpace(adjacentManifest) && File.Exists(adjacentManifest))
+                {
+                    options.ManifestPath = Path.GetFullPath(adjacentManifest);
+                }
+                else
+                {
+                    var manifestDir = DatasetBuildCommand.ResolveManifestDirectory(options.ManifestDirectory);
+                    var repoManifest = Path.Combine(manifestDir, $"{manifestSuite}{BenchmarkDatasetConstants.ManifestFileSuffix}");
+                    if (File.Exists(repoManifest))
+                    {
+                        options.ManifestPath = Path.GetFullPath(repoManifest);
+                    }
+                }
+            }
+        }
+        else
+        {
+            var trimmedManifest = options.ManifestPath.Trim();
+            if (!File.Exists(trimmedManifest))
+            {
+                throw new BenchmarkDatasetException($"Benchmark manifest not found: {trimmedManifest}", trimmedManifest);
+            }
+
+            options.ManifestPath = Path.GetFullPath(trimmedManifest);
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.ResumeFromDir))
+        {
+            var resumeDir = options.ResumeFromDir.Trim();
+            if (!Directory.Exists(resumeDir))
+            {
+                throw new BenchmarkDatasetException($"Benchmark resume directory not found: {resumeDir}", resumeDir);
+            }
+
+            var resolvedResumeDir = Path.GetFullPath(resumeDir);
+            var resultsPath = Path.Combine(resolvedResumeDir, BenchmarkPaths.ResultsFileName);
+            if (!File.Exists(resultsPath))
+            {
+                throw new BenchmarkDatasetException(
+                    $"Benchmark resume directory does not contain {BenchmarkPaths.ResultsFileName}: {resolvedResumeDir}",
+                    resolvedResumeDir);
+            }
+
+            options.ResumeFromDir = resolvedResumeDir;
+        }
+    }
+
+    public static string FormatSafeSlug(
+        string? rawText,
+        int maxLength = MaxModelSlugLength,
+        string fallback = DefaultModelSlug)
+    {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return fallback;
+        }
+
+        var slug = Regex.Replace(rawText, @"[^A-Za-z0-9._-]+", "-").Trim('-', '.');
+        if (string.IsNullOrWhiteSpace(slug) || slug.All(c => c == '.'))
+        {
+            return fallback;
+        }
+
+        if (slug.Length > maxLength)
+        {
+            slug = slug[..maxLength].TrimEnd('-', '.');
+        }
+
+        if (string.IsNullOrWhiteSpace(slug) || slug.All(c => c == '.'))
+        {
+            return fallback;
+        }
+
+        return slug;
+    }
+
     public static string ResolveOutputDirectory(RunCommandOptions options, string suiteName)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -152,8 +286,44 @@ public sealed class RunBenchmarkCommand
             return Path.GetFullPath(options.ResumeFromDir.Trim());
         }
 
+        if (!string.IsNullOrWhiteSpace(options.ResultsRoot))
+        {
+            string safeModel;
+            if (!string.IsNullOrWhiteSpace(options.ConfigPath))
+            {
+                var configStem = Path.GetFileNameWithoutExtension(options.ConfigPath.Trim());
+                if (configStem.EndsWith(CandidatesFileSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    configStem = configStem[..^CandidatesFileSuffix.Length];
+                }
+
+                safeModel = FormatSafeSlug(configStem, MaxModelSlugLength);
+            }
+            else
+            {
+                var models = (options.ModelsCsv ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(m => !string.IsNullOrWhiteSpace(m))
+                    .ToList();
+
+                if (models.Count > 1)
+                {
+                    var firstSlug = FormatSafeSlug(models[0], MultiModelPrimarySlugMaxLength);
+                    safeModel = FormatSafeSlug($"{firstSlug}-plus{models.Count - 1}", MaxModelSlugLength);
+                }
+                else
+                {
+                    safeModel = FormatSafeSlug(models.FirstOrDefault(), MaxModelSlugLength);
+                }
+            }
+
+            var safeSuite = FormatSafeSlug(suiteName, MaxModelSlugLength, BenchmarkCliConstants.DefaultSuiteName);
+            var localStamp = DateTime.Now.ToString(TimestampFormat, CultureInfo.InvariantCulture);
+            return Path.GetFullPath(Path.Combine(options.ResultsRoot.Trim(), $"{safeSuite}-{safeModel}-{localStamp}"));
+        }
+
         var slug = BenchmarkWorkspaceManager.SanitizePathSegment(suiteName);
-        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var stamp = DateTime.UtcNow.ToString(TimestampFormat, CultureInfo.InvariantCulture);
         return Path.Combine(
             Directory.GetCurrentDirectory(),
             BenchmarkCliConstants.DefaultResultsDirectoryName,

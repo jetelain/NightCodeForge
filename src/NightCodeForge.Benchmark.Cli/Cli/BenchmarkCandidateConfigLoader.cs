@@ -122,7 +122,7 @@ public static class BenchmarkCandidateConfigLoader
             throw new BenchmarkException($"Timeout override must be positive (got {timeoutSecondsOverride}).");
         }
 
-        var fullPath = Path.GetFullPath(configPath);
+        var fullPath = Path.GetFullPath(configPath.Trim());
         if (!File.Exists(fullPath))
         {
             throw new BenchmarkException($"Candidate config file was not found at '{fullPath}'.");

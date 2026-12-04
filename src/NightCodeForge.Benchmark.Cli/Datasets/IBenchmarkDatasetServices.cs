@@ -40,4 +40,15 @@ public interface IBenchmarkDatasetValidator
         string? manifestPath = null,
         int concurrency = 1,
         CancellationToken cancellationToken = default);
+
+    Task<BenchmarkDatasetValidationReport> ValidateInstancesAsync(
+        string datasetPath,
+        IReadOnlyList<BenchmarkInstance> instances,
+        BenchmarkProblemCategory? categoryOverride,
+        bool verifyWithTests,
+        int concurrency,
+        bool stopOnFailure,
+        Action<string>? progressCallback,
+        Action<BenchmarkInstanceValidationResult>? onInstanceCompleted,
+        CancellationToken cancellationToken = default);
 }

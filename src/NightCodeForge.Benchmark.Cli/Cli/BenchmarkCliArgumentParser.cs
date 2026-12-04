@@ -8,7 +8,7 @@ namespace NightCodeForge.Benchmark.Cli.Cli;
 
 /// <summary>
 /// Parses and validates command-line arguments for <c>ncf-bench run</c>, <c>ncf-bench report</c>,
-/// <c>ncf-bench dataset import</c>, <c>ncf-bench dataset merge</c>, and <c>ncf-bench dataset validate</c>.
+/// <c>ncf-bench dataset build</c>, <c>ncf-bench dataset import</c>, <c>ncf-bench dataset merge</c>, and <c>ncf-bench dataset validate</c>.
 /// </summary>
 public static class BenchmarkCliArgumentParser
 {
@@ -54,6 +54,7 @@ public static class BenchmarkCliArgumentParser
             {
                 if (error != null) return null;
                 options.DatasetPath = datasetVal!;
+                options.DatasetExplicit = true;
                 continue;
             }
 
@@ -64,10 +65,18 @@ public static class BenchmarkCliArgumentParser
                 continue;
             }
 
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionManifestDir, out var manifestDirVal, out error))
+            {
+                if (error != null) return null;
+                options.ManifestDirectory = manifestDirVal;
+                continue;
+            }
+
             if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionSuite, out var suiteVal, out error))
             {
                 if (error != null) return null;
                 options.SuiteName = suiteVal;
+                options.SuiteExplicit = true;
                 continue;
             }
 
@@ -201,10 +210,18 @@ public static class BenchmarkCliArgumentParser
                 continue;
             }
 
-            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOut, out var outVal, out error))
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOut, out var outVal, out error) ||
+                TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOutDir, out outVal, out error))
             {
                 if (error != null) return null;
                 options.OutputDirectory = outVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionResultsRoot, out var resultsRootVal, out error))
+            {
+                if (error != null) return null;
+                options.ResultsRoot = resultsRootVal;
                 continue;
             }
 
@@ -214,9 +231,9 @@ public static class BenchmarkCliArgumentParser
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(options.DatasetPath))
+        if (string.IsNullOrWhiteSpace(options.DatasetPath) && string.IsNullOrWhiteSpace(options.SuiteName))
         {
-            error = $"Missing required option '{BenchmarkCliConstants.OptionDataset} <path>'.";
+            error = $"Missing required option '{BenchmarkCliConstants.OptionDataset} <path>' (or '{BenchmarkCliConstants.OptionSuite} <name>').";
             return null;
         }
 
@@ -457,6 +474,83 @@ public static class BenchmarkCliArgumentParser
         return options;
     }
 
+    public static DatasetBuildCommandOptions? ParseDatasetBuildOptions(string[] args, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        error = null;
+        var options = new DatasetBuildCommandOptions();
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            var rawArg = args[i].Trim();
+            if (string.IsNullOrEmpty(rawArg))
+            {
+                continue;
+            }
+
+            if (rawArg.Equals(BenchmarkCliConstants.OptionRefreshRaw, StringComparison.OrdinalIgnoreCase))
+            {
+                options.RefreshRaw = true;
+                continue;
+            }
+
+            if (rawArg.Equals(BenchmarkCliConstants.OptionNoDownload, StringComparison.OrdinalIgnoreCase))
+            {
+                options.NoDownload = true;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionSuite, out var suiteVal, out error))
+            {
+                if (error != null) return null;
+                var normalizedSuite = suiteVal!.Trim().ToLowerInvariant();
+                if (normalizedSuite is not (BenchmarkCliConstants.SuiteAll or BenchmarkCliConstants.SuiteV1Smoke or BenchmarkCliConstants.SuiteV1Full))
+                {
+                    error = $"Invalid value '{suiteVal}' for '{BenchmarkCliConstants.OptionSuite}'. Expected one of: {BenchmarkCliConstants.SuiteV1Smoke}, {BenchmarkCliConstants.SuiteV1Full}, {BenchmarkCliConstants.SuiteAll}.";
+                    return null;
+                }
+
+                options.Suite = normalizedSuite;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionManifestDir, out var manifestDirVal, out error))
+            {
+                if (error != null) return null;
+                options.ManifestDirectory = manifestDirVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionRawDir, out var rawDirVal, out error))
+            {
+                if (error != null) return null;
+                options.RawDirectory = rawDirVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOutDir, out var outDirVal, out error) ||
+                TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOut, out outDirVal, out error))
+            {
+                if (error != null) return null;
+                options.OutputDirectory = outDirVal;
+                continue;
+            }
+
+            error = rawArg.StartsWith('-')
+                ? $"Unrecognized option '{rawArg}'."
+                : $"Unexpected positional argument '{rawArg}'.";
+            return null;
+        }
+
+        if (options.RefreshRaw && options.NoDownload)
+        {
+            error = $"Options '{BenchmarkCliConstants.OptionRefreshRaw}' and '{BenchmarkCliConstants.OptionNoDownload}' are mutually exclusive.";
+            return null;
+        }
+
+        return options;
+    }
+
     public static DatasetValidateCommandOptions? ParseDatasetValidateOptions(string[] args, out string? error)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -474,6 +568,7 @@ public static class BenchmarkCliArgumentParser
             if (TryMatchBooleanFlag(rawArg, BenchmarkCliConstants.OptionVerify, BenchmarkCliConstants.OptionNoVerify, out var verifyVal))
             {
                 options.VerifyWithTests = verifyVal;
+                options.VerifyFlagExplicit = true;
                 continue;
             }
 
@@ -483,10 +578,23 @@ public static class BenchmarkCliArgumentParser
                 continue;
             }
 
+            if (rawArg.Equals(BenchmarkCliConstants.OptionStopOnFailure, StringComparison.OrdinalIgnoreCase))
+            {
+                options.StopOnFailure = true;
+                continue;
+            }
+
+            if (rawArg.Equals(BenchmarkCliConstants.OptionWriteSummary, StringComparison.OrdinalIgnoreCase))
+            {
+                options.WriteSummary = true;
+                continue;
+            }
+
             if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionDataset, out var datasetVal, out error))
             {
                 if (error != null) return null;
                 options.DatasetPath = datasetVal!;
+                options.DatasetExplicit = true;
                 continue;
             }
 
@@ -494,6 +602,22 @@ public static class BenchmarkCliArgumentParser
             {
                 if (error != null) return null;
                 options.ManifestPath = manifestVal;
+                options.ManifestExplicit = true;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionManifestDir, out var manifestDirVal, out error))
+            {
+                if (error != null) return null;
+                options.ManifestDirectory = manifestDirVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionSuite, out var suiteVal, out error))
+            {
+                if (error != null) return null;
+                options.SuiteName = suiteVal;
+                options.SuiteExplicit = true;
                 continue;
             }
 
@@ -506,6 +630,16 @@ public static class BenchmarkCliArgumentParser
                     return null;
                 }
                 options.Category = parsedCategory;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionLanguage, out var languageVal, out error))
+            {
+                if (error != null) return null;
+                if (!TryAppendCsvValues(languageVal!, BenchmarkCliConstants.OptionLanguage, options.LanguageFilters, out error))
+                {
+                    return null;
+                }
                 continue;
             }
 
@@ -548,15 +682,46 @@ public static class BenchmarkCliArgumentParser
                 continue;
             }
 
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOutDir, out var outDirVal, out error) ||
+                TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionOut, out outDirVal, out error))
+            {
+                if (error != null) return null;
+                options.OutputDirectory = outDirVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionResume, out var resumeVal, out error))
+            {
+                if (error != null) return null;
+                options.ResumeFrom = resumeVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionConfiguration, out var configVal, out error))
+            {
+                if (error != null) return null;
+                options.BuildConfiguration = configVal;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionRerunPrefix, out var rerunPrefixVal, out error))
+            {
+                if (error != null) return null;
+                options.RerunCommandPrefix = rerunPrefixVal;
+                continue;
+            }
+
             error = rawArg.StartsWith('-')
                 ? $"Unrecognized option '{rawArg}'."
                 : $"Unexpected positional argument '{rawArg}'.";
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(options.DatasetPath))
+        if (string.IsNullOrWhiteSpace(options.DatasetPath) &&
+            string.IsNullOrWhiteSpace(options.SuiteName) &&
+            string.IsNullOrWhiteSpace(options.ResumeFrom))
         {
-            error = $"Missing required option '{BenchmarkCliConstants.OptionDataset} <path>'.";
+            error = $"Missing required option '{BenchmarkCliConstants.OptionDataset} <path>' (or '{BenchmarkCliConstants.OptionSuite} <name>' / '{BenchmarkCliConstants.OptionResume} <path>').";
             return null;
         }
 
@@ -591,18 +756,21 @@ public static class BenchmarkCliArgumentParser
         }
     }
 
-    private static bool TryAppendFilterIds(string rawFilter, List<string> target, out string? error)
+    private static bool TryAppendFilterIds(string rawFilter, List<string> target, out string? error) =>
+        TryAppendCsvValues(rawFilter, BenchmarkCliConstants.OptionFilter, target, out error);
+
+    private static bool TryAppendCsvValues(string rawCsv, string optionName, List<string> target, out string? error)
     {
-        var ids = rawFilter.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (ids.Length == 0)
+        var values = rawCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (values.Length == 0)
         {
-            error = $"Option '{BenchmarkCliConstants.OptionFilter}' must contain at least one instance ID.";
+            error = $"Option '{optionName}' must contain at least one value.";
             return false;
         }
 
-        foreach (var id in ids)
+        foreach (var val in values)
         {
-            target.Add(id);
+            target.Add(val);
         }
 
         error = null;

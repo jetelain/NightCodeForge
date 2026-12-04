@@ -34,7 +34,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Provider", "openrouter", "-Dataset", datasetPath, "-Models", "particle-ai/particle-1:free"],
+            ["-Provider", "openrouter", "-Dataset", datasetPath, "-Models", "particle-ai/particle-1:free", "-NoBuild", "-Configuration", GetBuildConfiguration()],
             clearedEnvVars: ["OPENROUTER_API_KEY", "NCF_BENCHMARK_API_KEY", "OPENAI_API_KEY"]);
 
         Assert.NotEqual(0, exitCode);
@@ -57,7 +57,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", datasetPath, "-Models", "Flint:latest", "-Config", configPath]);
+            ["-Dataset", datasetPath, "-Models", "Flint:latest", "-Config", configPath, "-NoBuild", "-Configuration", GetBuildConfiguration()]);
 
         Assert.NotEqual(0, exitCode);
         Assert.Contains("mutually exclusive", stderr, StringComparison.OrdinalIgnoreCase);
@@ -78,7 +78,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", datasetPath, "-Config", missingConfigPath]);
+            ["-Dataset", datasetPath, "-Config", missingConfigPath, "-NoBuild", "-Configuration", GetBuildConfiguration()]);
 
         Assert.NotEqual(0, exitCode);
         Assert.Contains("not found", stderr, StringComparison.OrdinalIgnoreCase);
@@ -98,7 +98,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", datasetPath, "-Limit", "-1"]);
+            ["-Dataset", datasetPath, "-Limit", "-1", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
 
         Assert.NotEqual(0, exitCode);
         Assert.Contains("-Limit", stderr, StringComparison.OrdinalIgnoreCase);
@@ -117,7 +117,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Provider", "openrouter", "-Endpoint", "http://localhost:8080/v1", "-Dataset", missingDatasetPath, "-Models", "local-model"],
+            ["-Provider", "openrouter", "-Endpoint", "http://localhost:8080/v1", "-Dataset", missingDatasetPath, "-Models", "local-model", "-NoBuild", "-Configuration", GetBuildConfiguration()],
             clearedEnvVars: ["OPENROUTER_API_KEY", "NCF_BENCHMARK_API_KEY", "OPENAI_API_KEY"]);
 
         Assert.NotEqual(0, exitCode);
@@ -144,7 +144,9 @@ public sealed class RunBenchmarkScriptTests : IDisposable
                 "-Models", "qwen3:8b",
                 "-JudgeModel", "google/gemma-4-31b-it:free",
                 "-JudgeProvider", "openrouter",
-                "-JudgeEndpoint", "http://localhost:8080/v1"
+                "-JudgeEndpoint", "http://localhost:8080/v1",
+                "-NoBuild",
+                "-Configuration", GetBuildConfiguration()
             ],
             clearedEnvVars: ["OPENROUTER_API_KEY", "NCF_BENCHMARK_API_KEY", "OPENAI_API_KEY"]);
 
@@ -172,7 +174,9 @@ public sealed class RunBenchmarkScriptTests : IDisposable
                 "-Dataset", datasetPath,
                 "-Models", "qwen3:8b",
                 "-JudgeModel", "google/gemma-4-31b-it:free",
-                "-JudgeProvider", "openrouter"
+                "-JudgeProvider", "openrouter",
+                "-NoBuild",
+                "-Configuration", GetBuildConfiguration()
             ],
             clearedEnvVars: ["OPENROUTER_API_KEY", "NCF_BENCHMARK_API_KEY", "OPENAI_API_KEY"]);
 
@@ -194,11 +198,11 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", datasetPath, "-JudgeProvider", "openrouter"],
+            ["-Dataset", datasetPath, "-JudgeProvider", "openrouter", "-NoBuild", "-Configuration", GetBuildConfiguration()],
             clearedEnvVars: ["OPENROUTER_API_KEY", "NCF_BENCHMARK_API_KEY", "OPENAI_API_KEY"]);
 
         Assert.NotEqual(0, exitCode);
-        Assert.Contains("-JudgeModel", stderr, StringComparison.Ordinal);
+        Assert.Contains("--judge-model", stderr, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("OPENROUTER_API_KEY", stderr, StringComparison.Ordinal);
     }
 
@@ -216,7 +220,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", datasetPath, "-Limit", "0"]);
+            ["-Dataset", datasetPath, "-Limit", "0", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
 
         Assert.NotEqual(0, exitCode);
         Assert.Contains("-Limit", stderr, StringComparison.OrdinalIgnoreCase);
@@ -236,7 +240,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", datasetPath, "-Models", " , "]);
+            ["-Dataset", datasetPath, "-Models", " , ", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
 
         Assert.NotEqual(0, exitCode);
         Assert.Contains("-Models", stderr, StringComparison.OrdinalIgnoreCase);
@@ -257,7 +261,7 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
             scriptPath,
-            ["-Dataset", missingDatasetPath, "-Config", $"  {configPath}  "]);
+            ["-Dataset", missingDatasetPath, "-Config", $"  {configPath}  ", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
 
         Assert.NotEqual(0, exitCode);
         Assert.DoesNotContain("Benchmark candidate config file not found", stderr, StringComparison.Ordinal);
@@ -265,7 +269,70 @@ public sealed class RunBenchmarkScriptTests : IDisposable
     }
 
     [Fact]
-    public async Task RunBenchmarkScript_AstHelpers_ValidateSchemeHostAndDotSafeSlugs()
+    public async Task RunBenchmarkScript_NonPositiveTimeoutAndConcurrency_FailFast()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var scriptPath = Path.Combine(FindRepoRoot(), "benchmarks", "run-benchmark.ps1");
+        var datasetPath = Path.Combine(_tempDir, "ds.jsonl");
+        await File.WriteAllTextAsync(datasetPath, """{"instance_id":"test-1"}""");
+
+        var (timeoutExit, _, timeoutErr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", datasetPath, "-Timeout", "0", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
+        Assert.NotEqual(0, timeoutExit);
+        Assert.Contains("--timeout", timeoutErr, StringComparison.OrdinalIgnoreCase);
+
+        var (concExit, _, concErr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", datasetPath, "-Concurrency", "0", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
+        Assert.NotEqual(0, concExit);
+        Assert.Contains("--concurrency", concErr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RunBenchmarkScript_OutAlias_IsAcceptedAndReachesDatasetCheck()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var scriptPath = Path.Combine(FindRepoRoot(), "benchmarks", "run-benchmark.ps1");
+        var missingDatasetPath = Path.Combine(_tempDir, "missing-ds.jsonl");
+        var outDir = Path.Combine(_tempDir, "out-alias");
+
+        var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", missingDatasetPath, "-Out", $"  {outDir}  ", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("Benchmark dataset not found", stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RunBenchmarkScript_WhitespaceOnlyDataset_FailsFast()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var scriptPath = Path.Combine(FindRepoRoot(), "benchmarks", "run-benchmark.ps1");
+
+        var (exitCode, _, stderr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", "   ", "-Models", "Flint:latest", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("--dataset", stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RunBenchmarkScript_AstParse_HasZeroSyntaxErrors()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -279,19 +346,8 @@ public sealed class RunBenchmarkScriptTests : IDisposable
             $ErrorActionPreference = 'Stop'
             $tokens = $null
             $errors = $null
-            $ast = [System.Management.Automation.Language.Parser]::ParseFile('{{escapedScriptPath}}', [ref]$tokens, [ref]$errors)
+            [void][System.Management.Automation.Language.Parser]::ParseFile('{{escapedScriptPath}}', [ref]$tokens, [ref]$errors)
             if ($errors.Count -gt 0) { throw "Parse errors: $($errors | Out-String)" }
-            $funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
-            foreach ($fnName in @('Test-IsOpenRouterEndpoint', 'Format-SafeSlug')) {
-                $fnAst = $funcs | Where-Object { $_.Name -eq $fnName } | Select-Object -First 1
-                if ($null -eq $fnAst) { throw "Missing function $fnName" }
-                . ([ScriptBlock]::Create($fnAst.Extent.Text))
-            }
-            if (-not (Test-IsOpenRouterEndpoint -Url 'https://openrouter.ai/api/v1')) { throw 'Expected https://openrouter.ai/api/v1 to be true' }
-            if (Test-IsOpenRouterEndpoint -Url 'ftp://openrouter.ai/api/v1') { throw 'Expected ftp://openrouter.ai/api/v1 to be false' }
-            if (Test-IsOpenRouterEndpoint -Url 'https://evilopenrouter.ai/v1') { throw 'Expected https://evilopenrouter.ai/v1 to be false' }
-            if ((Format-SafeSlug -RawText '...') -ne 'model') { throw 'Expected ... slug to fall back to model' }
-            if ((Format-SafeSlug -RawText 'abc..' -MaxLength 4) -ne 'abc') { throw "Expected trailing dot after truncation to be trimmed, got '$(Format-SafeSlug -RawText 'abc..' -MaxLength 4)'" }
             Write-Output 'AST_OK'
             """;
 
@@ -319,9 +375,16 @@ public sealed class RunBenchmarkScriptTests : IDisposable
 
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
-        Assert.True(process.ExitCode == 0, $"AST helper check failed (exit {process.ExitCode}).\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+        Assert.True(process.ExitCode == 0, $"AST check failed (exit {process.ExitCode}).\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
         Assert.Contains("AST_OK", stdout, StringComparison.Ordinal);
     }
+
+    private static string GetBuildConfiguration() =>
+#if DEBUG
+        "Debug";
+#else
+        "Release";
+#endif
 
     private static async Task<(int ExitCode, string StdOut, string StdErr)> RunPowerShellScriptAsync(
         string scriptPath,

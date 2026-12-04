@@ -1024,4 +1024,112 @@ public sealed class BenchmarkDatasetImporterTests : IDisposable
         Assert.Contains("Checklist item", overlaid.ProblemStatement, StringComparison.Ordinal);
         Assert.True(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(overlaid.ProblemStatement));
     }
+
+    [Fact]
+    public void ExternalHtmlImgTags_HandlesAttributeParsingCodeProtectionAndIndentedImages()
+    {
+        var prompt = string.Join("\n",
+        [
+            "  <img src=\"https://example.com/leading.png\" />",
+            "",
+            "Keep data-src <img src=\"./local.png\" data-src=\"https://example.com/lazy.png\" /> and alt <img src=\"./local2.png\" alt=\"use src='https://example.com/x.png'\" />.",
+            "",
+            "**Screenshots**",
+            "",
+            "  <img src=https://example.com/u.png>",
+            "",
+            "### `Details`",
+            "",
+            "### Screenshot",
+            "",
+            "  <img src=\" https://example.com/p.png \">",
+            "",
+            "## Next",
+            "",
+            "```markdown",
+            "### Screenshots",
+            "",
+            "### Details",
+            "```",
+            "",
+            "```python",
+            "def first():",
+            "    return 1",
+            "",
+            "",
+            "def second():",
+            "    return 2",
+            "```"
+        ]);
+
+        Assert.Equal(3, ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(prompt));
+
+        var stripped = ExternalBenchmarkDatasetImporterBase.StripExternalMarkdownImages(prompt);
+        Assert.Equal(0, ExternalBenchmarkDatasetImporterBase.CountExternalMarkdownImages(stripped));
+        Assert.DoesNotContain("leading.png", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("u.png", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("p.png", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("**Screenshots**", stripped, StringComparison.Ordinal);
+        Assert.DoesNotContain("### Screenshot\n", stripped, StringComparison.Ordinal);
+        Assert.StartsWith("Keep data-src", stripped, StringComparison.Ordinal);
+        Assert.Contains("<img src=\"./local.png\" data-src=\"https://example.com/lazy.png\" />", stripped, StringComparison.Ordinal);
+        Assert.Contains("<img src=\"./local2.png\" alt=\"use src='https://example.com/x.png'\" />", stripped, StringComparison.Ordinal);
+        Assert.Contains("Keep data-src <img src=\"./local.png\" data-src=\"https://example.com/lazy.png\" /> and alt <img src=\"./local2.png\" alt=\"use src='https://example.com/x.png'\" />.\n\n### `Details`\n\n## Next", stripped, StringComparison.Ordinal);
+        Assert.Contains("```markdown\n### Screenshots\n\n### Details\n```", stripped, StringComparison.Ordinal);
+        Assert.Contains("def first():\n    return 1\n\n\ndef second():\n    return 2", stripped, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StripHtmlCommentsOutsideCode_PreservesFencedBlankLinesAndCollapsesWhitespaceOnlyLines()
+    {
+        var prompt = string.Join("\n",
+        [
+            "Summary",
+            "",
+            "  <!-- Indented comment with `backticks` and ``nested`` -->  ",
+            "",
+            "After comment",
+            "",
+            "```python",
+            "def a():",
+            "    pass",
+            "",
+            "",
+            "def b():",
+            "    pass",
+            "```"
+        ]);
+
+        var stripped = ExternalBenchmarkDatasetImporterBase.StripHtmlCommentsOutsideCode(prompt);
+
+        Assert.DoesNotContain("Indented comment", stripped, StringComparison.Ordinal);
+        Assert.Equal(
+            "Summary\n\nAfter comment\n\n```python\ndef a():\n    pass\n\n\ndef b():\n    pass\n```",
+            stripped);
+    }
+
+    [Fact]
+    public void CollapseVerbatimDuplicateProblemStatement_HandlesTrailingSpacesThreeCopiesAndNonDuplicateMatches()
+    {
+        var blockWithTrailingSpace = "First line of a detailed bug report\nSecond line with trailing spaces   ";
+        var trailingSpacePrompt = $"{blockWithTrailingSpace}\n{blockWithTrailingSpace}\nPR summary line";
+        Assert.True(ExternalBenchmarkDatasetImporterBase.TryCollapseVerbatimDuplicateProblemStatement(trailingSpacePrompt, out var collapsedTrailing));
+        Assert.Equal("First line of a detailed bug report\nSecond line with trailing spaces\n\nPR summary line", collapsedTrailing);
+        Assert.False(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(collapsedTrailing));
+
+        var block = "Repeated issue title line\nRepeated issue body paragraph with enough characters.";
+        var threeCopiesNoTail = $"{block}\n\n{block}\n\n{block}";
+        Assert.True(ExternalBenchmarkDatasetImporterBase.TryCollapseVerbatimDuplicateProblemStatement(threeCopiesNoTail, out var collapsedThreeNoTail));
+        Assert.Equal(block, collapsedThreeNoTail);
+        Assert.False(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(collapsedThreeNoTail));
+
+        var threeCopiesWithTail = $"{block}\n{block}\n{block}\nTrailing PR title";
+        Assert.True(ExternalBenchmarkDatasetImporterBase.TryCollapseVerbatimDuplicateProblemStatement(threeCopiesWithTail, out var collapsedThreeWithTail));
+        Assert.Equal($"{block}\n\nTrailing PR title", collapsedThreeWithTail);
+        Assert.False(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(collapsedThreeWithTail));
+
+        var nonDuplicateSameFirstLine = "Shared heading line\nOriginal body describing one scenario in detail.\n\nShared heading line\nDifferent body describing another scenario.";
+        Assert.False(ExternalBenchmarkDatasetImporterBase.HasVerbatimDuplicateProblemStatement(nonDuplicateSameFirstLine));
+        Assert.Equal(nonDuplicateSameFirstLine, ExternalBenchmarkDatasetImporterBase.CollapseVerbatimDuplicateProblemStatement(nonDuplicateSameFirstLine));
+    }
 }

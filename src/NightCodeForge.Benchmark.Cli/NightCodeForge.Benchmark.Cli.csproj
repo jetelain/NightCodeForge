@@ -10,6 +10,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Parquet.Net" Version="6.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\NightCodeForge.Core\NightCodeForge.Core.csproj" />
     <ProjectReference Include="..\NightCodeForge.Agents\NightCodeForge.Agents.csproj" />
     <ProjectReference Include="..\NightCodeForge.Infrastructure\NightCodeForge.Infrastructure.csproj" />

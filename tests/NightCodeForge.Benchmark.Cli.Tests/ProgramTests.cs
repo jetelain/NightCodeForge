@@ -33,6 +33,7 @@ public sealed class ProgramTests : IDisposable
     [InlineData("report", "--HELP")]
     [InlineData("dataset")]
     [InlineData("dataset", "--help")]
+    [InlineData("dataset", "build", "--help")]
     [InlineData("dataset", "import", "--help")]
     [InlineData("dataset", "validate", "--help")]
     public async Task ExecuteAsync_HelpTokens_ReturnsSuccessWithUsage(params string[] args)

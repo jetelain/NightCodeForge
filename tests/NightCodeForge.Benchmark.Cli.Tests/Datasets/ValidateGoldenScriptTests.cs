@@ -392,6 +392,103 @@ public sealed class ValidateGoldenScriptTests : IDisposable
         Assert.Contains("- **Concurrency:** 2", summaryMd);
     }
 
+    [Fact]
+    public async Task ValidateGolden_OutAliasAndPaddedPaths_Succeeds()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var repoDir = Path.Combine(_tempDir, "local-repo-out-alias");
+        Directory.CreateDirectory(repoDir);
+        RunGit(repoDir, "init");
+        RunGit(repoDir, "config user.email test@example.com");
+        RunGit(repoDir, "config user.name Test");
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "a.txt"), "hello\n");
+        RunGit(repoDir, "add -A");
+        RunGit(repoDir, "commit -m \"Initial\"");
+        var baseCommit = RunGit(repoDir, "rev-parse HEAD").Trim();
+
+        var repoRoot = FindRepoRoot();
+        var scriptPath = Path.Combine(repoRoot, "benchmarks", "validate-golden.ps1");
+        var datasetPath = Path.Combine(_tempDir, "out-alias.jsonl");
+        var outDir = Path.Combine(_tempDir, "out-alias-dir");
+
+        var line = JsonSerializer.Serialize(new
+        {
+            instance_id = "out-alias-001",
+            category = "Implementation",
+            language = "csharp",
+            repo = repoDir,
+            base_commit = baseCommit,
+            problem_statement = "Fix a",
+            patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-hello\n+world\n"
+        });
+        await File.WriteAllTextAsync(datasetPath, line);
+
+        var (exitCode, stdout, stderr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", $"  {datasetPath}  ", "-NoVerify", "-NoBuild", "-Configuration", GetBuildConfiguration(), "-Out", $"  {outDir}  "]);
+
+        Assert.True(exitCode == 0, $"validate-golden.ps1 -Out failed (exit {exitCode}).\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+        Assert.True(File.Exists(Path.Combine(outDir, "summary.json")));
+        Assert.True(File.Exists(Path.Combine(outDir, "summary.md")));
+    }
+
+    [Fact]
+    public async Task ValidateGolden_AstParseAndInvalidInputs_FailFast()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var repoRoot = FindRepoRoot();
+        var scriptPath = Path.Combine(repoRoot, "benchmarks", "validate-golden.ps1");
+        var escapedScriptPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+
+        var astPsi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        astPsi.ArgumentList.Add("-NoProfile");
+        astPsi.ArgumentList.Add("-NonInteractive");
+        astPsi.ArgumentList.Add("-ExecutionPolicy");
+        astPsi.ArgumentList.Add("Bypass");
+        astPsi.ArgumentList.Add("-Command");
+        astPsi.ArgumentList.Add(
+            $"$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('{escapedScriptPath}', [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) {{ throw ($errors | Out-String) }}; Write-Output 'AST_OK'");
+
+        using (var astProc = Process.Start(astPsi) ?? throw new InvalidOperationException("Failed to start powershell.exe."))
+        {
+            var astOut = await astProc.StandardOutput.ReadToEndAsync();
+            var astErr = await astProc.StandardError.ReadToEndAsync();
+            await astProc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.True(astProc.ExitCode == 0, $"AST parse failed:\nSTDOUT:{astOut}\nSTDERR:{astErr}");
+            Assert.Contains("AST_OK", astOut, StringComparison.Ordinal);
+        }
+
+        var datasetPath = Path.Combine(_tempDir, "invalid-inputs.jsonl");
+        await File.WriteAllTextAsync(datasetPath, """{"instance_id":"test-1"}""");
+
+        var (limitExit, _, limitErr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", datasetPath, "-Limit", "0", "-NoVerify", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
+        Assert.NotEqual(0, limitExit);
+        Assert.Contains("-Limit", limitErr, StringComparison.OrdinalIgnoreCase);
+
+        var (wsExit, _, wsErr) = await RunPowerShellScriptAsync(
+            scriptPath,
+            ["-Dataset", "   ", "-NoVerify", "-NoBuild", "-Configuration", GetBuildConfiguration()]);
+        Assert.NotEqual(0, wsExit);
+        Assert.Contains("--dataset", wsErr, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string GetBuildConfiguration() =>
 #if DEBUG
         "Debug";

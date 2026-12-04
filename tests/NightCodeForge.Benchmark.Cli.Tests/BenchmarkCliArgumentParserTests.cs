@@ -318,4 +318,94 @@ public sealed class BenchmarkCliArgumentParserTests
         Assert.NotNull(error);
         Assert.Contains(expectedSubstring, error, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ParseDatasetBuildOptions_ValidFlags_ParsesCorrectly()
+    {
+        var args = new[]
+        {
+            "--suite", "v1-smoke",
+            "--manifest-dir", "benchmarks/datasets",
+            "--raw-dir=/tmp/raw",
+            "--out-dir", "/tmp/out",
+            "--refresh-raw"
+        };
+
+        var options = BenchmarkCliArgumentParser.ParseDatasetBuildOptions(args, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(options);
+        Assert.Equal("v1-smoke", options.Suite);
+        Assert.Equal("benchmarks/datasets", options.ManifestDirectory);
+        Assert.Equal("/tmp/raw", options.RawDirectory);
+        Assert.Equal("/tmp/out", options.OutputDirectory);
+        Assert.True(options.RefreshRaw);
+        Assert.False(options.NoDownload);
+    }
+
+    [Theory]
+    [InlineData(new[] { "--suite", "bad" }, "--suite")]
+    [InlineData(new[] { "--refresh-raw", "--no-download" }, "mutually exclusive")]
+    [InlineData(new[] { "--unknown" }, "Unrecognized option")]
+    public void ParseDatasetBuildOptions_InvalidInputs_ReturnExpectedError(string[] args, string expectedSubstring)
+    {
+        var options = BenchmarkCliArgumentParser.ParseDatasetBuildOptions(args, out var error);
+
+        Assert.Null(options);
+        Assert.NotNull(error);
+        Assert.Contains(expectedSubstring, error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ParseRunOptions_SuiteWithoutDatasetAndOutDirAndResultsRoot_ParsesCorrectly()
+    {
+        var args = new[]
+        {
+            "--suite", "v1-smoke",
+            "--models", "Flint:latest",
+            "--manifest-dir", "benchmarks/datasets",
+            "--results-root", "/tmp/results",
+            "--out-dir", "/tmp/custom-out"
+        };
+
+        var options = BenchmarkCliArgumentParser.ParseRunOptions(args, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(options);
+        Assert.Equal("v1-smoke", options.SuiteName);
+        Assert.True(options.SuiteExplicit);
+        Assert.False(options.DatasetExplicit);
+        Assert.Equal("benchmarks/datasets", options.ManifestDirectory);
+        Assert.Equal("/tmp/results", options.ResultsRoot);
+        Assert.Equal("/tmp/custom-out", options.OutputDirectory);
+    }
+
+    [Fact]
+    public void ParseDatasetValidateOptions_OrchestrationFlags_ParsesCorrectly()
+    {
+        var args = new[]
+        {
+            "--suite", "v1-full",
+            "--language", "python,rust",
+            "--out-dir", "/tmp/val",
+            "--resume", "/tmp/prev",
+            "--stop-on-failure",
+            "--write-summary",
+            "--configuration", "Debug",
+            "--rerun-prefix", "./benchmarks/validate-golden.sh"
+        };
+
+        var options = BenchmarkCliArgumentParser.ParseDatasetValidateOptions(args, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(options);
+        Assert.Equal("v1-full", options.SuiteName);
+        Assert.Equal(["python", "rust"], options.LanguageFilters);
+        Assert.Equal("/tmp/val", options.OutputDirectory);
+        Assert.Equal("/tmp/prev", options.ResumeFrom);
+        Assert.True(options.StopOnFailure);
+        Assert.True(options.WriteSummary);
+        Assert.Equal("Debug", options.BuildConfiguration);
+        Assert.Equal("./benchmarks/validate-golden.sh", options.RerunCommandPrefix);
+    }
 }

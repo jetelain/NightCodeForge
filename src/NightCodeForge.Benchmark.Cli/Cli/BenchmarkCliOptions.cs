@@ -20,8 +20,11 @@ public enum ReportOutputFormat
 public sealed class RunCommandOptions
 {
     public string DatasetPath { get; set; } = string.Empty;
+    public bool DatasetExplicit { get; set; }
     public string? ManifestPath { get; set; }
+    public string? ManifestDirectory { get; set; }
     public string? SuiteName { get; set; }
+    public bool SuiteExplicit { get; set; }
     public string? ModelsCsv { get; set; }
     public string? ConfigPath { get; set; }
     public LlmProviderType Provider { get; set; } = LlmProviderType.Ollama;
@@ -43,6 +46,7 @@ public sealed class RunCommandOptions
     public string? JudgeProviderDefaultEndpoint { get; set; }
     public string? JudgeEndpoint { get; set; }
     public string? OutputDirectory { get; set; }
+    public string? ResultsRoot { get; set; }
 }
 
 /// <summary>
@@ -77,17 +81,43 @@ public sealed class DatasetMergeCommandOptions
 }
 
 /// <summary>
+/// Parsed CLI options for <c>ncf-bench dataset build</c>.
+/// </summary>
+public sealed class DatasetBuildCommandOptions
+{
+    public string Suite { get; set; } = BenchmarkCliConstants.SuiteAll;
+    public string? ManifestDirectory { get; set; }
+    public string? RawDirectory { get; set; }
+    public string? OutputDirectory { get; set; }
+    public bool RefreshRaw { get; set; }
+    public bool NoDownload { get; set; }
+}
+
+/// <summary>
 /// Parsed CLI options for <c>ncf-bench dataset validate</c>.
 /// </summary>
 public sealed class DatasetValidateCommandOptions
 {
     public string DatasetPath { get; set; } = string.Empty;
+    public bool DatasetExplicit { get; set; }
     public string? ManifestPath { get; set; }
+    public bool ManifestExplicit { get; set; }
+    public string? ManifestDirectory { get; set; }
+    public string? SuiteName { get; set; }
+    public bool SuiteExplicit { get; set; }
     public BenchmarkProblemCategory? Category { get; set; }
+    public List<string> LanguageFilters { get; } = [];
     public List<string> FilterInstanceIds { get; } = [];
     public int? Limit { get; set; }
     public int Concurrency { get; set; } = 1;
     public bool VerifyWithTests { get; set; } = true;
+    public bool VerifyFlagExplicit { get; set; }
     public string? WorkspacesDirectory { get; set; }
     public bool? UseWslExt4Workspaces { get; set; }
+    public string? OutputDirectory { get; set; }
+    public string? ResumeFrom { get; set; }
+    public bool StopOnFailure { get; set; }
+    public string? BuildConfiguration { get; set; }
+    public bool WriteSummary { get; set; }
+    public string? RerunCommandPrefix { get; set; }
 }

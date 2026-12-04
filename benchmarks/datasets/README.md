@@ -9,7 +9,38 @@ This directory stores **pinned selection manifests** and **crafted NightCodeForg
 
 ## Importing External Implementation Datasets
 
-Large third-party Implementation patches and test suites are **not** committed to git. Materialize them locally under `~/.nightcodeforge/benchmarks/datasets/` using `ncf-bench dataset import`:
+Large third-party Implementation patches and test suites are **not** committed to git. Materialize them locally under `~/.nightcodeforge/benchmarks/datasets/` automatically via `ncf-bench dataset build` (or its thin platform wrappers, with zero Python, `jq`, or `curl` dependencies) or manually via `ncf-bench dataset import` + `merge`:
+
+### Automated Dataset Materialization (`ncf-bench dataset build`)
+
+`ncf-bench dataset build` downloads and caches upstream HuggingFace datasets (`swe-sharp-bench` CSV, `swebench-multilingual` Parquet, `swebench-verified` Parquet), converts them in pure managed C#, and imports + merges `v1-smoke.jsonl` and `v1-full.jsonl`:
+
+```powershell
+# Windows (PowerShell) — materialize both v1-smoke and v1-full
+.\benchmarks\build-datasets.ps1
+
+# Materialize only v1-smoke
+.\benchmarks\build-datasets.ps1 -Suite v1-smoke
+
+# Force re-download and reconversion of raw upstream files
+.\benchmarks\build-datasets.ps1 -RefreshRaw
+
+# Offline rebuild from already-cached raw JSONLs
+.\benchmarks\build-datasets.ps1 -NoDownload -NoBuild
+```
+
+```bash
+# Linux / macOS (Bash) or direct CLI
+./benchmarks/build-datasets.sh
+./benchmarks/build-datasets.sh --suite v1-smoke
+./benchmarks/build-datasets.sh --refresh-raw
+./benchmarks/build-datasets.sh --no-download --no-build
+
+# Or directly via ncf-bench:
+ncf-bench dataset build --suite all
+```
+
+### Manual Import (`ncf-bench dataset import`)
 
 ```bash
 # C# / .NET (SWE-Sharp-Bench)

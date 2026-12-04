@@ -88,6 +88,9 @@ public static class BenchmarkPaths
 {
     public const string DefaultRootSubdir = "benchmarks";
     public const string DatasetsSubdir = "datasets";
+    public const string RawDatasetsSubdir = "raw";
+    public const string ResultsSubdir = "results";
+    public const string ValidationsSubdir = "validations";
     public const string ReposCacheSubdir = "repos";
     public const string WorkspacesSubdir = "workspaces";
     public const string TranscriptsSubdir = "transcripts";
@@ -95,6 +98,8 @@ public static class BenchmarkPaths
     public const string PredictionsFileName = "predictions.jsonl";
     public const string ResultsFileName = "results.json";
     public const string SummaryFileName = "summary.md";
+    public const string ValidationLogFileName = "validation.log";
+    public const string ValidationSummaryJsonFileName = "summary.json";
     public const string DocsTasksPrefix = "docs/tasks/";
     public const string ContainerResultsDir = "/workspace/.ncf-bench-results";
     public const string TrxFileName = "results.trx";
@@ -102,6 +107,12 @@ public static class BenchmarkPaths
     public const string BenchmarkResultDirRelative = ".ncf-bench-results";
     public const string GitEmail = "benchmark@nightcodeforge.local";
     public const string GitUserName = "NightCodeForge Benchmark";
+
+    public static string GetDefaultBenchmarkRoot() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".nightcodeforge",
+            DefaultRootSubdir);
 }
 
 /// <summary>

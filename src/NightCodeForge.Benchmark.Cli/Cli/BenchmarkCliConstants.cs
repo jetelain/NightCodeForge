@@ -17,6 +17,7 @@ public static class BenchmarkCliConstants
     public const int ExitSuccess = 0;
     public const int ExitFailure = 1;
     public const int ExitUsageError = 2;
+    public const int DatasetDownloadTimeoutMinutes = 10;
 
     public const string CommandRun = "run";
     public const string CommandReport = "report";
@@ -27,6 +28,7 @@ public static class BenchmarkCliConstants
     public const string SubCommandImport = "import";
     public const string SubCommandMerge = "merge";
     public const string SubCommandValidate = "validate";
+    public const string SubCommandBuild = "build";
 
     public const string FlagHelp = "--help";
     public const string FlagHelpShort = "-h";
@@ -60,6 +62,17 @@ public static class BenchmarkCliConstants
     public const string OptionSource = "--source";
     public const string OptionInput = "--input";
     public const string OptionManifest = "--manifest";
+    public const string OptionManifestDir = "--manifest-dir";
+    public const string OptionRawDir = "--raw-dir";
+    public const string OptionOutDir = "--out-dir";
+    public const string OptionRefreshRaw = "--refresh-raw";
+    public const string OptionNoDownload = "--no-download";
+    public const string OptionLanguage = "--language";
+    public const string OptionStopOnFailure = "--stop-on-failure";
+    public const string OptionConfiguration = "--configuration";
+    public const string OptionWriteSummary = "--write-summary";
+    public const string OptionRerunPrefix = "--rerun-prefix";
+    public const string OptionResultsRoot = "--results-root";
     public const string OptionWorkspacesDir = "--workspaces-dir";
     public const string OptionWslWorkspaces = "--wsl-workspaces";
     public const string OptionNoWslWorkspaces = "--no-wsl-workspaces";
@@ -87,4 +100,8 @@ public static class BenchmarkCliConstants
     public const string FormatMarkdown = "markdown";
     public const string FormatAscii = "ascii";
     public const string FormatJson = "json";
+
+    public const string SuiteAll = "all";
+    public const string SuiteV1Smoke = "v1-smoke";
+    public const string SuiteV1Full = "v1-full";
 }

@@ -80,17 +80,85 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
             cancellationToken).ConfigureAwait(false);
         var selected = FilterInstances(allInstances, datasetPath, instanceIdFilter, limit);
 
-        var results = new BenchmarkInstanceValidationResult[selected.Count];
+        return await ValidateInstancesAsync(
+            datasetPath,
+            selected,
+            categoryOverride,
+            verifyWithTests,
+            concurrency,
+            stopOnFailure: false,
+            progressCallback,
+            onInstanceCompleted: null,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<BenchmarkDatasetValidationReport> ValidateInstancesAsync(
+        string datasetPath,
+        IReadOnlyList<BenchmarkInstance> instances,
+        BenchmarkProblemCategory? categoryOverride,
+        bool verifyWithTests,
+        int concurrency,
+        bool stopOnFailure,
+        Action<string>? progressCallback,
+        Action<BenchmarkInstanceValidationResult>? onInstanceCompleted,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(instances);
+        if (string.IsNullOrWhiteSpace(datasetPath))
+        {
+            throw new BenchmarkDatasetException("Dataset path cannot be empty.", datasetPath);
+        }
+
+        if (concurrency <= 0)
+        {
+            throw new BenchmarkDatasetException("Validation concurrency must be greater than zero.", datasetPath);
+        }
+
+        if (instances.Count == 0)
+        {
+            return new BenchmarkDatasetValidationReport
+            {
+                DatasetPath = Path.GetFullPath(datasetPath),
+                Results = Array.Empty<BenchmarkInstanceValidationResult>()
+            };
+        }
+
+        object progressLock = new();
+        void ReportProgress(string message)
+        {
+            if (progressCallback == null)
+            {
+                return;
+            }
+
+            lock (progressLock)
+            {
+                progressCallback(message);
+            }
+        }
+
+        var results = new BenchmarkInstanceValidationResult?[instances.Count];
+        int stopRequested = 0;
         using var gate = new SemaphoreSlim(concurrency, concurrency);
-        var tasks = selected.Select(async (instance, index) =>
+        var tasks = instances.Select(async (instance, index) =>
         {
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (stopOnFailure && Volatile.Read(ref stopRequested) != 0)
+                {
+                    return;
+                }
+
                 var category = instance.ResolveEffectiveCategory(categoryOverride);
                 var result = await ValidateInstanceAsync(instance, category, verifyWithTests, cancellationToken).ConfigureAwait(false);
                 results[index] = result;
+
+                if (stopOnFailure && !result.Passed)
+                {
+                    Interlocked.Exchange(ref stopRequested, 1);
+                }
 
                 var statusTag = result.Passed ? BenchmarkDatasetConstants.StatusPass : BenchmarkDatasetConstants.StatusFail;
                 var detail = result.Passed ? result.Summary : result.ErrorMessage;
@@ -99,6 +167,14 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 {
                     _logger.LogWarning("Dataset hygiene warning for '{InstanceId}': {Warning}", result.InstanceId, warning);
                     ReportProgress($"[{BenchmarkDatasetConstants.StatusWarn}] {result.InstanceId}: {warning}");
+                }
+
+                if (onInstanceCompleted != null)
+                {
+                    lock (progressLock)
+                    {
+                        onInstanceCompleted(result);
+                    }
                 }
             }
             finally
@@ -112,7 +188,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
         return new BenchmarkDatasetValidationReport
         {
             DatasetPath = Path.GetFullPath(datasetPath),
-            Results = results
+            Results = results.Where(r => r != null).Select(r => r!).ToList()
         };
     }
 
@@ -182,6 +258,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                     InstanceId = instance.InstanceId,
                     Category = category,
                     Language = instance.Language,
+                    Repo = instance.Repo,
                     Passed = false,
                     ErrorMessage = preflightError,
                     DurationMs = sw.ElapsedMilliseconds,
@@ -205,6 +282,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 InstanceId = instance.InstanceId,
                 Category = category,
                 Language = instance.Language,
+                Repo = instance.Repo,
                 Passed = passed,
                 Summary = summary,
                 ErrorMessage = error,
@@ -225,6 +303,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
                 InstanceId = instance.InstanceId,
                 Category = category,
                 Language = instance.Language,
+                Repo = instance.Repo,
                 Passed = false,
                 ErrorMessage = ex.Message,
                 DurationMs = sw.ElapsedMilliseconds,
