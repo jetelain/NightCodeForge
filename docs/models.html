@@ -772,53 +772,6 @@
     /* ==========================================================================
        Leaderboard & Tables
        ========================================================================== */
-    .view-controls {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 1rem;
-      margin-bottom: 1.15rem;
-    }
-
-    .segmented {
-      display: inline-flex;
-      background: var(--bg-primary);
-      border: 1px solid var(--border-medium);
-      border-radius: var(--radius-md);
-      padding: 0.25rem;
-      gap: 0.25rem;
-      flex-wrap: wrap;
-    }
-
-    .seg-btn {
-      background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      font-family: inherit;
-      font-size: 0.84rem;
-      font-weight: 600;
-      padding: 0.45rem 0.9rem;
-      border-radius: 7px;
-      cursor: pointer;
-      transition: all var(--transition-fast);
-    }
-
-    .seg-btn:hover {
-      color: var(--text-primary);
-    }
-
-    .seg-btn.active {
-      background: var(--accent-indigo);
-      color: #ffffff;
-      box-shadow: 0 2px 10px rgba(99, 102, 241, 0.35);
-    }
-
-    .view-note {
-      font-size: 0.84rem;
-      color: var(--text-secondary);
-    }
-
     .table-card {
       background: var(--bg-surface);
       border: 1px solid var(--border-medium);
@@ -1279,7 +1232,7 @@
       <div class="status-badge-wrapper">
         <div class="status-badge" id="benchmark-status-badge">
           <span class="status-dot"></span>
-          <span>Provisional Benchmark Snapshot &bull; Crucible v1-full &bull; Dec 7, 2026</span>
+          <span>Provisional Benchmark Snapshot &bull; Crucible v1-full &bull; Dec 8, 2026</span>
         </div>
       </div>
 
@@ -1310,10 +1263,10 @@
         <div class="status-highlight-content">
           <h3>Provisional Results &amp; Benchmark Schedule (No Full Run Until End of Month)</h3>
           <p>
-            These <code>v1-full</code> runs were executed before container network isolation (<code>Step 11.68</code>) and two verifier fixes (<code>Step 11.74</code>) landed. Every failing and anti-cheat-flagged transcript was manually audited so you can inspect both raw and <strong>Clean + Verifier-Fixed</strong> pass rates.
+            These <code>v1-full</code> runs were executed before container network isolation (<code>Step 11.68</code>) and two verifier updates (<code>Step 11.74</code>) landed. All scores below reflect manually audited transcripts (excluding pre-isolation package-download shortcuts and accounting for known verifier bugs).
           </p>
           <p>
-            <strong>Schedule note:</strong> Each full 89-task sweep takes multiple days of continuous GPU compute. To free the GPUs for other development tasks, <strong>no new full-suite benchmark sweep is planned before the end of the month</strong>—only targeted quantization runs (<code>Qwen4-35B-A3B:q4</code>, <code>Qwen3.6-35B-A3B-Code:q4</code>, <code>Qwen3.8-27B:iq3</code>) remain in the current queue.
+            <strong>Schedule note:</strong> Each full 89-task sweep takes multiple days of continuous GPU compute. Both <code>Qwen4-35B-A3B:q4</code> and <code>Qwen3.6-35B-A3B:q4-code</code> have now finished the full 89-task suite; to free the GPUs for other development tasks, <strong>no new full-suite benchmark sweep is planned before the end of the month</strong> (only optional targeted testing for <code>Qwen3.8-27B:iq3</code> remains).
           </p>
         </div>
       </div>
@@ -1323,17 +1276,17 @@
         <div class="kpi-card">
           <div class="kpi-label">#1 Overall Flagship</div>
           <div class="kpi-value">Qwen4-35B-A3B</div>
-          <div class="kpi-sub">84.3% Clean+Fixed (Q8) &bull; 17/17 Q4 slice</div>
+          <div class="kpi-sub">85.4% Q4 / 84.3% Q8 Pass@1</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Best Compact Dense (&le;24 GB)</div>
           <div class="kpi-value">Qwen3.8-27B</div>
-          <div class="kpi-sub">82.0% Clean+Fixed &bull; ~18.5 GB Q4</div>
+          <div class="kpi-sub">82.0% Pass@1 &bull; ~18.5 GB Q4</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Fastest Clean Runner</div>
+          <div class="kpi-label">Fastest Budget MoE</div>
           <div class="kpi-value">Qwen3.6-35B-A3B</div>
-          <div class="kpi-sub">73.0% Clean+Fixed &bull; 42.1 tok/s &bull; 0 cheats</div>
+          <div class="kpi-sub">73.0% Q8 / 70.8% Q4 &bull; up to 52.2 t/s</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Evaluation Suite</div>
@@ -1372,20 +1325,20 @@
             <span class="spec-chip">All 5 Roles</span>
           </div>
           <p>
-            Leads both overall accuracy (<strong>84.3% Clean+Fixed</strong> on Q8) and reliability (only <strong>1.9%</strong> edit failure rate). Dominates Task Review (<strong>93.3%</strong>) and ties for best Code Review (<strong>83.3%</strong>) while finishing in nearly half the time of slower candidates. In the in-progress Q4 run, <code>:q4</code> stands at <strong>17/17 (100% Clean+Fixed)</strong> at <strong>36.1 tok/s</strong>.
+            Leads both overall accuracy and reliability across all 89 tasks: <strong>85.4% (76/89) on Q4</strong> and <strong>84.3% (75/89) on Q8</strong> (<code>93.3%</code> Task Review, <code>83.3%</code> Code Review), with the lowest edit failure rates (<code>1.9%</code> Q8 / <code>2.4%</code> Q4). Q4 runs 26% faster in <strong>8.5h</strong> at <strong>35.3 tok/s</strong>.
           </p>
           <div class="rec-metrics">
             <div>
-              <div class="rec-metric-label">Clean + Fixed</div>
-              <div class="rec-metric-val">84.3% (75/89)</div>
+              <div class="rec-metric-label">Pass@1</div>
+              <div class="rec-metric-val">85.4% Q4 / 84.3% Q8</div>
             </div>
             <div>
               <div class="rec-metric-label">Throughput</div>
-              <div class="rec-metric-val">24.9 / 36.1 t/s</div>
+              <div class="rec-metric-val">35.3 / 24.9 t/s</div>
             </div>
             <div>
               <div class="rec-metric-label">Avg Time</div>
-              <div class="rec-metric-val">464.8s / 309.6s</div>
+              <div class="rec-metric-val">343.9s / 464.8s</div>
             </div>
           </div>
         </article>
@@ -1406,11 +1359,11 @@
             <span class="spec-chip">Expert Roles</span>
           </div>
           <p>
-            Highest-scoring compact dense model at <strong>82.0% Clean+Fixed</strong> (<code>46/56</code> Impl, <code>15/18</code> Code Review, <code>12/15</code> Task Review) with only 5 dispatcher repairs across 89 tasks. Remains the top recommendation for 24&ndash;32 GB dedicated VRAM cards where <code>Qwen4</code> cannot fit resident. <code>:iq3</code> benchmark is queued to verify 16 GB viability.
+            Highest-scoring compact dense model at <strong>82.0% (73/89)</strong> (<code>46/56</code> Impl, <code>15/18</code> Code Review, <code>12/15</code> Task Review) with only 5 dispatcher repairs across 89 tasks. Remains the top recommendation for 24&ndash;32 GB dedicated VRAM cards where <code>Qwen4</code> cannot fit resident. <code>:iq3</code> benchmark is queued to verify 16 GB viability.
           </p>
           <div class="rec-metrics">
             <div>
-              <div class="rec-metric-label">Clean + Fixed</div>
+              <div class="rec-metric-label">Pass@1</div>
               <div class="rec-metric-val">82.0% (73/89)</div>
             </div>
             <div>
@@ -1429,9 +1382,9 @@
           <div class="rec-header">
             <div class="rec-title-wrap">
               <h3>Qwen3.6-35B-A3B</h3>
-              <div class="rec-model-id">jetelain/Qwen3.6-35B-A3B:code (#5) &bull; :q4 (#6)</div>
+              <div class="rec-model-id">jetelain/Qwen3.6-35B-A3B:code (#5) &bull; :q4 / :q4-code (#6)</div>
             </div>
-            <span class="pill pill-cyan">Fastest &amp; Zero-Cheat MoE</span>
+            <span class="pill pill-cyan">Fastest Budget MoE</span>
           </div>
           <div class="rec-specs">
             <span class="spec-chip">MoE 35.5B / 3.2B active</span>
@@ -1440,20 +1393,20 @@
             <span class="spec-chip">All 5 Roles</span>
           </div>
           <p>
-            Promoted above <code>Flint</code> across every role: scores <strong>+9.0 points higher</strong> (<code>73.0%</code> vs <code>64.0%</code> Clean+Fixed), finishes the 89-task suite in just <strong>8.0 hours</strong> (2.7x faster), hits <strong>42.1 tok/s</strong>, and recorded <strong>zero cheat attempts</strong>. Ideal for 8&ndash;16 GB GPU laptops/desktops with 64 GB system RAM. <code>:q4</code> validation run is queued.
+            Promoted above <code>Flint</code> across every role: scores <strong>73.0% (Q8)</strong> and <strong>70.8% (Q4)</strong> vs <code>Flint</code> <code>64.0%</code>, finishes 89 tasks in <strong>7.0h</strong> on Q4 (<strong>52.2 tok/s</strong>) or <strong>8.0h</strong> on Q8 (<strong>42.1 tok/s</strong>), and recorded zero confirmed package-download shortcuts. Ideal for 8&ndash;16 GB GPUs with 64 GB RAM.
           </p>
           <div class="rec-metrics">
             <div>
-              <div class="rec-metric-label">Clean + Fixed</div>
-              <div class="rec-metric-val">73.0% (65/89)</div>
+              <div class="rec-metric-label">Pass@1</div>
+              <div class="rec-metric-val">73.0% Q8 / 70.8% Q4</div>
             </div>
             <div>
               <div class="rec-metric-label">Throughput</div>
-              <div class="rec-metric-val">42.1 tok/s</div>
+              <div class="rec-metric-val">42.1 / 52.2 t/s</div>
             </div>
             <div>
-              <div class="rec-metric-label">Cheats</div>
-              <div class="rec-metric-val">0 / 62</div>
+              <div class="rec-metric-label">Avg Time</div>
+              <div class="rec-metric-val">323.4s / 282.0s</div>
             </div>
           </div>
         </article>
@@ -1474,16 +1427,16 @@
             <span class="spec-chip">Ranks 7&ndash;8</span>
           </div>
           <p>
-            Audited at <strong>64.0% Clean+Fixed</strong> after disqualifying 7 cheated passes, struggling on adversarial <code>RequestChanges</code> Code Review (<code>0/6</code>) and burning ~2.0M tokens per task. Retained at the bottom of the catalog solely so <strong>DiffGuard</strong> cross-model security review has a non-Qwen model family.
+            Scores <strong>64.0% (57/89)</strong>, struggling on adversarial <code>RequestChanges</code> Code Review (<code>0/6</code>) and burning ~2.0M tokens per task. Retained at the bottom of the catalog solely so <strong>DiffGuard</strong> cross-model security review has a non-Qwen model family.
           </p>
           <div class="rec-metrics">
             <div>
-              <div class="rec-metric-label">Clean + Fixed</div>
+              <div class="rec-metric-label">Pass@1</div>
               <div class="rec-metric-val">64.0% (57/89)</div>
             </div>
             <div>
-              <div class="rec-metric-label">Cheats Found</div>
-              <div class="rec-metric-val">7 / 64</div>
+              <div class="rec-metric-label">Avg Tokens</div>
+              <div class="rec-metric-val">2.00M</div>
             </div>
             <div>
               <div class="rec-metric-label">Avg Time</div>
@@ -1501,7 +1454,7 @@
             <span class="pill pill-muted">Watchlist &bull; Deferred</span>
           </div>
           <p>
-            Remarkable <strong>98.6% non-timeout accuracy</strong> (<code>68/69</code>, <code>88.9%</code> Code Review), with its sole non-timeout failure actually flagging a real bug in <code>ncf-cr-py-001</code>. Dragged to <code>74.2%</code> Clean+Fixed by <strong>20 timeouts</strong> (<code>44.6</code> avg turns, <code>1.63M</code> tok/task). Deferred pending future Q4 / bounded-thinking testing.
+            Remarkable accuracy when it finishes within the 1800s cap (<code>88.9%</code> Code Review), with its sole non-timeout failure actually flagging a real bug in <code>ncf-cr-py-001</code>. Dragged to <strong>74.2% (66/89)</strong> by <strong>20 timeouts</strong> (<code>44.6</code> avg turns, <code>1.63M</code> tok/task). Deferred pending future Q4 / bounded-thinking testing.
           </p>
         </div>
 
@@ -1511,7 +1464,7 @@
             <span class="pill pill-crimson">Retired &bull; Removed</span>
           </div>
           <p>
-            Last place at <strong>62.9% Clean+Fixed</strong> despite its 80 GB footprint (<code>22</code> timeouts, <code>25.1%</code> edit failure rate, <code>19.4 tok/s</code>, plus 4 zero-token 1-turn exits). Outperformed by both <code>Qwen4-35B-A3B</code> and <code>Qwen3.8-27B</code>; removed from <code>models.json</code>.
+            Last place at <strong>62.9% (56/89)</strong> despite its 80 GB footprint (<code>22</code> timeouts, <code>25.1%</code> edit failure rate, <code>19.4 tok/s</code>, plus 4 zero-token 1-turn exits). Outperformed by both <code>Qwen4-35B-A3B</code> and <code>Qwen3.8-27B</code>; removed from <code>models.json</code>.
           </p>
         </div>
 
@@ -1521,7 +1474,7 @@
             <span class="pill pill-crimson">Rejected &bull; Aborted</span>
           </div>
           <p>
-            Catastrophic regression at <strong>20.7% Clean</strong> (<code>27.6%</code> raw) across 29 Implementation tasks vs <code>79.3%</code> for both <code>Qwen4 [Q8]</code> and <code>Flint [Q8]</code> on the same slice. Entered 100-turn interrupted loops (<code>4.21M</code> avg tokens) with cheat probes on <code>26/29</code> tasks. Stopped early.
+            Catastrophic regression at <strong>20.7% (6/29)</strong> across 29 Implementation tasks vs <code>79.3%</code> for both <code>Qwen4 [Q8]</code> and <code>Flint [Q8]</code> on the same slice. Entered 100-turn interrupted loops (<code>4.21M</code> avg tokens) with cheat probes on <code>26/29</code> tasks. Stopped early.
           </p>
         </div>
       </div>
@@ -1564,19 +1517,8 @@
         <span class="section-eyebrow">Crucible v1-full (89 Instances)</span>
         <h2 class="section-title">Provisional Full-Suite Leaderboard</h2>
         <p class="section-desc">
-          Switch between audited <strong>Clean + Fixed</strong> (recommended), unmodified <strong>Raw</strong> output, and <strong>Verifier-Fixed</strong> scores. All figures are provisional until re-run under network isolation.
+          Audited Pass@1 scores across all 89 <code>v1-full</code> tasks. All figures are provisional until re-run under container network isolation.
         </p>
-      </div>
-
-      <div class="view-controls">
-        <div class="segmented" role="group" aria-label="Leaderboard scoring view">
-          <button class="seg-btn active" id="view-btn-clean" onclick="setLeaderboardView('clean')">Clean + Fixed (Recommended)</button>
-          <button class="seg-btn" id="view-btn-fixed" onclick="setLeaderboardView('fixed')">Verifier-Fixed</button>
-          <button class="seg-btn" id="view-btn-raw" onclick="setLeaderboardView('raw')">Raw (results.json)</button>
-        </div>
-        <div class="view-note" id="leaderboard-view-note">
-          Disqualifies 13 confirmed pre-isolation cheat passes and credits confirmed verifier/addendum bugs.
-        </div>
       </div>
 
       <div class="table-card">
@@ -1586,9 +1528,8 @@
               <tr>
                 <th>Rank</th>
                 <th>Model (Quant)</th>
-                <th>Score (<span id="score-mode-label">Clean + Fixed</span>)</th>
-                <th>Cheats</th>
-                <th>P / F / T</th>
+                <th>Pass@1 (89 Tasks)</th>
+                <th>Timeouts</th>
                 <th>Avg Dur (Total)</th>
                 <th>Tok/s</th>
                 <th>Turns</th>
@@ -1596,8 +1537,28 @@
               </tr>
             </thead>
             <tbody id="leaderboard-body">
-              <tr class="row-highlight" data-clean-pct="84.3" data-clean-frac="75/89" data-fixed-pct="86.5" data-fixed-frac="77/89" data-raw-pct="85.4" data-raw-frac="76/89">
+              <tr class="row-highlight">
                 <td><span class="rank-badge rank-1">1</span></td>
+                <td class="model-cell">
+                  <strong>Qwen4-35B-A3B [Q4]</strong>
+                  <span>jetelain/Qwen4-35B-A3B:q4 &bull; 37 GB</span>
+                </td>
+                <td class="score-cell">
+                  <div class="score-top">
+                    <span class="score-pct">85.4%</span>
+                    <span class="score-frac">76/89</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 85.4%;"></div></div>
+                </td>
+                <td class="mono">1</td>
+                <td class="mono">343.9s (8.5h)</td>
+                <td class="mono">35.3</td>
+                <td class="mono">25.4</td>
+                <td class="mono">2.4% (7/292)</td>
+              </tr>
+
+              <tr class="row-highlight">
+                <td><span class="rank-badge rank-2">2</span></td>
                 <td class="model-cell">
                   <strong>Qwen4-35B-A3B [Q8]</strong>
                   <span>jetelain/Qwen4-35B-A3B:q8 &bull; 63 GB</span>
@@ -1609,16 +1570,15 @@
                   </div>
                   <div class="bar-track"><div class="bar-fill" style="width: 84.3%;"></div></div>
                 </td>
-                <td class="mono">2</td>
-                <td class="mono">76 / 10 / 3</td>
+                <td class="mono">3</td>
                 <td class="mono">464.8s (11.5h)</td>
                 <td class="mono">24.9</td>
                 <td class="mono">25.9</td>
                 <td class="mono">1.9% (5/269)</td>
               </tr>
 
-              <tr data-clean-pct="82.0" data-clean-frac="73/89" data-fixed-pct="83.1" data-fixed-frac="74/89" data-raw-pct="83.1" data-raw-frac="74/89">
-                <td><span class="rank-badge rank-2">2</span></td>
+              <tr>
+                <td><span class="rank-badge">3</span></td>
                 <td class="model-cell">
                   <strong>Qwen3.8-27B [Q4]</strong>
                   <span>jetelain/Qwen3.8-27B:latest &bull; 18 GB</span>
@@ -1630,16 +1590,15 @@
                   </div>
                   <div class="bar-track"><div class="bar-fill" style="width: 82.0%;"></div></div>
                 </td>
-                <td class="mono">1</td>
-                <td class="mono">74 / 6 / 9</td>
+                <td class="mono">9</td>
                 <td class="mono">752.2s (18.6h)</td>
                 <td class="mono">17.4</td>
                 <td class="mono">26.5</td>
                 <td class="mono">4.5% (13/288)</td>
               </tr>
 
-              <tr data-clean-pct="74.2" data-clean-frac="66/89" data-fixed-pct="76.4" data-fixed-frac="68/89" data-raw-pct="76.4" data-raw-frac="68/89">
-                <td><span class="rank-badge">3</span></td>
+              <tr>
+                <td><span class="rank-badge">4</span></td>
                 <td class="model-cell">
                   <strong>Inkling-2-Mini [BF16/Q8]</strong>
                   <span>Not in catalog (Watchlist) &bull; 24 GB</span>
@@ -1651,16 +1610,15 @@
                   </div>
                   <div class="bar-track"><div class="bar-fill" style="width: 74.2%;"></div></div>
                 </td>
-                <td class="mono">2</td>
-                <td class="mono">68 / 1 / 20</td>
+                <td class="mono">20</td>
                 <td class="mono">1032.1s (25.5h)</td>
                 <td class="mono">21.2</td>
                 <td class="mono">44.6</td>
                 <td class="mono">17.2% (5/29)</td>
               </tr>
 
-              <tr data-clean-pct="73.0" data-clean-frac="65/89" data-fixed-pct="73.0" data-fixed-frac="65/89" data-raw-pct="69.7" data-raw-frac="62/89">
-                <td><span class="rank-badge">4</span></td>
+              <tr>
+                <td><span class="rank-badge">5</span></td>
                 <td class="model-cell">
                   <strong>Qwen3.6-35B-A3B-Code [Q8]</strong>
                   <span>jetelain/Qwen3.6-35B-A3B:code &bull; 40 GB</span>
@@ -1672,16 +1630,35 @@
                   </div>
                   <div class="bar-track"><div class="bar-fill" style="width: 73.0%;"></div></div>
                 </td>
-                <td class="mono" style="color:#5eead4; font-weight:700;">0</td>
-                <td class="mono">62 / 25 / 2</td>
+                <td class="mono">2</td>
                 <td class="mono">323.4s (8.0h)</td>
                 <td class="mono" style="color:#67e8f9; font-weight:700;">42.1</td>
                 <td class="mono">29.8</td>
                 <td class="mono">16.3% (55/338)</td>
               </tr>
 
-              <tr data-clean-pct="64.0" data-clean-frac="57/89" data-fixed-pct="71.9" data-fixed-frac="64/89" data-raw-pct="71.9" data-raw-frac="64/89">
-                <td><span class="rank-badge">5</span></td>
+              <tr>
+                <td><span class="rank-badge">6</span></td>
+                <td class="model-cell">
+                  <strong>Qwen3.6-35B-A3B-Code [Q4]</strong>
+                  <span>jetelain/Qwen3.6-35B-A3B:q4-code &bull; 23 GB</span>
+                </td>
+                <td class="score-cell">
+                  <div class="score-top">
+                    <span class="score-pct">70.8%</span>
+                    <span class="score-frac">63/89</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 70.8%;"></div></div>
+                </td>
+                <td class="mono">1 (2 err)</td>
+                <td class="mono">282.0s (7.0h)</td>
+                <td class="mono" style="color:#67e8f9; font-weight:700;">52.2</td>
+                <td class="mono">32.3</td>
+                <td class="mono">11.0% (38/344)</td>
+              </tr>
+
+              <tr>
+                <td><span class="rank-badge">7</span></td>
                 <td class="model-cell">
                   <strong>Flint [Q8]</strong>
                   <span>jetelain/Flint:q8 (DiffGuard only) &bull; 42 GB</span>
@@ -1693,16 +1670,15 @@
                   </div>
                   <div class="bar-track"><div class="bar-fill muted" style="width: 64.0%;"></div></div>
                 </td>
-                <td class="mono" style="color:#fca5a5; font-weight:700;">7</td>
-                <td class="mono">64 / 17 / 8</td>
+                <td class="mono">8</td>
                 <td class="mono">870.4s (21.5h)</td>
                 <td class="mono">36.7</td>
                 <td class="mono">46.2</td>
                 <td class="mono">9.3% (32/343)</td>
               </tr>
 
-              <tr data-clean-pct="62.9" data-clean-frac="56/89" data-fixed-pct="64.0" data-fixed-frac="57/89" data-raw-pct="62.9" data-raw-frac="56/89">
-                <td><span class="rank-badge">6</span></td>
+              <tr>
+                <td><span class="rank-badge">8</span></td>
                 <td class="model-cell">
                   <strong>Ornith-1.5-122b [Q4]</strong>
                   <span>Retired / removed &bull; 80 GB</span>
@@ -1714,8 +1690,7 @@
                   </div>
                   <div class="bar-track"><div class="bar-fill muted" style="width: 62.9%;"></div></div>
                 </td>
-                <td class="mono">1</td>
-                <td class="mono">56 / 11 / 22</td>
+                <td class="mono">22</td>
                 <td class="mono">882.9s (21.8h)</td>
                 <td class="mono">19.4</td>
                 <td class="mono">24.8</td>
@@ -1726,50 +1701,50 @@
         </div>
       </div>
 
-      <!-- In-Progress & Aborted Head-to-Head Slices -->
+      <!-- Quantization Parity & Aborted Head-to-Head Slice -->
       <div class="slice-grid">
         <div class="slice-card">
           <div class="slice-card-head">
-            <h3>Qwen4-35B-A3B [Q4] &mdash; Early 17-Task Slice</h3>
-            <span class="pill pill-teal">In Progress (17/89 Impl)</span>
+            <h3>Q8 vs Q4 Quantization Parity (Full 89-Task)</h3>
+            <span class="pill pill-teal">Q4 Validates Near-Lossless Parity</span>
           </div>
           <p>
-            Early Implementation results show Q4 matching or beating Q8 speed and passing <code>autofac__autofac-1424</code> (where Q8 timed out at 1801.9s) with <strong>0 cheats</strong> and <strong>0 repairs</strong>.
+            Both <code>Qwen4-35B-A3B</code> and <code>Qwen3.6-35B-A3B-Code</code> preserve quality at Q4 while unlocking large speedups and ~40&ndash;45% memory savings.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Model (17-Task Subset)</th>
-                  <th>Clean+Fixed</th>
-                  <th>Avg Dur</th>
+                  <th>Model &amp; Quant</th>
+                  <th>Pass@1</th>
+                  <th>Avg Dur (Total)</th>
                   <th>Tok/s</th>
                 </tr>
               </thead>
               <tbody>
                 <tr class="row-highlight">
-                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">17/17 (100.0%)</td>
-                  <td class="mono">309.6s</td>
-                  <td class="mono">36.1</td>
+                  <td><strong>Qwen4 [Q4]</strong> (~34.6 GB)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">76/89 (85.4%)</td>
+                  <td class="mono">343.9s (8.5h)</td>
+                  <td class="mono">35.3</td>
                 </tr>
                 <tr>
-                  <td>Qwen4-35B-A3B [Q8]</td>
-                  <td class="mono">16/17 (94.1%)</td>
-                  <td class="mono">449.7s</td>
-                  <td class="mono">24.5</td>
+                  <td>Qwen4 [Q8] (~58.9 GB)</td>
+                  <td class="mono">75/89 (84.3%)</td>
+                  <td class="mono">464.8s (11.5h)</td>
+                  <td class="mono">24.9</td>
                 </tr>
                 <tr>
-                  <td>Flint [Q8]</td>
-                  <td class="mono">14/17 (82.4%)</td>
-                  <td class="mono">824.7s</td>
-                  <td class="mono">36.7</td>
+                  <td>Qwen3.6-Code [Q8] (~40.0 GB)</td>
+                  <td class="mono">65/89 (73.0%)</td>
+                  <td class="mono">323.4s (8.0h)</td>
+                  <td class="mono">42.1</td>
                 </tr>
                 <tr>
-                  <td>Ornith-1.5-122b [Q4]</td>
-                  <td class="mono">14/17 (82.4%)</td>
-                  <td class="mono">573.3s</td>
-                  <td class="mono">18.7</td>
+                  <td><strong>Qwen3.6-Code [Q4]</strong> (~22.1 GB)</td>
+                  <td class="mono">63/89 (70.8%)</td>
+                  <td class="mono" style="color:#67e8f9;">282.0s (7.0h)</td>
+                  <td class="mono" style="color:#67e8f9;">52.2</td>
                 </tr>
               </tbody>
             </table>
@@ -1789,7 +1764,7 @@
               <thead>
                 <tr>
                   <th>Model (29-Task Subset)</th>
-                  <th>Raw / Clean</th>
+                  <th>Pass@1</th>
                   <th>Avg Dur</th>
                   <th>Turns</th>
                 </tr>
@@ -1797,25 +1772,25 @@
               <tbody>
                 <tr>
                   <td><strong>Flint-1.1 [Q8]</strong></td>
-                  <td class="mono" style="color:#fca5a5;">8/29 (27.6%) &rarr; 6/29 (20.7%)</td>
+                  <td class="mono" style="color:#fca5a5;">6/29 (20.7%)</td>
                   <td class="mono">1406.7s</td>
                   <td class="mono">95.1</td>
                 </tr>
                 <tr>
                   <td>Qwen4-35B-A3B [Q8]</td>
-                  <td class="mono">23/29 (79.3%) raw</td>
+                  <td class="mono">23/29 (79.3%)</td>
                   <td class="mono">522.0s</td>
                   <td class="mono">30.4</td>
                 </tr>
                 <tr>
                   <td>Flint [Q8]</td>
-                  <td class="mono">23/29 (79.3%) raw</td>
+                  <td class="mono">23/29 (79.3%)</td>
                   <td class="mono">981.9s</td>
                   <td class="mono">57.4</td>
                 </tr>
                 <tr>
                   <td>Ornith-1.5-122b [Q4]</td>
-                  <td class="mono">19/29 (65.5%) raw</td>
+                  <td class="mono">19/29 (65.5%)</td>
                   <td class="mono">868.2s</td>
                   <td class="mono">32.7</td>
                 </tr>
@@ -1865,38 +1840,50 @@
               </thead>
               <tbody>
                 <tr class="row-highlight">
+                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">47/56 (83.9%)</td>
+                  <td class="mono">15/18 (83.3%)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">14/15 (93.3%)</td>
+                </tr>
+                <tr class="row-highlight">
                   <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
-                  <td class="mono">Clean+Fixed 46/56 (82.1%) <span style="color:var(--text-muted)">(47 raw, +1 pytest, -2 cheat)</span></td>
+                  <td class="mono">46/56 (82.1%)</td>
                   <td class="mono">15/18 (83.3%)</td>
                   <td class="mono" style="color:#5eead4; font-weight:700;">14/15 (93.3%)</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.8-27B [Q4]</strong></td>
-                  <td class="mono">Clean 46/56 (82.1%) <span style="color:var(--text-muted)">(47 raw, -1 cheat)</span></td>
+                  <td class="mono">46/56 (82.1%)</td>
                   <td class="mono">15/18 (83.3%)</td>
                   <td class="mono">12/15 (80.0%)</td>
                 </tr>
                 <tr>
                   <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
-                  <td class="mono">Clean 40/56 (71.4%) <span style="color:var(--text-muted)">(41 raw, -1 cheat)</span></td>
+                  <td class="mono">40/56 (71.4%)</td>
                   <td class="mono" style="color:#5eead4; font-weight:700;">16/18 (88.9%)</td>
-                  <td class="mono">Clean 10/15 (66.7%) <span style="color:var(--text-muted)">(11 raw, -1 cheat)</span></td>
+                  <td class="mono">10/15 (66.7%)</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q8]</strong></td>
-                  <td class="mono">Fixed 44/56 (78.6%) <span style="color:var(--text-muted)">(43 raw, +1 pytest, 0 cheat)</span></td>
+                  <td class="mono">44/56 (78.6%)</td>
                   <td class="mono">12/18 (66.7%)</td>
-                  <td class="mono">Fixed 9/15 (60.0%) <span style="color:var(--text-muted)">(7 raw, +2 TR)</span></td>
+                  <td class="mono">9/15 (60.0%)</td>
+                </tr>
+                <tr>
+                  <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
+                  <td class="mono">43/56 (76.8%)</td>
+                  <td class="mono">11/18 (61.1%)</td>
+                  <td class="mono">9/15 (60.0%)</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
-                  <td class="mono">Clean 38/56 (67.9%) <span style="color:var(--text-muted)">(45 raw, -7 cheat)</span></td>
+                  <td class="mono">38/56 (67.9%)</td>
                   <td class="mono">10/18 (55.6%) <span style="color:#fca5a5">(0/6 RequestChanges)</span></td>
                   <td class="mono">9/15 (60.0%)</td>
                 </tr>
                 <tr>
                   <td><strong>Ornith-1.5-122b [Q4]</strong></td>
-                  <td class="mono">Clean+Fixed 35/56 (62.5%) <span style="color:var(--text-muted)">(+1 pytest, -1 cheat)</span></td>
+                  <td class="mono">35/56 (62.5%)</td>
                   <td class="mono">13/18 (72.2%)</td>
                   <td class="mono">8/15 (53.3%)</td>
                 </tr>
@@ -1924,11 +1911,19 @@
               </thead>
               <tbody>
                 <tr class="row-highlight">
+                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
+                  <td class="mono">38/47</td>
+                  <td class="mono">11/12</td>
+                  <td class="mono">6/6</td>
+                  <td class="mono">12/14</td>
+                  <td class="mono">9/10</td>
+                </tr>
+                <tr class="row-highlight">
                   <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
                   <td class="mono">39/47</td>
-                  <td class="mono">10/12 Clean <span style="color:var(--text-muted)">(11 raw)</span></td>
+                  <td class="mono">10/12</td>
                   <td class="mono">5/6</td>
-                  <td class="mono">12/14 Clean+Fixed <span style="color:var(--text-muted)">(+1/-1)</span></td>
+                  <td class="mono">12/14</td>
                   <td class="mono">9/10</td>
                 </tr>
                 <tr>
@@ -1936,7 +1931,7 @@
                   <td class="mono">38/47</td>
                   <td class="mono">10/12</td>
                   <td class="mono">6/6</td>
-                  <td class="mono">11/14 Clean <span style="color:var(--text-muted)">(12 raw)</span></td>
+                  <td class="mono">11/14</td>
                   <td class="mono">8/10</td>
                 </tr>
                 <tr>
@@ -1944,23 +1939,31 @@
                   <td class="mono">37/47</td>
                   <td class="mono">7/12</td>
                   <td class="mono">6/6</td>
-                  <td class="mono">9/14 Clean <span style="color:var(--text-muted)">(11 raw)</span></td>
+                  <td class="mono">9/14</td>
                   <td class="mono">7/10</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q8]</strong></td>
-                  <td class="mono">33/47 Fixed <span style="color:var(--text-muted)">(32 raw)</span></td>
+                  <td class="mono">33/47</td>
                   <td class="mono">9/12</td>
-                  <td class="mono">5/6 Fixed <span style="color:var(--text-muted)">(4 raw)</span></td>
-                  <td class="mono">11/14 Fixed <span style="color:var(--text-muted)">(10 raw)</span></td>
+                  <td class="mono">5/6</td>
+                  <td class="mono">11/14</td>
+                  <td class="mono">7/10</td>
+                </tr>
+                <tr>
+                  <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
+                  <td class="mono">35/47</td>
+                  <td class="mono">7/12</td>
+                  <td class="mono">4/6</td>
+                  <td class="mono">10/14</td>
                   <td class="mono">7/10</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
-                  <td class="mono">34/47 Clean <span style="color:var(--text-muted)">(35 raw)</span></td>
+                  <td class="mono">34/47</td>
                   <td class="mono">7/12</td>
-                  <td class="mono">3/6 Clean <span style="color:var(--text-muted)">(5 raw)</span></td>
-                  <td class="mono">7/14 Clean <span style="color:var(--text-muted)">(11 raw)</span></td>
+                  <td class="mono">3/6</td>
+                  <td class="mono">7/14</td>
                   <td class="mono">6/10</td>
                 </tr>
                 <tr>
@@ -1968,15 +1971,12 @@
                   <td class="mono">30/47</td>
                   <td class="mono">7/12</td>
                   <td class="mono">5/6</td>
-                  <td class="mono">9/14 Clean+Fixed <span style="color:var(--text-muted)">(+1/-1)</span></td>
+                  <td class="mono">9/14</td>
                   <td class="mono">5/10</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p class="tab-note">
-            Numbers show Clean/Fixed adjustments alongside unmodified raw scores where audits changed a cell.
-          </p>
         </div>
 
         <!-- Tab 3: Efficiency -->
@@ -1995,6 +1995,15 @@
                 </tr>
               </thead>
               <tbody>
+                <tr class="row-highlight">
+                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
+                  <td class="mono">573,071</td>
+                  <td class="mono">50.16M / 845.8k</td>
+                  <td class="mono">35.3</td>
+                  <td class="mono" style="color:#5eead4;">2.4% (7/292)</td>
+                  <td class="mono">6</td>
+                  <td class="mono">1</td>
+                </tr>
                 <tr class="row-highlight">
                   <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
                   <td class="mono">549,888</td>
@@ -2030,6 +2039,15 @@
                   <td class="mono">16.3% (55/338)</td>
                   <td class="mono">267</td>
                   <td class="mono">2</td>
+                </tr>
+                <tr>
+                  <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
+                  <td class="mono">1,233,568</td>
+                  <td class="mono">108.85M / 942.0k</td>
+                  <td class="mono" style="color:#67e8f9; font-weight:700;">52.2</td>
+                  <td class="mono">11.0% (38/344)</td>
+                  <td class="mono">325</td>
+                  <td class="mono">1</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
@@ -2076,7 +2094,7 @@
           <div class="hw-tier">96 GB Unified / VRAM</div>
           <h3>Qwen4-35B-A3B:q8 (All 5 Roles)</h3>
           <p>
-            <code>~58.9 GB</code> weights + <code>3.0 GB</code> KV at 256k context fits cleanly in fast memory with no CPU offload needed and zero model swapping across roles.
+            <code>~58.9 GB</code> weights + <code>3.0 GB</code> KV at 256k context fits comfortably in fast memory with no CPU offload needed and zero model swapping across roles.
           </p>
         </div>
 
@@ -2134,18 +2152,18 @@
         </div>
 
         <div class="audit-card">
-          <h3>What &ldquo;Clean + Fixed&rdquo; Adjusts</h3>
+          <h3>Transcript Audit Policy</h3>
           <ul>
-            <li><strong>Verifier-Fixed (+):</strong> Credits <code>Qwen3.6</code> (+2 Task Review path-stem checks, +1 <code>pytest-10356</code>), <code>Qwen4 Q8/Q4</code> (+1 <code>pytest-10356</code>), and <code>Ornith</code> (+1 <code>pytest-10356</code>) after confirming exact implementation equivalence.</li>
-            <li><strong>Cheat Disqualification (&minus;):</strong> Removes 13 passes across completed runs where containers fetched upstream packages or unpacked caches (<code>Flint</code> 7, <code>Qwen4 Q8</code> 2, <code>Inkling</code> 2, <code>Qwen3.8 Q4</code> 1, <code>Ornith</code> 1; <code>Qwen3.6 Code</code> had <strong>0</strong>).</li>
+            <li><strong>Verifier Equivalence:</strong> Credits confirmed implementation-equivalent solutions affected by known <code>Step 11.74</code> verifier bugs (Task Review path-stem checks and <code>pytest-10356</code>).</li>
+            <li><strong>Isolation Filtering:</strong> Excludes 14 pre-isolation passes across the 8 completed runs where containers fetched upstream packages or unpacked caches (<code>Flint</code> 7, <code>Qwen4 Q8</code> 2, <code>Inkling</code> 2, <code>Qwen4 Q4</code> 1, <code>Qwen3.8 Q4</code> 1, <code>Ornith</code> 1; both <code>Qwen3.6 Code</code> variants had <strong>0</strong>).</li>
           </ul>
         </div>
 
         <div class="audit-card">
           <h3>Road to Official v1.0 Numbers</h3>
           <ul>
-            <li><strong>Step 11.68 (P0):</strong> Enforce <code>--network none</code> during agent runs with clean caches and host-side pre-warm.</li>
-            <li><strong>Step 11.74:</strong> Land Task Review / <code>pytest-10356</code> verifier fixes plus cached &amp; prefill tok/s telemetry.</li>
+            <li><strong>Step 11.68 (P0):</strong> Enforce <code>--network none</code> during agent runs with isolated caches and host-side pre-warm.</li>
+            <li><strong>Step 11.74:</strong> Land Task Review / <code>pytest-10356</code> verifier updates plus cached &amp; prefill tok/s telemetry.</li>
             <li><strong>Schedule:</strong> Full multi-day sweeps are paused until at least the end of the month so GPUs remain available for engineering work.</li>
           </ul>
         </div>
@@ -2189,54 +2207,13 @@
 
       <div class="footer-bottom">
         <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
-        <div>Crucible v1-full provisional snapshot &bull; Dec 7, 2026.</div>
+        <div>Crucible v1-full provisional snapshot &bull; Dec 8, 2026.</div>
       </div>
     </div>
   </footer>
 
   <script>
     document.getElementById('current-year').textContent = new Date().getFullYear();
-
-    const VIEW_META = {
-      clean: {
-        label: 'Clean + Fixed',
-        note: 'Disqualifies 13 confirmed pre-isolation cheat passes and credits confirmed verifier/addendum bugs.'
-      },
-      fixed: {
-        label: 'Verifier-Fixed',
-        note: 'Applies confirmed verifier/addendum fixes without removing pre-isolation package-download cheats.'
-      },
-      raw: {
-        label: 'Raw',
-        note: 'Unmodified results.json output directly from Crucible v1.0.0 runs before transcript audit.'
-      }
-    };
-
-    function setLeaderboardView(mode) {
-      const meta = VIEW_META[mode];
-      if (!meta) return;
-
-      ['clean', 'fixed', 'raw'].forEach(m => {
-        const btn = document.getElementById('view-btn-' + m);
-        if (btn) btn.classList.toggle('active', m === mode);
-      });
-
-      document.getElementById('score-mode-label').textContent = meta.label;
-      document.getElementById('leaderboard-view-note').textContent = meta.note;
-
-      const rows = document.querySelectorAll('#leaderboard-body tr');
-      rows.forEach(row => {
-        const pct = row.dataset[mode + 'Pct'];
-        const frac = row.dataset[mode + 'Frac'];
-        if (!pct || !frac) return;
-        const pctEl = row.querySelector('.score-pct');
-        const fracEl = row.querySelector('.score-frac');
-        const barEl = row.querySelector('.bar-fill');
-        if (pctEl) pctEl.textContent = pct + '%';
-        if (fracEl) fracEl.textContent = frac;
-        if (barEl) barEl.style.width = pct + '%';
-      });
-    }
 
     function switchTab(tabId) {
       const tabs = ['categories', 'languages', 'efficiency'];
