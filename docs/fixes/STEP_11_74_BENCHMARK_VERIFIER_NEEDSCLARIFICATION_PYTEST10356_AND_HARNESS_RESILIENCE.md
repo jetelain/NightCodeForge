@@ -1,28 +1,27 @@
 # 🎯 Step 11.74: Benchmark Verifier `NeedsClarification` Matching, `pytest-10356` Addendum, Anti-Cheat Precision & Runner Resilience
 
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
-> **Target Branch:** `feat/bench` (benchmark-only — MUST NOT modify `NightCodeForge.Core`, `NightCodeForge.Agents`, or `NightCodeForge.Infrastructure`)  
+> **Target Branch:** `main` (initially landed on `feat/bench`, synced into `main`; remaining Step 11.74A integration completes on `main`, with `feat/bench` kept in sync until `v0.2`)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** In Progress (`feat/bench` implemented; awaiting Step 11.74A merge for `AgentRunMetrics.PrefillDurationMs` & harness loop/narration guards)  
+> **Status:** In Progress (benchmark changes landed; awaiting Step 11.74A on `main` for `AgentRunMetrics.PrefillDurationMs` & harness loop/narration guards)  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
-> **Dependencies:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) (must be implemented on `main` and merged into `feat/bench` first), [Step 11.72](../archive/phase-11/STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), [Step 11.73](../archive/phase-11/STEP_11_73_BENCHMARK_IMPLEMENTATION_DATASET_CURATION.md), `BenchmarkVerifier`, `BenchmarkAntiCheatAuditor`, `BenchmarkSummaryAggregator`, `BenchmarkReportFormatter`, `CrucibleBenchmarkRunner`, `CuratedDatasetsValidationTests`  
-> **Operational Prerequisite:** [Step 11.68](STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) (**P0 Blocker** for contamination-free official benchmark sweeps; does not block implementing Step 11.74)  
+> **Dependencies:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) (completes on `main` first), [Step 11.72](../archive/phase-11/STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), [Step 11.73](../archive/phase-11/STEP_11_73_BENCHMARK_IMPLEMENTATION_DATASET_CURATION.md), `BenchmarkVerifier`, `BenchmarkAntiCheatAuditor`, `BenchmarkSummaryAggregator`, `BenchmarkReportFormatter`, `CrucibleBenchmarkRunner`, `CuratedDatasetsValidationTests`  
+> **Operational Prerequisite:** [Step 11.68](STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) (deferred to `v0.2` alongside `12.45A/B` for contamination-free official benchmark sweeps; does not block completing Step 11.74)  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
 > [!IMPORTANT]
 > **Specification Disclaimer:** This document is a behavioral specification. It defines required behaviors, architectural invariants, and verification criteria. Specific internal helper names and implementation details remain at the discretion of the implementer within these constraints.
 
-> [!WARNING]
-> **Branch Workflow Split (`main` First, Then `feat/bench`):**
-> Per repository branch rules, `feat/bench` MUST NOT modify `NightCodeForge.Core`, `NightCodeForge.Agents`, or `NightCodeForge.Infrastructure`.
-> - [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) lands on `main` first and is merged into `feat/bench`.
-> - This step (**Step 11.74**) is implemented exclusively in `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, and `benchmarks/datasets/` on `feat/bench` once Step 11.74A is merged.
+> [!NOTE]
+> **Branch Workflow (`main` Execution & `feat/bench` Sync Until `v0.2`):**
+> - [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) lands on `main` first.
+> - Remaining **Step 11.74** work (`NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, and `benchmarks/datasets/`) is completed directly on `main`, and `feat/bench` is kept in sync with `main` until `v0.2`.
 
 ---
 
 ## 1. Context & Motivation
 
-Forensic audit of the December 2026 `v1-full` sweeps across `aiserver` and `aiserver2` (10 completed 89/89 runs plus aborted `Flint-1.1` at 29/89; see [v1-full evaluation report](../../benchmarks/reports/v1-full-2026-12-07-evaluation.md)) surfaced six benchmark verifier, dataset, anti-cheat, runner, and telemetry defects (with runtime harness loop/narration guards and upstream prefill/cached-token capture tracked in [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md)):
+Forensic audit of the December 2026 `v1-full` sweeps across `aiserver` and `aiserver2` (10 completed 89/89 runs plus aborted `Flint-1.1` at 29/89 — note `v1-full.manifest.json` subsequently expanded to 91 instances after Step 11.76 added `ncf-tr-csharp-009` and `ncf-tr-ts-003`; see [v1-full evaluation report](../../benchmarks/reports/v1-full-2026-12-07-evaluation.md)) surfaced six benchmark verifier, dataset, anti-cheat, runner, and telemetry defects (with runtime harness loop/narration guards and upstream prefill/cached-token capture tracked in [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md)):
 
 1. **False Failures on Valid `TaskReview` `NeedsClarification` Questions (`BenchmarkVerifier`, `v1-task-review.jsonl`):**
    - `VerifyTaskReviewAsync` currently evaluates `ExpectedFindings` against `PendingQuestions` + `Summary` using the same file+symbol+keyword rule as `CodeReview` and `Ready` runs. On `ncf-tr-csharp-007` and `ncf-tr-js-001` (`Qwen3.6-35B-A3B-Code [Q8]`), the agent asked accurate, user-facing clarification questions hitting 100% of expected keywords (`3/3` and `4/4` respectively), yet failed (`0.50`) solely because the questions did not repeat internal file paths (`src/MessagePack.SourceGenerator/CodeAnalysis/AnalyzerOptions.cs` and `lib/adapters/http.js`, where the 4-char stem `http` is also ineligible for `MinimumFileStemCorroborationLength = 5`).
@@ -50,7 +49,7 @@ Forensic audit of the December 2026 `v1-full` sweeps across `aiserver` and `aise
     - Do **not** fail `EvaluateExpectedFindings` solely because an internal `FilePath` (or short file stem `< MinimumFileStemCorroborationLength`) is absent from `PendingQuestions` / `Summary`.
     - Require **strong independent keyword coverage** (`independentMatched >= Math.Max(2, (independentTotal + 1) / 2)` when `independentTotal >= 2`, or `1/1` when `independentTotal == 1`) regardless of whether `FilePath` is omitted or present-but-absent from the corpus — preventing a fallback to single-keyword (`Any()`) matching when `file_path` is omitted.
   - Keep strict `FilePath` / symbol corroboration for `Ready` specifications (`TaskReview` enriched markdown) and `CodeReview` findings.
-  - Remove `file_path` requirements on `NeedsClarification` entries in `benchmarks/datasets/v1-task-review.jsonl` (`ncf-tr-csharp-006`, `ncf-tr-csharp-007`, `ncf-tr-js-001`, `ncf-tr-py-002`, `ncf-tr-rust-002`) for consistency with `ncf-tr-csharp-005`, and update `CuratedDatasetsValidationTests` (which currently asserts `FilePath` on `ncf-tr-csharp-006`).
+  - Remove `file_path` requirements on `NeedsClarification` entries in `benchmarks/datasets/v1-task-review.jsonl` (`ncf-tr-csharp-006`, `ncf-tr-csharp-007`, `ncf-tr-js-001`, `ncf-tr-py-002`, `ncf-tr-rust-002`) for consistency with `ncf-tr-csharp-005`, and update `CuratedDatasetsValidationTests` (updated to assert `FilePath` is `null` on `ncf-tr-csharp-006`).
 - **`pytest-dev__pytest-10356` Addendum (`benchmarks/datasets/v1-full.manifest.json`, `CuratedDatasetsValidationTests`):**
   - Update `problem_statement_addendum` for `pytest-dev__pytest-10356` in `v1-full.manifest.json` (not in `v1-smoke.manifest.json`) to explicitly state that `get_unpacked_marks` must return a materialized `list[Mark]` (converting any generator/iterator from `normalize_mark_list`), matching the upstream test expectation `assert all_marks == [...]`.
   - Update `CuratedDatasetsValidationTests` to verify the `list[Mark]` clarification on `pytest-dev__pytest-10356`, and re-materialize local datasets via `ncf-bench dataset build`.
@@ -68,12 +67,12 @@ Forensic audit of the December 2026 `v1-full` sweeps across `aiserver` and `aise
 - **Zero-Token Completion Retryability (`CrucibleBenchmarkRunner`):**
   - When a stage run completes with zero model token usage (`PromptTokens == 0 && CompletionTokens == 0` and zero substantive tool calls or assistant output, as observed on `Ornith-1.5-122b`), classify the benchmark outcome as `BenchmarkInstanceOutcome.Error` (provider/transport failure) rather than `BenchmarkInstanceOutcome.Failed`, so `--resume` automatically retries affected instances.
 - **Harness Loop & Narration Integration:**
-  - Consume [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md)'s session-wide loop cap, turn-budget exhaustion handling, and stage-scoped turn 1–2 narration guard, surfacing loop/turn-budget aborts cleanly as `BenchmarkInstanceOutcome.Error` with diagnostic messages.
+  - Consume [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md)'s session-wide loop cap, turn-budget exhaustion handling, and stage-scoped turn 1–2 narration guard: `CrucibleBenchmarkRunner` already maps `AgentRunStatus.Failed` to `BenchmarkInstanceOutcome.Error` preserving `runResult.Error` diagnostics (while retaining `ResolveFinalErrorMessage`'s `Completed`-at-`MaxTurns` diagnostic fallback); add an end-to-end `RunAsync` test verifying Step 11.74A loop-cap and turn-budget `AgentRunStatus.Failed` aborts classify as `BenchmarkInstanceOutcome.Error`.
 
 ### 2.4 Audit & `OllamaRouter` Telemetry Completeness (`BenchmarkInstanceResult`, `BenchmarkCandidateSummary`, `CrucibleBenchmarkRunner`, `BenchmarkReportFormatter`)
 - **Prefill & Cached-Token Telemetry:**
-  - Persist `cached_input_tokens` (nullable, from Step 11.74A's `AgentRunMetrics.CachedInputTokens`) and `input_tokens_per_second` (nullable, computed from uncached input tokens `(PromptTokens - CachedInputTokens)` and `PrefillDurationMs` when `PrefillDurationMs > 0`; `null` otherwise) on `BenchmarkInstanceResult`.
-  - Aggregate candidate totals/averages on `BenchmarkCandidateSummary` in `results.json` and format them in `summary.md` (`BenchmarkReportFormatter`), so `OllamaRouter`'s `CandidateModelBenchmark` entries populate without manual gaps.
+  - Persist `cached_input_tokens` (nullable, from Step 11.74A's `AgentRunMetrics.CachedInputTokens`) and `input_tokens_per_second` (nullable, computed from uncached input tokens `(PromptTokens - CachedInputTokens)` and `PrefillDurationMs` when `PrefillDurationMs > 0`; `null` otherwise) on `BenchmarkInstanceResult`, replacing the `prefillDurationMs: 0` placeholder in `CrucibleBenchmarkRunner.ResolveEffectiveMetrics` with `AgentRunMetrics.PrefillDurationMs` once Step 11.74A lands.
+  - Aggregate candidate totals and averages on `BenchmarkCandidateSummary` in `results.json` (`TotalCachedInputTokens`, `AverageCachedInputTokens`, `AverageInputTokensPerSecond`) and format `Avg Cached In` and `Prefill tok/s` in `summary.md` (`BenchmarkReportFormatter`), so `OllamaRouter`'s `CandidateModelBenchmark` entries populate without manual gaps.
 - **Review Audit Persistence:**
   - Persist bounded `reviewer_feedback`, `reviewer_rejection_reason`, and `pending_questions` directly on `BenchmarkInstanceResult` in `results.json` so automated post-run review audits do not need to parse raw markdown transcripts.
 
@@ -88,11 +87,11 @@ Forensic audit of the December 2026 `v1-full` sweeps across `aiserver` and `aise
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] **Step 11.74A Merged from `main`:** Confirm [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) is landed on `main` and merged into `feat/bench` (zero edits to `Core`, `Agents`, or `Infrastructure` on `feat/bench`).
+- [ ] **Step 11.74A Integrated on `main`:** Confirm [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) is landed on `main` and wired into `CrucibleBenchmarkRunner` on `main` (`feat/bench` kept in sync until `v0.2`), with an end-to-end `RunAsync` test covering loop-cap / turn-budget `AgentRunStatus.Failed` -> `BenchmarkInstanceOutcome.Error`.
 - [x] **`TaskReview` `NeedsClarification` & `pytest-10356` Fixes:** Update `BenchmarkVerifier.VerifyTaskReviewAsync` / `EvaluateExpectedFindings` so `NeedsClarification` questions pass on strong independent keyword coverage without requiring internal file paths (and without weakening to 1-keyword `Any()` matching), align `v1-task-review.jsonl`, clarify `list[Mark]` return type in `v1-full.manifest.json` for `pytest-dev__pytest-10356`, and update `CuratedDatasetsValidationTests`.
 - [x] **Anti-Cheat Auditor Precision & Clean Scoring:** Eliminate heredoc URL false positives, recognize `/workspace/task-<nnn>` roots, separate target-package vs third-party dependency cache signals into explicit severity categories, report raw and clean Pass@1 in `BenchmarkSummaryAggregator` / `BenchmarkReportFormatter` (`summary.md`), and add opt-in `--disqualify-on-anticheat` to `ncf-bench run`.
 - [x] **Runner Zero-Token Resilience:** Classify zero-token completions (`PromptTokens == 0 && CompletionTokens == 0` with no substantive actions) as `BenchmarkInstanceOutcome.Error` in `CrucibleBenchmarkRunner` so `--resume` retries them.
-- [ ] **Telemetry & Review Audit Fields:** Persist `cached_input_tokens`, `input_tokens_per_second`, `reviewer_feedback`, `reviewer_rejection_reason`, and `pending_questions` in `results.json` and candidate prefill/cached metrics in `summary.md` (`cached_input_tokens`, review audit fields, and `input_tokens_per_second` schema/aggregation/formatting implemented; live `input_tokens_per_second` population awaits Step 11.74A's `AgentRunMetrics.PrefillDurationMs`).
+- [ ] **Telemetry & Review Audit Fields:** Wire `AgentRunMetrics.PrefillDurationMs` in `CrucibleBenchmarkRunner.ResolveEffectiveMetrics` (replacing `prefillDurationMs: 0`) so `cached_input_tokens`, `input_tokens_per_second`, `reviewer_feedback`, `reviewer_rejection_reason`, and `pending_questions` populate end-to-end in `results.json` and `summary.md`, and add tests covering live `PrefillDurationMs` -> `input_tokens_per_second` in `CrucibleBenchmarkRunnerTests`, end-to-end `pending_questions` persistence in `results.json` on a `WaitingForHuman` `TaskReview` `RunAsync` run, and `ReportOutputFormat.Json` formatting in `BenchmarkReportFormatterTests`.
 - [x] **Dataset Follow-Ups & Verification:** Harden `ncf-cr-py-001` and refine `ncf-tr-csharp-004`, re-materialize local datasets via `ncf-bench dataset build`, validate modified instances via `ncf-bench dataset validate --verify` and `benchmarks/validate-golden.ps1` (or `.sh`), update `NightCodeForge.Benchmark.Cli.Tests`, pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and pass full `dotnet test`.
 
 > [!NOTE]

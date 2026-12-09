@@ -2,7 +2,7 @@
 
 > **Phase 12 Implementation Step (Extend Features - Deep Integrations & Remote Experience)** *(formerly Step 11.8)*  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
-> *Project Target:* `src/NightCodeForge.Core/Workflow/Stages`, `src/NightCodeForge.Core/Workflow`, `src/NightCodeForge.Infrastructure/Execution`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests` | *Status:* Planned
+> *Project Target:* `src/NightCodeForge.Core/Workflow/Stages`, `src/NightCodeForge.Core/Workflow`, `src/NightCodeForge.Infrastructure/Execution`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests` | *Status:* Deferred (v0.2)
 
 ---
 
