@@ -1232,7 +1232,7 @@
       <div class="status-badge-wrapper">
         <div class="status-badge" id="benchmark-status-badge">
           <span class="status-dot"></span>
-          <span>Provisional Benchmark Snapshot &bull; Crucible v1-full &bull; Dec 8, 2026</span>
+          <span>Provisional Benchmark Snapshot &bull; Crucible v1-full &bull; Dec 9, 2026</span>
         </div>
       </div>
 
@@ -1266,7 +1266,7 @@
             These <code>v1-full</code> runs were executed before container network isolation (<code>Step 11.68</code>) and two verifier updates (<code>Step 11.74</code>) landed. All scores below reflect manually audited transcripts (excluding pre-isolation package-download shortcuts and accounting for known verifier bugs).
           </p>
           <p>
-            <strong>Schedule note:</strong> Each full 89-task sweep takes multiple days of continuous GPU compute. Both <code>Qwen4-35B-A3B:q4</code> and <code>Qwen3.6-35B-A3B:q4-code</code> have now finished the full 89-task suite; to free the GPUs for other development tasks, <strong>no new full-suite benchmark sweep is planned before the end of the month</strong> (only optional targeted testing for <code>Qwen3.8-27B:iq3</code> remains).
+            <strong>Schedule note:</strong> Each full 89-task sweep takes multiple days of continuous GPU compute. <code>Qwen4-35B-A3B:q4</code>, <code>Qwen3.6-35B-A3B:q4-code</code>, <code>Qwen3.8-27B:iq3-mtp</code>, and <code>Inkling-2-Mini:q4</code> have all finished the full 89-task suite (<code>7/8</code> curated models benchmarked across <code>10</code> completed full-suite runs). To free the GPUs for other development tasks, <strong>no new full-suite benchmark sweep is planned before Step 11.68 + Step 11.74 land later in the month</strong>.
           </p>
         </div>
       </div>
@@ -1281,7 +1281,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Best Compact Dense (&le;24 GB)</div>
           <div class="kpi-value">Qwen3.8-27B</div>
-          <div class="kpi-sub">82.0% Pass@1 &bull; ~18.5 GB Q4</div>
+          <div class="kpi-sub">82.0% Q4 / 75.3% IQ3-MTP &bull; 18 / 12 GB</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Fastest Budget MoE</div>
@@ -1348,31 +1348,31 @@
           <div class="rec-header">
             <div class="rec-title-wrap">
               <h3>Qwen3.8-27B</h3>
-              <div class="rec-model-id">jetelain/Qwen3.8-27B:latest (#3) &bull; :iq3 (#4)</div>
+              <div class="rec-model-id">jetelain/Qwen3.8-27B:latest (#3) &bull; :iq3 / :iq3-mtp (#4)</div>
             </div>
             <span class="pill pill-indigo">Best &le;24 GB Dense Expert</span>
           </div>
           <div class="rec-specs">
             <span class="spec-chip">27.3B Dense</span>
             <span class="spec-chip">VRAM only</span>
-            <span class="spec-chip">~18.5 GB Q4 / ~12.0 GB IQ3</span>
+            <span class="spec-chip">~18.5 GB Q4 / ~12.0 GB IQ3-MTP</span>
             <span class="spec-chip">Expert Roles</span>
           </div>
           <p>
-            Highest-scoring compact dense model at <strong>82.0% (73/89)</strong> (<code>46/56</code> Impl, <code>15/18</code> Code Review, <code>12/15</code> Task Review) with only 5 dispatcher repairs across 89 tasks. Remains the top recommendation for 24&ndash;32 GB dedicated VRAM cards where <code>Qwen4</code> cannot fit resident. <code>:iq3</code> benchmark is queued to verify 16 GB viability.
+            Highest-scoring compact dense family: <strong>82.0% (73/89) on Q4</strong> (<code>~18.5 GB</code>, <code>17.4 tok/s</code>) and newly validated <strong>75.3% (67/89) on IQ3-MTP</strong> (<code>~12.0 GB</code>, <strong>20.9 tok/s</strong>, matching Q4 at <code>83.3%</code> Code Review and outscoring all 35B budget MoE models while fitting resident in <strong>16 GB VRAM</strong>).
           </p>
           <div class="rec-metrics">
             <div>
               <div class="rec-metric-label">Pass@1</div>
-              <div class="rec-metric-val">82.0% (73/89)</div>
+              <div class="rec-metric-val">82.0% Q4 / 75.3% IQ3</div>
             </div>
             <div>
               <div class="rec-metric-label">Throughput</div>
-              <div class="rec-metric-val">17.4 tok/s</div>
+              <div class="rec-metric-val">17.4 / 20.9 t/s</div>
             </div>
             <div>
               <div class="rec-metric-label">Edit Fail Rate</div>
-              <div class="rec-metric-val">4.5%</div>
+              <div class="rec-metric-val">4.5% / 5.7%</div>
             </div>
           </div>
         </article>
@@ -1450,11 +1450,11 @@
       <div class="subgrid-3">
         <div class="mini-card">
           <div class="mini-card-head">
-            <h4>Inkling-2-Mini (BF16/Q8)</h4>
-            <span class="pill pill-muted">Watchlist &bull; Deferred</span>
+            <h4>Inkling-2-Mini (BF16/Q8 &amp; Q4)</h4>
+            <span class="pill pill-muted">Watchlist &bull; Excluded</span>
           </div>
           <p>
-            Remarkable accuracy when it finishes within the 1800s cap (<code>88.9%</code> Code Review), with its sole non-timeout failure actually flagging a real bug in <code>ncf-cr-py-001</code>. Dragged to <strong>74.2% (66/89)</strong> by <strong>20 timeouts</strong> (<code>44.6</code> avg turns, <code>1.63M</code> tok/task). Deferred pending future Q4 / bounded-thinking testing.
+            Strong BF16 accuracy when finishing within the 1800s cap (<code>88.9%</code> Code Review), yet dragged to <strong>74.2% (66/89)</strong> on BF16 and <strong>67.4% (60/89)</strong> on Q4 by <strong>20 timeouts</strong> on both quants (<code>47.6</code> turns, <code>1.91M</code> tok/task on Q4). Because Q4 did not alleviate the timeout bottleneck, it remains excluded pending future <code>thinking=low</code> testing.
           </p>
         </div>
 
@@ -1496,8 +1496,9 @@
 <span class="code-cmd">ollama pull jetelain/Qwen4-35B-A3B:q8</span>   <span class="code-comment"># ~58.9 GB (Rank #1)</span>
 <span class="code-cmd">ollama pull jetelain/Qwen4-35B-A3B:q4</span>   <span class="code-comment"># ~34.6 GB (Rank #2)</span>
 
-<span class="code-comment"># Best compact dense model for 24-32 GB GPUs</span>
-<span class="code-cmd">ollama pull jetelain/Qwen3.8-27B:latest</span> <span class="code-comment"># ~18.5 GB (Rank #3)</span>
+<span class="code-comment"># Best compact dense models for 16-32 GB GPUs</span>
+<span class="code-cmd">ollama pull jetelain/Qwen3.8-27B:latest</span>  <span class="code-comment"># ~18.5 GB (Rank #3, 24-32 GB VRAM)</span>
+<span class="code-cmd">ollama pull jetelain/Qwen3.8-27B:iq3-mtp</span> <span class="code-comment"># ~12.0 GB (Rank #4, 16 GB VRAM)</span>
 
 <span class="code-comment"># Fast offloadable MoE for 8-16 GB GPUs (+ 64 GB RAM)</span>
 <span class="code-cmd">ollama pull jetelain/Qwen3.6-35B-A3B:code</span> <span class="code-comment"># ~40.0 GB (Rank #5)</span>
@@ -1600,6 +1601,26 @@
               <tr>
                 <td><span class="rank-badge">4</span></td>
                 <td class="model-cell">
+                  <strong>Qwen3.8-27B [IQ3-MTP]</strong>
+                  <span>jetelain/Qwen3.8-27B:iq3-mtp / :iq3 &bull; 12 GB</span>
+                </td>
+                <td class="score-cell">
+                  <div class="score-top">
+                    <span class="score-pct">75.3%</span>
+                    <span class="score-frac">67/89</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 75.3%;"></div></div>
+                </td>
+                <td class="mono">12</td>
+                <td class="mono">811.7s (20.1h)</td>
+                <td class="mono">20.9</td>
+                <td class="mono">28.4</td>
+                <td class="mono">5.7% (16/283)</td>
+              </tr>
+
+              <tr>
+                <td><span class="rank-badge">5</span></td>
+                <td class="model-cell">
                   <strong>Inkling-2-Mini [BF16/Q8]</strong>
                   <span>Not in catalog (Watchlist) &bull; 24 GB</span>
                 </td>
@@ -1618,7 +1639,7 @@
               </tr>
 
               <tr>
-                <td><span class="rank-badge">5</span></td>
+                <td><span class="rank-badge">6</span></td>
                 <td class="model-cell">
                   <strong>Qwen3.6-35B-A3B-Code [Q8]</strong>
                   <span>jetelain/Qwen3.6-35B-A3B:code &bull; 40 GB</span>
@@ -1638,7 +1659,7 @@
               </tr>
 
               <tr>
-                <td><span class="rank-badge">6</span></td>
+                <td><span class="rank-badge">7</span></td>
                 <td class="model-cell">
                   <strong>Qwen3.6-35B-A3B-Code [Q4]</strong>
                   <span>jetelain/Qwen3.6-35B-A3B:q4-code &bull; 23 GB</span>
@@ -1658,7 +1679,27 @@
               </tr>
 
               <tr>
-                <td><span class="rank-badge">7</span></td>
+                <td><span class="rank-badge">8</span></td>
+                <td class="model-cell">
+                  <strong>Inkling-2-Mini [Q4]</strong>
+                  <span>Not in catalog (Watchlist) &bull; 18 GB</span>
+                </td>
+                <td class="score-cell">
+                  <div class="score-top">
+                    <span class="score-pct">67.4%</span>
+                    <span class="score-frac">60/89</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill muted" style="width: 67.4%;"></div></div>
+                </td>
+                <td class="mono">20</td>
+                <td class="mono">981.5s (24.3h)</td>
+                <td class="mono">24.0</td>
+                <td class="mono">47.6</td>
+                <td class="mono">12.2% (5/41)</td>
+              </tr>
+
+              <tr>
+                <td><span class="rank-badge">9</span></td>
                 <td class="model-cell">
                   <strong>Flint [Q8]</strong>
                   <span>jetelain/Flint:q8 (DiffGuard only) &bull; 42 GB</span>
@@ -1678,7 +1719,7 @@
               </tr>
 
               <tr>
-                <td><span class="rank-badge">8</span></td>
+                <td><span class="rank-badge">10</span></td>
                 <td class="model-cell">
                   <strong>Ornith-1.5-122b [Q4]</strong>
                   <span>Retired / removed &bull; 80 GB</span>
@@ -1705,11 +1746,11 @@
       <div class="slice-grid">
         <div class="slice-card">
           <div class="slice-card-head">
-            <h3>Q8 vs Q4 Quantization Parity (Full 89-Task)</h3>
-            <span class="pill pill-teal">Q4 Validates Near-Lossless Parity</span>
+            <h3>Quantization Comparison (Full 89-Task)</h3>
+            <span class="pill pill-teal">4 Paired Comparisons</span>
           </div>
           <p>
-            Both <code>Qwen4-35B-A3B</code> and <code>Qwen3.6-35B-A3B-Code</code> preserve quality at Q4 while unlocking large speedups and ~40&ndash;45% memory savings.
+            Q4 preserves parity on <code>Qwen4</code> and <code>Qwen3.6</code>; <code>Qwen3.8 [IQ3-MTP]</code> stays strong in 12 GB, while <code>Inkling [Q4]</code> drops 6.8 pp without reducing timeouts.
           </p>
           <div class="table-scroll">
             <table>
@@ -1735,6 +1776,18 @@
                   <td class="mono">24.9</td>
                 </tr>
                 <tr>
+                  <td><strong>Qwen3.8 [Q4]</strong> (~18.5 GB)</td>
+                  <td class="mono">73/89 (82.0%)</td>
+                  <td class="mono">752.2s (18.6h)</td>
+                  <td class="mono">17.4</td>
+                </tr>
+                <tr>
+                  <td>Qwen3.8 [IQ3-MTP] (~12.0 GB)</td>
+                  <td class="mono">67/89 (75.3%)</td>
+                  <td class="mono">811.7s (20.1h)</td>
+                  <td class="mono" style="color:#67e8f9;">20.9</td>
+                </tr>
+                <tr>
                   <td>Qwen3.6-Code [Q8] (~40.0 GB)</td>
                   <td class="mono">65/89 (73.0%)</td>
                   <td class="mono">323.4s (8.0h)</td>
@@ -1745,6 +1798,18 @@
                   <td class="mono">63/89 (70.8%)</td>
                   <td class="mono" style="color:#67e8f9;">282.0s (7.0h)</td>
                   <td class="mono" style="color:#67e8f9;">52.2</td>
+                </tr>
+                <tr>
+                  <td>Inkling-2-Mini [BF16/Q8] (24 GB)</td>
+                  <td class="mono">66/89 (74.2%)</td>
+                  <td class="mono">1032.1s (25.5h)</td>
+                  <td class="mono">21.2</td>
+                </tr>
+                <tr>
+                  <td>Inkling-2-Mini [Q4] (18 GB)</td>
+                  <td class="mono" style="color:#fca5a5;">60/89 (67.4%)</td>
+                  <td class="mono">981.5s (24.3h)</td>
+                  <td class="mono">24.0</td>
                 </tr>
               </tbody>
             </table>
@@ -1858,6 +1923,12 @@
                   <td class="mono">12/15 (80.0%)</td>
                 </tr>
                 <tr>
+                  <td><strong>Qwen3.8-27B [IQ3-MTP]</strong></td>
+                  <td class="mono">42/56 (75.0%)</td>
+                  <td class="mono">15/18 (83.3%)</td>
+                  <td class="mono">10/15 (66.7%)</td>
+                </tr>
+                <tr>
                   <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
                   <td class="mono">40/56 (71.4%)</td>
                   <td class="mono" style="color:#5eead4; font-weight:700;">16/18 (88.9%)</td>
@@ -1873,6 +1944,12 @@
                   <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
                   <td class="mono">43/56 (76.8%)</td>
                   <td class="mono">11/18 (61.1%)</td>
+                  <td class="mono">9/15 (60.0%)</td>
+                </tr>
+                <tr>
+                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
+                  <td class="mono">37/56 (66.1%)</td>
+                  <td class="mono">14/18 (77.8%)</td>
                   <td class="mono">9/15 (60.0%)</td>
                 </tr>
                 <tr>
@@ -1935,6 +2012,14 @@
                   <td class="mono">8/10</td>
                 </tr>
                 <tr>
+                  <td><strong>Qwen3.8-27B [IQ3-MTP]</strong></td>
+                  <td class="mono">36/47</td>
+                  <td class="mono">7/12</td>
+                  <td class="mono">5/6</td>
+                  <td class="mono">11/14</td>
+                  <td class="mono">8/10</td>
+                </tr>
+                <tr>
                   <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
                   <td class="mono">37/47</td>
                   <td class="mono">7/12</td>
@@ -1957,6 +2042,14 @@
                   <td class="mono">4/6</td>
                   <td class="mono">10/14</td>
                   <td class="mono">7/10</td>
+                </tr>
+                <tr>
+                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
+                  <td class="mono">34/47</td>
+                  <td class="mono">9/12</td>
+                  <td class="mono">5/6</td>
+                  <td class="mono">8/14</td>
+                  <td class="mono">4/10</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
@@ -2023,6 +2116,15 @@
                   <td class="mono">9</td>
                 </tr>
                 <tr>
+                  <td><strong>Qwen3.8-27B [IQ3-MTP]</strong></td>
+                  <td class="mono">829,523</td>
+                  <td class="mono">72.52M / 1.31M</td>
+                  <td class="mono">20.9</td>
+                  <td class="mono">5.7% (16/283)</td>
+                  <td class="mono">101</td>
+                  <td class="mono">12</td>
+                </tr>
+                <tr>
                   <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
                   <td class="mono">1,634,188</td>
                   <td class="mono">143.71M / 1.73M</td>
@@ -2048,6 +2150,15 @@
                   <td class="mono">11.0% (38/344)</td>
                   <td class="mono">325</td>
                   <td class="mono">1</td>
+                </tr>
+                <tr>
+                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
+                  <td class="mono">1,912,480</td>
+                  <td class="mono">168.40M / 1.82M</td>
+                  <td class="mono">24.0</td>
+                  <td class="mono">12.2% (5/41)</td>
+                  <td class="mono">43</td>
+                  <td class="mono" style="color:#fde68a;">20</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
@@ -2115,6 +2226,14 @@
         </div>
 
         <div class="hw-card">
+          <div class="hw-tier">16 GB Dedicated GPU</div>
+          <h3>Qwen3.8-27B:iq3-mtp + Qwen3.6</h3>
+          <p>
+            <code>~12.0 GB</code> weights deliver <strong>75.3% Pass@1</strong> at <code>20.9 tok/s</code>, outranking all 35B budget MoE models for Expert roles while fitting resident in 16 GB VRAM alongside <code>Qwen3.6</code> for Junior/Basic roles.
+          </p>
+        </div>
+
+        <div class="hw-card">
           <div class="hw-tier">8&ndash;16 GB GPU + 64 GB RAM</div>
           <h3>Qwen3.6-35B-A3B (:code / :q4)</h3>
           <p>
@@ -2155,7 +2274,7 @@
           <h3>Transcript Audit Policy</h3>
           <ul>
             <li><strong>Verifier Equivalence:</strong> Credits confirmed implementation-equivalent solutions affected by known <code>Step 11.74</code> verifier bugs (Task Review path-stem checks and <code>pytest-10356</code>).</li>
-            <li><strong>Isolation Filtering:</strong> Excludes 14 pre-isolation passes across the 8 completed runs where containers fetched upstream packages or unpacked caches (<code>Flint</code> 7, <code>Qwen4 Q8</code> 2, <code>Inkling</code> 2, <code>Qwen4 Q4</code> 1, <code>Qwen3.8 Q4</code> 1, <code>Ornith</code> 1; both <code>Qwen3.6 Code</code> variants had <strong>0</strong>).</li>
+            <li><strong>Isolation Filtering:</strong> Excludes 19 pre-isolation passes across the 10 completed runs where containers fetched upstream packages or unpacked caches (<code>Flint</code> 7, <code>Inkling Q4</code> 3, <code>Qwen4 Q8</code> 2, <code>Inkling BF16</code> 2, <code>Qwen3.8 IQ3-MTP</code> 2, <code>Qwen4 Q4</code> 1, <code>Qwen3.8 Q4</code> 1, <code>Ornith</code> 1; both <code>Qwen3.6 Code</code> variants had <strong>0</strong>).</li>
           </ul>
         </div>
 
@@ -2207,7 +2326,7 @@
 
       <div class="footer-bottom">
         <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
-        <div>Crucible v1-full provisional snapshot &bull; Dec 8, 2026.</div>
+        <div>Crucible v1-full provisional snapshot &bull; Dec 9, 2026.</div>
       </div>
     </div>
   </footer>
@@ -2234,6 +2353,7 @@
         'ollama pull jetelain/Qwen4-35B-A3B:q8',
         'ollama pull jetelain/Qwen4-35B-A3B:q4',
         'ollama pull jetelain/Qwen3.8-27B:latest',
+        'ollama pull jetelain/Qwen3.8-27B:iq3-mtp',
         'ollama pull jetelain/Qwen3.6-35B-A3B:code',
         'ollama pull jetelain/Qwen3.6-35B-A3B:q4',
         'ollama pull jetelain/Flint:q4'

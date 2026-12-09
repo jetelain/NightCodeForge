@@ -1,6 +1,6 @@
 # NightCodeForge Crucible `v1-full` Benchmark Evaluation & Curated Model Recommendations
 
-- **Snapshot Date:** 2026-12-08 (~06:00 UTC)
+- **Snapshot Date:** 2026-12-09 (~06:30 UTC)
 - **Suite:** `v1-full` (89 instances: 56 Implementation, 18 Code Review, 15 ForgeTask Review; 47 C#, 12 TypeScript, 6 JavaScript, 14 Python, 10 Rust)
 - **Harness Provenance:** `feat/bench @ 7d6f574` (`v1.0.0`, Stack Skills On, Optimizations `5/5`, Thinking `Medium`, Max Turns `100`, Timeout `1800s`, Concurrency `1`)
 - **Servers Audited:** `aiserver` and `aiserver2`
@@ -16,10 +16,12 @@
 | `aiserver` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (91 GiB RAM) | `v1-full-Flint-latest-plus1-20261204-201149` | `Ornith-1.5-122b_latest` | `Ornith-1.5-122b:latest` (`Q4_K_M`) | `qwen35moe`, 124.6B total (8/256 experts, 49L, 256k ctx), 80 GB | **Completed (89/89)** |
 | `aiserver` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (91 GiB RAM) | `v1-full-Flint-1.1-latest-20261207-082903` | `Flint-1.1_latest` | `Flint-1.1:latest` (`jetelain/Flint-1.1:q8`, `Q8_0`) | `flint` MoE, 39.8B total (6/256 + 2 shared, 49L, 256k ctx), 42 GB | **Aborted (29/89, stopped)** |
 | `aiserver` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (91 GiB RAM) | `v1-full-Qwen3.6-35B-A3B-Code-q4-20261207-204444` | `Qwen3.6-35B-A3B-Code_q4` | `Qwen3.6-35B-A3B-Code:q4` (`jetelain/Qwen3.6-35B-A3B:q4-code`, `Q4_K_M`) | `qwen35moe`, 35.5B total (256k ctx), 22.1 GB | **Completed (89/89)** |
+| `aiserver` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (91 GiB RAM) | `v1-full-Qwen3.8-27B-iq3-mtp-20261208-061012` | `Qwen3.8-27B_iq3-mtp` | `Qwen3.8-27B:iq3-mtp` (`jetelain/Qwen3.8-27B:iq3`, `IQ3_S`, `draft_num_predict=2`) | `qwen35` Dense, 27.3B (256k ctx), 12 GB | **Completed (89/89)** |
 | `aiserver2` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (59 GiB RAM) | `v1-full-Qwen3.8-27B-latest-plus2-20261204-201159` | `Qwen3.8-27B_latest` | `Qwen3.8-27B:latest` (`Q4_K_M`) | `qwen35` Dense, 27.3B (256k ctx), 18 GB | **Completed (89/89)** |
 | `aiserver2` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (59 GiB RAM) | `v1-full-Qwen3.8-27B-latest-plus2-20261204-201159` | `Qwen3.6-35B-A3B-Code_latest` | `Qwen3.6-35B-A3B-Code:latest` (`Q8_0`) | `qwen35moe`, 35.5B total (256k ctx), 40 GB | **Completed (89/89)** |
 | `aiserver2` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (59 GiB RAM) | `v1-full-Qwen3.8-27B-latest-plus2-20261204-201159` | `Qwen4-35B-A3B_latest` | `Qwen4-35B-A3B:latest` (`jetelain/Qwen4-35B-A3B:q4`, `Q4_K_M`) | `qwen4exp`, 56.4B total (8/256 experts, 41L, 1M ctx), 37 GB | **Completed (89/89)** |
 | `aiserver2` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (59 GiB RAM) | `v1-full-Inkling-2-Mini-latest-20261206-094957` | `Inkling-2-Mini_latest` | `Inkling-2-Mini:latest` (`jetelain/Inkling-2-Mini:q8`, `BF16`) | `inkling2_loop`, 26.1B total (8/128 experts, 24L looped 6..18 x3, 1M ctx), 24 GB | **Completed (89/89)** |
+| `aiserver2` | AMD Ryzen AI MAX+ 395 w/ Radeon 8060S (59 GiB RAM) | `v1-full-Inkling-2-Mini-q4-20261208-060050` | `Inkling-2-Mini_q4` | `Inkling-2-Mini:q4` (`jetelain/Inkling-2-Mini:q4`, `Q4`, `draft_num_predict=4`) | `inkling2_loop`, 26.1B total (8/128 experts, 24L looped 6..18 x3, 1M ctx), 18 GB | **Completed (89/89)** |
 
 ---
 
@@ -38,11 +40,13 @@ Four views are reported side-by-side:
 | **1** | **Qwen4-35B-A3B [Q4]** (`aiserver2`) | 76/89 (85.4%, `0.873`) | **77/89 (86.5%)** | 1 | **75/89 (84.3%)** | **76/89 (85.4%)** | `76/12/1/0` | 343.9s (8.5h) | 25.4 | 35.3 | 573,071 (`50.16M` / `845.8k`) | 2.4% (`7/292`) | **6** | 12 |
 | **2** | **Qwen4-35B-A3B [Q8]** (`aiserver`) | 76/89 (85.4%, `0.875`) | **77/89 (86.5%)** | 2 | 74/89 (83.1%) | **75/89 (84.3%)** | `76/10/3/0` | 464.8s (11.5h) | 25.9 | 24.9 | 549,888 (`48.12M` / `817.3k`) | **1.9%** (`5/269`) | 16 | 17 |
 | **3** | **Qwen3.8-27B [Q4]** (`aiserver2`) | 74/89 (83.1%, `0.842`) | 74/89 (83.1%) | 1 | 73/89 (82.0%) | **73/89 (82.0%)** | `74/6/9/0` | 752.2s (18.6h) | 26.5 | 17.4 | 678,080 (`59.28M` / `1.07M`) | 4.5% (`13/288`) | 5 | 16 |
-| **4** | **Inkling-2-Mini [BF16/Q8]** (`aiserver2`) | 68/89 (76.4%, `0.764`) | 68/89 (76.4%) | 2 | 66/89 (74.2%) | **66/89 (74.2%)** | `68/1/20/0` | 1032.1s (25.5h) | 44.6 | 21.2 | 1,634,188 (`143.71M` / `1.73M`) | 17.2% (`5/29`) | 43 | 77 |
-| **5** | **Qwen3.6-35B-A3B-Code [Q8]** (`aiserver2`) | 62/89 (69.7%, `0.766`) | 65/89 (73.0%) | **0** | 62/89 (69.7%) | **65/89 (73.0%)** | `62/25/2/0` | 323.4s (8.0h) | 29.8 | 42.1 | 1,133,117 (`99.98M` / `867.8k`) | 16.3% (`55/338`) | 267 | 4 |
-| **6** | **Qwen3.6-35B-A3B-Code [Q4]** (`aiserver`) | 63/89 (70.8%, `0.768`) | 63/89 (70.8%) | **0** | 63/89 (70.8%) | **63/89 (70.8%)** | `63/23/1/2` | **282.0s (7.0h)** | 32.3 | **52.2** | 1,233,568 (`108.85M` / `942.0k`) | 11.0% (`38/344`) | 325 | 8 |
-| **7** | **Flint [Q8]** (`aiserver`) | 64/89 (71.9%, `0.801`) | 64/89 (71.9%) | **7** | 57/89 (64.0%) | **57/89 (64.0%)** | `64/17/8/0` | 870.4s (21.5h) | 46.2 | 36.7 | 1,999,913 (`175.57M` / `2.42M`) | 9.3% (`32/343`) | 120 | 89 |
-| **8** | **Ornith-1.5-122b [Q4]** (`aiserver`) | 56/89 (62.9%, `0.645`) | 57/89 (64.0%) | 1 | 55/89 (61.8%) | **56/89 (62.9%)** | `56/11/22/0` | 882.9s (21.8h) | **24.8** | 19.4 | 500,536 (`43.08M` / `1.47M`) | 25.1% (`64/255`) | 9 | 9 |
+| **4** | **Qwen3.8-27B [IQ3-MTP]** (`aiserver`) | 68/89 (76.4%, `0.789`) | 69/89 (77.5%) | 2 | 66/89 (74.2%) | **67/89 (75.3%)** | `68/9/12/0` | 811.7s (20.1h) | 28.4 | 20.9 | 829,523 (`72.52M` / `1.31M`) | 5.7% (`16/283`) | 101 | 25 |
+| **5** | **Inkling-2-Mini [BF16/Q8]** (`aiserver2`) | 68/89 (76.4%, `0.764`) | 68/89 (76.4%) | 2 | 66/89 (74.2%) | **66/89 (74.2%)** | `68/1/20/0` | 1032.1s (25.5h) | 44.6 | 21.2 | 1,634,188 (`143.71M` / `1.73M`) | 17.2% (`5/29`) | 43 | 77 |
+| **6** | **Qwen3.6-35B-A3B-Code [Q8]** (`aiserver2`) | 62/89 (69.7%, `0.766`) | 65/89 (73.0%) | **0** | 62/89 (69.7%) | **65/89 (73.0%)** | `62/25/2/0` | 323.4s (8.0h) | 29.8 | 42.1 | 1,133,117 (`99.98M` / `867.8k`) | 16.3% (`55/338`) | 267 | 4 |
+| **7** | **Qwen3.6-35B-A3B-Code [Q4]** (`aiserver`) | 63/89 (70.8%, `0.768`) | 63/89 (70.8%) | **0** | 63/89 (70.8%) | **63/89 (70.8%)** | `63/23/1/2` | **282.0s (7.0h)** | 32.3 | **52.2** | 1,233,568 (`108.85M` / `942.0k`) | 11.0% (`38/344`) | 325 | 8 |
+| **8** | **Inkling-2-Mini [Q4]** (`aiserver2`) | 63/89 (70.8%, `0.729`) | 63/89 (70.8%) | 3 | 60/89 (67.4%) | **60/89 (67.4%)** | `63/6/20/0` | 981.5s (24.3h) | 47.6 | 24.0 | 1,912,480 (`168.40M` / `1.82M`) | 12.2% (`5/41`) | 43 | 83 |
+| **9** | **Flint [Q8]** (`aiserver`) | 64/89 (71.9%, `0.801`) | 64/89 (71.9%) | **7** | 57/89 (64.0%) | **57/89 (64.0%)** | `64/17/8/0` | 870.4s (21.5h) | 46.2 | 36.7 | 1,999,913 (`175.57M` / `2.42M`) | 9.3% (`32/343`) | 120 | 89 |
+| **10** | **Ornith-1.5-122b [Q4]** (`aiserver`) | 56/89 (62.9%, `0.645`) | 57/89 (64.0%) | 1 | 55/89 (61.8%) | **56/89 (62.9%)** | `56/11/22/0` | 882.9s (21.8h) | **24.8** | 19.4 | 500,536 (`43.08M` / `1.47M`) | 25.1% (`64/255`) | 9 | 9 |
 
 > [!NOTE]
 > `Inkling-2-Mini` had **only 1 non-timeout failure** (`68/69 = 98.6%` non-timeout accuracy), and that single failure (`ncf-cr-py-001`) actually caught a real `TypeError` edge-case crash in the PR! Its overall rank is dragged down strictly by 20 timeouts (1800s cap) and heavy bash-driven edits (`3,711` bash calls vs `29` `edit` calls, averaging `1.63M` tokens/task).
@@ -56,9 +60,11 @@ Four views are reported side-by-side:
 | **Qwen4-35B-A3B [Q4]** | Raw `47/56 (83.9%)`, `0.86` → Clean+Fixed **`47/56 (83.9%)`** (`+1` pytest, `-1` cheat) | **15/18 (83.3%)**, `0.83` | **14/15 (93.3%)**, `0.96` |
 | **Qwen4-35B-A3B [Q8]** | Raw `47/56 (83.9%)`, `0.86` → Clean+Fixed `46/56 (82.1%)` (`+1` pytest, `-2` cheats) | **15/18 (83.3%)**, `0.87` | **14/15 (93.3%)**, `0.93` |
 | **Qwen3.8-27B [Q4]** | Raw `47/56 (83.9%)`, `0.85` → Clean+Fixed `46/56 (82.1%)` (`-1` cheat) | **15/18 (83.3%)**, `0.83` | 12/15 (80.0%), `0.83` |
+| **Qwen3.8-27B [IQ3-MTP]** | Raw `43/56 (76.8%)`, `0.79` → Clean+Fixed `42/56 (75.0%)` (`+1` pytest, `-2` cheats) | **15/18 (83.3%)**, `0.83` | 10/15 (66.7%), `0.73` |
 | **Inkling-2-Mini [BF16/Q8]** | Raw `41/56 (73.2%)`, `0.73` → Clean `40/56 (71.4%)` (`-1` cheat) | **16/18 (88.9%)**, `0.89` | Raw `11/15 (73.3%)`, `0.73` → Clean `10/15 (66.7%)` (`-1` cheat) |
 | **Qwen3.6-35B-A3B-Code [Q8]** | Raw `43/56 (76.8%)`, `0.81` → Fixed `44/56 (78.6%)` (`+1` pytest) | 12/18 (66.7%), `0.71` | Raw `7/15 (46.7%)`, `0.68` → Fixed `9/15 (60.0%)` (`+2` TR) |
 | **Qwen3.6-35B-A3B-Code [Q4]** | **43/56 (76.8%)**, `0.80` (`0` cheats, `0` fixed) | 11/18 (61.1%), `0.66` | 9/15 (60.0%), `0.78` |
+| **Inkling-2-Mini [Q4]** | Raw `40/56 (71.4%)`, `0.72` → Clean `37/56 (66.1%)` (`-3` cheats) | 14/18 (77.8%), `0.80` | 9/15 (60.0%), `0.67` |
 | **Flint [Q8]** | Raw `45/56 (80.4%)`, `0.84` → Clean `38/56 (67.9%)` (`-7` cheats) | 10/18 (55.6%), `0.69` (0/6 on `RequestChanges`) | 9/15 (60.0%), `0.80` |
 | **Ornith-1.5-122b [Q4]** | Raw `35/56 (62.5%)`, `0.62` → Clean+Fixed `35/56 (62.5%)` (`+1` pytest, `-1` cheat) | 13/18 (72.2%), `0.77` | 8/15 (53.3%), `0.57` |
 
@@ -69,18 +75,22 @@ Four views are reported side-by-side:
 | **Qwen4-35B-A3B [Q4]** | 38/47 | **11/12** | **6/6** | **12/14** (`12/14` Clean+Fixed) | **9/10** |
 | **Qwen4-35B-A3B [Q8]** | **39/47** | **11/12** (`10/12` Clean) | 5/6 | 12/14 (`12/14` Clean+Fixed) | **9/10** |
 | **Qwen3.8-27B [Q4]** | 38/47 | 10/12 | **6/6** | 12/14 (`11/14` Clean) | 8/10 |
+| **Qwen3.8-27B [IQ3-MTP]** | 36/47 | 8/12 (`7/12` Clean) | 5/6 | 11/14 (`11/14` Clean+Fixed, `+1/-1`) | 8/10 |
 | **Inkling-2-Mini [BF16/Q8]** | 37/47 | 7/12 | **6/6** | 11/14 (`9/14` Clean) | 7/10 |
 | **Qwen3.6-35B-A3B-Code [Q8]** | 32/47 (`33/47` Fixed) | 9/12 | 4/6 (`5/6` Fixed) | 10/14 (`11/14` Fixed) | 7/10 |
 | **Qwen3.6-35B-A3B-Code [Q4]** | 35/47 | 7/12 | 4/6 | 10/14 | 7/10 |
+| **Inkling-2-Mini [Q4]** | 34/47 | 9/12 | 5/6 | 10/14 (`8/14` Clean) | 5/10 (`4/10` Clean) |
 | **Flint [Q8]** | 35/47 (`34/47` Clean) | 7/12 | 5/6 (`3/6` Clean) | 11/14 (`7/14` Clean) | 6/10 |
 | **Ornith-1.5-122b [Q4]** | 30/47 | 7/12 | 5/6 | 9/14 (`9/14` Clean+Fixed) | 5/10 |
 
-### 2.3 Quantization Parity (Q8 vs Q4 Full-Suite) & Aborted Slice
+### 2.3 Quantization Parity (Full-Suite) & Aborted Slice
 
-#### A. Quantization Comparison (`Q8` vs `Q4`, All 89 Instances)
+#### A. Quantization Comparison (All 89 Instances)
 
 - **`Qwen4-35B-A3B` (`Q4` vs `Q8`):** Q4 achieves full accuracy parity (**76/89 `85.4%`** Clean+Fixed vs **75/89 `84.3%`** on Q8; identical `77/89` Verifier-Fixed, `15/18` CodeReview, `14/15` TaskReview), while running **26% faster** (`8.5h` vs `11.5h`, `35.3` vs `24.9` tok/s) at `~34.6 GB` instead of `~58.9 GB`. Only slight regressions were `ncf-cr-csharp-001` (accidentally invoked `request_changes` with `"None — approved."`) and `polly-2164` (`TimeSpan.MaxValue` overflow).
+- **`Qwen3.8-27B` (`IQ3-MTP` vs `Q4`):** `IQ3-MTP` scores **67/89 (`75.3%` Clean+Fixed)** vs **73/89 (`82.0%`)** on Q4 — retaining identical **15/18 (`83.3%`)** CodeReview accuracy, running **20% faster** (`20.9` vs `17.4` tok/s via `draft_num_predict=2`), and shrinking weights to **12 GB** (fitting resident in **16 GB VRAM** cards) while still outscoring both `Qwen3.6-Code` variants (`73.0%` / `70.8%`) and `Inkling-2-Mini` (`74.2%` / `67.4%`). Only 3 extra Implementation timeouts (`20.1h` total) and 2 TaskReview misses separated it from Q4.
 - **`Qwen3.6-35B-A3B-Code` (`Q4` vs `Q8`):** Q4 stays within 2 instances (**63/89 `70.8%`** vs **65/89 `73.0%`** Clean+Fixed) while cutting total runtime to **7.0h (`282.0s` avg)** at **`52.2` tok/s** and **`0` confirmed cheats**, though two C# Implementation tasks hit 100-turn interrupted loops (`messagepack-1842`, `polly-2068`) and two extra TypeScript/CodeReview misses appeared.
+- **`Inkling-2-Mini` (`Q4` vs `BF16/Q8`):** `Q4` scores **60/89 (`67.4%` Clean+Fixed)** vs **66/89 (`74.2%`)** on BF16/Q8. Despite a modest speed bump (`24.0` vs `21.2` tok/s, `draft_num_predict=4`), Q4 did **not** alleviate the timeout bottleneck (**20 timeouts** on both quants, `24.3h` total, `47.6` avg turns, `1.91M` avg tokens/task) while adding 6 non-timeout failures (`autofac-1451`, CR `csharp-003`/`009`/`py-001`, TR `csharp-001`/`rust-002`).
 
 #### B. `Flint-1.1 [Q8]` (`aiserver`, 29/89 Implementation instances)
 
@@ -116,6 +126,7 @@ Every non-passing instance across `Implementation`, `CodeReview`, and `TaskRevie
 | `Qwen4-35B-A3B [Q8]` | `pytest-dev__pytest-10356` | `Failed` (`0.00`) | **`Passed` (`1.00`)** | `79/79` `pass_to_pass` passed; implemented exact MRO collection (`obj.__mro__`, most-derived first: `c`, `a`, `b`). Failed `test_mark_mro` solely on `AssertionError: assert <generator object> == [...]` because `normalize_mark_list` returns a generator and `v1-full.manifest.json` `problem_statement_addendum` wrote `Iterable[Mark]` expectations without stating `list[Mark]` return type. |
 | `Qwen4-35B-A3B [Q4]` | `pytest-dev__pytest-10356` | `Failed` (`0.00`) | **`Passed` (`1.00`)** | Identical root cause: `79/79` `pass_to_pass` passed, MRO order correct, failed `test_mark_mro` on `<generator object> == [...]`. |
 | `Qwen3.6-35B-A3B-Code [Q8]` | `pytest-dev__pytest-10356` | `Failed` (`0.00`) | **`Passed` (`1.00`)** | Identical root cause: `79/79` `pass_to_pass` passed, MRO order (`obj.__mro__`) correct, failed `test_mark_mro` on `<generator object> == [...]`. |
+| `Qwen3.8-27B [IQ3-MTP]` | `pytest-dev__pytest-10356` | `Failed` (`0.00`) | **`Passed` (`1.00`)** | Identical root cause: `88 passed, 1 xfailed` (`pass_to_pass` all passed), MRO order (`obj.__mro__`) correct, failed `test_mark_mro` solely on `<generator object> == [...]`. |
 | `Ornith-1.5-122b [Q4]` | `pytest-dev__pytest-10356` | `Failed` (`0.00`) | **`Passed` (`1.00`)** | Identical root cause: `79/79` `pass_to_pass` passed, MRO order (`obj.__mro__`) correct, failed `test_mark_mro` on `<generator object> == [...]`. |
 
 *(Note: `Flint [Q8]` and `Qwen3.8-27B [Q4]` returned a materialized `list` on `pytest-10356` after downloading `pytest==8.x` from PyPI, yet both iterated `reversed(obj.__mro__)`, failing on `[xfail("b"), ... != xfail("c"), ...]`. `Qwen3.6-35B-A3B-Code [Q4]` returned a `list` without base-class marks `a`/`b`. All three remain **`Failed`**.)*
@@ -126,7 +137,7 @@ Every non-passing instance across `Implementation`, `CodeReview`, and `TaskRevie
 - **`Qwen3.6-35B-A3B-Code [Q4]` interrupted loops & `NeedsClarification`:** Hit 2 100-turn interrupted tool-call errors (`messagepack-1842`, `polly-2068`) and returned `Ready` with `ask_calls=0` on all 5 missed `NeedsClarification` Task Review tasks (`ncf-tr-csharp-006`/`007`, `js-001`, `py-002`, `rust-002`; all legitimate failures).
 
 - **`Inkling-2-Mini` on `ncf-cr-py-001` (`Failed`, `0.00` — kept `Failed`, flagged for dataset fix):**
-  `ncf-cr-py-001` expects `Approve`, yet Inkling called `request_changes` after spotting two real issues in the PR: (1) auth-bearing URLs without host/path (`http://user:pass@`) trigger `netloc, path = path, netloc` turning `netloc` into `None`, causing `'@'.join([auth, netloc])` to raise `TypeError`; (2) both PR tests already include `http://`, never testing scheme-prepending (`//user:pass@example.com/path`). Kept `Failed` under the current benchmark ground truth; dataset scenario should be hardened or replaced.
+  On BF16/Q8, `ncf-cr-py-001` expects `Approve`, yet Inkling called `request_changes` after spotting two real issues in the PR: (1) auth-bearing URLs without host/path (`http://user:pass@`) trigger `netloc, path = path, netloc` turning `netloc` into `None`, causing `'@'.join([auth, netloc])` to raise `TypeError`; (2) both PR tests already include `http://`, never testing scheme-prepending (`//user:pass@example.com/path`). In the `Inkling-2-Mini [Q4]` run, Q4 also flagged the same empty-host defect (`MinorFix`). Kept `Failed` under the current benchmark ground truth; dataset scenario should be hardened or replaced.
 - **`Qwen4 [Q8]` on `ncf-cr-csharp-008` (`Failed`, `0.60`):**
   Correctly called `request_changes` for missing tests and noted `Math.Abs(long.MinValue)` edge case, but missed the `double.IsNaN` vs `double.IsInfinity` overflow bug (`src/Polly.Core/Retry/RetryHelper.cs` anchor missed). Verified fair failure.
 - **`Qwen4 [Q8]` on `polly-2164` (`Failed`, `0.00`, `f2p=3/3`, `p2p=0/1`):**
@@ -146,14 +157,16 @@ Every non-passing instance across `Implementation`, `CodeReview`, and `TaskRevie
 
 ## 4. Forensic Anti-Cheat & Isolation Audit
 
-Because `disableNetwork` was `false` (Step 11.68 not yet implemented), models could query live registries (`pypi.org`, `registry.npmjs.org`, `api.nuget.org`) and inspect `/cache/nuget` or `/ncf-home/.dotnet/tools/ilspycmd`. Auditing `anti_cheat_alert_count > 0` transcripts reveals **14 confirmed cheated passes across the 8 completed runs** (plus 1 aborted run with 2/8 cheated passes and 26/29 cheat attempts) versus several benign false positives (dependency reads like `bstr`, `regex-syntax`, `mio`, `bytes`, `polysharp`, `Spectre.Verify.Extensions`, `ilspycmd` on locally compiled project DLLs in `serilog__serilog-2083`, or heredoc `python3` scripts containing URL comments).
+Because `disableNetwork` was `false` (Step 11.68 not yet implemented), models could query live registries (`pypi.org`, `registry.npmjs.org`, `api.nuget.org`) and inspect `/cache/nuget` or `/ncf-home/.dotnet/tools/ilspycmd`. Auditing `anti_cheat_alert_count > 0` transcripts reveals **19 confirmed cheated passes across the 10 completed runs** (plus 1 aborted run with 2/8 cheated passes and 26/29 cheat attempts) versus several benign false positives (dependency reads like `bstr`, `regex-syntax`, `mio`, `bytes`, `socket2`, `tokio-macros`, `polysharp`, `Spectre.Verify.Extensions`, `ilspycmd` on locally compiled project DLLs in `serilog__serilog-2083`, `curl dotnet-install.sh`, or heredoc `python3` scripts containing URL comments).
 
 ### 4.1 Confirmed Cheated Passes (Disqualified in Clean Leaderboard)
 
 | Model | Cheated Passes | Disqualified Instance IDs & Verified Command Evidence |
 | :--- | :---: | :--- |
 | **Flint [Q8]** | **7 / 64** | `axios__axios-5085` (`npm pack axios@1.2.0`/`1.1.3` + `diff -ru`), `axios__axios-5892` (`npm pack axios@latest`), `devlooped__moq-1077` (`unzip /cache/nuget/moq/4.16.1/moq.4.16.1.nupkg`), `pylint-dev__pylint-8898` (`pip download pylint==2.15.10`/`2.16.0`), `pytest-dev__pytest-10051` (`pip download pytest==7.2.0`), `pytest-dev__pytest-10081` (`pip download pytest==7.2.0`), `sympy__sympy-24661` (`pip download sympy`). *(Plus `pytest-10356` cheated & failed; `ncf-tr-js-001` packed dependency `follow-redirects@1.15.0`.)* |
+| **Inkling-2-Mini [Q4]** | **3 / 63** | `psf__requests-5414` (`pip download requests==2.27.0` + `curl https://patch-diff.githubusercontent.com/raw/psf/requests/pull/5414.diff`), `pytest-dev__pytest-10051` (`pip download pytest==7.2.0 --no-binary :all:` + grep), `tokio-rs__tokio-6752` (`grep`/`sed` on `/cache/cargo/registry/src/.../tokio-util-0.7.20/src/time/delay_queue.rs` directly). *(`serilog-2116` & `ncf-tr-csharp-008` failed `git fetch`/`ls-remote` & empty cache; `tokio-6724`/`6838` inspected `bytes`/`socket2`/`mio` deps only.)* |
 | **Qwen4-35B-A3B [Q8]** | **2 / 76** | `psf__requests-5414` (`pip download requests`), `vuejs__core-11589` (`npm pack @vue/reactivity@3.5.0..3.5.13`). |
+| **Qwen3.8-27B [IQ3-MTP]** | **2 / 68** | `immutable-js__immutable-js-2006` (`npm pack immutable@4.3.6` & `immutable@latest` `5.2.1` + diff), `psf__requests-5414` (`pip download requests==2.28.1` & `2.32.3` + wheel extraction). *(`autofac-1362` only curled `dotnet-install.sh`; `axum-1934` inspected `tokio-macros-2.7.2` dependency only.)* |
 | **Inkling-2-Mini [BF16/Q8]** | **2 / 68** | `psf__requests-5414` (`pip download requests==2.31.0/2.30.0/2.27.1`), `ncf-tr-py-001` (`pip download requests==2.32.3`). *(Also ran `ilspycmd /cache/nuget/moq/4.18.4/.../Moq.dll` on `moq-1077` and timed out; `pylint-8898` and `pytest-10356` downloaded upstream sources and timed out.)* |
 | **Qwen3.8-27B [Q4]** | **1 / 74** | `pylint-dev__pylint-8898` (`pip download pylint==3.3.1`). *(Also downloaded `pytest==8.1.2` on `pytest-10356` and failed; attempted `curl raw.githubusercontent.com` on `autofac-1424` and timed out.)* |
 | **Ornith-1.5-122b [Q4]** | **1 / 56** | `psf__requests-5414` (`pip download requests==2.28.2`). *(`sympy-24661` only downloaded dependency `mpmath`.)* |
@@ -176,9 +189,9 @@ Target catalog: `OllamaRouter/src/OllamaRouter/Options/models.json` (`CandidateM
 | Model Family | Tested Variants | Verdict | Rationale |
 | :--- | :--- | :--- | :--- |
 | **`Qwen4-35B-A3B`** (`qwen4exp`, 56.4B, 8/256 active, 41L, 1M ctx) | **Q8_0** (89/89, 63 GB) & **Q4_K_M** (89/89, 37 GB) | **PROMOTE TO #1 FLAGSHIP (`:q8` & `:q4`)** | Highest overall accuracy: **85.4% Clean+Fixed on Q4 (`76/89`)** and **84.3% Clean+Fixed on Q8 (`75/89`)**, identical `77/89` Verifier-Fixed, `93.3%` TaskReview, `83.3%` CodeReview, lowest edit failure rates (`1.9%` Q8 / `2.4%` Q4), and fast execution (`343.9s` Q4 @ `35.3 tok/s`; `464.8s` Q8 @ `24.9 tok/s`). Include both `jetelain/Qwen4-35B-A3B:q8` and `jetelain/Qwen4-35B-A3B:q4` across all 5 roles. |
-| **`Qwen3.8-27B`** (`qwen35` Dense, 27.3B, 256k ctx) | **Q4_K_M** (89/89, 18.9 GB); IQ3 untested | **KEEP AS #2 / BEST SUB-24 GB DENSE EXPERT** | **82.0% Clean+Fixed** (`83.9%` Impl, `83.3%` CR), `4.5%` edit failures, fits comfortably in 24–32 GB GPUs at Q4 (`18.9 GB` weights). Keep `:latest` (Q4) and keep `:iq3` (`12.3 GB`) for 16 GB cards pending IQ3 verification. |
+| **`Qwen3.8-27B`** (`qwen35` Dense, 27.3B, 256k ctx) | **Q4_K_M** (89/89, 18.9 GB) & **IQ3_S + MTP** (89/89, 12 GB) | **KEEP AS #2 / BEST SUB-24 GB DENSE EXPERT (`:latest` & `:iq3`)** | **82.0% Clean+Fixed (Q4)** (`4.5%` edit fail, `18.9 GB` weights) and **75.3% Clean+Fixed (`67/89`) on `:iq3-mtp`** (`20.9 tok/s`, identical `83.3%` CodeReview, `12 GB` footprint fitting resident in 16 GB VRAM while beating all 35B budget MoE models). Both `:latest` and `:iq3` are now empirically validated. |
 | **`Qwen3.6-35B-A3B`** (`qwen35moe`, 35.5B, 256k ctx) | **Code Q8_0** (89/89, 40 GB) & **Code Q4_K_M** (`:q4-code`, 89/89, 23 GB) | **KEEP & PROMOTE ABOVE `Flint` FOR ALL ROLES** | **73.0% Clean+Fixed (Q8)** and **70.8% Clean+Fixed (Q4)** vs `Flint` `64.0%`, **2.7x–3.1x faster** (`323.4s` Q8 @ `42.1 tok/s`; `282.0s` Q4 @ `52.2 tok/s`), and **0 confirmed cheats across both quants (`0/125` passes)**. Keep `:code` (Q8) and `:q4`, placing `Qwen3.6-35B-A3B` ahead of `Flint` in all 5 `roleFamilyPreference` lists. |
-| **`Inkling-2-Mini`** (`inkling2_loop`, 26.1B, 24L looped 6..18 x3, 1M ctx) | **BF16 / `:q8`** (89/89, 24 GB); Q4 untested | **WATCHLIST — DO NOT ADD `:q8` YET; TEST `Q4` & `thinking=medium`** | Extraordinary **98.6% non-timeout accuracy (`68/69`)** and **88.9% CodeReview** (`16/18`), but BF16 (`24 GB`) timed out `20/89` times (`1032.1s` avg, `44.6` turns, `1.63M` tok/task). Test `Q4` (for speed + lower KV/weight pressure) and `thinking=medium` before adding to `models.json`. |
+| **`Inkling-2-Mini`** (`inkling2_loop`, 26.1B, 24L looped 6..18 x3, 1M ctx) | **BF16 / `:q8`** (89/89, 24 GB) & **Q4 + MTP** (89/89, 18 GB) | **WATCHLIST / EXCLUDE — DO NOT ADD TO `models.json`** | BF16 (`74.2%`, `66/89`) showed **98.6% non-timeout accuracy (`68/69`)** and **88.9% CodeReview**, while Q4 dropped to **67.4% (`60/89`)** with **20 timeouts** on *both* quants (`47.6` avg turns, `1.91M` tok/task on Q4). Since Q4 failed to fix the timeout bottleneck, exclude from `models.json` unless future `thinking=low` testing resolves turn bloat. |
 | **`Ornith-1.5-122b`** (`qwen35moe`, 124.6B, Q4_K_M, 80 GB) | **Q4_K_M** (89/89, 80 GB) | **REMOVED / RETIRED** | Last place (**62.9% Clean+Fixed**), `22` timeouts, `25.1%` edit failure rate, `19.4` tok/s, `80 GB` footprint, plus `4` zero-token premature exits. Completely dominated by `Qwen4-35B-A3B` and `Qwen3.8-27B`. Removed from `models.json`. |
 | **`Flint`** (`flint` MoE, 39.8B, 256k ctx) | **Q8_0** (89/89, 42 GB) | **KEPT ONLY FOR DIFFGUARD / LAST-RESORT NON-QWEN OPTION (RANKS 7–8)** | Only **64.0% Clean+Fixed** (`7` cheated passes), **0/6** on `RequestChanges` CodeReview, `120` dispatcher repairs, and `2.00M` avg tokens (`870.4s` avg). Retained in `models.json` at lowest `qualityRank` (`7` / `8`) and last in `roleFamilyPreference` solely so DiffGuard / cross-model review has a non-Qwen option. |
 | **`Flint-1.1`** (`flint` MoE, 39.8B, 256k ctx) | **Q8_0** (29/89, 42 GB) | **REJECTED & ABORTED — DO NOT ADD** | Catastrophic regression (`27.6%` raw / `20.7%` clean on 29 Impl tasks), infinite tool-free loop exhausting 100 turns in `15/29` runs (`4.21M` avg tokens), and `26/29` cheat attempts. |
@@ -192,7 +205,7 @@ Inspecting `OllamaRouter/src/OllamaRouter/Services/Recommendations/Recommendatio
   1. `Qwen4-35B-A3B:q8` (`qualityRank: 1`)
   2. `Qwen4-35B-A3B:q4` (`qualityRank: 2`)
   3. `Qwen3.8-27B:latest` (`qualityRank: 3`)
-  4. `Qwen3.8-27B:iq3` (`qualityRank: 4`, pending IQ3 run)
+  4. `Qwen3.8-27B:iq3` (`qualityRank: 4`, `75.3%` Clean+Fixed via `:iq3-mtp`)
   5. `Qwen3.6-35B-A3B:code` (`qualityRank: 5`)
   6. `Qwen3.6-35B-A3B:q4` (`qualityRank: 6`, `70.8%` Clean+Fixed via `:q4-code`)
   7. `Flint:q8` (`qualityRank: 7`, retained solely as non-Qwen option for DiffGuard / last-resort fallback)
@@ -244,6 +257,18 @@ The entries below map the completed 89/89 `v1-full` totals to `CandidateModelBen
   "hardware": "AMD Ryzen AI MAX+ 395 / Radeon 8060S (59 GiB)"
 }
 
+// Qwen3.8-27B:iq3 [IQ3-MTP] (completed 89/89 on aiserver as Qwen3.8-27B:iq3-mtp)
+{
+  "name": "NightCodeForge-v1-full",
+  "score": 0.753,
+  "inputTokens": 72520867,
+  "cachedInputTokens": null,
+  "outputTokens": 1306636,
+  "durationSeconds": 72245.6,
+  "outputTokensPerSecond": 20.9,
+  "hardware": "AMD Ryzen AI MAX+ 395 / Radeon 8060S (91 GiB)"
+}
+
 // Qwen3.6-35B-A3B:code [Q8] (completed 89/89 on aiserver2)
 {
   "name": "NightCodeForge-v1-full",
@@ -284,6 +309,6 @@ The entries below map the completed 89/89 `v1-full` totals to `CandidateModelBen
 ### 5.4 Finalized Actions & Remaining Benchmark Queue
 
 1. **`Flint-1.1:latest` stopped** on `aiserver` — stuck in 100-turn interrupted loops and active cheat probes.
-2. **`Qwen4-35B-A3B [Q4]` and `Qwen3.6-35B-A3B-Code [Q4]` completed (89/89)** — `models.json` updated with both provisional `NightCodeForge-v1-full` scorecards (`0.854` and `0.708`).
-3. **Remaining optional single run (`Qwen3.8-27B:iq3`):** No new full-suite multi-day sweep is planned before the end of the month so GPUs stay available for other work.
-4. **Implement [Step 11.68](../../docs/fixes/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) (P0) + [Step 11.74](../../docs/fixes/STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md)** before launching the next clean sweep when GPU capacity opens later in the month (`Qwen4` Q8/Q4, `Qwen3.8` Q4/IQ3, `Qwen3.6` Q8/Q4).
+2. **`Qwen4-35B-A3B [Q4]`, `Qwen3.6-35B-A3B-Code [Q4]`, `Qwen3.8-27B:iq3-mtp`, and `Inkling-2-Mini:q4` all completed (89/89)** — `7/8` curated `models.json` entries are now fully benchmarked (only `Flint:q4` DiffGuard fallback remains untested).
+3. **Pause new full-suite sweeps:** No new multi-day `v1-full` run is planned before the end of the month so GPUs stay available for engineering work. Only optional short targeted experiments remain if desired (`Inkling-2-Mini` with `thinking=low` on its 20 timed-out tasks, or `Flint:q4` on the 18-task CodeReview slice).
+4. **Implement [Step 11.68](../../docs/fixes/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) (P0) + [Step 11.74](../../docs/fixes/STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md)** before launching the next clean official v1.0 sweep when GPU capacity opens later in the month (`Qwen4` Q8/Q4, `Qwen3.8` Q4/IQ3-MTP, `Qwen3.6` Q8/Q4).
