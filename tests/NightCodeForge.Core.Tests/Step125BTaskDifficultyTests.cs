@@ -576,6 +576,141 @@ public class Step125BTaskDifficultyTests : IDisposable
         Assert.Contains(history, h => h.Difficulty == TaskDifficulty.Difficult);
     }
 
+    [Theory]
+    [InlineData(TaskDifficulty.Difficult, "difficult", TaskDifficulty.Standard, "standard", StandardHarnessIds.Crucible, "arch-122b", StandardHarnessIds.Crucible, "coder-32b")]
+    [InlineData(TaskDifficulty.Expert, "expert", TaskDifficulty.Difficult, "difficult", StandardHarnessIds.Acp, "expert-acp", StandardHarnessIds.Crucible, "arch-122b")]
+    [InlineData(TaskDifficulty.Expert, "expert", TaskDifficulty.Standard, "standard", StandardHarnessIds.Acp, "expert-acp", StandardHarnessIds.Crucible, "coder-32b")]
+    public async Task TaskOrchestrator_ProcessTaskAsync_TaskReviewMidPipelineDifficultyDowngrade_UpdatesTaskAndHistoryOnDiskReadBack(
+        TaskDifficulty initialDifficulty,
+        string initialFrontmatter,
+        TaskDifficulty expectedDifficulty,
+        string targetFrontmatter,
+        string expectedReviewHarnessId,
+        string expectedReviewModel,
+        string expectedImplHarnessId,
+        string expectedImplModel)
+    {
+        var taskRepo = new InMemoryTaskRepository();
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var depStore = new InMemoryTaskDependencyStore();
+
+        var profiles = AgentProfile.CreateStandardGlobalProfiles(new DefaultLlmProviderOptions(
+            DefaultModelId: "coder-32b",
+            ArchitectModelId: "arch-122b",
+            ExpertHarnessId: StandardHarnessIds.Acp,
+            ExpertModelId: "expert-acp",
+            ExpertThinkingEffort: ThinkingEffort.High));
+        workspaceRepo.SeedGlobalProfiles(profiles);
+
+        var workspace = new Workspace
+        {
+            Id = 1,
+            Name = "MidPipelineDowngradeWS",
+            RepositoryPath = _tempWorkspaceDir,
+            ExecutionMode = ExecutionMode.BareHost
+        };
+        await workspaceRepo.CreateAsync(workspace);
+
+        var task = await taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            Id = 89,
+            WorkspaceId = 1,
+            Title = "Overstated Difficulty Task",
+            Description = "Initial scope",
+            Status = TaskOverallStatus.Open,
+            Difficulty = initialDifficulty,
+            CurrentStageId = StandardStageIds.TaskReview,
+            CreatedAt = DateTime.UtcNow
+        }, null, AuditActors.User, "Init");
+        depStore.AddTask(89, 1, TaskOverallStatus.Open);
+
+        var syncService = CreateSyncService(taskRepo);
+        var gitManager = new WorktreeOverrideGitManager(_tempWorktreeDir);
+        var stageRuns = new List<(string StageId, string HarnessId, string ModelName)>();
+        var streamer = new CapturingActivityStreamer();
+
+        async Task HandleStageAsync(AgentSessionContext ctx, CancellationToken ct)
+        {
+            stageRuns.Add((ctx.StageId, ctx.Profile.HarnessId, ctx.Profile.ModelName));
+            if (!string.Equals(ctx.StageId, StandardStageIds.TaskReview, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var relPath = ctx.PipelineContext?.DataBag.Get<string>(PipelineDataBagKeys.TaskMarkdownPath);
+            var workDir = ctx.PipelineContext?.WorkingDirectory;
+            Assert.False(string.IsNullOrWhiteSpace(relPath));
+            Assert.False(string.IsNullOrWhiteSpace(workDir));
+
+            var fullPath = Path.Combine(workDir!, relPath!);
+            var content = await File.ReadAllTextAsync(fullPath, ct);
+            Assert.Contains($"difficulty: {initialFrontmatter}", content, StringComparison.Ordinal);
+            var updated = content.Replace($"difficulty: {initialFrontmatter}", $"difficulty: {targetFrontmatter}", StringComparison.Ordinal);
+            await File.WriteAllTextAsync(fullPath, updated, ct);
+        }
+
+        var crucibleHarness = new CapturingHarness(StandardHarnessIds.Crucible) { OnRunAsync = HandleStageAsync };
+        var acpHarness = new CapturingHarness(StandardHarnessIds.Acp) { OnRunAsync = HandleStageAsync };
+
+        var harnessRegistry = new HarnessRegistry();
+        harnessRegistry.RegisterHarness(crucibleHarness);
+        harnessRegistry.RegisterHarness(acpHarness);
+
+        var pipeline = new WorkflowPipeline(
+        [
+            TestWorkflowPipelines.CreateReviewStage(),
+            TestWorkflowPipelines.CreateImplementationStage()
+        ]);
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = taskRepo,
+            WorkspaceRepository = workspaceRepo,
+            DependencyStore = depStore,
+            GitWorkspaceManager = gitManager,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(pipeline),
+            HarnessRegistry = harnessRegistry,
+            MarkdownSyncService = syncService,
+            Streamer = streamer
+        }.Build();
+
+        // 1. Run TaskReview stage, which downgrades frontmatter difficulty on disk and yields before Implementation
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.Single(stageRuns);
+        Assert.Equal((StandardStageIds.TaskReview, expectedReviewHarnessId, expectedReviewModel), stageRuns[0]);
+
+        var updatedTask = await taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updatedTask);
+        Assert.Equal(expectedDifficulty, updatedTask!.Difficulty);
+        Assert.Equal(StandardStageIds.Implementation, updatedTask.CurrentStageId);
+
+        var history = await taskRepo.GetHistoryAsync(task.Id);
+        Assert.Contains(history, h => h.Difficulty == expectedDifficulty && h.ChangedBy == AuditActors.TaskReviewAgent);
+        Assert.Equal(expectedDifficulty, history.OrderByDescending(h => h.Id).First().Difficulty);
+
+        // 2. Run Implementation stage and verify downstream harness/model routing & telemetry use the downgraded difficulty
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.Equal(2, stageRuns.Count);
+        Assert.Equal((StandardStageIds.Implementation, expectedImplHarnessId, expectedImplModel), stageRuns[1]);
+
+        var implStarted = Assert.Single(
+            streamer.Events,
+            e => e.Kind == AgentActivityKind.StageStarted && e.TaskId == task.Id && e.StageId == StandardStageIds.Implementation);
+        Assert.NotNull(implStarted.Metadata);
+        Assert.Equal(expectedImplHarnessId, implStarted.Metadata![AgentActivityMetadataKeys.HarnessId]?.ToString());
+        Assert.Equal(expectedImplModel, implStarted.Metadata[AgentActivityMetadataKeys.ModelName]?.ToString());
+        if (expectedDifficulty == TaskDifficulty.Standard)
+        {
+            Assert.False(implStarted.Metadata.ContainsKey(AgentActivityMetadataKeys.Difficulty));
+        }
+        else
+        {
+            Assert.Equal(expectedDifficulty.ToString(), implStarted.Metadata[AgentActivityMetadataKeys.Difficulty]?.ToString());
+        }
+    }
+
     [Fact]
     public async Task ResolveForDifficulty_ImplementationWithoutOverrides_DoesNotFallbackToTaskReviewInRepository()
     {

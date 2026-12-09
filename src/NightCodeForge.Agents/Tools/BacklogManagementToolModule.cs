@@ -20,6 +20,10 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
 {
     public const string MissingModuleInstanceMessage = IAgentToolModule.MissingBoundModuleInstanceMessage;
     private const string GenericTaskTitle = "Task";
+    private const string DifficultyTierGuidance =
+        "standard (default for normal PRs, including multi-file plumbing/UI/tests), " +
+        "difficult (stateful logic, subtle algorithmic/parsing/boundary invariants, or high-regression cross-subsystem invariants), or " +
+        "expert (deep concurrency/scheduling/compiler/DI/runtime internals — not merely large files or broad wiring)";
 
     private readonly string _workspaceRoot;
     private readonly int? _workspaceId;
@@ -86,12 +90,12 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
     public static IReadOnlyList<AIFunction> CreateFunctions(BacklogManagementToolModule? module) =>
     [
         AIFunctionFactory.Create(
-            ([Description("List of structured backlog task proposals, or omit for single task")] object? tasks = null,
+            ([Description("List of structured backlog task proposals (each item may specify title, description, priority, difficulty, depends_on_ids, attachment_ids), or omit for a single task")] object? tasks = null,
              [Description("Task title if single proposal")] string? title = null,
              [Description("Task description with functional scope, acceptance criteria, and testing plan if single proposal")] string? description = null,
              [Description("Task priority (1 Highest - 5 Lowest) if single proposal")] int? priority = null,
              [Description("Prerequisite task IDs")] IReadOnlyList<int>? depends_on_ids = null,
-             [Description("Task difficulty if single proposal: standard, difficult, or expert")] string? difficulty = null,
+             [Description("Task difficulty (single proposal, or fallback for batch items omitting per-item difficulty): " + DifficultyTierGuidance)] string? difficulty = null,
              [Description("Linked workspace attachment IDs")] IReadOnlyList<int>? attachment_ids = null,
              CancellationToken ct = default) =>
                 module != null
@@ -117,7 +121,7 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
              [Description("Complete new list of prerequisite task IDs (replaces the existing list; cycles are rejected)")] int[]? depends_on_ids = null,
              [Description("New merge mode: Automatic, ManualReviewRequired, or ExternalPullRequest")] string? merge_mode = null,
              [Description("New base branch")] string? base_branch = null,
-             [Description("New task difficulty: standard, difficult, or expert")] string? difficulty = null,
+             [Description("New task difficulty: " + DifficultyTierGuidance)] string? difficulty = null,
              [Description("Complete new list of linked workspace attachment IDs")] int[]? attachment_ids = null,
              CancellationToken ct = default) =>
                 module != null
@@ -505,6 +509,8 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
     {
         var discovered = new List<TaskProposal>();
 
+        var normalizedDifficulty = string.IsNullOrWhiteSpace(difficulty) ? null : difficulty.Trim();
+
         if (!string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(description))
         {
             var effectiveTitle = !IsGenericOrEmptyTitle(title)
@@ -516,7 +522,7 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                 description ?? string.Empty,
                 priority: priority ?? TaskPriority.Normal,
                 dependsOnIds: dependsOnIds,
-                difficulty: difficulty,
+                difficulty: normalizedDifficulty,
                 attachmentIds: resolvedAttachments));
         }
 
@@ -560,31 +566,29 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(difficulty) || attachmentIds is { Count: > 0 })
+            for (int i = 0; i < batchProposals.Count; i++)
             {
-                var fallbackDifficulty = string.IsNullOrWhiteSpace(difficulty) ? null : difficulty;
-                for (int i = 0; i < batchProposals.Count; i++)
+                var proposal = batchProposals[i];
+                var effectiveDifficulty = string.IsNullOrWhiteSpace(proposal.Difficulty)
+                    ? normalizedDifficulty
+                    : proposal.Difficulty.Trim();
+                IReadOnlyList<int>? effectiveAttachmentIds = proposal.AttachmentIds;
+                if (attachmentIds is { Count: > 0 })
                 {
-                    var proposal = batchProposals[i];
-                    var effectiveDifficulty = proposal.Difficulty ?? fallbackDifficulty;
-                    IReadOnlyList<int>? effectiveAttachmentIds = proposal.AttachmentIds;
-                    if (attachmentIds is { Count: > 0 })
-                    {
-                        IReadOnlyList<int> combinedExplicit = proposal.AttachmentIds != null
-                            ? proposal.AttachmentIds.Concat(attachmentIds).ToList()
-                            : attachmentIds;
-                        effectiveAttachmentIds = ResolveProposalAttachmentIds(combinedExplicit, proposal.Description, extractDescriptionCitations);
-                    }
+                    IReadOnlyList<int> combinedExplicit = proposal.AttachmentIds != null
+                        ? proposal.AttachmentIds.Concat(attachmentIds).ToList()
+                        : attachmentIds;
+                    effectiveAttachmentIds = ResolveProposalAttachmentIds(combinedExplicit, proposal.Description, extractDescriptionCitations);
+                }
 
-                    if (!string.Equals(effectiveDifficulty, proposal.Difficulty, StringComparison.Ordinal) ||
-                        !ReferenceEquals(effectiveAttachmentIds, proposal.AttachmentIds))
+                if (!string.Equals(effectiveDifficulty, proposal.Difficulty, StringComparison.Ordinal) ||
+                    !ReferenceEquals(effectiveAttachmentIds, proposal.AttachmentIds))
+                {
+                    batchProposals[i] = proposal with
                     {
-                        batchProposals[i] = proposal with
-                        {
-                            Difficulty = effectiveDifficulty,
-                            AttachmentIds = effectiveAttachmentIds
-                        };
-                    }
+                        Difficulty = effectiveDifficulty,
+                        AttachmentIds = effectiveAttachmentIds
+                    };
                 }
             }
 
@@ -724,10 +728,15 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         if ((item.TryGetProperty("difficulty", out var diffProp) ||
              item.TryGetProperty("task_difficulty", out diffProp) ||
              item.TryGetProperty("taskDifficulty", out diffProp) ||
-             item.TryGetProperty("complexity", out diffProp)) &&
+             item.TryGetProperty("complexity", out diffProp) ||
+             item.TryGetProperty("tier", out diffProp)) &&
             diffProp.ValueKind == JsonValueKind.String)
         {
-            difficulty = diffProp.GetString();
+            var rawDifficulty = diffProp.GetString();
+            if (!string.IsNullOrWhiteSpace(rawDifficulty))
+            {
+                difficulty = rawDifficulty.Trim();
+            }
         }
 
         List<int>? explicitAttachmentIds = null;

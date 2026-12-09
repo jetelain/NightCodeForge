@@ -386,4 +386,68 @@ public sealed class BacklogManagementToolModuleTests
         var editSchema = functions[CanonicalToolNames.EditTask].JsonSchema.GetRawText();
         Assert.Contains("merge_mode", editSchema, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ProposeTasksAndEditTaskSchemas_ExposeCalibratedDifficultyDescriptions()
+    {
+        var functions = BacklogManagementToolModule.CreateFunctions(null).ToDictionary(f => f.Name);
+
+        var proposeSchemaElement = functions[CanonicalToolNames.ProposeTasks].JsonSchema;
+        var proposeProps = proposeSchemaElement.GetProperty("properties");
+        var proposeDifficultyDesc = proposeProps.GetProperty("difficulty").GetProperty("description").GetString()!;
+        var proposeTasksDesc = proposeProps.GetProperty("tasks").GetProperty("description").GetString()!;
+
+        var editSchemaElement = functions[CanonicalToolNames.EditTask].JsonSchema;
+        var editDifficultyDesc = editSchemaElement.GetProperty("properties").GetProperty("difficulty").GetProperty("description").GetString()!;
+
+        foreach (var desc in new[] { proposeDifficultyDesc, editDifficultyDesc })
+        {
+            Assert.Contains("standard (default", desc, StringComparison.Ordinal);
+            Assert.Contains("multi-file", desc, StringComparison.Ordinal);
+            Assert.Contains("difficult", desc, StringComparison.Ordinal);
+            Assert.Contains("expert", desc, StringComparison.Ordinal);
+            Assert.Contains("not merely large files or broad wiring", desc, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("single proposal", proposeDifficultyDesc, StringComparison.Ordinal);
+        Assert.Contains("batch items omitting per-item difficulty", proposeDifficultyDesc, StringComparison.Ordinal);
+        Assert.Contains("difficulty", proposeTasksDesc, StringComparison.Ordinal);
+        Assert.DoesNotContain("merge_mode", proposeSchemaElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProposeTasksAsync_BlankOrWhitespacePerItemDifficulty_FallsBackToTopLevelAndNormalizesTierAlias()
+    {
+        var module = new BacklogManagementToolModule(new CanonicalToolScope("/workspace", WorkspaceId: 1));
+        var jsonBatch = """
+        [
+          { "title": "Omitted Difficulty", "description": "D1" },
+          { "title": "Empty Difficulty", "description": "D2", "difficulty": "" },
+          { "title": "Whitespace Difficulty", "description": "D3", "difficulty": "   " },
+          { "title": "Padded Explicit", "description": "D4", "difficulty": " standard " },
+          { "title": "Tier Alias", "description": "D5", "tier": "expert" }
+        ]
+        """;
+
+        await module.ProposeTasksAsync(tasks: jsonBatch, difficulty: " difficult ");
+
+        Assert.Equal(5, module.PendingProposals.Count);
+        Assert.Equal("difficult", module.PendingProposals[0].Difficulty);
+        Assert.Equal("difficult", module.PendingProposals[1].Difficulty);
+        Assert.Equal("difficult", module.PendingProposals[2].Difficulty);
+        Assert.Equal("standard", module.PendingProposals[3].Difficulty);
+        Assert.Equal("expert", module.PendingProposals[4].Difficulty);
+
+        module.PendingProposals.Clear();
+        await module.ProposeTasksAsync(
+            tasks: """[{"title": "Blank Only", "description": "D", "difficulty": "   "}]""",
+            difficulty: "   ");
+        Assert.Null(Assert.Single(module.PendingProposals).Difficulty);
+
+        module.PendingProposals.Clear();
+        await module.ProposeTasksAsync(
+            tasks: (IReadOnlyList<TaskProposal>)[new TaskProposal("Obj Blank", "D", difficulty: "  ")],
+            difficulty: "difficult");
+        Assert.Equal("difficult", Assert.Single(module.PendingProposals).Difficulty);
+    }
 }

@@ -62,14 +62,35 @@ public class StandardWorkflowDefinitionsTests
         Assert.Contains("build,test-with-coverage,sast,security-guardrail", postReviewGate.ConfigurationJson);
 
         var taskReviewStage = orderedStages[0];
-        Assert.Contains("standard", taskReviewStage.ConfigurationJson);
-        Assert.Contains("difficult", taskReviewStage.ConfigurationJson);
-        Assert.Contains("expert", taskReviewStage.ConfigurationJson);
-        Assert.Contains("localized single-method/single-file changes", taskReviewStage.ConfigurationJson);
-        Assert.Contains("bounds/overflow clamps", taskReviewStage.ConfigurationJson);
-        Assert.Contains("complex encoding/parsing/boundary mechanics", taskReviewStage.ConfigurationJson);
-        Assert.Contains("YAML frontmatter", taskReviewStage.ConfigurationJson);
-        Assert.Contains("'ask'", taskReviewStage.ConfigurationJson);
+        using var taskReviewDoc = JsonDocument.Parse(taskReviewStage.ConfigurationJson);
+        var taskReviewDirective = taskReviewDoc.RootElement.GetProperty("StageDirective").GetString()!;
+
+        Assert.DoesNotContain("localized single-method/single-file changes", taskReviewDirective, StringComparison.Ordinal);
+        Assert.DoesNotContain("bounds/overflow clamps", taskReviewDirective, StringComparison.Ordinal);
+        Assert.DoesNotContain("complex encoding/parsing/boundary mechanics", taskReviewDirective, StringComparison.Ordinal);
+
+        Assert.Contains("docs/tasks/", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'standard'", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'difficult'", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'expert'", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'standard' (expected default)", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("multi-file changes", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("routine feature plumbing", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("documentation updates", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("File count alone", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("multiple test suites", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("do NOT warrant escalation", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("stateful logic", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("subtle algorithmic/encoding/parsing/boundary invariants", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("concurrency/re-entrancy/scheduling/reactivity internals", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("compiler/DI/pipeline resolution mechanics", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("downgrading", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'expert' to 'difficult'", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'difficult' to 'standard'", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("YAML frontmatter", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("'ask'", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("Never output questions as conversational plain text", taskReviewDirective, StringComparison.Ordinal);
+        Assert.Contains("Do not write or modify production code in this stage.", taskReviewDirective, StringComparison.Ordinal);
     }
 
     [Fact]

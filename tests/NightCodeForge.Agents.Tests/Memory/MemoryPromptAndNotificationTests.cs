@@ -208,6 +208,37 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
         Assert.DoesNotContain("<workspace_memory>", bare);
     }
 
+    [Fact]
+    public void IdeationSystemPrompt_IncludesPrCalibratedDifficultyTierGuidance()
+    {
+        var workspace = new Workspace { Id = WorkspaceId, RepositoryPath = _repoDir };
+        var profile = AgentProfile.CreateDefaultIdeationProfile();
+        var locations = new AgentWorkspaceLocations(_repoDir, null, _repoDir);
+        var context = new AgentPromptContext("<project_context>p</project_context>", string.Empty, Array.Empty<string>());
+
+        var prompt = IdeationSystemPromptBuilder.BuildSystemPrompt(
+            workspace, profile, locations, null, context, string.Empty, string.Empty, string.Empty, null);
+
+        Assert.Contains("DIFFICULTY TIER CALIBRATION:", prompt, StringComparison.Ordinal);
+        Assert.Contains("Default to 'standard' for normal PR-sized tasks", prompt, StringComparison.Ordinal);
+        Assert.Contains("multi-file features", prompt, StringComparison.Ordinal);
+        Assert.Contains("DTO/options/configuration/UI plumbing", prompt, StringComparison.Ordinal);
+        Assert.Contains("Use 'difficult' only for genuinely stateful logic", prompt, StringComparison.Ordinal);
+        Assert.Contains("high-regression-risk cross-subsystem changes", prompt, StringComparison.Ordinal);
+        Assert.Contains("Reserve 'expert' strictly for deep concurrency", prompt, StringComparison.Ordinal);
+        Assert.Contains("never merely because a target file is large or a PR touches broad wiring/UI surface", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AgentMemoryGuidelines_Pipeline_ProhibitsDifficultyEscalationPrecedents()
+    {
+        var pipeline = AgentMemoryGuidelines.Pipeline;
+
+        Assert.Contains("durable codebase facts, architectural conventions", pipeline, StringComparison.Ordinal);
+        Assert.Contains("Never record per-task difficulty ratings or difficulty escalations in `/workspace/memory/` as precedents for future tasks.", pipeline, StringComparison.Ordinal);
+        Assert.Contains("Evaluate each task's `difficulty` independently from the current codebase and the difficulty rubric", pipeline, StringComparison.Ordinal);
+    }
+
     // ---- Notifier ----
 
     private static (AgentMemoryWriteNotifier Notifier, AgentMemoryMonitorService Monitor, InMemoryAgentActivityStreamer Streamer) CreateNotifier()

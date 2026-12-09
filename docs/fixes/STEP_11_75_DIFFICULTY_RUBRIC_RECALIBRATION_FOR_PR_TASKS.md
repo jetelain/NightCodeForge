@@ -3,7 +3,7 @@
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
 > **Target Branch:** `main` (runtime & prompts only — zero `NightCodeForge.Benchmark.Cli` or `benchmarks/datasets/` changes)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** Proposed  
+> **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Agents`, `NightCodeForge.Core.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Infrastructure.Tests`  
 > **Follow-Up Step:** [Step 11.76](STEP_11_76_BENCHMARK_TASKREVIEW_DIFFICULTY_RUBRIC_ALIGNMENT.md) (`feat/bench` benchmark alignment)  
 > **Dependencies:** [Step 12.5B](../archive/phase-12/STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md), [Step 12.50](../archive/phase-12/STEP_12_50_AGENT_PROFILE_SETTINGS_UI_REDESIGN.md), `StandardWorkflowDefinitions`, `IdeationSystemPromptBuilder`, `BacklogManagementToolModule`, `AgentMemoryGuidelines`, `AppDbContext.EnsureDefaultWorkflowsAsync`  
@@ -87,8 +87,8 @@ Forensic review of the live NightCodeForge instance database (`2026-12-09`) reve
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] Update `StandardWorkflowDefinitions` `TaskReview` `StageDirective` with the PR-calibrated `standard` / `difficult` / `expert` rubric, explicit non-escalation clause for multi-file plumbing and test migrations, and symmetric downgrade/preservation wording (preserving YAML frontmatter, `'ask'`, and `BenchmarkStagePolicyResolverTests` token invariants).
-- [ ] Add aligned difficulty tier guidance to `IdeationSystemPromptBuilder` and calibrate `difficulty` parameter descriptions on `propose_tasks` and `edit_task` in `BacklogManagementToolModule`.
-- [ ] Update `AgentMemoryGuidelines.Pipeline` to forbid recording per-task difficulty escalations as precedents in workspace memory.
-- [ ] Update `StandardWorkflowDefinitionsTests`, add mid-pipeline downgrade coverage in `Step125BTaskDifficultyTests`, add/update `NightCodeForge.Agents.Tests` coverage for Ideation prompts, backlog tools, and memory guidelines, and verify `AppDbContext.EnsureDefaultWorkflowsAsync` updates legacy `task-review` stage directives in `WorkflowDefinitionReconciliationTests`.
-- [ ] Verify non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, then run full `dotnet test` upon completion.
+- [x] Update `StandardWorkflowDefinitions` `TaskReview` `StageDirective` with the PR-calibrated `standard` / `difficult` / `expert` rubric, explicit non-escalation clause for multi-file plumbing and test migrations, and symmetric downgrade/preservation wording (preserving YAML frontmatter, `'ask'`, and `BenchmarkStagePolicyResolverTests` token invariants).
+- [x] Add aligned difficulty tier guidance to `IdeationSystemPromptBuilder` and calibrate `difficulty` parameter descriptions on `propose_tasks` and `edit_task` in `BacklogManagementToolModule`.
+- [x] Update `AgentMemoryGuidelines.Pipeline` to forbid recording per-task difficulty escalations as precedents in workspace memory.
+- [x] Update `StandardWorkflowDefinitionsTests`, add mid-pipeline downgrade coverage in `Step125BTaskDifficultyTests`, add/update `NightCodeForge.Agents.Tests` coverage for Ideation prompts, backlog tools, and memory guidelines, and verify `AppDbContext.EnsureDefaultWorkflowsAsync` updates legacy `task-review` stage directives in `WorkflowDefinitionReconciliationTests`.
+- [x] Verify non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, then run full `dotnet test` upon completion.
