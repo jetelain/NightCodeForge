@@ -170,7 +170,7 @@
                     <input id="dedicated-model-select" 
                            type="text" 
                            class="forge-input font-mono" 
-                           placeholder="e.g. Qwen3.8-27B:latest" 
+                           placeholder="@($"e.g. {KnownDefaultModels.DefaultBaseline}")" 
                            @bind="Model.DedicatedModelName" />
                 }
                 <span class="form-hint">All 5 standard pipeline profiles will be customized with this model.</span>
@@ -208,7 +208,7 @@
             }
         }
 
-        var defaultModel = Configuration["LlmProvider:DefaultModelId"] ?? Configuration["LlmProvider:ModelId"] ?? "Qwen3.8-27B:latest";
+        var defaultModel = Configuration["LlmProvider:DefaultModelId"] ?? Configuration["LlmProvider:ModelId"] ?? KnownDefaultModels.DefaultBaseline;
         if (string.IsNullOrWhiteSpace(Model.DedicatedModelName))
         {
             Model.DedicatedModelName = defaultModel;

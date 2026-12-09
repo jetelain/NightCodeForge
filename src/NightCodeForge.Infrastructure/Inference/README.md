@@ -34,6 +34,6 @@
 var isHealthy = await ollamaGateway.PingAsync(cancellationToken);
 if (isHealthy)
 {
-    await ollamaGateway.WarmupModelAsync("Qwen3.8-27B:latest", cancellationToken);
+    await ollamaGateway.WarmupModelAsync("Qwen4-35B-A3B:latest", cancellationToken);
 }
 ```

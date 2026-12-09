@@ -532,5 +532,17 @@ public class DomainEntitiesTests
     {
         Assert.Throws<ArgumentNullException>(() => AgentProfile.CreateStandardGlobalProfiles((ILlmProviderOptions)null!));
     }
+
+    [Fact]
+    public void CreateStandardGlobalProfiles_NullDefaultModelId_UsesKnownDefaultBaseline()
+    {
+        Assert.Equal("Qwen4-35B-A3B:latest", KnownDefaultModels.DefaultBaseline);
+
+        var options = new DefaultLlmProviderOptions(DefaultModelId: null);
+        var profiles = AgentProfile.CreateStandardGlobalProfiles(options);
+
+        Assert.Equal(5, profiles.Count);
+        Assert.All(profiles, p => Assert.Equal("Qwen4-35B-A3B:latest", p.ModelName));
+    }
 }
 
