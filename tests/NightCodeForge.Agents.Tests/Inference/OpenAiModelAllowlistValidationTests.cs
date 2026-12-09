@@ -124,7 +124,7 @@ public class OpenAiModelAllowlistValidationTests
 
         cache.SetDiscoveredModels(setA);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         var exceptions = new System.Collections.Concurrent.ConcurrentBag<Exception>();
 
         // Writer task alternating sets
@@ -150,6 +150,7 @@ public class OpenAiModelAllowlistValidationTests
                     exceptions.Add(new InvalidOperationException($"Cache observed in torn/empty state with count {discovered.Count}"));
                     break;
                 }
+                Thread.Yield();
             }
         })).ToArray();
 

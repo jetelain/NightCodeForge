@@ -461,6 +461,11 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
 
     private async Task RunInContainerProcessSweepAsync()
     {
+        if (_options.CustomProcessFactory != null)
+        {
+            return;
+        }
+
         try
         {
             var reaperScript = BuildInContainerReaperScript(_options.ProcessKillWhitelist);
@@ -593,6 +598,13 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
 
     private async Task<ContainerRecoveryStage> RunTimeoutEscalationLadderAsync()
     {
+        if (_options.CustomProcessFactory != null)
+        {
+            return _shellSession.TryStart()
+                ? ContainerRecoveryStage.ProcessSweepSucceeded
+                : ContainerRecoveryStage.RecoveryFailed;
+        }
+
         await RunInContainerProcessSweepAsync();
 
         if (await RunLivenessProbeAsync(timeoutSeconds: LivenessProbeTimeoutSeconds) && _shellSession.TryStart())

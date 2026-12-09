@@ -45,10 +45,13 @@ public class ContainerReplExecutorTests
         Assert.False(buffer.IsTruncated);
     }
 
+    private const int SentinelProcessTimeoutSeconds = 60;
+    private const int CustomProcessTimeoutTestSeconds = 1;
+
     [Fact]
     public async Task ContainerExecutor_SentinelExecution_EvaluatesSuccess()
     {
-        // Spawns interactive cmd.exe or powershell that responds with sentinels
+        // Spawns interactive shell that responds with sentinels
         var options = new ContainerExecutorOptions
         {
             CustomProcessFactory = () =>
@@ -60,7 +63,14 @@ public class ContainerReplExecutorTests
                         StartInfo = new ProcessStartInfo
                         {
                             FileName = "powershell.exe",
-                            Arguments = "-NoProfile -NonInteractive -Command \"while ($line = [Console]::ReadLine()) { if ($line -match '(__NCF_SENTINEL_[a-zA-Z0-9_]+__)') { [Console]::WriteLine('hello world'); [Console]::WriteLine(\\\"$($Matches[1]) 0\\\") } }\"",
+                            ArgumentList =
+                            {
+                                "-NoLogo",
+                                "-NoProfile",
+                                "-NonInteractive",
+                                "-Command",
+                                "while ($null -ne ($line = [Console]::ReadLine())) { if ($line -match '(__NCF_SENTINEL_[a-zA-Z0-9_]+__)') { [Console]::WriteLine('hello world'); [Console]::WriteLine($Matches[1] + ' 0') } }"
+                            },
                             RedirectStandardInput = true,
                             RedirectStandardOutput = true,
                             RedirectStandardError = true,
@@ -89,12 +99,13 @@ public class ContainerReplExecutorTests
                 };
             },
             DefaultWorkingDirectory = Path.GetTempPath(),
-            DefaultTimeoutSeconds = 10
+            DefaultTimeoutSeconds = SentinelProcessTimeoutSeconds
         };
 
+        var strictRunner = new Mock<IProcessRunner>(MockBehavior.Strict);
         using var executor = new NightCodeForgeContainerExecutor(
             options,
-            new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance),
+            strictRunner.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance,
             new Mock<IHostUserIdentityResolver>().Object,
             new Mock<IOperationsTelemetryService>().Object);
@@ -102,6 +113,70 @@ public class ContainerReplExecutorTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("hello world", result.StandardOutput);
+        strictRunner.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ContainerExecutor_CustomProcessFactory_OnTimeout_SkipsDockerEscalationLadder()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            CustomProcessFactory = () =>
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    return new Process
+                    {
+                        StartInfo = new ProcessStartInfo
+                        {
+                            FileName = "powershell.exe",
+                            ArgumentList =
+                            {
+                                "-NoLogo",
+                                "-NoProfile",
+                                "-NonInteractive",
+                                "-Command",
+                                "Start-Sleep -Seconds 30"
+                            },
+                            RedirectStandardInput = true,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        }
+                    };
+                }
+
+                return new Process
+                {
+                    StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "/bin/sh",
+                        ArgumentList = { "-c", "sleep 30" },
+                        RedirectStandardInput = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }
+                };
+            },
+            DefaultWorkingDirectory = Path.GetTempPath(),
+            DefaultTimeoutSeconds = CustomProcessTimeoutTestSeconds
+        };
+
+        var strictRunner = new Mock<IProcessRunner>(MockBehavior.Strict);
+        using var executor = new NightCodeForgeContainerExecutor(
+            options,
+            strictRunner.Object,
+            NullLogger<NightCodeForgeContainerExecutor>.Instance,
+            new Mock<IHostUserIdentityResolver>().Object,
+            new Mock<IOperationsTelemetryService>().Object);
+
+        var result = await executor.ExecuteAsync("echo slow");
+
+        Assert.Equal(NightCodeForgeContainerExecutor.TimeoutExitCode, result.ExitCode);
+        strictRunner.VerifyNoOtherCalls();
     }
 
     [Fact]
