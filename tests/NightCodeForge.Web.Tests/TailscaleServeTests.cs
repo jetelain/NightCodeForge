@@ -247,6 +247,84 @@ public class TailscaleServeTests
     }
 
     [Fact]
+    public void CommandLine_StripArguments_RemovesTailscaleFlagsAndPreservesHostUrls()
+    {
+        var stripped = TailscaleCommandLine.StripArguments(
+        [
+            "--tailscale",
+            "--tailscale-service", "svc:foo",
+            "--tailscale-port=8443",
+            "--urls", "http://127.0.0.1:5005"
+        ]);
+
+        Assert.Equal(["--urls", "http://127.0.0.1:5005"], stripped);
+
+        var config = new ConfigurationBuilder()
+            .AddCommandLine(stripped)
+            .Build();
+        Assert.Equal("http://127.0.0.1:5005", config["urls"]);
+    }
+
+    [Fact]
+    public void CommandLine_MapsEqualsAndCaseInsensitiveFlags_AndUsesCaseInsensitiveLookup()
+    {
+        var equalsValues = TailscaleCommandLine.ToConfiguration(
+        [
+            "--tailscale-service=svc:bar",
+            "--tailscale-port=9443"
+        ]);
+
+        Assert.Equal("True", equalsValues["tailscale:autoserve"]);
+        Assert.Equal("svc:bar", equalsValues["tailscale:servicename"]);
+        Assert.Equal("9443", equalsValues["tailscale:listenport"]);
+
+        var caseInsensitiveValues = TailscaleCommandLine.ToConfiguration(
+        [
+            "--TAILSCALE",
+            "--Tailscale-Service", "svc:mixed",
+            "--Tailscale-Port", "7443"
+        ]);
+
+        Assert.Equal("True", caseInsensitiveValues[TailscaleCommandLine.AutoServeConfigKey]);
+        Assert.Equal("svc:mixed", caseInsensitiveValues[TailscaleCommandLine.ServiceNameConfigKey]);
+        Assert.Equal("7443", caseInsensitiveValues[TailscaleCommandLine.ListenPortConfigKey]);
+    }
+
+    [Theory]
+    [InlineData("--tailscale-service")]
+    [InlineData("--tailscale-port")]
+    public void CommandLine_WithMissingOrFlagLikeValue_ThrowsArgumentException(string flag)
+    {
+        Assert.Throws<ArgumentException>(() => TailscaleCommandLine.ToConfiguration([flag]));
+        Assert.Throws<ArgumentException>(() => TailscaleCommandLine.ToConfiguration([flag, "   "]));
+        Assert.Throws<ArgumentException>(() => TailscaleCommandLine.ToConfiguration([flag, "--urls", "http://127.0.0.1:5005"]));
+        Assert.Throws<ArgumentException>(() => TailscaleCommandLine.ToConfiguration([$"{flag}="]));
+        Assert.Throws<ArgumentException>(() => TailscaleCommandLine.ToConfiguration([$"{flag}=   "]));
+    }
+
+    [Fact]
+    public void CommandLine_NullArgs_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => TailscaleCommandLine.ToConfiguration(null!));
+        Assert.Throws<ArgumentNullException>(() => TailscaleCommandLine.StripArguments(null!));
+    }
+
+    [Fact]
+    public void CommandLine_StripArguments_HandlesCaseInsensitiveEqualsAndMissingValues()
+    {
+        var stripped = TailscaleCommandLine.StripArguments(
+        [
+            "--TAILSCALE",
+            "--Tailscale-Service=svc:foo",
+            "--tailscale-port",
+            "--urls", "http://127.0.0.1:5005",
+            "--Tailscale-Port=8443"
+        ]);
+
+        Assert.Equal(["--urls", "http://127.0.0.1:5005"], stripped);
+    }
+
+    [Fact]
     public void StatusParser_ExtractsTailscaleIpv4_AndTailnetDomain()
     {
         Assert.Equal("100.101.102.103", TailscaleStatusParser.GetTailscaleIpv4(RunningStatus));

@@ -262,6 +262,68 @@ public class ShowcaseHostConfiguratorTests : IDisposable
     }
 
     [Fact]
+    public void ShowcaseCommandLine_StripArguments_RemovesCustomFlagsAndPreservesHostUrlsWithUnixPaths()
+    {
+        var strippedLinux = ShowcaseCommandLine.StripArguments(
+        [
+            "--showcase",
+            "--showcase-dir", "/tmp/ncf-showcase-host/bundle",
+            "--showcase-overlay=/tmp/ncf-showcase-host/overlay.json",
+            "--showcase-config", "/tmp/ncf-showcase-host/config.json",
+            "--urls", "http://127.0.0.1:42231",
+            "--contentRoot", "/tmp/ncf-content"
+        ]);
+
+        Assert.Equal(
+            ["--urls", "http://127.0.0.1:42231", "--contentRoot", "/tmp/ncf-content"],
+            strippedLinux);
+
+        var linuxConfig = new ConfigurationBuilder()
+            .AddCommandLine(strippedLinux)
+            .Build();
+        Assert.Equal("http://127.0.0.1:42231", linuxConfig["urls"]);
+        Assert.Equal("/tmp/ncf-content", linuxConfig["contentRoot"]);
+
+        var strippedFlagBeforeUrls = ShowcaseCommandLine.StripArguments(
+            ["--showcase", "--urls", "http://127.0.0.1:5005"]);
+        var flagBeforeUrlsConfig = new ConfigurationBuilder()
+            .AddCommandLine(strippedFlagBeforeUrls)
+            .Build();
+        Assert.Equal("http://127.0.0.1:5005", flagBeforeUrlsConfig["urls"]);
+    }
+
+    [Fact]
+    public void ShowcaseCommandLine_StripArguments_HandlesMissingValuesCaseInsensitivityAndCombinedTailscaleFlags()
+    {
+        var stripped = TailscaleCommandLine.StripArguments(ShowcaseCommandLine.StripArguments(
+        [
+            "--SHOWCASE",
+            "--Showcase-Dir", "--urls", "http://127.0.0.1:5005",
+            "--showcase-overlay=",
+            "--Tailscale-Service=svc:demo",
+            "--tailscale-port", "8443",
+            "--contentRoot", "/tmp/ncf-content"
+        ]));
+
+        Assert.Equal(
+            ["--urls", "http://127.0.0.1:5005", "--contentRoot", "/tmp/ncf-content"],
+            stripped);
+
+        var config = new ConfigurationBuilder()
+            .AddCommandLine(stripped)
+            .Build();
+        Assert.Equal("http://127.0.0.1:5005", config["urls"]);
+        Assert.Equal("/tmp/ncf-content", config["contentRoot"]);
+    }
+
+    [Fact]
+    public void ShowcaseCommandLine_NullArgs_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => ShowcaseCommandLine.ToConfiguration(null!));
+        Assert.Throws<ArgumentNullException>(() => ShowcaseCommandLine.StripArguments(null!));
+    }
+
+    [Fact]
     public async Task ShowcaseTailscaleConfigurationWriter_BlocksWrites()
     {
         var writer = new ShowcaseTailscaleConfigurationWriter(NullLogger<ShowcaseTailscaleConfigurationWriter>.Instance);

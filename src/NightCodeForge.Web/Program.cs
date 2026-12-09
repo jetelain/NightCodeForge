@@ -23,9 +23,10 @@ using Serilog.Extensions.Logging;
 
 HostLifecycleMonitor.ConfigureConsoleWindow();
 
+var hostArgs = TailscaleCommandLine.StripArguments(ShowcaseCommandLine.StripArguments(args));
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
-    Args = args,
+    Args = hostArgs,
     ContentRootPath = AppContext.BaseDirectory
 });
 
@@ -266,6 +267,9 @@ try
 
         var webSearchSettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IWebSearchSettingsService>();
         await webSearchSettings.LoadSettingsAsync();
+
+        var securitySettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.ISecuritySettingsService>();
+        await securitySettings.LoadSettingsAsync();
 
         if (showcaseOverlayProvider.IsShowcaseEnabled)
         {

@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ITaskAttachmentRepository, EfCoreTaskAttachmentRepository>();
         services.TryAddSingleton<IGlobalOptimizationSettingsService, GlobalOptimizationSettingsService>();
         services.TryAddSingleton<IWebSearchSettingsService, WebSearchSettingsService>();
+        services.TryAddSingleton<ISecuritySettingsService, SecuritySettingsService>();
         services.TryAddSingleton<IOperationsStateStore, OperationsStateStore>();
         services.TryAddSingleton<IWorkerStateService, Telemetry.TelemetryWorkerStateService>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Services.OperationsControlOptions>(
@@ -101,8 +102,13 @@ public static class ServiceCollectionExtensions
         services.TryAddTransient<NightCodeForge.Core.Workflow.Stages.DeterministicTestStage>();
         services.TryAddTransient<NightCodeForge.Core.Workflow.Stages.DeterministicFormatStage>();
         services.TryAddTransient<NightCodeForge.Core.Workflow.Stages.DeterministicSastStage>();
+        services.TryAddTransient<NightCodeForge.Core.Workflow.Stages.DeterministicSecurityGuardrailStage>();
         services.TryAddTransient<NightCodeForge.Core.Workflow.Stages.DeterministicTestWithCoverageGate>();
         services.TryAddTransient<NightCodeForge.Core.Workflow.Stages.DeterministicWarningRatchetStage>();
+
+        // 10. DiffGuard Post-Review Security Guardrail
+        services.TryAddScoped<IDiffGuardEndpointResolver, Execution.DiffGuardEndpointResolver>();
+        services.TryAddScoped<IDiffRiskScanner, Execution.DiffGuardCliRunner>();
 
         // 11. GitHub Integration Services & VCS Hosting Registry
         services.TryAddSingleton<IGitHubTokenStore, GitHub.GitHubTokenStore>();
@@ -171,6 +177,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IWslMetadataService, Execution.WslMetadataService>();
         services.TryAddSingleton<IHostSdkDiscoveryService, Execution.HostSdkDiscoveryService>();
         services.TryAddSingleton<ICompanionToolInstaller, Execution.CompanionToolInstaller>();
+        services.TryAddSingleton<IDevSkimSastRunner, Execution.DevSkimSastRunner>();
+        services.TryAddSingleton<IDiffGuardConfigManager, Execution.DiffGuardConfigManager>();
         services.TryAddSingleton<IHostUserIdentityResolver, Execution.HostUserIdentityResolver>();
         services.TryAddSingleton<IWorkspacePathResolver, Execution.WorkspacePathResolver>();
         services.TryAddSingleton<Execution.BareHostExecutionEnvironment>();

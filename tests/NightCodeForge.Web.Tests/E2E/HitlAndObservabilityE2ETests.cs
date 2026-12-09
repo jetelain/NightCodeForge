@@ -660,6 +660,19 @@ Added Multiply method to Calculator.cs successfully.
         var workflowsText = await _page.Locator(".settings-tab-content").InnerTextAsync();
         Assert.Contains("Workflows", workflowsText);
 
+        var securityTabBtn = _page.Locator("#settings-global-security-tab-btn");
+        var securityTabPanel = _page.Locator("#security-settings-tab");
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(securityTabBtn, securityTabPanel, TimeSpan.FromSeconds(15));
+        await _page.Locator("#input-safe-domains").FillAsync("e2e-trusted.example");
+        await _page.Locator("#btn-save-security-settings").ClickAsync();
+        await _page.Locator("#list-editor-safe-domains").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10000 });
+        var savedDomains = await PlaywrightWebHostFixture.WaitForConditionAsync(async () =>
+        {
+            var text = await _page.Locator("#list-editor-safe-domains").InnerTextAsync();
+            return text.Contains("e2e-trusted.example") ? text : null;
+        }, TimeSpan.FromSeconds(10));
+        Assert.NotNull(savedDomains);
+
         var profilesTabBtn = _page.Locator(".settings-tabs button:has-text('Global Agent Profiles')");
         var profilesHeader = _page.Locator("h3:has-text('Global Agent Reasoning Profiles')");
         await PlaywrightWebHostFixture.ClickUntilVisibleAsync(profilesTabBtn, profilesHeader, TimeSpan.FromSeconds(15));

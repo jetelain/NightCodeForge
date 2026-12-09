@@ -54,6 +54,10 @@ public static class PipelineDataBagKeys
     public const string FormatFailureReason = "format.failure.reason";
     public const string CoverageFailureReason = "coverage.failure.reason";
     public const string SastFailureReason = "sast.failure.reason";
+    public const string SastReport = "sast.report";
+    public const string SecurityGuardrailReport = "security.guardrail.report";
+    public const string SastGateStatus = "sast.gate.status";
+    public const string SastFindingsSummary = "sast.findings.summary";
     public const string RatchetFailureReason = "ratchet.failure.reason";
     public const string WarningsCurrentTotal = "warnings.current.total";
     public const string WarningsBaselineTotal = "warnings.baseline.total";
@@ -79,4 +83,5 @@ public static class PipelineDataBagKeys
     public static string StageCommand(string stageId) => $"{stageId}.command";
     public static string StageOutput(string stageId) => $"{stageId}.output";
     public static string StageCommands(string stageId) => $"{stageId}.commands";
+    public static string StageToolResultMetadata(string stageId) => $"{stageId}.tool_result_metadata";
 }

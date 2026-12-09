@@ -15,7 +15,8 @@ public enum AgentActivityKind
     Interrupted,
     Error,
     OptimizationAction,
-    Notice
+    Notice,
+    DeterministicGateResult
 }
 
 /// <summary>
@@ -81,4 +82,7 @@ public static class AgentActivityMetadataKeys
     public const string MemoryScope = "memoryScope";
     public const string MemoryRelativePath = "memoryRelativePath";
     public const string MemoryChangeKind = "memoryChangeKind";
+    public const string GateName = "GateName";
+    public const string GatePassed = "GatePassed";
+    public const string MetricsSummary = "MetricsSummary";
 }

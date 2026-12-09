@@ -5,6 +5,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 
 namespace NightCodeForge.Core.Workflow;
@@ -500,6 +501,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                 // Start Conversation immediately for deterministic stages so Task Inspector tracks active run and progression in real-time
                 Conversation? deterministicConv = null;
                 bool deterministicConvFinalized = false;
+                string? deterministicFailureSummary = null;
                 IReadOnlyDictionary<int, Services.TaskBaselineEntry>? baselineSnapshot = null;
                 bool wasResumedStageRun = isResumedRun;
                 bool modifiedDuringPreResumeSync = false;
@@ -808,12 +810,18 @@ public class TaskOrchestrator : ITaskOrchestrator
                                 }
                             }
 
+                            if (isStandaloneDeterministic)
+                            {
+                                pipelineContext.DataBag.Remove(PipelineDataBagKeys.StageToolResultMetadata(stage.StageId));
+                            }
+
                             result = await stage.ExecuteAsync(pipelineContext, cancellationToken);
 
                             if (isStandaloneDeterministic && deterministicConv != null)
                             {
                                 var standaloneOut = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.StageOutput(stage.StageId))
                                     ?? (result.IsSuccess ? "Completed successfully." : result.ErrorMessage ?? "Deterministic step failed.");
+                                var standaloneMetadataJson = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.StageToolResultMetadata(stage.StageId));
                                 var standaloneDuration = (int)(DateTime.UtcNow - startedAt).TotalMilliseconds;
 
                                 try
@@ -826,6 +834,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                                         toolResult: standaloneOut,
                                         durationMs: standaloneDuration,
                                         isError: !result.IsSuccess,
+                                        metadataJson: standaloneMetadataJson,
                                         cancellationToken: cancellationToken);
                                 }
                                 catch (Exception ex)
@@ -885,6 +894,13 @@ public class TaskOrchestrator : ITaskOrchestrator
                             reason: mex.Message,
                             cancellationToken: cancellationToken);
                         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Failed, cancellationToken);
+                        throw;
+                    }
+                    catch (Exception sex) when (sex is SecurityScanExecutionException or SecurityToolUnavailableException or SecurityConfigurationException or SarifParseException)
+                    {
+                        _logger.LogError(sex, "Security tool/configuration failure in stage '{StageId}' for task #{TaskId}. Failing fast without LLM loopback.", stage.StageId, taskId);
+                        cohortExitReason = CohortExitReason.Failed;
+                        deterministicFailureSummary = sex.Message;
                         throw;
                     }
                     catch (Exception ex)
@@ -1087,7 +1103,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                             var status = isCancelled ? StageExecutionStatus.Cancelled : StageExecutionStatus.Failed;
                             var summary = isCancelled
                                 ? "Deterministic execution was cancelled."
-                                : "Deterministic execution terminated unexpectedly.";
+                                : (deterministicFailureSummary ?? "Deterministic execution terminated unexpectedly.");
 
                             await _taskRepository.CompleteConversationAsync(
                                 deterministicConv.Id,
@@ -1991,12 +2007,12 @@ public class TaskOrchestrator : ITaskOrchestrator
                         if (gate2Outcome.BaseHadAdvanced)
                         {
                             _logger.LogInformation("Base branch advanced during task #{TaskId} execution. Re-running deterministic verification gates before Ready.", task.Id);
-                            var reverifyResult = await stage.ExecuteAsync(pipelineContext, cancellationToken);
+                            var reverifyResult = await ExecuteGate2ReverificationStageAsync(task, pipelineContext, stage, cancellationToken);
                             if (!reverifyResult.IsSuccess)
                             {
                                 _logger.LogWarning("Re-verification after sync failed for task #{TaskId}: {Error}. Routing back to Implementation.",
                                     task.Id, reverifyResult.ErrorMessage);
-                                var loopBackStageId = stage.LoopBackStageId ?? StandardStageIds.Implementation;
+                                var loopBackStageId = reverifyResult.TargetRoutingStageId ?? stage.LoopBackStageId ?? StandardStageIds.Implementation;
                                 var reverifyRetryKey = $"{stage.StageId}:gate2-reverify";
                                 var reverifyRetries = pipelineContext.IncrementRetry(reverifyRetryKey);
                                 var reverifyMaxRetries = pipelineContext.DataBag.Get<int?>(PipelineDataBagKeys.MaxRetries) ?? WorkflowDefaults.DefaultMaxStageRetries;
@@ -2029,6 +2045,30 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                         var diffStat = await _workspacePreparer.GenerateDiffStatSafeAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
                         pipelineContext.DataBag.Set(PipelineDataBagKeys.ReviewDiffStat, diffStat);
+
+                        var guardrailReport = pipelineContext.DataBag.Get<SecurityScannerReport>(PipelineDataBagKeys.SecurityGuardrailReport);
+                        var autoMergeDowngraded = false;
+                        if (guardrailReport is { BlockingCount: > 0 } && task.MergeMode == MergeMode.Automatic)
+                        {
+                            task.MergeMode = MergeMode.ManualReviewRequired;
+                            autoMergeDowngraded = true;
+                            pipelineContext.DataBag.Set(
+                                PipelineDataBagKeys.SecurityGuardrailReport,
+                                guardrailReport with { AutoMergeDowngraded = true });
+
+                            var downgradeLogMessage =
+                                $"🛡️ Security guardrail detected {guardrailReport.BlockingCount} risk(s) requiring human review. Downgraded MergeMode from Automatic to ManualReviewRequired.";
+                            _logger.LogWarning("{Message} (Task #{TaskId})", downgradeLogMessage, task.Id);
+                            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                            {
+                                TaskId = task.Id,
+                                StageId = stage.StageId,
+                                Level = LogLevel.Warning,
+                                Source = AuditActors.TaskOrchestrator,
+                                Message = downgradeLogMessage,
+                                Timestamp = DateTime.UtcNow
+                            }, cancellationToken);
+                        }
 
                         if (task.MergeMode == MergeMode.Automatic)
                         {
@@ -2091,9 +2131,11 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                             task.Status = TaskOverallStatus.Ready;
                             var hasResolvedConflict = pipelineContext.DataBag.Get<bool?>(PipelineDataBagKeys.HasResolvedConflict) == true;
-                            var readyReason = hasResolvedConflict
-                                ? ConflictResolutionConstants.AuditPostReviewVerificationPassedReopened
-                                : $"Pipeline completed all stages at '{stage.StageId}'. Status: {task.Status}";
+                            var readyReason = autoMergeDowngraded
+                                ? $"Security guardrail detected {guardrailReport!.BlockingCount} risk(s) requiring human review; downgraded MergeMode from Automatic to ManualReviewRequired. Status: {task.Status}"
+                                : (hasResolvedConflict
+                                    ? ConflictResolutionConstants.AuditPostReviewVerificationPassedReopened
+                                    : $"Pipeline completed all stages at '{stage.StageId}'. Status: {task.Status}");
 
                             await _taskRepository.UpdateWithHistoryAsync(
                                 task,
@@ -2271,6 +2313,55 @@ public class TaskOrchestrator : ITaskOrchestrator
             {
                 _logger.LogWarning(cex, "Failed to update active conversation and status during cancellation/pause for task #{TaskId}", taskId);
             }
+        }
+        catch (Exception sex) when (sex is SecurityScanExecutionException or SecurityToolUnavailableException or SecurityConfigurationException or SarifParseException)
+        {
+            cohortExitReason = CohortExitReason.Failed;
+            _logger.LogError(sex, "ForgeTask #{TaskId} security scanner/configuration failed in stage '{StageId}'. Failing fast without LLM loopback.", taskId, currentExecutingStage?.StageId);
+            try
+            {
+                await CloseActiveConversationsAsync(taskId, StageExecutionStatus.Failed, sex.Message, CancellationToken.None);
+
+                var failedTask = await _taskRepository.GetByIdAsync(taskId, CancellationToken.None);
+                if (failedTask != null &&
+                    failedTask.Status != TaskOverallStatus.Closed &&
+                    failedTask.Status != TaskOverallStatus.Rejected &&
+                    failedTask.Status != TaskOverallStatus.Cancelled)
+                {
+                    if (pipelineContext != null && task != null)
+                    {
+                        pipelineContext.SyncDataBagToTask();
+                        failedTask.PipelineDataJson = task.PipelineDataJson;
+                    }
+
+                    failedTask.Status = TaskOverallStatus.Failed;
+                    failedTask.IsWaitingForHuman = false;
+                    await _taskRepository.UpdateWithHistoryAsync(
+                        failedTask,
+                        dependsOn: null,
+                        changedBy: AuditActors.TaskOrchestrator,
+                        reason: sex.Message,
+                        cancellationToken: CancellationToken.None);
+                    await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(taskId, TaskOverallStatus.Failed, CancellationToken.None);
+                    await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(taskId, false, CancellationToken.None);
+                    await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, CancellationToken.None);
+                }
+
+                await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                {
+                    TaskId = taskId,
+                    StageId = currentExecutingStage?.StageId,
+                    Level = LogLevel.Error,
+                    Source = AuditActors.TaskOrchestrator,
+                    Message = sex.Message,
+                    Timestamp = DateTime.UtcNow
+                }, CancellationToken.None);
+            }
+            catch (Exception fallbackEx)
+            {
+                _logger.LogError(fallbackEx, "Failed recording security failure state for task #{TaskId}", taskId);
+            }
+            throw;
         }
         catch (Exception ex)
         {
@@ -3721,5 +3812,169 @@ public class TaskOrchestrator : ITaskOrchestrator
         return byId.Count > 0
             ? byId.Values.OrderBy(a => a.Id).ToList()
             : null;
+    }
+
+    private async Task<StageExecutionResult> ExecuteGate2ReverificationStageAsync(
+        ForgeTask task,
+        PipelineContext pipelineContext,
+        IWorkflowStage stage,
+        CancellationToken cancellationToken)
+    {
+        Conversation? reverifyConv = null;
+        try
+        {
+            var existingConvs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
+            var maxAttempt = (existingConvs ?? Array.Empty<Conversation>())
+                .Where(c => string.Equals(c.StageId, stage.StageId, StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.AttemptIndex)
+                .DefaultIfEmpty(0)
+                .Max();
+
+            reverifyConv = await _taskRepository.StartConversationAsync(
+                task.Id,
+                stage.StageId,
+                WorkflowStageKind.Deterministic,
+                maxAttempt + 1,
+                agentProfileId: null,
+                harnessId: StandardHarnessIds.NativeCli,
+                modelName: DeterministicStageConstants.CpuModelName,
+                cancellationToken: cancellationToken);
+
+            pipelineContext.CurrentConversation = reverifyConv;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed starting Gate 2 re-verification conversation for task #{TaskId}, stage '{StageId}'.", task.Id, stage.StageId);
+            pipelineContext.CurrentConversation = null;
+            reverifyConv = null;
+        }
+
+        if (reverifyConv != null)
+        {
+            try
+            {
+                await _taskRepository.AddConversationTurnAsync(
+                    reverifyConv.Id,
+                    StageTurnRole.User,
+                    content: $"Re-verify deterministic gate '{stage.DisplayName}' ({stage.StageId}) after base branch sync",
+                    cancellationToken: cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Failed adding Gate 2 re-verification User turn for task #{TaskId}, conversation #{ConvId}.", task.Id, reverifyConv.Id);
+            }
+        }
+
+        var isStandaloneDeterministic = stage.Kind == WorkflowStageKind.Deterministic && stage is not Stages.CompositeDeterministicStage;
+        var startedAt = DateTime.UtcNow;
+
+        try
+        {
+            if (isStandaloneDeterministic)
+            {
+                if (reverifyConv != null)
+                {
+                    await _taskRepository.AddConversationTurnAsync(
+                        reverifyConv.Id,
+                        StageTurnRole.Tool,
+                        content: $"Execute {stage.DisplayName}",
+                        toolName: stage.StageId,
+                        toolArguments: stage.DisplayName,
+                        cancellationToken: cancellationToken);
+                }
+
+                pipelineContext.DataBag.Remove(PipelineDataBagKeys.StageOutput(stage.StageId));
+                pipelineContext.DataBag.Remove(PipelineDataBagKeys.StageCommand(stage.StageId));
+                pipelineContext.DataBag.Remove(PipelineDataBagKeys.StageToolResultMetadata(stage.StageId));
+            }
+
+            var reverifyResult = await stage.ExecuteAsync(pipelineContext, cancellationToken);
+            var durationMs = (int)(DateTime.UtcNow - startedAt).TotalMilliseconds;
+
+            if (reverifyConv != null)
+            {
+                if (isStandaloneDeterministic)
+                {
+                    var standaloneOut = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.StageOutput(stage.StageId))
+                        ?? (reverifyResult.IsSuccess ? "Completed successfully." : reverifyResult.ErrorMessage ?? "Deterministic step failed.");
+                    var standaloneMetadataJson = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.StageToolResultMetadata(stage.StageId));
+
+                    await _taskRepository.AddConversationTurnAsync(
+                        reverifyConv.Id,
+                        StageTurnRole.ToolResult,
+                        content: standaloneOut,
+                        toolName: stage.StageId,
+                        toolResult: standaloneOut,
+                        durationMs: durationMs,
+                        isError: !reverifyResult.IsSuccess,
+                        metadataJson: standaloneMetadataJson,
+                        cancellationToken: cancellationToken);
+                }
+
+                var summary = reverifyResult.IsSuccess
+                    ? $"Deterministic gate '{stage.DisplayName}' re-verification passed after base branch sync."
+                    : $"Deterministic gate '{stage.DisplayName}' re-verification failed after base branch sync: {reverifyResult.ErrorMessage}";
+
+                await _taskRepository.AddConversationTurnAsync(
+                    reverifyConv.Id,
+                    StageTurnRole.Assistant,
+                    content: summary,
+                    cancellationToken: cancellationToken);
+
+                await _taskRepository.CompleteConversationAsync(
+                    reverifyConv.Id,
+                    reverifyResult.IsSuccess ? StageExecutionStatus.Completed : StageExecutionStatus.Failed,
+                    summary: summary,
+                    cancellationToken: cancellationToken);
+            }
+
+            return reverifyResult;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (reverifyConv != null)
+            {
+                if (isStandaloneDeterministic)
+                {
+                    var durationMs = (int)(DateTime.UtcNow - startedAt).TotalMilliseconds;
+                    try
+                    {
+                        await _taskRepository.AddConversationTurnAsync(
+                            reverifyConv.Id,
+                            StageTurnRole.ToolResult,
+                            content: ex.Message,
+                            toolName: stage.StageId,
+                            toolArguments: stage.DisplayName,
+                            toolResult: ex.Message,
+                            durationMs: durationMs,
+                            isError: true,
+                            cancellationToken: CancellationToken.None);
+                    }
+                    catch (Exception logEx)
+                    {
+                        _logger.LogWarning(logEx, "Failed recording error ToolResult turn for Gate 2 re-verification conversation #{ConvId}, task #{TaskId}.", reverifyConv.Id, task.Id);
+                    }
+                }
+
+                try
+                {
+                    await _taskRepository.CompleteConversationAsync(
+                        reverifyConv.Id,
+                        StageExecutionStatus.Failed,
+                        summary: $"Deterministic gate '{stage.DisplayName}' re-verification failed: {ex.Message}",
+                        cancellationToken: CancellationToken.None);
+                }
+                catch (Exception completeEx)
+                {
+                    _logger.LogWarning(completeEx, "Failed closing Gate 2 re-verification conversation #{ConvId} for task #{TaskId}.", reverifyConv.Id, task.Id);
+                }
+            }
+
+            throw;
+        }
+        finally
+        {
+            pipelineContext.CurrentConversation = null;
+        }
     }
 }

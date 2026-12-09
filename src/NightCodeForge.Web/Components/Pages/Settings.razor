@@ -88,6 +88,12 @@
                 @onclick='() => _activeGlobalTab = "notifications"'>
             🔔 Web Notifications
         </button>
+        <button type="button"
+                id="settings-global-security-tab-btn"
+                class="forge-btn @(_activeGlobalTab == "security" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn"
+                @onclick='() => _activeGlobalTab = "security"'>
+            🛡️ Security &amp; Guardrails
+        </button>
     </div>
 
     <div class="settings-tab-content">
@@ -119,6 +125,9 @@
                 break;
             case "notifications":
                 <WebNotificationsSettingsTab />
+                break;
+            case "security":
+                <SecuritySettingsTab WorkspaceId="@null" />
                 break;
         }
     </div>
@@ -155,6 +164,12 @@ else
                     @onclick='() => _activeWorkspaceTab = "memory"'>
                 🧠 Memory
             </button>
+            <button type="button"
+                    id="settings-workspace-security-tab-btn"
+                    class="forge-btn @(_activeWorkspaceTab == "security" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn"
+                    @onclick='() => _activeWorkspaceTab = "security"'>
+                🛡️ Security &amp; Guardrails
+            </button>
         </div>
 
         <div class="settings-tab-content">
@@ -178,6 +193,10 @@ else
                 case "memory":
                     <WorkspaceMemoryTab WorkspaceId="@WorkspaceState.ActiveWorkspace.Id"
                                         WorkspaceName="@WorkspaceState.ActiveWorkspace.Name" />
+                    break;
+                case "security":
+                    <SecuritySettingsTab WorkspaceId="@WorkspaceState.ActiveWorkspace.Id"
+                                         WorkspaceName="@WorkspaceState.ActiveWorkspace.Name" />
                     break;
             }
         </div>

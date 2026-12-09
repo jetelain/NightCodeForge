@@ -317,9 +317,16 @@ public class StartupRecoveryService : IStartupRecoveryService
                     PipelineDataBagKeys.TestFailureReason,
                     PipelineDataBagKeys.CoverageFailureReason,
                     PipelineDataBagKeys.SastFailureReason,
+                    PipelineDataBagKeys.SastReport,
+                    PipelineDataBagKeys.SecurityGuardrailReport,
+                    PipelineDataBagKeys.SastGateStatus,
+                    PipelineDataBagKeys.SastFindingsSummary,
                     PipelineDataBagKeys.RatchetFailureReason,
                     PipelineDataBagKeys.StageCommand(stage.StageId),
-                    PipelineDataBagKeys.StageOutput(stage.StageId)
+                    PipelineDataBagKeys.StageOutput(stage.StageId),
+                    PipelineDataBagKeys.StageToolResultMetadata(stage.StageId),
+                    PipelineDataBagKeys.StageToolResultMetadata($"{stage.StageId}-{DeterministicStageConstants.SastSubStage}"),
+                    PipelineDataBagKeys.StageToolResultMetadata($"{stage.StageId}-{DeterministicStageConstants.SecurityGuardrailSubStage}")
                 };
 
                 foreach (var key in deterministicKeys)

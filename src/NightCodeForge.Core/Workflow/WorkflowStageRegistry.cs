@@ -97,9 +97,28 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
         RegisterHandler(StageImplementationTypes.DeterministicSast, (sp, def) =>
         {
             var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
+            var devSkimRunner = sp.GetRequiredService<IDevSkimSastRunner>();
+            var securitySettings = sp.GetRequiredService<ISecuritySettingsService>();
+            var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
+            var streamer = sp.GetRequiredService<Streaming.IAgentActivityStreamer>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicSastStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance;
-            return new DeterministicSastStage(env, logger, null, def.StageId, def.DisplayName);
+            var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
+                ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions) ?? new DeterministicStageConfig()
+                : new DeterministicStageConfig();
+            return new DeterministicSastStage(env, devSkimRunner, securitySettings, pathResolver, streamer, logger, config, def.StageId, def.DisplayName);
+        });
+        RegisterHandler(StageImplementationTypes.DeterministicSecurityGuardrail, (sp, def) =>
+        {
+            var diffRiskScanner = sp.GetRequiredService<IDiffRiskScanner>();
+            var securitySettings = sp.GetRequiredService<ISecuritySettingsService>();
+            var streamer = sp.GetRequiredService<Streaming.IAgentActivityStreamer>();
+            var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicSecurityGuardrailStage>>()
+                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSecurityGuardrailStage>.Instance;
+            var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
+                ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions) ?? new DeterministicStageConfig()
+                : new DeterministicStageConfig();
+            return new DeterministicSecurityGuardrailStage(diffRiskScanner, securitySettings, streamer, logger, config, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicRatchet, (sp, def) => new DeterministicWarningRatchetStage(def.StageId, def.DisplayName));
         RegisterHandler(StageImplementationTypes.DeterministicComposite, (sp, def) => new CompositeDeterministicStage(def, sp, this));

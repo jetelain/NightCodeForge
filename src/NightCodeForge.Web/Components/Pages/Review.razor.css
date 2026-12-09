@@ -94,8 +94,44 @@
     border-left: 4px solid var(--accent-emerald);
 }
 
+.gate-card.gate-warn {
+    border-left: 4px solid var(--accent-amber);
+}
+
+.gate-card.gate-muted {
+    border-left: 4px solid var(--status-muted);
+    opacity: 0.85;
+}
+
 .gate-card.gate-fail {
     border-left: 4px solid var(--accent-crimson);
+}
+
+.gate-subtitle {
+    color: var(--text-secondary);
+}
+
+.security-alert-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.9rem 1.15rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.92rem;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.security-alert-danger {
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    border-left: 4px solid var(--accent-crimson);
+}
+
+.security-alert-warning {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--border-amber);
+    border-left: 4px solid var(--accent-amber);
 }
 
 .gate-title {

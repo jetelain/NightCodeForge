@@ -143,13 +143,47 @@ public class CompositeDeterministicStage : IWorkflowStage
                 _logger.LogDebug(ex, "Failed recording execution log for {SubStage} in task #{TaskId}", key, context.ForgeTask.Id);
             }
 
+            var subMetadataKey = PipelineDataBagKeys.StageToolResultMetadata(subStage.StageId);
+            context.DataBag.Remove(subMetadataKey);
+
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var result = await subStage.ExecuteAsync(context, cancellationToken);
+            StageExecutionResult result;
+            try
+            {
+                result = await subStage.ExecuteAsync(context, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                sw.Stop();
+                if (convId.HasValue)
+                {
+                    try
+                    {
+                        await _taskRepository.AddConversationTurnAsync(
+                            convId.Value,
+                            StageTurnRole.ToolResult,
+                            content: ex.Message,
+                            toolName: toolStageName,
+                            toolArguments: initialCmd,
+                            toolResult: ex.Message,
+                            durationMs: (int)sw.ElapsedMilliseconds,
+                            isError: true,
+                            cancellationToken: CancellationToken.None);
+                    }
+                    catch (Exception logEx)
+                    {
+                        _logger.LogWarning(logEx, "Failed recording error ToolResult turn for {ToolName} in conversation #{ConvId}", toolStageName, convId.Value);
+                    }
+                }
+
+                throw;
+            }
             sw.Stop();
 
             var actualCmd = context.DataBag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? initialCmd;
             var subOut = context.DataBag.Get<string>(PipelineDataBagKeys.StageOutput(subStage.StageId))
                          ?? (result.IsSuccess ? "Verification completed successfully." : result.ErrorMessage ?? "Deterministic step failed.");
+            var subMetadataJson = context.DataBag.Get<string>(subMetadataKey);
 
             commandList.Add(new StageCommandExecution(actualCmd, subOut, key, result.IsSuccess, sw.ElapsedMilliseconds));
 
@@ -166,6 +200,7 @@ public class CompositeDeterministicStage : IWorkflowStage
                         toolResult: subOut,
                         durationMs: (int)sw.ElapsedMilliseconds,
                         isError: !result.IsSuccess,
+                        metadataJson: subMetadataJson,
                         cancellationToken: cancellationToken);
                 }
                 catch (Exception ex)
@@ -204,7 +239,7 @@ public class CompositeDeterministicStage : IWorkflowStage
 
                 return StageExecutionResult.Failure(
                     result.ErrorMessage ?? $"Composite sub-stage '{key}' failed.",
-                    loopBackStageId: Config.LoopBackStageId,
+                    loopBackStageId: result.TargetRoutingStageId ?? Config.LoopBackStageId,
                     record: result.ExecutionRecord);
             }
         }
@@ -231,6 +266,7 @@ public class CompositeDeterministicStage : IWorkflowStage
             DeterministicStageConstants.TestWithCoverageSubStage => bag.Get<string>(PipelineDataBagKeys.CoverageCommand) ?? config?.CoverageCommand ?? WorkflowDefaults.DefaultCoverageTestCommand,
             DeterministicStageConstants.FormatSubStage => config?.FormatCommand ?? DeterministicStageConstants.DefaultFormatCommand,
             DeterministicStageConstants.SastSubStage => config?.SastCommand ?? DeterministicStageConstants.DefaultSastCommand,
+            DeterministicStageConstants.SecurityGuardrailSubStage => DeterministicStageConstants.DefaultSecurityGuardrailCommand,
             _ => bag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? subStage.DisplayName
         };
     }

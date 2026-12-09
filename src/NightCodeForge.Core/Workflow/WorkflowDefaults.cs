@@ -11,6 +11,7 @@ public static class WorkflowDefaults
     public const int DefaultTestTimeoutSeconds = 120;
     public const int DefaultFormatTimeoutSeconds = 120;
     public const int DefaultSastTimeoutSeconds = 180;
+    public const int DefaultSecurityGuardrailTimeoutSeconds = 300;
     public const int MinimumBashToolTimeoutSeconds = 300;
     public const int MinimumExplicitBashToolTimeoutSeconds = 5;
     public const int ProcessTimeoutExitCode = 124;

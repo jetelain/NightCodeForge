@@ -4,6 +4,7 @@ using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Core.Workflow.Configuration;
@@ -39,6 +40,21 @@ public class WorkflowStageRegistryAndFactoryTests
         sp.AddService<IAgentActivityStreamer>(mockStreamer.Object);
         var mockRepo = new Mock<ITaskRepository>();
         sp.AddService<ITaskRepository>(mockRepo.Object);
+        sp.AddService<IDevSkimSastRunner>(new Mock<IDevSkimSastRunner>().Object);
+        sp.AddService<IDiffRiskScanner>(new Mock<IDiffRiskScanner>().Object);
+        sp.AddService<IWorkspacePathResolver>(new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
+        var mockSecuritySettings = new Mock<ISecuritySettingsService>();
+        mockSecuritySettings.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
+        mockSecuritySettings
+            .Setup(s => s.ResolveEffectiveSastOptions(
+                It.IsAny<int?>(),
+                It.IsAny<WorkspaceProjectConfig?>(),
+                It.IsAny<DeterministicStageConfig?>(),
+                It.IsAny<PipelineDataBag?>(),
+                It.IsAny<string?>()))
+            .Returns((int? _, WorkspaceProjectConfig? repoCfg, DeterministicStageConfig? stageCfg, PipelineDataBag? bag, string? cmdOverride) =>
+                SecuritySastOptionsResolver.Resolve(new SecuritySastOptions(), null, repoCfg, stageCfg, bag, cmdOverride));
+        sp.AddService<ISecuritySettingsService>(mockSecuritySettings.Object);
     }
 
     private class FakeExecutionEnvironment : IExecutionEnvironment
@@ -314,5 +330,41 @@ public class WorkflowStageRegistryAndFactoryTests
         var result = await stage.ExecuteAsync(pipelineContext, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
+    }
+
+    [Fact]
+    public async Task CreateStage_DeterministicSast_HonorsConfigurationJsonParameters()
+    {
+        var config = new DeterministicStageConfig
+        {
+            Command = "custom-sast-cli --strict",
+            LoopBackStageId = "code-review-fix",
+            ExtraParameters = new Dictionary<string, string>
+            {
+                ["TimeoutSeconds"] = "95",
+                ["FailSeverity"] = "Important"
+            }
+        };
+
+        var definition = new StageDefinition
+        {
+            StageId = "custom-sast-stage",
+            DisplayName = "Custom SAST Stage",
+            QueueTier = StageQueueTier.Implementation,
+            Kind = WorkflowStageKind.Deterministic,
+            CsharpImplementationType = StageImplementationTypes.DeterministicSast,
+            ConfigurationJson = JsonSerializer.Serialize(config)
+        };
+
+        var stage = _factory.CreateStage(definition);
+        var sastStage = Assert.IsType<DeterministicSastStage>(stage);
+        Assert.Equal("code-review-fix", sastStage.LoopBackStageId);
+
+        var ctx = new PipelineContext(new ForgeTask { Id = 9, WorkspaceId = 1 }, new Workspace { Id = 1, RepositoryPath = "C:\\dummy\\repo" });
+        var result = await sastStage.ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("code-review-fix", result.TargetRoutingStageId);
+        Assert.Equal("custom-sast-cli --strict", ctx.DataBag.Get<string>(PipelineDataBagKeys.StageCommand("custom-sast-stage")));
     }
 }

@@ -77,4 +77,9 @@ public interface IWorkspacePathResolver
     /// On Linux/macOS or if the path is already a Windows path, it returns the path unchanged.
     /// </summary>
     string ToHostPath(string path) => path;
+
+    /// <summary>
+    /// Converts an agent execution path to a host-accessible path using the specified WSL distribution when provided.
+    /// </summary>
+    string ToHostPath(string path, string? wslDistribution) => ToHostPath(path);
 }

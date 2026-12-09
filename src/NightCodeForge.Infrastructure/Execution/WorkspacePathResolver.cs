@@ -75,22 +75,47 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
         return _wslMetadataService.GetDefaultUserName();
     }
 
-    public string ToHostPath(string path)
+    public string ToHostPath(string path) => ToHostPath(path, wslDistribution: null);
+
+    public string ToHostPath(string path, string? wslDistribution)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             return path;
         }
 
-        if (IsWindows && (path.StartsWith('/') || path.StartsWith('~')) && !path.StartsWith("//"))
+        if (IsWindows)
         {
-            var distro = GetWslDistributionName();
-            var user = GetWslUserName();
-            if (string.IsNullOrWhiteSpace(distro) || string.IsNullOrWhiteSpace(user))
+            if (WslPathConverter.IsWslMountPath(path))
             {
-                return path;
+                return WslPathConverter.ToWindowsPath(path);
             }
-            return WslPathConverter.ToWslUncPath(path, distro, user);
+
+            if ((path.StartsWith('/') || path.StartsWith('~')) && !path.StartsWith("//", StringComparison.Ordinal))
+            {
+                var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? wslDistribution.Trim()
+                    : GetWslDistributionName();
+                var user = GetWslUserName();
+                if (string.IsNullOrWhiteSpace(distro) || string.IsNullOrWhiteSpace(user))
+                {
+                    return path;
+                }
+                return WslPathConverter.ToWslUncPath(path, distro, user);
+            }
+
+            return path;
+        }
+
+        if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal))
+        {
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+            {
+                return path.Length == 1
+                    ? userProfile
+                    : Path.Combine(userProfile, path[2..].Replace('/', Path.DirectorySeparatorChar));
+            }
         }
 
         return path;

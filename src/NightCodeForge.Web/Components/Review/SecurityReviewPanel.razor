@@ -1,0 +1,172 @@
+@namespace NightCodeForge.Web.Components.Review
+@using System.Globalization
+@using NightCodeForge.Core.Security
+@using NightCodeForge.Web.Services
+
+@if (Report is { HasAnyExecution: true })
+{
+    var counts = SecurityPresentationHelper.GetFilterCounts(Report);
+    var filteredFindings = SecurityPresentationHelper.FilterAndOrderFindings(Report.AllFindings, _activeFilter);
+    var gateCard = SecurityPresentationHelper.BuildGateCard(Report);
+    var headerBadge = SecurityPresentationHelper.GetScanStatusBadge(Report.OverallStatus);
+
+    <section class="security-review-panel card-surface mb-3" id="security-review-panel">
+        <button type="button"
+                id="security-panel-toggle"
+                class="security-panel-header"
+                aria-expanded="@(_isExpanded ? "true" : "false")"
+                @onclick="ToggleExpanded">
+            <div class="security-panel-title-group">
+                <span class="security-panel-chevron" aria-hidden="true">@(_isExpanded ? "▼" : "▶")</span>
+                <span class="security-panel-title">🛡️ Unified Security Review</span>
+                <span class="forge-badge @headerBadge.CssClass">@gateCard.ValueText</span>
+                <span class="security-panel-summary text-secondary">@gateCard.Subtitle</span>
+            </div>
+            <span class="security-panel-toggle-hint text-muted">
+                @(_isExpanded ? "Hide details" : "Inspect telemetry & findings")
+            </span>
+        </button>
+
+        @if (_isExpanded)
+        {
+            <div class="security-panel-body" id="security-panel-body">
+                @if (!string.IsNullOrWhiteSpace(Report.SastReport?.Notice))
+                {
+                    <div class="security-notice-banner" id="security-sast-notice">
+                        <span>ℹ️</span>
+                        <span><strong>@SecurityPresentationHelper.GetScannerNoticeLabel(Report.SastReport):</strong> @Report.SastReport.Notice</span>
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(Report.GuardrailReport?.Notice))
+                {
+                    <div class="security-notice-banner" id="security-guardrail-notice">
+                        <span>ℹ️</span>
+                        <span><strong>@SecurityPresentationHelper.GetScannerNoticeLabel(Report.GuardrailReport):</strong> @Report.GuardrailReport.Notice</span>
+                    </div>
+                }
+
+                <!-- Scanner Telemetry Strip -->
+                <div class="security-telemetry-strip" id="security-telemetry-strip">
+                    @if (Report.SastReport != null)
+                    {
+                        var sastStatus = SecurityPresentationHelper.GetScanStatusBadge(Report.SastReport.Status);
+                        <div class="telemetry-item" id="telemetry-sast">
+                            <span class="telemetry-name">🛡️ @SecurityPresentationHelper.GetScannerDisplayName(Report.SastReport)</span>
+                            <span class="forge-badge @sastStatus.CssClass">@sastStatus.Label</span>
+                            <span class="telemetry-detail font-mono">
+                                @Report.SastReport.ScannedFilesCount file(s) · @Report.SastReport.DurationMs.ToString("F0", CultureInfo.InvariantCulture)ms
+                            </span>
+                        </div>
+                    }
+
+                    @if (Report.GuardrailReport != null)
+                    {
+                        var dgStatus = SecurityPresentationHelper.GetScanStatusBadge(Report.GuardrailReport.Status);
+                        <div class="telemetry-item" id="telemetry-diffguard">
+                            <span class="telemetry-name">🔍 @SecurityPresentationHelper.GetScannerDisplayName(Report.GuardrailReport)</span>
+                            <span class="forge-badge @dgStatus.CssClass">@dgStatus.Label</span>
+                            <span class="telemetry-detail font-mono">
+                                @Report.GuardrailReport.CodebaseImpactPercent.ToString("F1", CultureInfo.InvariantCulture)% impact · +@Report.GuardrailReport.AddedLinesCount / -@Report.GuardrailReport.DeletedLinesCount lines · @Report.GuardrailReport.DurationMs.ToString("F0", CultureInfo.InvariantCulture)ms
+                            </span>
+                            @if (!string.IsNullOrWhiteSpace(Report.GuardrailReport.JudgeModelId))
+                            {
+                                <span class="forge-badge badge-purple font-mono">🧠 Judge: @Report.GuardrailReport.JudgeModelId</span>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <!-- Filter Chips -->
+                <div class="security-filter-chips" role="tablist" aria-label="Security findings filter">
+                    <button type="button"
+                            id="filter-chip-all"
+                            role="tab"
+                            aria-selected="@(_activeFilter == SecurityFilterTab.All ? "true" : "false")"
+                            class="forge-btn forge-btn-sm @(_activeFilter == SecurityFilterTab.All ? "forge-btn-primary" : "forge-btn-secondary")"
+                            @onclick="() => _activeFilter = SecurityFilterTab.All">
+                        All (@counts.AllCount)
+                    </button>
+                    <button type="button"
+                            id="filter-chip-human-review"
+                            role="tab"
+                            aria-selected="@(_activeFilter == SecurityFilterTab.HumanReview ? "true" : "false")"
+                            class="forge-btn forge-btn-sm @(_activeFilter == SecurityFilterTab.HumanReview ? "forge-btn-primary" : "forge-btn-secondary")"
+                            @onclick="() => _activeFilter = SecurityFilterTab.HumanReview">
+                        Human Review (@counts.HumanReviewCount)
+                    </button>
+                    <button type="button"
+                            id="filter-chip-sast-advisory"
+                            role="tab"
+                            aria-selected="@(_activeFilter == SecurityFilterTab.SastAndAdvisory ? "true" : "false")"
+                            class="forge-btn forge-btn-sm @(_activeFilter == SecurityFilterTab.SastAndAdvisory ? "forge-btn-primary" : "forge-btn-secondary")"
+                            @onclick="() => _activeFilter = SecurityFilterTab.SastAndAdvisory">
+                        SAST &amp; Advisory (@counts.SastAndAdvisoryCount)
+                    </button>
+                </div>
+
+                @foreach (var failedScanner in SecurityPresentationHelper.GetFailedScannersWithoutFindings(Report))
+                {
+                    if (!string.IsNullOrWhiteSpace(failedScanner.MarkdownSummary))
+                    {
+                        <div class="security-scanner-failure-card">
+                            <div class="security-scanner-failure-title">
+                                <span>❌</span>
+                                <span>@SecurityPresentationHelper.GetScannerDisplayName(failedScanner) Failure Details</span>
+                            </div>
+                            <pre class="security-scanner-failure-summary font-mono">@failedScanner.MarkdownSummary</pre>
+                        </div>
+                    }
+                }
+
+                <SecurityFindingsList Findings="@filteredFindings"
+                                      AutoMergeDowngraded="@Report.AutoMergeDowngraded"
+                                      Interactive="true"
+                                      CanDraftReviewComment="@IsPendingReview"
+                                      IsActionBusy="@IsActionBusy"
+                                      IsActionApplied="@IsActionApplied"
+                                      EmptyMessage="@SecurityPresentationHelper.GetEmptyFindingsMessage(Report, _activeFilter)"
+                                      OnSelectFile="@OnSelectFile"
+                                      OnContextualAction="@OnContextualAction"
+                                      OnDraftReviewComment="@OnDraftReviewComment" />
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public TaskSecurityReport? Report { get; set; }
+    [Parameter] public int TaskId { get; set; }
+    [Parameter] public bool IsPendingReview { get; set; }
+    [Parameter] public bool IsActionBusy { get; set; }
+    [Parameter] public Func<SecurityFindingActionDescriptor, bool>? IsActionApplied { get; set; }
+    [Parameter] public EventCallback<string> OnSelectFile { get; set; }
+    [Parameter] public EventCallback<(SecurityFinding Finding, SecurityFindingActionDescriptor Action)> OnContextualAction { get; set; }
+    [Parameter] public EventCallback<SecurityFinding> OnDraftReviewComment { get; set; }
+
+    private int? _lastTaskId;
+    private bool _isExpanded;
+    private bool _userToggledExpand;
+    private SecurityFilterTab _activeFilter = SecurityFilterTab.All;
+
+    protected override void OnParametersSet()
+    {
+        if (_lastTaskId != TaskId)
+        {
+            _lastTaskId = TaskId;
+            _activeFilter = SecurityFilterTab.All;
+            _userToggledExpand = false;
+            _isExpanded = SecurityPresentationHelper.ShouldAutoExpandPanel(Report);
+        }
+        else if (!_userToggledExpand)
+        {
+            _isExpanded = SecurityPresentationHelper.ShouldAutoExpandPanel(Report);
+        }
+    }
+
+    private void ToggleExpanded()
+    {
+        _userToggledExpand = true;
+        _isExpanded = !_isExpanded;
+    }
+}

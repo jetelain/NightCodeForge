@@ -211,23 +211,26 @@ public sealed class ProgramTests : IDisposable
         });
         await File.WriteAllTextAsync(Path.Combine(helpDir, BenchmarkPaths.ResultsFileName), json);
 
-        var originalDir = Directory.GetCurrentDirectory();
-        Directory.SetCurrentDirectory(_tempDir);
-        try
-        {
-            using var stdout = new StringWriter();
-            using var stderr = new StringWriter();
+        using var bareStdout = new StringWriter();
+        using var bareStderr = new StringWriter();
 
-            var exitCode = await Program.ExecuteAsync(["report", "help"], stdout, stderr, CancellationToken.None);
+        var bareExitCode = await Program.ExecuteAsync(["report", "help"], bareStdout, bareStderr, CancellationToken.None);
 
-            Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
-            Assert.Contains("Benchmark Report: help-dir-suite", stdout.ToString());
-            Assert.DoesNotContain("USAGE:", stdout.ToString());
-        }
-        finally
-        {
-            Directory.SetCurrentDirectory(originalDir);
-        }
+        Assert.Equal(BenchmarkCliConstants.ExitFailure, bareExitCode);
+        Assert.Equal(string.Empty, bareStdout.ToString());
+        Assert.DoesNotContain("USAGE:", bareStdout.ToString());
+        Assert.Contains("Benchmark error:", bareStderr.ToString());
+        Assert.Contains(Path.GetFullPath("help"), bareStderr.ToString());
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exitCode = await Program.ExecuteAsync(["report", helpDir], stdout, stderr, CancellationToken.None);
+
+        Assert.Equal(BenchmarkCliConstants.ExitSuccess, exitCode);
+        Assert.Contains("Benchmark Report: help-dir-suite", stdout.ToString());
+        Assert.DoesNotContain("USAGE:", stdout.ToString());
+        Assert.Equal(string.Empty, stderr.ToString());
     }
 
     [Theory]

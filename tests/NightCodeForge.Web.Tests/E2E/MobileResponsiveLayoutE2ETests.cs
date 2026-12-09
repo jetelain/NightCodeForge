@@ -194,6 +194,12 @@ public class MobileResponsiveLayoutE2ETests : IAsyncLifetime
         await AssertNoHorizontalOverflowAsync($"{baseUrl}/w/{ws.Id}/inbox?taskId={waiting.Id}", "#question-card-task-" + waiting.Id);
         await AssertNoHorizontalOverflowAsync($"{baseUrl}/w/{ws.Id}/inspector/{waiting.Id}", ".forge-main-content");
         await AssertNoHorizontalOverflowAsync($"{baseUrl}/w/{ws.Id}/review", ".forge-main-content");
+        await AssertNoHorizontalOverflowAsync($"{baseUrl}/w/{ws.Id}/settings", ".settings-tabs");
+        var securityBtn = _page.Locator("#settings-global-security-tab-btn");
+        var securityPanel = _page.Locator("#security-settings-tab");
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(securityBtn, securityPanel, TimeSpan.FromSeconds(15));
+        await _page.WaitForTimeoutAsync(500);
+        Assert.True(await _page.EvaluateAsync<bool>(RootOverflowScript), $"Horizontal root overflow detected on Security & Guardrails tab (viewport {width}px).");
     }
 
     [Theory]

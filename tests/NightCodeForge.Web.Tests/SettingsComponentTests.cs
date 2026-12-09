@@ -135,6 +135,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<IOptionsMonitor<TailscaleOptions>>(_tailscaleOptionsMonitor.Object);
         Services.AddSingleton<IApiKeySecretStore>(_secretStore);
         Services.AddSingleton<IApiKeySettingsUiService>(_apiKeyUiService);
+        Services.AddSingleton<ISecuritySettingsService, InMemorySecuritySettingsService>();
 
         var mockNotificationService = new Mock<IWebNotificationService>();
         mockNotificationService.Setup(n => n.GetPermissionStateAsync()).ReturnsAsync(NotificationConstants.PermissionStates.Default);
@@ -150,6 +151,30 @@ public class SettingsComponentTests : BunitContext, IDisposable
     }
 
     #region SettingsPage Tests
+
+    [Fact]
+    public void SettingsPage_ExposesUnifiedSecurityTab_InGlobalAndWorkspaceScopes()
+    {
+        _workspaceState.SetActiveWorkspace(new Workspace
+        {
+            Id = 42,
+            Name = "TestProject",
+            RepositoryPath = "/repo",
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.BareHost
+        });
+
+        var cut = Render<Settings>();
+
+        cut.Find("#settings-global-security-tab-btn").Click();
+        Assert.NotNull(cut.Find("#security-settings-tab"));
+        Assert.Contains("Global System Defaults", cut.Find("#security-scope-badge").TextContent);
+
+        cut.FindAll(".scope-switcher button")[1].Click();
+        cut.Find("#settings-workspace-security-tab-btn").Click();
+        Assert.NotNull(cut.Find("#security-settings-tab"));
+        Assert.Contains("Inherited from Global", cut.Find("#security-scope-badge").TextContent);
+    }
 
     [Fact]
     public void SettingsPage_ScopeSwitching_TogglesBetweenGlobalAndWorkspace()
@@ -214,7 +239,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var cut = Render<Settings>();
 
         var globalTabs = cut.FindAll(".settings-tabs button");
-        Assert.Equal(9, globalTabs.Count);
+        Assert.Equal(10, globalTabs.Count);
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Local LLM Optimizations"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Agent Profiles"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Workflows & Stages"));
@@ -224,6 +249,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Global Skills Store"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Remote & Tailscale"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Web Notifications"));
+        Assert.Contains(globalTabs, b => b.TextContent.Contains("Security & Guardrails"));
         Assert.DoesNotContain(globalTabs, b => b.TextContent.Contains("A/B Testing"));
     }
 

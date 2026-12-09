@@ -30,6 +30,12 @@ public class WorkspaceProjectConfig
     public string? TestCommand { get; set; }
     public string? FormatCommand { get; set; }
     public string? SastCommand { get; set; }
+    public bool? SastEnabled { get; set; }
+    public string? SastFailSeverity { get; set; }
+    public List<string>? SastIgnoreRules { get; set; }
+    public List<string>? SastIgnoreGlobs { get; set; }
+    public bool? SastAllowMissingTool { get; set; }
+    public int? SastTimeoutSeconds { get; set; }
     public string? CoverageCommand { get; set; }
     public int? BuildTimeoutSeconds { get; set; }
     public int? TestTimeoutSeconds { get; set; }
