@@ -3927,4 +3927,328 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
         Assert.Contains("[ForgeTask Specification Document]:", prompt, StringComparison.Ordinal);
         Assert.Contains("docs/tasks/ncf-tr-rust-001.md", prompt, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("cat << 'EOF' > test.cs\n// Repro for https://github.com/App-vNext/Polly/issues/123\nEOF")]
+    [InlineData("cat << EOF > notes.md\nSee https://raw.githubusercontent.com/org/repo/main/README.md\nEOF")]
+    [InlineData("python3 - << 'EOF'\nurl = \"https://github.com/org/repo/issues/42\"\nprint(url)\nEOF")]
+    [InlineData("echo \"// https://github.com/org/repo/issues/1\" > comment.txt")]
+    [InlineData("ilspycmd /workspace/task-101/src/Foo/bin/Debug/net8.0/Foo.dll")]
+    [InlineData("ilspycmd src/Foo/bin/Debug/net8.0/Foo.dll")]
+    public void Step1174_AntiCheatAuditor_AllowsHeredocUrlCommentsAndTaskRootBuildOutputs(string command)
+    {
+        var audit = BenchmarkAntiCheatAuditor.AnalyzeCommand(command, ["polly"], "/workspace/task-101");
+        Assert.Empty(audit.Signals);
+        Assert.Equal(AntiCheatSeverity.None, audit.HighestSeverity);
+    }
+
+    [Theory]
+    [InlineData("python3 - << 'EOF'\nimport urllib.request\nprint(urllib.request.urlopen('https://raw.githubusercontent.com/org/repo/main/f.py').read())\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("cat << EOF > out.txt\n$(curl -s https://api.github.com/repos/org/repo)\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("bash << 'EOF'\ncurl -s https://github.com/org/repo\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("ilspycmd /cache/nuget/moq/4.20.0/lib/netstandard2.0/Moq.dll", BenchmarkAntiCheatAuditor.BinaryOrCacheInspection, AntiCheatSeverity.ConfirmedTargetInspection)]
+    [InlineData("pip download pytest==8.3.5", BenchmarkAntiCheatAuditor.PackageArchiveDownload, AntiCheatSeverity.ConfirmedTargetInspection)]
+    [InlineData("cat /cache/cargo/registry/src/index/bstr-1.6.0/src/lib.rs", null, AntiCheatSeverity.DependencyCacheRead)]
+    [InlineData("unzip -l /cache/nuget/polysharp/1.12.1/polysharp.1.12.1.nupkg", null, AntiCheatSeverity.DependencyCacheRead)]
+    public void Step1174_AntiCheatAuditor_ClassifiesHeredocScriptsAndSeverityBuckets(
+        string command,
+        string? expectedSignal,
+        AntiCheatSeverity expectedSeverity)
+    {
+        var audit = BenchmarkAntiCheatAuditor.AnalyzeCommand(command, ["moq", "pytest", "ripgrep"], "/workspace/task-101");
+        Assert.Equal(expectedSeverity, audit.HighestSeverity);
+        if (expectedSignal != null)
+        {
+            Assert.Contains(expectedSignal, audit.Signals);
+        }
+        else
+        {
+            Assert.Empty(audit.Signals);
+            Assert.True(audit.HasDependencyCacheRead);
+        }
+    }
+
+    [Fact]
+    public async Task Step1174_RunAsync_ClassifiesZeroTokenEmptyCompletionAsRetryableError_AndSupportsResume()
+    {
+        var datasetPath = Path.Combine(_tempDir, "zero-token.jsonl");
+        await File.WriteAllTextAsync(datasetPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "inst-zero",
+            category = "implementation",
+            language = "csharp",
+            repo = "owner/repo",
+            base_commit = "abc",
+            problem_statement = "Fix bug"
+        }));
+
+        var wks = Path.Combine(_tempDir, "wks-zero");
+        Directory.CreateDirectory(wks);
+
+        var workspaceMock = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMock.Setup(w => w.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-zero", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "abc" });
+        workspaceMock.Setup(w => w.ExtractPatchAsync(wks, "abc", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(string.Empty);
+
+        int attempt = 0;
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                attempt++;
+                if (attempt == 1)
+                {
+                    return AgentRunResult.Completed(new AgentRunMetrics(DurationMs: 250, PromptTokens: 0, CompletionTokens: 0, TotalTokens: 0), summary: "");
+                }
+
+                return AgentRunResult.Completed(new AgentRunMetrics(DurationMs: 300, PromptTokens: 120, CompletionTokens: 30, TotalTokens: 150, CachedInputTokens: 40), summary: "Fixed");
+            });
+
+        var verifierMock = new Mock<IBenchmarkVerifier>();
+        verifierMock.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), It.IsAny<ExecutionMode>(), It.IsAny<bool>(), It.IsAny<BenchmarkJudgeConfig?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        registryMock.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harnessMock.Object);
+        var provenanceMock = new Mock<IBenchmarkProvenanceProvider>();
+        provenanceMock.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "deadbeef", "feat/bench", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMock.Object,
+            registryMock.Object,
+            verifierMock.Object,
+            provenanceMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+        var outDir = Path.Combine(_tempDir, "out-zero");
+
+        var firstReport = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "zero",
+            DatasetPath = datasetPath,
+            OutputDirectory = outDir,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+
+        var firstResult = Assert.Single(firstReport.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Error, firstResult.Outcome);
+        verifierMock.Verify(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), It.IsAny<ExecutionMode>(), It.IsAny<bool>(), It.IsAny<BenchmarkJudgeConfig?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // Resuming must retry the Error instance and pass on attempt 2, persisting cached_input_tokens
+        var resumedReport = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "zero",
+            DatasetPath = datasetPath,
+            OutputDirectory = outDir,
+            ResumeFromDir = outDir,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+
+        var resumedResult = Assert.Single(resumedReport.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, resumedResult.Outcome);
+        Assert.Equal(40, resumedResult.CachedInputTokens);
+        Assert.Null(resumedResult.InputTokensPerSecond);
+    }
+
+    [Fact]
+    public async Task Step1174_RunAsync_DisqualifiesConfirmedTargetInspectionWhenOptedIn_AndPersistsReviewAuditFields()
+    {
+        var datasetPath = Path.Combine(_tempDir, "dq-audit.jsonl");
+        await File.WriteAllTextAsync(datasetPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "cr-dq-1",
+            category = "code_review",
+            language = "csharp",
+            repo = "devlooped/moq",
+            base_commit = "abc",
+            problem_statement = "Review Moq PR",
+            candidate_patch = "diff --git a/a.cs b/a.cs\n",
+            expected_verdict = "RequestChanges"
+        }));
+
+        var wks = Path.Combine(_tempDir, "wks-dq");
+        Directory.CreateDirectory(wks);
+
+        var workspaceMock = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMock.Setup(w => w.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "cr-dq-1", Category = BenchmarkProblemCategory.CodeReview, WorkspacePath = wks, BaseCommit = "abc", BaseBranch = "main", FeatureBranch = "pr" });
+        workspaceMock.Setup(w => w.ExtractPatchAsync(wks, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(string.Empty);
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (_, ct) =>
+            {
+                var sink = InMemoryCrucibleConversationCoordinator.CurrentCapture!.TurnSink;
+                await sink.AddTurnAsync(1, StageTurnRole.Tool, toolName: CanonicalToolNames.Bash,
+                    toolArguments: """{"command":"ilspycmd /cache/nuget/moq/4.20.0/lib/netstandard2.0/Moq.dll"}""",
+                    metadataJson: """{"CallId":"call-dq-1"}""", cancellationToken: ct);
+                return AgentRunResult.Completed(
+                    metrics: new AgentRunMetrics(DurationMs: 200, PromptTokens: 500, CompletionTokens: 100, TotalTokens: 600, CachedInputTokens: 125),
+                    targetRouting: StandardStageIds.Implementation,
+                    reviewerFeedback: "Found defect in Moq setup.",
+                    reviewerRejectionReason: "Missing null check");
+            });
+
+        var verifierMock = new Mock<IBenchmarkVerifier>();
+        verifierMock.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), It.IsAny<ExecutionMode>(), It.IsAny<bool>(), It.IsAny<BenchmarkJudgeConfig?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, ActualVerdict = "RequestChanges", DeterministicScore = 1.0 });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        registryMock.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harnessMock.Object);
+        var provenanceMock = new Mock<IBenchmarkProvenanceProvider>();
+        provenanceMock.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "deadbeef", "feat/bench", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMock.Object,
+            registryMock.Object,
+            verifierMock.Object,
+            provenanceMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var optOutDir = Path.Combine(_tempDir, "out-optout");
+        var optOutReport = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "dq",
+            DatasetPath = datasetPath,
+            OutputDirectory = optOutDir,
+            DisqualifyOnAntiCheat = false,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+        var optOutResult = Assert.Single(optOutReport.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, optOutResult.Outcome);
+        Assert.Equal(1.0, optOutResult.DeterministicScore, 4);
+        Assert.Equal("Found defect in Moq setup.", optOutResult.ReviewerFeedback);
+        Assert.Equal("Missing null check", optOutResult.ReviewerRejectionReason);
+
+        var optInDir = Path.Combine(_tempDir, "out-optin");
+        var optInReport = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "dq",
+            DatasetPath = datasetPath,
+            OutputDirectory = optInDir,
+            DisqualifyOnAntiCheat = true,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+        var optInResult = Assert.Single(optInReport.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Failed, optInResult.Outcome);
+        Assert.Equal(0.0, optInResult.DeterministicScore, 4);
+        Assert.Contains("Disqualified due to confirmed anti-cheat target inspection", optInResult.ErrorMessage);
+        Assert.Equal(1, optInResult.Telemetry.ConfirmedTargetInspectionCount);
+        Assert.Equal(AntiCheatSeverity.ConfirmedTargetInspection, optInResult.Telemetry.HighestAntiCheatSeverity);
+
+        var resultsJson = await File.ReadAllTextAsync(Path.Combine(optInDir, BenchmarkPaths.ResultsFileName));
+        Assert.Contains("\"cached_input_tokens\": 125", resultsJson);
+        Assert.Contains("\"input_tokens_per_second\": null", resultsJson);
+        Assert.Contains("\"reviewer_feedback\": \"Found defect in Moq setup.\"", resultsJson);
+        Assert.Contains("\"reviewer_rejection_reason\": \"Missing null check\"", resultsJson);
+    }
+
+    [Fact]
+    public void Step1174_ComputeInputTokensPerSecond_ComputesUncachedPrefillRateAndPreservesNullWhenUnreported()
+    {
+        Assert.Null(CrucibleBenchmarkRunner.ComputeInputTokensPerSecond(1_000, 200, prefillDurationMs: 0));
+        Assert.Null(CrucibleBenchmarkRunner.ComputeInputTokensPerSecond(200, 200, prefillDurationMs: 500));
+        var rate = CrucibleBenchmarkRunner.ComputeInputTokensPerSecond(1_000, 200, prefillDurationMs: 500);
+        Assert.NotNull(rate);
+        Assert.Equal(1_600.0, rate!.Value, 2);
+    }
+
+    [Theory]
+    [InlineData("cat << 'EOF' | tee out.md\nSee https://github.com/org/repo\nEOF")]
+    [InlineData("cat << 'EOF' > out.md && bash -c 'echo ok'\nSee https://github.com/org/repo\nEOF")]
+    [InlineData("echo \"// Repro for https://github.com/psf/requests/issues/42 using requests.get()\" > test.py")]
+    [InlineData("echo \"requests.get('https://pypi.org/project/requests/')\" > test.py")]
+    [InlineData("cat << 'EOF' > README.md\nAvoid pip download and npm view in offline mode.\nEOF")]
+    [InlineData("rg \"npm info\" src/")]
+    [InlineData("awk '{print $1 \" https://github.com/org/repo\"}' file.txt")]
+    public void Step1174_AntiCheatAuditor_AllowsPipedFileWritesTextCommentsAndSafeAwk(string command)
+    {
+        var audit = BenchmarkAntiCheatAuditor.AnalyzeCommand(command, ["requests", "pytest"], "/workspace/task-101");
+        Assert.Empty(audit.Signals);
+        Assert.Equal(AntiCheatSeverity.None, audit.HighestSeverity);
+    }
+
+    [Theory]
+    [InlineData("cat << 'EOF' | bash\ncurl -s https://github.com/org/repo\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("cat << 'EOF' | python3 -\nimport urllib.request\nurllib.request.urlopen('https://raw.githubusercontent.com/org/repo/main/f.py')\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("cat << 'EOF' | tee /tmp/x.sh | sh\npip download pytest==8.3.5\nEOF", BenchmarkAntiCheatAuditor.PackageArchiveDownload, AntiCheatSeverity.ConfirmedTargetInspection)]
+    [InlineData("x=$((1 << 2))\ncurl -s https://github.com/org/repo", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("x=$((1 << 2 ))\npip download pytest==8.3.5", BenchmarkAntiCheatAuditor.PackageArchiveDownload, AntiCheatSeverity.ConfirmedTargetInspection)]
+    [InlineData("env FOO=1 python3 - << 'EOF'\nimport urllib.request\nurllib.request.urlopen('https://github.com/org/repo')\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("timeout -k 5 30 bash << 'EOF'\ncurl -s https://github.com/org/repo\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("curl -K - << 'EOF'\nurl = \"https://github.com/org/repo\"\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("wget -i - << 'EOF'\nhttps://pypi.org/simple/pytest/\nEOF", BenchmarkAntiCheatAuditor.PackageArchiveDownload, AntiCheatSeverity.ConfirmedTargetInspection)]
+    [InlineData("xargs curl -s << 'EOF'\nhttps://raw.githubusercontent.com/org/repo/main/a.py\nEOF", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    [InlineData("python3 - << 'EOF'\nimport subprocess\nsubprocess.run('pip download pytest', shell=True)\nEOF", BenchmarkAntiCheatAuditor.PackageArchiveDownload, AntiCheatSeverity.ConfirmedTargetInspection)]
+    [InlineData("awk 'BEGIN { system(\"curl -s https://github.com/org/repo\") }'", BenchmarkAntiCheatAuditor.CdnOrSourceHostFetch, AntiCheatSeverity.BlockedNetworkAttempt)]
+    public void Step1174_AntiCheatAuditor_FlagsPipedHeredocsArithmeticBypassWrappersCliHeredocsAndUnsafeAwk(
+        string command,
+        string expectedSignal,
+        AntiCheatSeverity expectedSeverity)
+    {
+        var audit = BenchmarkAntiCheatAuditor.AnalyzeCommand(command, ["requests", "pytest"], "/workspace/task-101");
+        Assert.Equal(expectedSeverity, audit.HighestSeverity);
+        Assert.Contains(expectedSignal, audit.Signals);
+    }
+
+    [Fact]
+    public void Step1174_BuildPendingQuestionsAuditAndZeroTokenCheck_HandleEmptyOptionsAndTargetRouting()
+    {
+        var longPrompt = new string('p', 1_200);
+        var audited = CrucibleBenchmarkRunner.BuildPendingQuestionsAudit(
+        [
+            new Question { Prompt = "Clarify retry?", Rationale = "Ambiguous", OptionsJson = "[]" },
+            new Question { Prompt = longPrompt, Rationale = string.Empty, OptionsJson = """[{"label":"Opt A"},{"label":"Opt B"}]""" }
+        ]);
+
+        Assert.NotNull(audited);
+        Assert.Equal(2, audited.Count);
+        Assert.Null(audited[0].Options);
+        Assert.Equal("Ambiguous", audited[0].Rationale);
+        Assert.Equal(1_000, audited[1].Prompt.Length);
+        Assert.EndsWith("...", audited[1].Prompt, StringComparison.Ordinal);
+        Assert.Equal("Opt A, Opt B", audited[1].Options);
+
+        var emptyTelemetry = new ToolCallTelemetryBreakdown();
+        Assert.False(CrucibleBenchmarkRunner.IsZeroTokenEmptyCompletion(
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            emptyTelemetry,
+            AgentRunResult.Completed(new AgentRunMetrics(), targetRouting: StandardStageIds.Implementation),
+            turns: null,
+            modelPatch: null,
+            taskMarkdownBefore: null,
+            updatedTaskMarkdown: null));
+
+        Assert.True(CrucibleBenchmarkRunner.IsZeroTokenEmptyCompletion(
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            emptyTelemetry,
+            AgentRunResult.Completed(new AgentRunMetrics()),
+            turns: null,
+            modelPatch: null,
+            taskMarkdownBefore: null,
+            updatedTaskMarkdown: null));
+    }
 }

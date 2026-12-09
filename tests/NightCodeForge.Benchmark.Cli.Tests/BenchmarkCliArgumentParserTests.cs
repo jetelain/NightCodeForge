@@ -408,4 +408,23 @@ public sealed class BenchmarkCliArgumentParserTests
         Assert.Equal("Debug", options.BuildConfiguration);
         Assert.Equal("./benchmarks/validate-golden.sh", options.RerunCommandPrefix);
     }
+
+    [Fact]
+    public void ParseRunOptions_DisqualifyOnAntiCheat_DefaultsFalseAndTogglesCleanly()
+    {
+        var defaultOptions = BenchmarkCliArgumentParser.ParseRunOptions(["--suite", "v1-smoke", "--models", "m1"], out var err1);
+        Assert.Null(err1);
+        Assert.NotNull(defaultOptions);
+        Assert.False(defaultOptions.DisqualifyOnAntiCheat);
+
+        var enabledOptions = BenchmarkCliArgumentParser.ParseRunOptions(["--suite", "v1-smoke", "--models", "m1", "--disqualify-on-anticheat"], out var err2);
+        Assert.Null(err2);
+        Assert.NotNull(enabledOptions);
+        Assert.True(enabledOptions.DisqualifyOnAntiCheat);
+
+        var disabledOptions = BenchmarkCliArgumentParser.ParseRunOptions(["--suite", "v1-smoke", "--models", "m1", "--disqualify-on-anticheat", "--no-disqualify-on-anticheat"], out var err3);
+        Assert.Null(err3);
+        Assert.NotNull(disabledOptions);
+        Assert.False(disabledOptions.DisqualifyOnAntiCheat);
+    }
 }

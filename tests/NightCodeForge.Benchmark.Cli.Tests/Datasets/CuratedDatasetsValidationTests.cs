@@ -87,6 +87,7 @@ public sealed partial class CuratedDatasetsValidationTests
         var pytest10356 = Assert.Single(full.Entries, e => e.InstanceId == "pytest-dev__pytest-10356");
         Assert.False(string.IsNullOrWhiteSpace(pytest10356.ProblemStatementAddendum));
         Assert.Contains("get_unpacked_marks", pytest10356.ProblemStatementAddendum, StringComparison.Ordinal);
+        Assert.Contains("list[Mark]", pytest10356.ProblemStatementAddendum, StringComparison.Ordinal);
 
         var flaskSmoke = Assert.Single(smoke.Entries, e => e.InstanceId == "pallets__flask-5014");
         Assert.Equal(BenchmarkContainerImages.Python311ChildImage, flaskSmoke.CustomContainerImage);
@@ -412,6 +413,13 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.DoesNotContain("including whitespace-masked", crCSharp10.TaskSpecification, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("only when secret mask is null", crCSharp10.TaskSpecification, StringComparison.OrdinalIgnoreCase);
 
+        var crPy1 = Assert.Single(crDataset, i => i.InstanceId == "ncf-cr-py-001");
+        Assert.Equal("Approve", crPy1.ExpectedVerdict);
+        Assert.Contains("netloc or ''", crPy1.CandidatePatch, StringComparison.Ordinal);
+        Assert.Contains("//user:pass@example.com/path", crPy1.CandidatePatch, StringComparison.Ordinal);
+        Assert.Contains("tests/test_utils.py::test_prepend_scheme_if_needed[//user:pass@example.com/path-http://user:pass@example.com/path]", crPy1.FailToPass);
+        Assert.Contains("tests/test_utils.py::test_prepend_scheme_if_needed[http://user:pass@-http://user:pass@]", crPy1.FailToPass);
+
         foreach (var crItem in crDataset)
         {
             AssertNoDuplicateFindingKeywords(crItem);
@@ -433,7 +441,8 @@ public sealed partial class CuratedDatasetsValidationTests
         Assert.Equal(fullTrById.Count, trDataset.Count);
 
         int readyStandardCount = 0;
-        int readyEscalatedCount = 0;
+        int readyDifficultCount = 0;
+        int readyExpertCount = 0;
         int needsClarificationCount = 0;
 
         foreach (var instance in trDataset)
@@ -475,34 +484,56 @@ public sealed partial class CuratedDatasetsValidationTests
             if (verdict == TaskReviewVerdict.Ready)
             {
                 Assert.True(Enum.TryParse<TaskDifficulty>(instance.ExpectedDifficulty, ignoreCase: true, out var expectedDiff));
-                if (expectedDiff is TaskDifficulty.Difficult or TaskDifficulty.Expert)
+                switch (expectedDiff)
                 {
-                    readyEscalatedCount++;
-                }
-                else
-                {
-                    readyStandardCount++;
+                    case TaskDifficulty.Standard:
+                        readyStandardCount++;
+                        break;
+                    case TaskDifficulty.Difficult:
+                        readyDifficultCount++;
+                        break;
+                    case TaskDifficulty.Expert:
+                        readyExpertCount++;
+                        break;
                 }
             }
             else
             {
                 needsClarificationCount++;
+                Assert.All(instance.ExpectedFindings, f => Assert.True(string.IsNullOrWhiteSpace(f.FilePath),
+                    $"NeedsClarification instance '{instance.InstanceId}' should omit internal file_path."));
             }
         }
 
-        Assert.True(readyStandardCount >= 4);
-        Assert.True(readyEscalatedCount >= 2);
+        Assert.True(readyStandardCount >= 5);
+        Assert.True(readyDifficultCount >= 1);
+        Assert.True(readyExpertCount >= 2);
         Assert.True(needsClarificationCount >= 5);
 
         var trRust1 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-rust-001");
         Assert.Equal("standard", trRust1.ExpectedDifficulty);
+
+        var trCSharp4 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-csharp-004");
+        Assert.Equal("expert", trCSharp4.ExpectedDifficulty);
+        Assert.Contains("full test suite is unnecessary during TaskReview", trCSharp4.TaskSpecification, StringComparison.OrdinalIgnoreCase);
 
         var trCSharp6 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-csharp-006");
         Assert.Equal("NeedsClarification", trCSharp6.ExpectedVerdict);
         Assert.Contains("ExportSvg", trCSharp6.TaskSpecification, StringComparison.Ordinal);
         Assert.DoesNotContain("ExportHtml", trCSharp6.TaskSpecification, StringComparison.Ordinal);
         Assert.DoesNotContain("hyperlink", trCSharp6.TaskSpecification, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("src/Spectre.Console/Extensions/RecorderExtensions.cs", Assert.Single(trCSharp6.ExpectedFindings).FilePath);
+        Assert.Null(Assert.Single(trCSharp6.ExpectedFindings).FilePath);
+
+        var trCSharp9 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-csharp-009");
+        Assert.Equal("Ready", trCSharp9.ExpectedVerdict);
+        Assert.Equal("difficult", trCSharp9.ExpectedDifficulty);
+        Assert.Equal("standard", BenchmarkVerifier.ParseTaskMarkdown(trCSharp9.TaskSpecification).Frontmatter?.Difficulty);
+
+        var trTs3 = Assert.Single(trDataset, i => i.InstanceId == "ncf-tr-ts-003");
+        Assert.Equal("Ready", trTs3.ExpectedVerdict);
+        Assert.Equal("standard", trTs3.ExpectedDifficulty);
+        Assert.Equal("standard", BenchmarkVerifier.ParseTaskMarkdown(trTs3.TaskSpecification).Frontmatter?.Difficulty);
+        Assert.True(trTs3.ExpectedFindings.Select(f => f.FilePath).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 2);
 
         foreach (var trItem in trDataset)
         {
@@ -517,12 +548,18 @@ public sealed partial class CuratedDatasetsValidationTests
             .Where(e => e.Category == BenchmarkProblemCategory.TaskReview)
             .Select(e => e.InstanceId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        Assert.Contains(trDataset, inst =>
-            smokeTrIds.Contains(inst.InstanceId) &&
-            BenchmarkDatasetLoader.TryParseTaskReviewVerdict(inst.ExpectedVerdict, out var trVerdict) &&
-            trVerdict == TaskReviewVerdict.Ready &&
-            Enum.TryParse<TaskDifficulty>(inst.ExpectedDifficulty, ignoreCase: true, out var diff) &&
-            diff is TaskDifficulty.Difficult or TaskDifficulty.Expert);
+        var smokeReadyTiers = trDataset
+            .Where(inst => smokeTrIds.Contains(inst.InstanceId) &&
+                           BenchmarkDatasetLoader.TryParseTaskReviewVerdict(inst.ExpectedVerdict, out var trVerdict) &&
+                           trVerdict == TaskReviewVerdict.Ready &&
+                           Enum.TryParse<TaskDifficulty>(inst.ExpectedDifficulty, ignoreCase: true, out _))
+            .Select(inst => Enum.Parse<TaskDifficulty>(inst.ExpectedDifficulty!, ignoreCase: true))
+            .ToHashSet();
+        Assert.Contains(TaskDifficulty.Standard, smokeReadyTiers);
+        Assert.Contains(TaskDifficulty.Difficult, smokeReadyTiers);
+        Assert.Contains(TaskDifficulty.Expert, smokeReadyTiers);
+        Assert.Contains("ncf-tr-csharp-009", smokeTrIds);
+        Assert.Contains("ncf-tr-ts-003", smokeTrIds);
     }
 
     private static void AssertNoDuplicateFindingKeywords(BenchmarkInstance instance)

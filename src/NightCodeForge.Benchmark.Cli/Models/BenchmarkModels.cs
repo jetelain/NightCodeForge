@@ -129,6 +129,7 @@ public sealed record BenchmarkRunRequest
     public string? ResumeFromDir { get; init; }
     public LlmProviderType ProviderType { get; init; } = LlmProviderType.Ollama;
     public string Endpoint { get; init; } = string.Empty;
+    public bool DisqualifyOnAntiCheat { get; init; }
     public Action<string>? ProgressCallback { get; init; }
 }
 
@@ -158,6 +159,10 @@ public sealed record ToolCallTelemetryBreakdown
     public int CsNavBashCalls { get; init; }
     public int CodeCondenserBashCalls { get; init; }
     public int AntiCheatAlertCount { get; init; }
+    public int ConfirmedTargetInspectionCount { get; init; }
+    public int BlockedNetworkAttemptCount { get; init; }
+    public int DependencyCacheReadCount { get; init; }
+    public AntiCheatSeverity HighestAntiCheatSeverity { get; init; } = AntiCheatSeverity.None;
     public IReadOnlyList<string> AntiCheatSignals { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> RevertedOutOfScopeMutationPaths { get; init; } = Array.Empty<string>();
 
@@ -197,6 +202,10 @@ public sealed record ToolCallTelemetryBreakdown
                CsNavBashCalls == other.CsNavBashCalls &&
                CodeCondenserBashCalls == other.CodeCondenserBashCalls &&
                AntiCheatAlertCount == other.AntiCheatAlertCount &&
+               ConfirmedTargetInspectionCount == other.ConfirmedTargetInspectionCount &&
+               BlockedNetworkAttemptCount == other.BlockedNetworkAttemptCount &&
+               DependencyCacheReadCount == other.DependencyCacheReadCount &&
+               HighestAntiCheatSeverity == other.HighestAntiCheatSeverity &&
                (AntiCheatSignals ?? Array.Empty<string>()).SequenceEqual(other.AntiCheatSignals ?? Array.Empty<string>(), StringComparer.Ordinal) &&
                (RevertedOutOfScopeMutationPaths ?? Array.Empty<string>()).SequenceEqual(other.RevertedOutOfScopeMutationPaths ?? Array.Empty<string>(), StringComparer.Ordinal);
     }
@@ -225,6 +234,10 @@ public sealed record ToolCallTelemetryBreakdown
         hc.Add(CsNavBashCalls);
         hc.Add(CodeCondenserBashCalls);
         hc.Add(AntiCheatAlertCount);
+        hc.Add(ConfirmedTargetInspectionCount);
+        hc.Add(BlockedNetworkAttemptCount);
+        hc.Add(DependencyCacheReadCount);
+        hc.Add(HighestAntiCheatSeverity);
         foreach (var signal in AntiCheatSignals ?? Array.Empty<string>())
         {
             hc.Add(signal, StringComparer.Ordinal);
@@ -267,6 +280,14 @@ public sealed record BenchmarkVerificationResult
 }
 
 /// <summary>
+/// Bounded clarification question snapshot persisted on <see cref="BenchmarkInstanceResult"/> for post-run review audits.
+/// </summary>
+public sealed record BenchmarkPendingQuestionAudit(
+    string Prompt,
+    string? Rationale = null,
+    string? Options = null);
+
+/// <summary>
 /// Detailed execution and verification result for one (candidate, instance) evaluation.
 /// </summary>
 public sealed record BenchmarkInstanceResult
@@ -285,11 +306,16 @@ public sealed record BenchmarkInstanceResult
     public long PromptTokens { get; init; }
     public long CompletionTokens { get; init; }
     public long TotalTokens { get; init; }
+    public long? CachedInputTokens { get; init; }
     public double TokensPerSecond { get; init; }
+    public double? InputTokensPerSecond { get; init; }
     public string? ModelPatch { get; init; }
     public string? TranscriptPath { get; init; }
     public string? VerificationLogPath { get; init; }
     public string? ActualVerdict { get; init; }
+    public string? ReviewerFeedback { get; init; }
+    public string? ReviewerRejectionReason { get; init; }
+    public IReadOnlyList<BenchmarkPendingQuestionAudit>? PendingQuestions { get; init; }
     public double DeterministicScore { get; init; }
     public double? JudgeScore { get; init; }
     public string? JudgeRationale { get; init; }
@@ -380,18 +406,26 @@ public sealed record BenchmarkCandidateSummary
     public int ErrorInstances { get; init; }
     public int TimeoutInstances { get; init; }
     public double PassRate { get; init; }
+    public int? CleanPassedInstances { get; init; }
+    public double? CleanPassRate { get; init; }
     public double PatchOrVerdictRate { get; init; }
     public double AverageDeterministicScore { get; init; }
     public double? AverageJudgeScore { get; init; }
     public double AverageDurationMs { get; init; }
     public double AverageTurns { get; init; }
     public double AverageTokens { get; init; }
+    public long? TotalCachedInputTokens { get; init; }
+    public double? AverageCachedInputTokens { get; init; }
     public double AverageTokensPerSecond { get; init; }
+    public double? AverageInputTokensPerSecond { get; init; }
     public double EditFailureRate { get; init; }
     public int TotalCsNavBashCalls { get; init; }
     public int TotalCodeCondenserBashCalls { get; init; }
     public int TotalDispatcherRepairs { get; init; }
     public int TotalAntiCheatAlerts { get; init; }
+    public int TotalConfirmedTargetInspections { get; init; }
+    public int TotalBlockedNetworkAttempts { get; init; }
+    public int TotalDependencyCacheReads { get; init; }
     public IReadOnlyList<BenchmarkLanguageBreakdown> ByLanguage { get; init; } = Array.Empty<BenchmarkLanguageBreakdown>();
     public IReadOnlyList<BenchmarkCategoryBreakdown> ByCategory { get; init; } = Array.Empty<BenchmarkCategoryBreakdown>();
 }

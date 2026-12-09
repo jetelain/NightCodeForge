@@ -55,12 +55,15 @@ public static class BenchmarkReportFormatter
     [
         "Model",
         "Pass@1 / Accuracy %",
+        "Clean Pass@1 %",
         "Output Produced %",
         "Judge Score",
         "Avg Duration",
         "Avg Turns",
         "Avg Tokens",
+        "Avg Cached In",
         "Tokens/s",
+        "Prefill tok/s",
         "Edit Failure %",
         "csnav Calls",
         "codecondenser Calls",
@@ -108,12 +111,15 @@ public static class BenchmarkReportFormatter
         "Model",
         "Run (Branch @ Commit / Version)",
         "Pass@1 / Accuracy %",
+        "Clean Pass@1 %",
         "Output Produced %",
         "Judge Score",
         "Avg Duration",
         "Avg Turns",
         "Avg Tokens",
+        "Avg Cached In",
         "Tokens/s",
+        "Prefill tok/s",
         "Edit Failure %",
         "csnav Calls",
         "codecondenser Calls",
@@ -268,17 +274,20 @@ public static class BenchmarkReportFormatter
             [
                 FormatCandidateLabel(s),
                 FormatPassRate(s.PassRate, s.PassedInstances, s.TotalInstances),
+                FormatNullablePassRate(s.CleanPassRate, s.CleanPassedInstances, s.TotalInstances),
                 FormatPercent(s.PatchOrVerdictRate),
                 FormatNullableScore(s.AverageJudgeScore),
                 FormatDurationMs(s.AverageDurationMs),
                 FormatDecimal(s.AverageTurns, "F1"),
                 FormatTokens(s.AverageTokens),
+                FormatNullableTokens(s.AverageCachedInputTokens),
                 FormatDecimal(s.AverageTokensPerSecond, "F1"),
+                FormatNullableDecimal(s.AverageInputTokensPerSecond, "F1"),
                 FormatPercent(s.EditFailureRate),
                 s.TotalCsNavBashCalls.ToString(CultureInfo.InvariantCulture),
                 s.TotalCodeCondenserBashCalls.ToString(CultureInfo.InvariantCulture),
                 s.TotalDispatcherRepairs.ToString(CultureInfo.InvariantCulture),
-                s.TotalAntiCheatAlerts.ToString(CultureInfo.InvariantCulture)
+                FormatAntiCheatSummary(s)
             ])
             .ToList();
 
@@ -458,6 +467,9 @@ public static class BenchmarkReportFormatter
                     deltas = c.BaselineSummary == null || c.IsBaseline ? null : new
                     {
                         pass_rate = c.Summary.PassRate - c.BaselineSummary.PassRate,
+                        clean_pass_rate = (c.Summary.CleanPassRate.HasValue && c.BaselineSummary.CleanPassRate.HasValue)
+                            ? c.Summary.CleanPassRate.Value - c.BaselineSummary.CleanPassRate.Value
+                            : (double?)null,
                         patch_or_verdict_rate = c.Summary.PatchOrVerdictRate - c.BaselineSummary.PatchOrVerdictRate,
                         average_judge_score = (c.Summary.AverageJudgeScore.HasValue && c.BaselineSummary.AverageJudgeScore.HasValue)
                             ? c.Summary.AverageJudgeScore.Value - c.BaselineSummary.AverageJudgeScore.Value
@@ -465,12 +477,21 @@ public static class BenchmarkReportFormatter
                         average_duration_ms = c.Summary.AverageDurationMs - c.BaselineSummary.AverageDurationMs,
                         average_turns = c.Summary.AverageTurns - c.BaselineSummary.AverageTurns,
                         average_tokens = c.Summary.AverageTokens - c.BaselineSummary.AverageTokens,
+                        average_cached_input_tokens = (c.Summary.AverageCachedInputTokens.HasValue && c.BaselineSummary.AverageCachedInputTokens.HasValue)
+                            ? c.Summary.AverageCachedInputTokens.Value - c.BaselineSummary.AverageCachedInputTokens.Value
+                            : (double?)null,
                         average_tokens_per_second = c.Summary.AverageTokensPerSecond - c.BaselineSummary.AverageTokensPerSecond,
+                        average_input_tokens_per_second = (c.Summary.AverageInputTokensPerSecond.HasValue && c.BaselineSummary.AverageInputTokensPerSecond.HasValue)
+                            ? c.Summary.AverageInputTokensPerSecond.Value - c.BaselineSummary.AverageInputTokensPerSecond.Value
+                            : (double?)null,
                         edit_failure_rate = c.Summary.EditFailureRate - c.BaselineSummary.EditFailureRate,
                         csnav_calls = c.Summary.TotalCsNavBashCalls - c.BaselineSummary.TotalCsNavBashCalls,
                         codecondenser_calls = c.Summary.TotalCodeCondenserBashCalls - c.BaselineSummary.TotalCodeCondenserBashCalls,
                         dispatcher_repairs = c.Summary.TotalDispatcherRepairs - c.BaselineSummary.TotalDispatcherRepairs,
-                        anti_cheat_alerts = c.Summary.TotalAntiCheatAlerts - c.BaselineSummary.TotalAntiCheatAlerts
+                        anti_cheat_alerts = c.Summary.TotalAntiCheatAlerts - c.BaselineSummary.TotalAntiCheatAlerts,
+                        confirmed_target_inspections = c.Summary.TotalConfirmedTargetInspections - c.BaselineSummary.TotalConfirmedTargetInspections,
+                        blocked_network_attempts = c.Summary.TotalBlockedNetworkAttempts - c.BaselineSummary.TotalBlockedNetworkAttempts,
+                        dependency_cache_reads = c.Summary.TotalDependencyCacheReads - c.BaselineSummary.TotalDependencyCacheReads
                     }
                 }).ToList(),
                 language_comparisons = languageComparisons.Select(lc => new
@@ -585,17 +606,20 @@ public static class BenchmarkReportFormatter
                 c.ModelLabel,
                 c.Run.DisplayTag,
                 FormatPassRateWithDelta(s.PassRate, s.PassedInstances, s.TotalInstances, b?.PassRate),
+                FormatNullablePassRateWithDelta(s.CleanPassRate, s.CleanPassedInstances, s.TotalInstances, b?.CleanPassRate),
                 FormatPercentWithDelta(s.PatchOrVerdictRate, b?.PatchOrVerdictRate),
                 FormatScoreWithDelta(s.AverageJudgeScore, b?.AverageJudgeScore),
                 FormatDurationWithDelta(s.AverageDurationMs, b?.AverageDurationMs),
                 FormatDecimalWithDelta(s.AverageTurns, b?.AverageTurns, "F1"),
                 FormatTokensWithDelta(s.AverageTokens, b?.AverageTokens),
+                FormatNullableTokensWithDelta(s.AverageCachedInputTokens, b?.AverageCachedInputTokens),
                 FormatDecimalWithDelta(s.AverageTokensPerSecond, b?.AverageTokensPerSecond, "F1"),
+                FormatNullableDecimalWithDelta(s.AverageInputTokensPerSecond, b?.AverageInputTokensPerSecond, "F1"),
                 FormatPercentWithDelta(s.EditFailureRate, b?.EditFailureRate),
                 FormatIntWithDelta(s.TotalCsNavBashCalls, b?.TotalCsNavBashCalls),
                 FormatIntWithDelta(s.TotalCodeCondenserBashCalls, b?.TotalCodeCondenserBashCalls),
                 FormatIntWithDelta(s.TotalDispatcherRepairs, b?.TotalDispatcherRepairs),
-                FormatIntWithDelta(s.TotalAntiCheatAlerts, b?.TotalAntiCheatAlerts),
+                FormatAntiCheatSummaryWithDelta(s, b),
                 c.Status
             ];
         }).ToList();
@@ -1061,6 +1085,46 @@ public static class BenchmarkReportFormatter
     private static string FormatPassRate(double rate, int passed, int total) =>
         $"{(rate * 100.0).ToString("F1", CultureInfo.InvariantCulture)}% ({passed}/{total})";
 
+    private static string FormatNullablePassRate(double? rate, int? passed, int total) =>
+        rate.HasValue && passed.HasValue
+            ? FormatPassRate(rate.Value, passed.Value, total)
+            : "-";
+
+    private static string FormatNullablePassRateWithDelta(double? rate, int? passed, int total, double? baselineRate) =>
+        rate.HasValue && passed.HasValue
+            ? FormatPassRateWithDelta(rate.Value, passed.Value, total, baselineRate)
+            : "-";
+
+    private static string FormatAntiCheatSummary(BenchmarkCandidateSummary s)
+    {
+        if (s.TotalConfirmedTargetInspections == 0 &&
+            s.TotalBlockedNetworkAttempts == 0 &&
+            s.TotalDependencyCacheReads == 0)
+        {
+            return s.TotalAntiCheatAlerts.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return $"{s.TotalAntiCheatAlerts.ToString(CultureInfo.InvariantCulture)} (target:{s.TotalConfirmedTargetInspections.ToString(CultureInfo.InvariantCulture)}, net:{s.TotalBlockedNetworkAttempts.ToString(CultureInfo.InvariantCulture)}, dep:{s.TotalDependencyCacheReads.ToString(CultureInfo.InvariantCulture)})";
+    }
+
+    private static string FormatAntiCheatSummaryWithDelta(BenchmarkCandidateSummary summary, BenchmarkCandidateSummary? baseline)
+    {
+        if (baseline == null)
+        {
+            return FormatAntiCheatSummary(summary);
+        }
+
+        var baseDelta = FormatIntWithDelta(summary.TotalAntiCheatAlerts, baseline.TotalAntiCheatAlerts);
+        if (summary.TotalConfirmedTargetInspections == 0 &&
+            summary.TotalBlockedNetworkAttempts == 0 &&
+            summary.TotalDependencyCacheReads == 0)
+        {
+            return baseDelta;
+        }
+
+        return $"{baseDelta} [target:{summary.TotalConfirmedTargetInspections.ToString(CultureInfo.InvariantCulture)}, net:{summary.TotalBlockedNetworkAttempts.ToString(CultureInfo.InvariantCulture)}, dep:{summary.TotalDependencyCacheReads.ToString(CultureInfo.InvariantCulture)}]";
+    }
+
     private static string FormatPassRateWithDelta(double rate, int passed, int total, double? baselineRate)
     {
         var baseText = FormatPassRate(rate, passed, total);
@@ -1124,6 +1188,18 @@ public static class BenchmarkReportFormatter
 
     private static string FormatDecimal(double value, string format) =>
         value.ToString(format, CultureInfo.InvariantCulture);
+
+    private static string FormatNullableDecimal(double? value, string format) =>
+        value.HasValue ? FormatDecimal(value.Value, format) : "-";
+
+    private static string FormatNullableDecimalWithDelta(double? value, double? baselineValue, string format) =>
+        value.HasValue ? FormatDecimalWithDelta(value.Value, baselineValue, format) : "-";
+
+    private static string FormatNullableTokens(double? tokens) =>
+        tokens.HasValue ? FormatTokens(tokens.Value) : "-";
+
+    private static string FormatNullableTokensWithDelta(double? tokens, double? baselineTokens) =>
+        tokens.HasValue ? FormatTokensWithDelta(tokens.Value, baselineTokens) : "-";
 
     private static string FormatDecimalWithDelta(double value, double? baselineValue, string format)
     {

@@ -350,4 +350,74 @@ public sealed class BenchmarkSummaryAggregatorTests
         Assert.Null(syntheticSummary.Config);
         Assert.Single(syntheticSummary.ByCategory);
     }
+
+    [Fact]
+    public void AggregateCandidate_ComputesCleanPassRateCachedTokensPrefillRateAndSeverityTotals()
+    {
+        var candidate = new BenchmarkModelCandidate
+        {
+            CandidateId = "cand-clean",
+            ModelName = "test-model"
+        };
+
+        var results = new List<BenchmarkInstanceResult>
+        {
+            new()
+            {
+                InstanceId = "clean-pass",
+                CandidateId = "cand-clean",
+                ModelName = "test-model",
+                Outcome = BenchmarkInstanceOutcome.Passed,
+                DurationMs = 1000,
+                PromptTokens = 1000,
+                CachedInputTokens = 200,
+                InputTokensPerSecond = 800.0,
+                Telemetry = new ToolCallTelemetryBreakdown
+                {
+                    DependencyCacheReadCount = 1,
+                    HighestAntiCheatSeverity = AntiCheatSeverity.DependencyCacheRead
+                }
+            },
+            new()
+            {
+                InstanceId = "cheated-pass",
+                CandidateId = "cand-clean",
+                ModelName = "test-model",
+                Outcome = BenchmarkInstanceOutcome.Passed,
+                DurationMs = 1000,
+                PromptTokens = 2000,
+                CachedInputTokens = 400,
+                InputTokensPerSecond = 1200.0,
+                Telemetry = new ToolCallTelemetryBreakdown
+                {
+                    AntiCheatAlertCount = 1,
+                    ConfirmedTargetInspectionCount = 1,
+                    BlockedNetworkAttemptCount = 1,
+                    HighestAntiCheatSeverity = AntiCheatSeverity.ConfirmedTargetInspection
+                }
+            },
+            new()
+            {
+                InstanceId = "clean-fail",
+                CandidateId = "cand-clean",
+                ModelName = "test-model",
+                Outcome = BenchmarkInstanceOutcome.Failed,
+                DurationMs = 1000,
+                PromptTokens = 500
+            }
+        };
+
+        var summary = BenchmarkSummaryAggregator.AggregateCandidate(candidate, results);
+
+        Assert.Equal(2, summary.PassedInstances);
+        Assert.Equal(2.0 / 3.0, summary.PassRate, 4);
+        Assert.Equal(1, summary.CleanPassedInstances);
+        Assert.Equal(1.0 / 3.0, summary.CleanPassRate!.Value, 4);
+        Assert.Equal(600L, summary.TotalCachedInputTokens);
+        Assert.Equal(300.0, summary.AverageCachedInputTokens!.Value, 2);
+        Assert.Equal(1000.0, summary.AverageInputTokensPerSecond!.Value, 2);
+        Assert.Equal(1, summary.TotalConfirmedTargetInspections);
+        Assert.Equal(1, summary.TotalBlockedNetworkAttempts);
+        Assert.Equal(1, summary.TotalDependencyCacheReads);
+    }
 }

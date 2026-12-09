@@ -47,6 +47,7 @@ public sealed class RunCommandOptions
     public string? JudgeEndpoint { get; set; }
     public string? OutputDirectory { get; set; }
     public string? ResultsRoot { get; set; }
+    public bool DisqualifyOnAntiCheat { get; set; }
 }
 
 /// <summary>

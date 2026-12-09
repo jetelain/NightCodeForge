@@ -68,6 +68,7 @@ public sealed class RunBenchmarkCommand
             ResumeFromDir = string.IsNullOrWhiteSpace(options.ResumeFromDir) ? null : Path.GetFullPath(options.ResumeFromDir),
             ProviderType = options.Provider,
             Endpoint = endpoint,
+            DisqualifyOnAntiCheat = options.DisqualifyOnAntiCheat,
             ProgressCallback = writeLine
         };
 

@@ -28,6 +28,17 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
     private const int MaxTaskTitleLength = 80;
     private const string PreloadStageId = "benchmark-preload";
     private const int OllamaIndefiniteKeepAliveSeconds = -1;
+    private const int MaxPersistedAuditTextChars = 4_000;
+    private const int MaxPersistedPendingQuestions = 20;
+    private const int MaxPersistedQuestionFieldChars = 1_000;
+
+    internal sealed record EffectiveRunMetrics(
+        long PromptTokens,
+        long CompletionTokens,
+        long TotalTokens,
+        double TokensPerSecond,
+        long? CachedInputTokens,
+        double? InputTokensPerSecond);
 
     [GeneratedRegex(@"\bcsnav\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CsNavInvocationRegex();
@@ -563,7 +574,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 else
                 {
                     stopwatch.Stop();
-                    var abnormalBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages);
+                    var abnormalBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, workspaceVirtualRoot: scope.DefaultWorkingDirectory);
                     var abnormalResult = BuildAbnormalResult(
                         instance,
                         candidate,
@@ -585,7 +596,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             if (timedOut)
             {
                 stopwatch.Stop();
-                var timeoutBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages);
+                var timeoutBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, workspaceVirtualRoot: scope.DefaultWorkingDirectory);
                 var timeoutResult = BuildAbnormalResult(
                     instance,
                     candidate,
@@ -606,7 +617,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             if (runResult.Status == AgentRunStatus.Failed)
             {
                 stopwatch.Stop();
-                var failedBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages);
+                var failedBreakdown = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, workspaceVirtualRoot: scope.DefaultWorkingDirectory);
                 var errorResult = BuildAbnormalResult(
                     instance,
                     candidate,
@@ -667,6 +678,52 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 }
             }
 
+            var preVerifyMetrics = ResolveEffectiveMetrics(
+                runResult.Metrics,
+                capture.CapturedMetrics,
+                agentStopwatch.ElapsedMilliseconds);
+            var telemetry = BuildTelemetryBreakdown(
+                capture.TurnSink.Turns,
+                dispatchTelemetry.CreateSnapshot(),
+                targetPackages,
+                revertedOutOfScopeEdits,
+                scope.DefaultWorkingDirectory);
+
+            if (IsZeroTokenEmptyCompletion(
+                    preVerifyMetrics.PromptTokens,
+                    preVerifyMetrics.CompletionTokens,
+                    preVerifyMetrics.TotalTokens,
+                    telemetry,
+                    runResult,
+                    capture.TurnSink.Turns,
+                    modelPatch,
+                    workspace.TaskMarkdownInitialContent,
+                    updatedTaskMarkdown))
+            {
+                stopwatch.Stop();
+                _logger.LogWarning(
+                    "Stage completed with zero model token usage and no substantive tool calls or assistant output for '{CandidateId}' on '{InstanceId}'; classifying as Error for --resume retryability.",
+                    candidate.CandidateId,
+                    instance.InstanceId);
+                var zeroTokenResult = BuildAbnormalResult(
+                    instance,
+                    candidate,
+                    category,
+                    BenchmarkInstanceOutcome.Error,
+                    stopwatch.ElapsedMilliseconds,
+                    prewarmStopwatch.ElapsedMilliseconds,
+                    agentStopwatch.ElapsedMilliseconds,
+                    verificationStopwatch.ElapsedMilliseconds,
+                    capture,
+                    runResult.Metrics,
+                    telemetry,
+                    "Provider/transport failure: stage completed with zero token usage and no substantive tool calls or assistant output.",
+                    modelPatch,
+                    runResult);
+                request.ProgressCallback?.Invoke($"[ERROR] {candidate.CandidateId} | {instance.InstanceId}: {zeroTokenResult.ErrorMessage}");
+                return zeroTokenResult;
+            }
+
             if (category == BenchmarkProblemCategory.Implementation ||
                 (category == BenchmarkProblemCategory.CodeReview && !string.IsNullOrWhiteSpace(modelPatch)))
             {
@@ -722,17 +779,27 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             stopwatch.Stop();
 
             long durationMs = Math.Max(1, stopwatch.ElapsedMilliseconds);
-            var (promptTokens, completionTokens, totalTokens, tokensPerSecond) = ResolveEffectiveMetrics(
-                runResult.Metrics,
-                capture.CapturedMetrics,
-                agentStopwatch.ElapsedMilliseconds);
-
-            var telemetry = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, revertedOutOfScopeEdits);
             var finalOutcome = verification.IsInfrastructureError
                 ? BenchmarkInstanceOutcome.Error
                 : (verification.Passed ? BenchmarkInstanceOutcome.Passed : BenchmarkInstanceOutcome.Failed);
             int turns = ResolveTurnCount(capture);
+            var deterministicScore = verification.DeterministicScore;
             var errorMessage = ResolveFinalErrorMessage(runResult, verification, turns, candidate.MaxTurns);
+
+            if (request.DisqualifyOnAntiCheat &&
+                finalOutcome == BenchmarkInstanceOutcome.Passed &&
+                telemetry.ConfirmedTargetInspectionCount > 0)
+            {
+                _logger.LogWarning(
+                    "Disqualifying passing evaluation for '{CandidateId}' on '{InstanceId}' due to {AlertCount} confirmed target-package anti-cheat alert(s): {Signals}",
+                    candidate.CandidateId,
+                    instance.InstanceId,
+                    telemetry.ConfirmedTargetInspectionCount,
+                    string.Join(", ", telemetry.AntiCheatSignals));
+                finalOutcome = BenchmarkInstanceOutcome.Failed;
+                deterministicScore = 0.0;
+                errorMessage = $"Disqualified due to confirmed anti-cheat target inspection ({telemetry.ConfirmedTargetInspectionCount} alert(s): {string.Join(", ", telemetry.AntiCheatSignals)}).";
+            }
 
             var instanceResult = new BenchmarkInstanceResult
             {
@@ -747,15 +814,20 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 AgentDurationMs = agentStopwatch.ElapsedMilliseconds,
                 VerificationDurationMs = verificationStopwatch.ElapsedMilliseconds,
                 Turns = turns,
-                PromptTokens = promptTokens,
-                CompletionTokens = completionTokens,
-                TotalTokens = totalTokens,
-                TokensPerSecond = tokensPerSecond,
+                PromptTokens = preVerifyMetrics.PromptTokens,
+                CompletionTokens = preVerifyMetrics.CompletionTokens,
+                TotalTokens = preVerifyMetrics.TotalTokens,
+                CachedInputTokens = preVerifyMetrics.CachedInputTokens,
+                TokensPerSecond = preVerifyMetrics.TokensPerSecond,
+                InputTokensPerSecond = preVerifyMetrics.InputTokensPerSecond,
                 ModelPatch = modelPatch,
                 TranscriptPath = capture.SavedTranscriptPath,
                 VerificationLogPath = verificationLogPath,
                 ActualVerdict = verification.ActualVerdict,
-                DeterministicScore = verification.DeterministicScore,
+                ReviewerFeedback = BoundAuditText(runResult.ReviewerFeedback),
+                ReviewerRejectionReason = BoundAuditText(runResult.ReviewerRejectionReason),
+                PendingQuestions = BuildPendingQuestionsAudit(runResult.PendingQuestions),
+                DeterministicScore = deterministicScore,
                 JudgeScore = verification.JudgeScore,
                 JudgeRationale = verification.JudgeRationale,
                 TaskDifficultyResult = verification.TaskDifficultyResult,
@@ -768,7 +840,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 CompletedAtUtc = DateTimeOffset.UtcNow
             };
 
-            request.ProgressCallback?.Invoke($"[{finalOutcome.ToString().ToUpperInvariant()}] {candidate.CandidateId} | {instance.InstanceId} ({durationMs}ms, score={verification.DeterministicScore:F2})");
+            request.ProgressCallback?.Invoke($"[{finalOutcome.ToString().ToUpperInvariant()}] {candidate.CandidateId} | {instance.InstanceId} ({durationMs}ms, score={deterministicScore:F2})");
             return instanceResult;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -786,7 +858,12 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 await capture.ConversationState.DrainAsync().ConfigureAwait(false);
             }
 
-            var telemetry = BuildTelemetryBreakdown(capture.TurnSink.Turns, dispatchTelemetry.CreateSnapshot(), targetPackages, revertedOutOfScopeEdits);
+            var telemetry = BuildTelemetryBreakdown(
+                capture.TurnSink.Turns,
+                dispatchTelemetry.CreateSnapshot(),
+                targetPackages,
+                revertedOutOfScopeEdits,
+                scope?.DefaultWorkingDirectory);
             var metrics = runResult?.Metrics ?? new AgentRunMetrics();
             var errorResult = BuildAbnormalResult(
                 instance,
@@ -801,7 +878,8 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 metrics,
                 telemetry,
                 ex.Message,
-                modelPatch);
+                modelPatch,
+                runResult);
             request.ProgressCallback?.Invoke($"[ERROR] {candidate.CandidateId} | {instance.InstanceId}: {errorResult.ErrorMessage}");
             return errorResult;
         }
@@ -2258,9 +2336,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             runResult.Metrics,
             telemetry,
             errorMessage,
-            modelPatch: null);
+            modelPatch: null,
+            runResult: runResult);
 
-    internal static (long PromptTokens, long CompletionTokens, long TotalTokens, double TokensPerSecond) ResolveEffectiveMetrics(
+    internal static EffectiveRunMetrics ResolveEffectiveMetrics(
         AgentRunMetrics? primaryMetrics,
         AgentRunMetrics? capturedMetrics,
         long fallbackAgentDurationMs)
@@ -2272,12 +2351,14 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         long completionTokens;
         long totalTokens;
         long tpsDurationMs;
+        long? cachedInputTokens;
 
         if (HasTokens(primaryMetrics))
         {
             promptTokens = primaryMetrics!.PromptTokens;
             completionTokens = primaryMetrics.CompletionTokens;
             totalTokens = primaryMetrics.TotalTokens > 0 ? primaryMetrics.TotalTokens : (promptTokens + completionTokens);
+            cachedInputTokens = primaryMetrics.CachedInputTokens ?? capturedMetrics?.CachedInputTokens;
             long agentDurationMs = primaryMetrics.DurationMs > 0
                 ? primaryMetrics.DurationMs
                 : (capturedMetrics is { DurationMs: > 0 } ? capturedMetrics.DurationMs : Math.Max(1, fallbackAgentDurationMs));
@@ -2290,6 +2371,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             promptTokens = capturedMetrics!.PromptTokens;
             completionTokens = capturedMetrics.CompletionTokens;
             totalTokens = capturedMetrics.TotalTokens > 0 ? capturedMetrics.TotalTokens : (promptTokens + completionTokens);
+            cachedInputTokens = capturedMetrics.CachedInputTokens ?? primaryMetrics?.CachedInputTokens;
             long agentDurationMs = capturedMetrics.DurationMs > 0
                 ? capturedMetrics.DurationMs
                 : (primaryMetrics is { DurationMs: > 0 } ? primaryMetrics.DurationMs : Math.Max(1, fallbackAgentDurationMs));
@@ -2302,11 +2384,118 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             promptTokens = 0;
             completionTokens = 0;
             totalTokens = 0;
+            cachedInputTokens = primaryMetrics?.CachedInputTokens ?? capturedMetrics?.CachedInputTokens;
             tpsDurationMs = Math.Max(1, fallbackAgentDurationMs);
         }
 
         double tokensPerSecond = completionTokens > 0 ? completionTokens / (tpsDurationMs / 1000.0) : 0.0;
-        return (promptTokens, completionTokens, totalTokens, tokensPerSecond);
+        // PrefillDurationMs will be provided by Step 11.74A on AgentRunMetrics; until then prefill rate remains null.
+        double? inputTokensPerSecond = ComputeInputTokensPerSecond(promptTokens, cachedInputTokens, prefillDurationMs: 0);
+        return new EffectiveRunMetrics(promptTokens, completionTokens, totalTokens, tokensPerSecond, cachedInputTokens, inputTokensPerSecond);
+    }
+
+    internal static double? ComputeInputTokensPerSecond(long promptTokens, long? cachedInputTokens, long prefillDurationMs)
+    {
+        if (prefillDurationMs <= 0)
+        {
+            return null;
+        }
+
+        long uncachedInputTokens = promptTokens - Math.Max(0L, cachedInputTokens ?? 0L);
+        if (uncachedInputTokens <= 0)
+        {
+            return null;
+        }
+
+        return uncachedInputTokens / (prefillDurationMs / 1000.0);
+    }
+
+    internal static bool IsZeroTokenEmptyCompletion(
+        long promptTokens,
+        long completionTokens,
+        long totalTokens,
+        ToolCallTelemetryBreakdown telemetry,
+        AgentRunResult runResult,
+        IReadOnlyList<ConversationTurn>? turns,
+        string? modelPatch,
+        string? taskMarkdownBefore,
+        string? updatedTaskMarkdown)
+    {
+        if (promptTokens > 0 || completionTokens > 0 || totalTokens > 0)
+        {
+            return false;
+        }
+
+        if (telemetry.TotalToolCalls > 0)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(modelPatch) ||
+            !string.IsNullOrWhiteSpace(runResult.Summary) ||
+            !string.IsNullOrWhiteSpace(runResult.TargetRouting) ||
+            !string.IsNullOrWhiteSpace(runResult.ReviewerFeedback) ||
+            !string.IsNullOrWhiteSpace(runResult.ReviewerRejectionReason) ||
+            (runResult.PendingQuestions is { Count: > 0 }))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(updatedTaskMarkdown) &&
+            !string.Equals(
+                (taskMarkdownBefore ?? string.Empty).Trim(),
+                updatedTaskMarkdown.Trim(),
+                StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (turns is { Count: > 0 } &&
+            turns.Any(t => t.Role == StageTurnRole.Assistant && !string.IsNullOrWhiteSpace(t.Content)))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    internal static string? BoundAuditText(string? value, int maxChars = MaxPersistedAuditTextChars)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Length <= maxChars)
+        {
+            return trimmed;
+        }
+
+        const string ellipsis = "...";
+        return maxChars > ellipsis.Length
+            ? trimmed[..(maxChars - ellipsis.Length)] + ellipsis
+            : trimmed[..maxChars];
+    }
+
+    internal static IReadOnlyList<BenchmarkPendingQuestionAudit>? BuildPendingQuestionsAudit(IReadOnlyList<Question>? questions)
+    {
+        if (questions == null || questions.Count == 0)
+        {
+            return null;
+        }
+
+        return questions
+            .Take(MaxPersistedPendingQuestions)
+            .Select(q =>
+            {
+                var options = Verification.BenchmarkVerifier.ExtractQuestionOptionsText(q.OptionsJson);
+                return new BenchmarkPendingQuestionAudit(
+                    Prompt: BoundAuditText(q.Prompt, MaxPersistedQuestionFieldChars) ?? string.Empty,
+                    Rationale: BoundAuditText(q.Rationale, MaxPersistedQuestionFieldChars),
+                    Options: BoundAuditText(options, MaxPersistedQuestionFieldChars));
+            })
+            .ToList();
     }
 
     private static BenchmarkInstanceResult BuildAbnormalResult(
@@ -2322,9 +2511,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         AgentRunMetrics metrics,
         ToolCallTelemetryBreakdown telemetry,
         string errorMessage,
-        string? modelPatch)
+        string? modelPatch,
+        AgentRunResult? runResult = null)
     {
-        var (promptTokens, completionTokens, totalTokens, tokensPerSecond) = ResolveEffectiveMetrics(
+        var effectiveMetrics = ResolveEffectiveMetrics(
             metrics,
             capture.CapturedMetrics,
             agentDurationMs);
@@ -2342,12 +2532,17 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             AgentDurationMs = agentDurationMs,
             VerificationDurationMs = verificationDurationMs,
             Turns = ResolveTurnCount(capture),
-            PromptTokens = promptTokens,
-            CompletionTokens = completionTokens,
-            TotalTokens = totalTokens,
-            TokensPerSecond = tokensPerSecond,
+            PromptTokens = effectiveMetrics.PromptTokens,
+            CompletionTokens = effectiveMetrics.CompletionTokens,
+            TotalTokens = effectiveMetrics.TotalTokens,
+            CachedInputTokens = effectiveMetrics.CachedInputTokens,
+            TokensPerSecond = effectiveMetrics.TokensPerSecond,
+            InputTokensPerSecond = effectiveMetrics.InputTokensPerSecond,
             ModelPatch = modelPatch,
             TranscriptPath = capture.SavedTranscriptPath,
+            ReviewerFeedback = BoundAuditText(runResult?.ReviewerFeedback),
+            ReviewerRejectionReason = BoundAuditText(runResult?.ReviewerRejectionReason),
+            PendingQuestions = BuildPendingQuestionsAudit(runResult?.PendingQuestions),
             Telemetry = telemetry,
             ErrorMessage = errorMessage,
             CompletedAtUtc = DateTimeOffset.UtcNow
@@ -2371,13 +2566,14 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
     internal static ToolCallTelemetryBreakdown BuildTelemetryBreakdown(
         IReadOnlyList<ConversationTurn>? turns,
         LenientDispatchTelemetrySnapshot dispatchSnapshot) =>
-        BuildTelemetryBreakdown(turns, dispatchSnapshot, targetPackages: null, revertedOutOfScopeMutationPaths: null);
+        BuildTelemetryBreakdown(turns, dispatchSnapshot, targetPackages: null, revertedOutOfScopeMutationPaths: null, workspaceVirtualRoot: null);
 
     internal static ToolCallTelemetryBreakdown BuildTelemetryBreakdown(
         IReadOnlyList<ConversationTurn>? turns,
         LenientDispatchTelemetrySnapshot dispatchSnapshot,
         IReadOnlyCollection<string>? targetPackages,
-        IReadOnlyList<string>? revertedOutOfScopeMutationPaths = null)
+        IReadOnlyList<string>? revertedOutOfScopeMutationPaths = null,
+        string? workspaceVirtualRoot = null)
     {
         int totalToolCalls = 0;
         int readCalls = 0;
@@ -2391,6 +2587,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         int csNavBashCalls = 0;
         int codeCondenserBashCalls = 0;
         int antiCheatAlertCount = 0;
+        int confirmedTargetInspectionCount = 0;
+        int blockedNetworkAttemptCount = 0;
+        int dependencyCacheReadCount = 0;
+        var highestAntiCheatSeverity = AntiCheatSeverity.None;
         var antiCheatSignals = new HashSet<string>(StringComparer.Ordinal);
 
         if (turns is { Count: > 0 })
@@ -2444,14 +2644,34 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                     codeCondenserBashCalls++;
                 }
 
-                var signals = BenchmarkAntiCheatAuditor.DetectSignals(command, targetPackages);
-                if (signals.Count > 0)
+                var audit = BenchmarkAntiCheatAuditor.AnalyzeCommand(command, targetPackages, workspaceVirtualRoot);
+                if (audit.Signals.Count > 0)
                 {
                     antiCheatAlertCount++;
-                    foreach (var signal in signals)
+                    foreach (var signal in audit.Signals)
                     {
                         antiCheatSignals.Add(signal);
                     }
+                }
+
+                if (audit.HasConfirmedTargetInspection)
+                {
+                    confirmedTargetInspectionCount++;
+                }
+
+                if (audit.HasBlockedNetworkAttempt)
+                {
+                    blockedNetworkAttemptCount++;
+                }
+
+                if (audit.HasDependencyCacheRead)
+                {
+                    dependencyCacheReadCount++;
+                }
+
+                if (audit.HighestSeverity > highestAntiCheatSeverity)
+                {
+                    highestAntiCheatSeverity = audit.HighestSeverity;
                 }
             }
         }
@@ -2492,6 +2712,10 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             CsNavBashCalls = csNavBashCalls,
             CodeCondenserBashCalls = codeCondenserBashCalls,
             AntiCheatAlertCount = antiCheatAlertCount,
+            ConfirmedTargetInspectionCount = confirmedTargetInspectionCount,
+            BlockedNetworkAttemptCount = blockedNetworkAttemptCount,
+            DependencyCacheReadCount = dependencyCacheReadCount,
+            HighestAntiCheatSeverity = highestAntiCheatSeverity,
             AntiCheatSignals = antiCheatSignals.Count == 0
                 ? Array.Empty<string>()
                 : antiCheatSignals.OrderBy(s => s, StringComparer.Ordinal).ToList(),

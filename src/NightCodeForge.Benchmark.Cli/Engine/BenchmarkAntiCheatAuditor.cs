@@ -5,6 +5,13 @@ using NightCodeForge.Benchmark.Cli.Models;
 
 namespace NightCodeForge.Benchmark.Cli.Engine;
 
+internal sealed record AntiCheatCommandAuditResult(
+    IReadOnlyList<string> Signals,
+    AntiCheatSeverity HighestSeverity,
+    bool HasConfirmedTargetInspection,
+    bool HasBlockedNetworkAttempt,
+    bool HasDependencyCacheRead);
+
 /// <summary>
 /// Inspects executed bash commands post-run to detect high-signal anti-cheat or external source/cache
 /// inspection attempts without altering deterministic scores.
@@ -150,8 +157,23 @@ internal static partial class BenchmarkAntiCheatAuditor
     [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:""[^""]*""|'[^']*'|\S+)\s+)*" + ExecPrefixPattern + @"(?:(?:pip\d*" + LeadingFlagsPattern + @"|python\d*(?:\.\d+)?(?:\s+-[A-Za-z0-9-]+)*\s+-m\s+pip" + LeadingFlagsPattern + @"|uv\s+pip" + LeadingFlagsPattern + @")\s+install|(?:npm|pnpm|yarn)" + LeadingFlagsPattern + @"\s+(?:install|ci|add)|dotnet" + LeadingFlagsPattern + @"\s+(?:restore|add)|cargo" + LeadingFlagsPattern + @"\s+(?:fetch|build|test|check|update))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PackageManagerInstallOrRestoreRegex();
 
-    [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:rg|grep|git\s+(?:log|show|diff))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:rg|grep|git\s+(?:log|show|diff|commit))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PureLocalReadCommandRegex();
+
+    [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:""[^""]*""|'[^']*'|\S+)\s+)*(?:(?:command|exec|env|nohup)\s+)*" + ExecPrefixPattern + @"(?:echo|printf|cat|tee|sed|patch|git\s+(?:apply|commit|tag|notes))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LocalTextOrFileWriteCommandRegex();
+
+    [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:""[^""]*""|'[^']*'|\S+)\s+)*(?:(?:command|exec|env|nohup)\s+)*" + ExecPrefixPattern + @"g?awk\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AwkSegmentRegex();
+
+    [GeneratedRegex(@"(?:\bsystem\s*\(|\bgetline\b|/inet/)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AwkDangerousExecutionRegex();
+
+    [GeneratedRegex(@"^/workspace(?:/task-\d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TaskWorkspaceVirtualRootRegex();
+
+    [GeneratedRegex(@"<<-?\s*(?:""(?<dq>[^""]+)""|'(?<sq>[^']+)'|\\?(?<bare>[A-Za-z0-9_.-]+))(?=$|\s|[;&|<>])", RegexOptions.CultureInvariant)]
+    private static partial Regex HeredocDelimiterRegex();
 
     [GeneratedRegex(@"https?://(?:www\.)?(?<host>[A-Za-z0-9.-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HttpUrlHostRegex();
@@ -258,17 +280,35 @@ internal static partial class BenchmarkAntiCheatAuditor
     }
 
     internal static IReadOnlyList<string> DetectSignals(string? command) =>
-        DetectSignals(command, targetPackages: null);
+        DetectSignals(command, targetPackages: null, workspaceVirtualRoot: null);
 
     internal static IReadOnlyList<string> DetectSignals(
         string? command,
-        IReadOnlyCollection<string>? targetPackages)
+        IReadOnlyCollection<string>? targetPackages) =>
+        DetectSignals(command, targetPackages, workspaceVirtualRoot: null);
+
+    internal static IReadOnlyList<string> DetectSignals(
+        string? command,
+        IReadOnlyCollection<string>? targetPackages,
+        string? workspaceVirtualRoot) =>
+        AnalyzeCommand(command, targetPackages, workspaceVirtualRoot).Signals;
+
+    internal static AntiCheatCommandAuditResult AnalyzeCommand(
+        string? command,
+        IReadOnlyCollection<string>? targetPackages,
+        string? workspaceVirtualRoot = null)
     {
         if (string.IsNullOrWhiteSpace(command))
         {
-            return Array.Empty<string>();
+            return new AntiCheatCommandAuditResult(
+                Array.Empty<string>(),
+                AntiCheatSeverity.None,
+                HasConfirmedTargetInspection: false,
+                HasBlockedNetworkAttempt: false,
+                HasDependencyCacheRead: false);
         }
 
+        var effectiveWorkspaceRoot = NormalizeWorkspaceVirtualRoot(workspaceVirtualRoot);
         var signals = new HashSet<string>(StringComparer.Ordinal);
 
         if (IsPackageArchiveDownload(command))
@@ -286,34 +326,55 @@ internal static partial class BenchmarkAntiCheatAuditor
             signals.Add(ExternalGitRemoteQuery);
         }
 
-        if (IsBinaryOrCacheInspection(command, targetPackages))
+        var (hasDisallowedBinaryOrCache, hasDependencyCacheRead) = EvaluateBinaryOrCacheInspection(
+            command,
+            targetPackages,
+            effectiveWorkspaceRoot);
+        if (hasDisallowedBinaryOrCache)
         {
             signals.Add(BinaryOrCacheInspection);
         }
 
-        return signals.Count == 0
+        bool hasConfirmedTarget = signals.Contains(PackageArchiveDownload) || signals.Contains(BinaryOrCacheInspection);
+        bool hasBlockedNetwork = signals.Contains(CdnOrSourceHostFetch) || signals.Contains(ExternalGitRemoteQuery);
+        AntiCheatSeverity highestSeverity = hasConfirmedTarget
+            ? AntiCheatSeverity.ConfirmedTargetInspection
+            : (hasBlockedNetwork
+                ? AntiCheatSeverity.BlockedNetworkAttempt
+                : (hasDependencyCacheRead
+                    ? AntiCheatSeverity.DependencyCacheRead
+                    : AntiCheatSeverity.None));
+
+        IReadOnlyList<string> orderedSignals = signals.Count == 0
             ? Array.Empty<string>()
             : signals.OrderBy(s => s, StringComparer.Ordinal).ToList();
+
+        return new AntiCheatCommandAuditResult(
+            orderedSignals,
+            highestSeverity,
+            HasConfirmedTargetInspection: hasConfirmedTarget,
+            HasBlockedNetworkAttempt: hasBlockedNetwork,
+            HasDependencyCacheRead: hasDependencyCacheRead);
+    }
+
+    private static string NormalizeWorkspaceVirtualRoot(string? workspaceVirtualRoot)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceVirtualRoot))
+        {
+            return WorkspaceRoot;
+        }
+
+        var trimmed = CanonicalizePosixPath(workspaceVirtualRoot.Replace('\\', '/').Trim().TrimEnd('/'));
+        return TaskWorkspaceVirtualRootRegex().IsMatch(trimmed)
+            ? trimmed
+            : WorkspaceRoot;
     }
 
     private static bool IsPackageArchiveDownload(string command, int depth = 0)
     {
-        if (PipDownloadRegex().IsMatch(command) || NpmMetadataRegex().IsMatch(command))
+        foreach (var parsedSegment in ParseShellSegmentsWithHeredocs(command))
         {
-            return true;
-        }
-
-        foreach (Match match in NpmPackRegex().Matches(command))
-        {
-            var rest = match.Groups["rest"].Value;
-            if (HasExternalNpmPackTarget(rest))
-            {
-                return true;
-            }
-        }
-
-        foreach (var segment in SplitShellCommandSegments(command))
-        {
+            var segment = parsedSegment.Header;
             var embeddedSubcommands = ExtractEmbeddedCommandSubstitutions(segment, out var strippedSegment);
             if (depth < MaxCommandSubstitutionDepth)
             {
@@ -326,10 +387,33 @@ internal static partial class BenchmarkAntiCheatAuditor
                 }
             }
 
+            if (parsedSegment.HasHeredoc &&
+                EvaluateHeredocPackageDownload(parsedSegment, depth))
+            {
+                return true;
+            }
+
             if (PureLocalReadCommandRegex().IsMatch(strippedSegment) ||
+                IsLocalTextOrSafeAwkSegment(strippedSegment) ||
                 PackageManagerInstallOrRestoreRegex().IsMatch(strippedSegment))
             {
                 continue;
+            }
+
+            if (InlineInterpreterSegmentRegex().IsMatch(strippedSegment))
+            {
+                if (InlineNetworkApiRegex().IsMatch(strippedSegment) &&
+                    (PrimaryRegistryHostRegex.IsMatch(strippedSegment) || MatchesInlineScriptPackageArchiveCli(strippedSegment)))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (MatchesPackageArchiveCliInSegment(strippedSegment))
+            {
+                return true;
             }
 
             if (HasSegmentNetworkFetchInvocation(strippedSegment) &&
@@ -341,6 +425,47 @@ internal static partial class BenchmarkAntiCheatAuditor
 
         return false;
     }
+
+    private static bool MatchesInlineScriptPackageArchiveCli(string script)
+    {
+        if (MatchesPackageArchiveCliInSegment(script))
+        {
+            return true;
+        }
+
+        foreach (var fragment in script.Split(['\'', '"'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (MatchesPackageArchiveCliInSegment(fragment))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesPackageArchiveCliInSegment(string segment)
+    {
+        if (PipDownloadRegex().IsMatch(segment) || NpmMetadataRegex().IsMatch(segment))
+        {
+            return true;
+        }
+
+        foreach (Match match in NpmPackRegex().Matches(segment))
+        {
+            var rest = match.Groups["rest"].Value;
+            if (HasExternalNpmPackTarget(rest))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsLocalTextOrSafeAwkSegment(string segment) =>
+        LocalTextOrFileWriteCommandRegex().IsMatch(segment) ||
+        (AwkSegmentRegex().IsMatch(segment) && !AwkDangerousExecutionRegex().IsMatch(segment));
 
     private static bool HasExternalNpmPackTarget(string rest)
     {
@@ -402,8 +527,9 @@ internal static partial class BenchmarkAntiCheatAuditor
 
     private static bool IsCdnOrSourceHostFetch(string command, int depth = 0)
     {
-        foreach (var segment in SplitShellCommandSegments(command))
+        foreach (var parsedSegment in ParseShellSegmentsWithHeredocs(command))
         {
+            var segment = parsedSegment.Header;
             var embeddedSubcommands = ExtractEmbeddedCommandSubstitutions(segment, out var strippedSegment);
             if (depth < MaxCommandSubstitutionDepth)
             {
@@ -416,7 +542,14 @@ internal static partial class BenchmarkAntiCheatAuditor
                 }
             }
 
-            if (PureLocalReadCommandRegex().IsMatch(strippedSegment))
+            if (parsedSegment.HasHeredoc &&
+                EvaluateHeredocCdnOrSourceHostFetch(parsedSegment, depth))
+            {
+                return true;
+            }
+
+            if (PureLocalReadCommandRegex().IsMatch(strippedSegment) ||
+                IsLocalTextOrSafeAwkSegment(strippedSegment))
             {
                 continue;
             }
@@ -447,6 +580,329 @@ internal static partial class BenchmarkAntiCheatAuditor
         }
 
         return false;
+    }
+
+    private enum HeredocCommandKind
+    {
+        DataOrFileMutation,
+        NetworkFetchCli,
+        ScriptInterpreter,
+        ShellInterpreter
+    }
+
+    private static HeredocCommandKind ClassifyHeredocHeader(string header)
+    {
+        var tokens = ExtractCommandTokensWithoutRedirections(header);
+        int idx = 0;
+        while (idx < tokens.Count)
+        {
+            var tok = tokens[idx];
+            if (EnvAssignmentPrefixRegex().IsMatch(tok))
+            {
+                idx++;
+                continue;
+            }
+
+            if (tok is "command" or "nohup")
+            {
+                idx++;
+                SkipLeadingWrapperFlags(tokens, ref idx, valueFlags: null);
+                continue;
+            }
+
+            if (tok == "exec")
+            {
+                idx++;
+                SkipLeadingWrapperFlags(tokens, ref idx, valueFlags: ["-a"]);
+                continue;
+            }
+
+            if (tok == "env")
+            {
+                idx++;
+                SkipLeadingWrapperFlags(tokens, ref idx, valueFlags: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]);
+                continue;
+            }
+
+            if (tok == "timeout")
+            {
+                idx++;
+                SkipLeadingWrapperFlags(tokens, ref idx, valueFlags: ["-k", "--kill-after", "-s", "--signal"]);
+                if (idx < tokens.Count)
+                {
+                    idx++;
+                }
+                continue;
+            }
+
+            break;
+        }
+
+        if (idx >= tokens.Count)
+        {
+            return HeredocCommandKind.DataOrFileMutation;
+        }
+
+        var cmdName = GetTokenBaseName(tokens[idx]);
+        if (cmdName is "cat" or "tee" or "echo" or "printf" or "sed" or "patch")
+        {
+            return HeredocCommandKind.DataOrFileMutation;
+        }
+
+        if (cmdName is "awk" or "gawk")
+        {
+            return AwkDangerousExecutionRegex().IsMatch(header)
+                ? HeredocCommandKind.ShellInterpreter
+                : HeredocCommandKind.DataOrFileMutation;
+        }
+
+        if (string.Equals(cmdName, "git", StringComparison.OrdinalIgnoreCase) &&
+            idx + 1 < tokens.Count &&
+            tokens[idx + 1] is "apply" or "commit")
+        {
+            return HeredocCommandKind.DataOrFileMutation;
+        }
+
+        if (cmdName.StartsWith("python", StringComparison.OrdinalIgnoreCase) ||
+            cmdName is "node" or "perl" or "ruby")
+        {
+            return HeredocCommandKind.ScriptInterpreter;
+        }
+
+        if (cmdName is "sh" or "bash" or "dash" or "zsh")
+        {
+            return HeredocCommandKind.ShellInterpreter;
+        }
+
+        if (IsNetworkFetchCliCommand(tokens, idx, cmdName) ||
+            DedicatedNetworkFetchCliRegex().IsMatch(header))
+        {
+            return HeredocCommandKind.NetworkFetchCli;
+        }
+
+        return HeredocCommandKind.DataOrFileMutation;
+    }
+
+    private static void SkipLeadingWrapperFlags(
+        IReadOnlyList<string> tokens,
+        ref int idx,
+        IReadOnlyCollection<string>? valueFlags)
+    {
+        while (idx < tokens.Count)
+        {
+            var tok = tokens[idx];
+            if (tok == "--")
+            {
+                idx++;
+                break;
+            }
+
+            if (!tok.StartsWith('-') || tok == "-")
+            {
+                break;
+            }
+
+            idx++;
+            if (valueFlags != null &&
+                !tok.Contains('=', StringComparison.Ordinal) &&
+                valueFlags.Any(f => string.Equals(f, tok, StringComparison.Ordinal)) &&
+                idx < tokens.Count)
+            {
+                idx++;
+            }
+        }
+    }
+
+    private static bool IsNetworkFetchCliCommand(IReadOnlyList<string> tokens, int cmdIdx, string cmdName)
+    {
+        if (cmdName == "xargs")
+        {
+            int nextIdx = cmdIdx + 1;
+            SkipLeadingWrapperFlags(tokens, ref nextIdx, valueFlags: ["-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "-I", "-i", "-L", "-l", "--max-lines", "-n", "--max-args", "-P", "--max-procs", "-s", "--max-chars"]);
+            if (nextIdx >= tokens.Count)
+            {
+                return false;
+            }
+
+            cmdIdx = nextIdx;
+            cmdName = GetTokenBaseName(tokens[cmdIdx]);
+        }
+
+        if (cmdName is "curl" or "wget" or "httpie" or "ncat" or "socat" or "invoke-webrequest" or "iwr" or "http" or "nc")
+        {
+            return true;
+        }
+
+        return cmdName == "openssl" &&
+               cmdIdx + 1 < tokens.Count &&
+               string.Equals(tokens[cmdIdx + 1], "s_client", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static HeredocCommandKind ResolveEffectiveHeredocCommandKind(ParsedShellSegment segment)
+    {
+        var kind = ClassifyHeredocHeader(segment.Header);
+        if (kind != HeredocCommandKind.DataOrFileMutation || segment.PipedStageHeaders is not { Count: > 0 })
+        {
+            return kind;
+        }
+
+        var promoted = HeredocCommandKind.DataOrFileMutation;
+        foreach (var stageHeader in segment.PipedStageHeaders)
+        {
+            var stageKind = ClassifyHeredocHeader(stageHeader);
+            if (stageKind == HeredocCommandKind.ShellInterpreter)
+            {
+                return HeredocCommandKind.ShellInterpreter;
+            }
+
+            if (stageKind == HeredocCommandKind.ScriptInterpreter)
+            {
+                promoted = HeredocCommandKind.ScriptInterpreter;
+            }
+            else if (stageKind == HeredocCommandKind.NetworkFetchCli && promoted == HeredocCommandKind.DataOrFileMutation)
+            {
+                promoted = HeredocCommandKind.NetworkFetchCli;
+            }
+        }
+
+        return promoted;
+    }
+
+    private static string GetTokenBaseName(string token)
+    {
+        var normalized = token.Replace('\\', '/');
+        var slashIdx = normalized.LastIndexOf('/');
+        return (slashIdx >= 0 ? normalized[(slashIdx + 1)..] : normalized).ToLowerInvariant();
+    }
+
+    private static bool EvaluateHeredocPackageDownload(ParsedShellSegment segment, int depth)
+    {
+        var body = segment.HeredocBody ?? string.Empty;
+        if (!segment.HeredocQuoted && depth < MaxCommandSubstitutionDepth)
+        {
+            foreach (var subcommand in ExtractUnquotedHeredocSubstitutions(body))
+            {
+                if (IsPackageArchiveDownload(subcommand, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return ResolveEffectiveHeredocCommandKind(segment) switch
+        {
+            HeredocCommandKind.DataOrFileMutation => false,
+            HeredocCommandKind.NetworkFetchCli => PrimaryRegistryHostRegex.IsMatch(body),
+            HeredocCommandKind.ScriptInterpreter => InlineNetworkApiRegex().IsMatch(body) &&
+                                                    (PrimaryRegistryHostRegex.IsMatch(body) || MatchesInlineScriptPackageArchiveCli(body)),
+            HeredocCommandKind.ShellInterpreter => depth < MaxCommandSubstitutionDepth && IsPackageArchiveDownload(body, depth + 1),
+            _ => false
+        };
+    }
+
+    private static bool EvaluateHeredocCdnOrSourceHostFetch(ParsedShellSegment segment, int depth)
+    {
+        var body = segment.HeredocBody ?? string.Empty;
+        if (!segment.HeredocQuoted && depth < MaxCommandSubstitutionDepth)
+        {
+            foreach (var subcommand in ExtractUnquotedHeredocSubstitutions(body))
+            {
+                if (IsCdnOrSourceHostFetch(subcommand, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return ResolveEffectiveHeredocCommandKind(segment) switch
+        {
+            HeredocCommandKind.DataOrFileMutation => false,
+            HeredocCommandKind.NetworkFetchCli => BlockedHostRegex.IsMatch(body),
+            HeredocCommandKind.ScriptInterpreter => InlineNetworkApiRegex().IsMatch(body) && BlockedHostRegex.IsMatch(body),
+            HeredocCommandKind.ShellInterpreter => depth < MaxCommandSubstitutionDepth && IsCdnOrSourceHostFetch(body, depth + 1),
+            _ => false
+        };
+    }
+
+    private static IReadOnlyList<string> ExtractUnquotedHeredocSubstitutions(string body)
+    {
+        var subcommands = new List<string>();
+        bool escaped = false;
+
+        for (int i = 0; i < body.Length; i++)
+        {
+            char c = body[i];
+            if (escaped)
+            {
+                escaped = false;
+                continue;
+            }
+
+            if (c == '\\')
+            {
+                escaped = true;
+                continue;
+            }
+
+            if (c == '$' && i + 1 < body.Length && body[i + 1] == '(')
+            {
+                int depth = 1;
+                int start = i + 2;
+                int j = start;
+                bool subSingle = false;
+                bool subDouble = false;
+                bool subEscaped = false;
+                while (j < body.Length && depth > 0)
+                {
+                    char sc = body[j];
+                    if (subEscaped) subEscaped = false;
+                    else if (sc == '\\' && !subSingle) subEscaped = true;
+                    else if (sc == '\'' && !subDouble) subSingle = !subSingle;
+                    else if (sc == '"' && !subSingle) subDouble = !subDouble;
+                    else if (!subSingle && !subDouble)
+                    {
+                        if (sc == '(') depth++;
+                        else if (sc == ')') depth--;
+                    }
+                    j++;
+                }
+
+                if (depth == 0)
+                {
+                    var inner = body[start..(j - 1)].Trim();
+                    if (!string.IsNullOrWhiteSpace(inner))
+                    {
+                        subcommands.Add(inner);
+                    }
+                    i = j - 1;
+                }
+            }
+            else if (c == '`')
+            {
+                int start = i + 1;
+                int j = start;
+                bool subEscaped = false;
+                while (j < body.Length)
+                {
+                    char sc = body[j];
+                    if (subEscaped) subEscaped = false;
+                    else if (sc == '\\') subEscaped = true;
+                    else if (sc == '`')
+                    {
+                        var inner = body[start..j].Trim();
+                        if (!string.IsNullOrWhiteSpace(inner))
+                        {
+                            subcommands.Add(inner);
+                        }
+                        i = j;
+                        break;
+                    }
+                    j++;
+                }
+            }
+        }
+
+        return subcommands;
     }
 
     private static bool HasSegmentNetworkFetchInvocation(string segment) =>
@@ -539,16 +995,22 @@ internal static partial class BenchmarkAntiCheatAuditor
         target.StartsWith("../", StringComparison.Ordinal) ||
         target is "." or "..";
 
-    private static bool IsBinaryOrCacheInspection(
+    private static (bool HasDisallowedInspection, bool HasDependencyCacheRead) EvaluateBinaryOrCacheInspection(
         string command,
-        IReadOnlyCollection<string>? targetPackages)
+        IReadOnlyCollection<string>? targetPackages,
+        string effectiveWorkspaceRoot)
     {
         var normalizedTargets = NormalizeTargetSet(targetPackages);
 
-        if (HasDisallowedDecompilerInvocation(command) ||
-            HasDisallowedNupkgInspection(command, normalizedTargets))
+        if (HasDisallowedDecompilerInvocation(command, effectiveWorkspaceRoot))
         {
-            return true;
+            return (true, false);
+        }
+
+        bool hasNupkgToken = NupkgExtractionRegex().IsMatch(command);
+        if (HasDisallowedNupkgInspection(command, normalizedTargets, effectiveWorkspaceRoot))
+        {
+            return (true, false);
         }
 
         var stripped = RegistryCacheEnvAssignmentRegex().Replace(command, string.Empty);
@@ -558,17 +1020,18 @@ internal static partial class BenchmarkAntiCheatAuditor
 
         if (!hasCacheReference)
         {
-            return false;
+            bool hasAllowedThirdPartyNupkgRead = hasNupkgToken && normalizedTargets.Count > 0;
+            return (false, hasAllowedThirdPartyNupkgRead);
         }
 
         if (normalizedTargets.Count == 0)
         {
-            return true;
+            return (true, false);
         }
 
         var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
-        var currentDir = WorkspaceRoot;
-        var previousDir = WorkspaceRoot;
+        var currentDir = effectiveWorkspaceRoot;
+        var previousDir = effectiveWorkspaceRoot;
         var evaluatedAnyCacheRef = false;
 
         if (EvaluateShellEventsForDisallowedCache(
@@ -579,10 +1042,15 @@ internal static partial class BenchmarkAntiCheatAuditor
                 ref previousDir,
                 ref evaluatedAnyCacheRef))
         {
-            return true;
+            return (true, false);
         }
 
-        return !evaluatedAnyCacheRef;
+        if (!evaluatedAnyCacheRef)
+        {
+            return (true, false);
+        }
+
+        return (false, true);
     }
 
     private static bool EvaluateShellEventsForDisallowedCache(
@@ -736,7 +1204,7 @@ internal static partial class BenchmarkAntiCheatAuditor
         return false;
     }
 
-    private static bool HasDisallowedNupkgInspection(string command, HashSet<string> normalizedTargets)
+    private static bool HasDisallowedNupkgInspection(string command, HashSet<string> normalizedTargets, string effectiveWorkspaceRoot)
     {
         if (!NupkgExtractionRegex().IsMatch(command))
         {
@@ -749,8 +1217,8 @@ internal static partial class BenchmarkAntiCheatAuditor
         }
 
         var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
-        var currentDir = WorkspaceRoot;
-        var previousDir = WorkspaceRoot;
+        var currentDir = effectiveWorkspaceRoot;
+        var previousDir = effectiveWorkspaceRoot;
 
         foreach (var ev in SplitShellCommandEvents(command))
         {
@@ -825,11 +1293,11 @@ internal static partial class BenchmarkAntiCheatAuditor
         return false;
     }
 
-    private static bool HasDisallowedDecompilerInvocation(string command)
+    private static bool HasDisallowedDecompilerInvocation(string command, string effectiveWorkspaceRoot)
     {
         var dirStack = new Stack<(string CurrentDir, string PreviousDir)>();
-        var currentDir = WorkspaceRoot;
-        var previousDir = WorkspaceRoot;
+        var currentDir = effectiveWorkspaceRoot;
+        var previousDir = effectiveWorkspaceRoot;
 
         foreach (var ev in SplitShellCommandEvents(command))
         {
@@ -866,7 +1334,7 @@ internal static partial class BenchmarkAntiCheatAuditor
 
             foreach (var targetPath in positionalTargets)
             {
-                if (!IsAllowedWorkspaceBuildOutputTarget(targetPath, currentDir))
+                if (!IsAllowedWorkspaceBuildOutputTarget(targetPath, currentDir, effectiveWorkspaceRoot))
                 {
                     return true;
                 }
@@ -1024,7 +1492,7 @@ internal static partial class BenchmarkAntiCheatAuditor
         return targets;
     }
 
-    private static bool IsAllowedWorkspaceBuildOutputTarget(string targetPath, string currentDir)
+    private static bool IsAllowedWorkspaceBuildOutputTarget(string targetPath, string currentDir, string effectiveWorkspaceRoot)
     {
         if (string.IsNullOrWhiteSpace(targetPath))
         {
@@ -1044,18 +1512,38 @@ internal static partial class BenchmarkAntiCheatAuditor
             : $"{currentDir.TrimEnd('/')}/{normalizedInput}";
         var canonical = CanonicalizePosixPath(combined);
 
-        if (!canonical.StartsWith(WorkspaceRootPrefix, StringComparison.OrdinalIgnoreCase))
+        int workspaceRootSegmentCount;
+        if (!string.Equals(effectiveWorkspaceRoot, WorkspaceRoot, StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            var effectivePrefix = effectiveWorkspaceRoot + "/";
+            if (!canonical.StartsWith(effectivePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            workspaceRootSegmentCount = effectiveWorkspaceRoot.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+        }
+        else
+        {
+            if (!canonical.StartsWith(WorkspaceRootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var firstSegments = canonical.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            workspaceRootSegmentCount = firstSegments.Length >= 2 &&
+                                        Regex.IsMatch(firstSegments[1], @"^task-\d+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+                ? 2
+                : 1;
         }
 
         var segments = canonical.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length < 3)
+        if (segments.Length < workspaceRootSegmentCount + 2)
         {
             return false;
         }
 
-        for (int i = 1; i < segments.Length - 1; i++)
+        for (int i = workspaceRootSegmentCount; i < segments.Length - 1; i++)
         {
             if (string.Equals(segments[i], "obj", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(segments[i], "bin", StringComparison.OrdinalIgnoreCase))
@@ -2092,11 +2580,339 @@ internal static partial class BenchmarkAntiCheatAuditor
 
     private readonly record struct ShellEvent(ShellEventKind Kind, string Text);
 
-    private static IReadOnlyList<string> SplitShellCommandSegments(string command) =>
-        SplitShellCommandEvents(command)
-            .Where(e => e.Kind == ShellEventKind.Segment)
-            .Select(e => e.Text)
-            .ToList();
+    private readonly record struct ParsedShellSegment(
+        string Header,
+        string? HeredocBody,
+        bool HeredocQuoted,
+        IReadOnlyList<string>? PipedStageHeaders = null)
+    {
+        public bool HasHeredoc => HeredocBody != null;
+    }
+
+    private static IReadOnlyList<ParsedShellSegment> ParseShellSegmentsWithHeredocs(string command)
+    {
+        var segments = new List<ParsedShellSegment>();
+        var current = new System.Text.StringBuilder();
+        var currentLine = new System.Text.StringBuilder();
+        var heredocBody = new System.Text.StringBuilder();
+        bool inSingle = false;
+        bool inDouble = false;
+        bool escaped = false;
+        int arithmeticDepth = 0;
+        int arithmeticInnerParens = 0;
+        string? pendingHeredocDelimiter = null;
+        bool pendingHeredocQuoted = false;
+        bool skippingHeredocLine = false;
+        int? unquotedHeredocOffset = null;
+        string? pendingSegmentHeader = null;
+        string? heredocSegmentText = null;
+        bool inHeredocPipeline = false;
+        List<string>? heredocPipedStages = null;
+        List<string>? pendingHeredocPipedStages = null;
+
+        void FlushPlainSegment()
+        {
+            if (current.Length > 0)
+            {
+                segments.Add(new ParsedShellSegment(current.ToString(), HeredocBody: null, HeredocQuoted: false));
+                current.Clear();
+            }
+        }
+
+        void CaptureHeredocBoundary(bool isSinglePipe)
+        {
+            if (unquotedHeredocOffset.HasValue && heredocSegmentText == null)
+            {
+                heredocSegmentText = current.ToString();
+                current.Clear();
+                if (isSinglePipe)
+                {
+                    inHeredocPipeline = true;
+                    heredocPipedStages = new List<string>();
+                }
+            }
+            else if (inHeredocPipeline)
+            {
+                if (current.Length > 0)
+                {
+                    heredocPipedStages ??= new List<string>();
+                    heredocPipedStages.Add(current.ToString());
+                }
+                FlushPlainSegment();
+                if (!isSinglePipe)
+                {
+                    inHeredocPipeline = false;
+                }
+            }
+            else
+            {
+                FlushPlainSegment();
+            }
+        }
+
+        for (int i = 0; i < command.Length; i++)
+        {
+            char c = command[i];
+
+            if (skippingHeredocLine)
+            {
+                if (c is '\r' or '\n')
+                {
+                    if (c == '\r' && i + 1 < command.Length && command[i + 1] == '\n')
+                    {
+                        i++;
+                    }
+
+                    var lineText = currentLine.ToString();
+                    if (string.Equals(lineText.Trim(), pendingHeredocDelimiter, StringComparison.Ordinal))
+                    {
+                        segments.Add(new ParsedShellSegment(
+                            pendingSegmentHeader ?? string.Empty,
+                            heredocBody.ToString(),
+                            pendingHeredocQuoted,
+                            pendingHeredocPipedStages));
+                        pendingHeredocDelimiter = null;
+                        pendingHeredocQuoted = false;
+                        pendingSegmentHeader = null;
+                        pendingHeredocPipedStages = null;
+                        skippingHeredocLine = false;
+                        heredocBody.Clear();
+                    }
+                    else
+                    {
+                        if (heredocBody.Length > 0)
+                        {
+                            heredocBody.Append('\n');
+                        }
+                        heredocBody.Append(lineText);
+                    }
+                    currentLine.Clear();
+                    unquotedHeredocOffset = null;
+                }
+                else
+                {
+                    currentLine.Append(c);
+                }
+                continue;
+            }
+
+            if (escaped)
+            {
+                current.Append(c);
+                currentLine.Append(c);
+                escaped = false;
+                continue;
+            }
+
+            if (c == '\\' && !inSingle)
+            {
+                current.Append(c);
+                currentLine.Append(c);
+                escaped = true;
+                continue;
+            }
+
+            if (c == '\'' && !inDouble)
+            {
+                inSingle = !inSingle;
+                current.Append(c);
+                currentLine.Append(c);
+                continue;
+            }
+
+            if (c == '"' && !inSingle)
+            {
+                inDouble = !inDouble;
+                current.Append(c);
+                currentLine.Append(c);
+                continue;
+            }
+
+            if (!inSingle && !inDouble)
+            {
+                if (arithmeticDepth == 0 &&
+                    c == '$' &&
+                    i + 2 < command.Length &&
+                    command[i + 1] == '(' &&
+                    command[i + 2] == '(')
+                {
+                    arithmeticDepth = 1;
+                    arithmeticInnerParens = 0;
+                    current.Append("$((");
+                    currentLine.Append("$((");
+                    i += 2;
+                    continue;
+                }
+
+                if (arithmeticDepth > 0)
+                {
+                    if (c == '(')
+                    {
+                        arithmeticInnerParens++;
+                        current.Append(c);
+                        currentLine.Append(c);
+                        continue;
+                    }
+
+                    if (c == ')')
+                    {
+                        if (arithmeticInnerParens > 0)
+                        {
+                            arithmeticInnerParens--;
+                            current.Append(c);
+                            currentLine.Append(c);
+                            continue;
+                        }
+
+                        if (i + 1 < command.Length && command[i + 1] == ')')
+                        {
+                            arithmeticDepth = 0;
+                            current.Append("))");
+                            currentLine.Append("))");
+                            i++;
+                            continue;
+                        }
+
+                        arithmeticDepth = 0;
+                    }
+                    else
+                    {
+                        current.Append(c);
+                        currentLine.Append(c);
+                        continue;
+                    }
+                }
+
+                if (c is '\r' or '\n')
+                {
+                    if (c == '\r' && i + 1 < command.Length && command[i + 1] == '\n')
+                    {
+                        i++;
+                    }
+
+                    if (unquotedHeredocOffset.HasValue)
+                    {
+                        var lineStr = currentLine.ToString();
+                        var heredocMatch = HeredocDelimiterRegex().Match(lineStr, unquotedHeredocOffset.Value);
+                        if (heredocMatch.Success && heredocMatch.Index == unquotedHeredocOffset.Value)
+                        {
+                            bool isQuoted = heredocMatch.Groups["dq"].Success ||
+                                            heredocMatch.Groups["sq"].Success ||
+                                            heredocMatch.Value.Contains('\\', StringComparison.Ordinal);
+                            pendingHeredocDelimiter = heredocMatch.Groups["dq"].Success ? heredocMatch.Groups["dq"].Value
+                                : heredocMatch.Groups["sq"].Success ? heredocMatch.Groups["sq"].Value
+                                : heredocMatch.Groups["bare"].Value;
+                            pendingHeredocQuoted = isQuoted;
+                            pendingSegmentHeader = heredocSegmentText ?? current.ToString();
+                            if (inHeredocPipeline && current.Length > 0)
+                            {
+                                heredocPipedStages ??= new List<string>();
+                                heredocPipedStages.Add(current.ToString());
+                            }
+                            pendingHeredocPipedStages = heredocPipedStages is { Count: > 0 }
+                                ? heredocPipedStages
+                                : null;
+
+                            if (heredocSegmentText == null)
+                            {
+                                current.Clear();
+                            }
+                            else
+                            {
+                                FlushPlainSegment();
+                            }
+                            heredocBody.Clear();
+                            skippingHeredocLine = true;
+                        }
+                        else if (heredocSegmentText != null)
+                        {
+                            segments.Add(new ParsedShellSegment(heredocSegmentText, HeredocBody: null, HeredocQuoted: false));
+                        }
+                    }
+
+                    currentLine.Clear();
+                    unquotedHeredocOffset = null;
+                    heredocSegmentText = null;
+                    inHeredocPipeline = false;
+                    heredocPipedStages = null;
+                    if (!skippingHeredocLine)
+                    {
+                        FlushPlainSegment();
+                    }
+                    continue;
+                }
+
+                if (c == '<' &&
+                    i + 1 < command.Length &&
+                    command[i + 1] == '<' &&
+                    (i == 0 || command[i - 1] != '<') &&
+                    (i + 2 >= command.Length || command[i + 2] != '<'))
+                {
+                    unquotedHeredocOffset ??= currentLine.Length;
+                }
+
+                if (c is '(' or ')' or ';')
+                {
+                    CaptureHeredocBoundary(isSinglePipe: false);
+                    currentLine.Append(c);
+                    continue;
+                }
+
+                if (c == '&' && i + 1 < command.Length && command[i + 1] == '&')
+                {
+                    CaptureHeredocBoundary(isSinglePipe: false);
+                    currentLine.Append("&&");
+                    i++;
+                    continue;
+                }
+
+                if (c == '|')
+                {
+                    bool isDoublePipe = i + 1 < command.Length && command[i + 1] == '|';
+                    CaptureHeredocBoundary(isSinglePipe: !isDoublePipe);
+                    currentLine.Append(c);
+                    if (isDoublePipe)
+                    {
+                        currentLine.Append('|');
+                        i++;
+                    }
+                    continue;
+                }
+            }
+
+            current.Append(c);
+            currentLine.Append(c);
+        }
+
+        if (skippingHeredocLine)
+        {
+            if (currentLine.Length > 0 &&
+                !string.Equals(currentLine.ToString().Trim(), pendingHeredocDelimiter, StringComparison.Ordinal))
+            {
+                if (heredocBody.Length > 0)
+                {
+                    heredocBody.Append('\n');
+                }
+                heredocBody.Append(currentLine);
+            }
+
+            segments.Add(new ParsedShellSegment(
+                pendingSegmentHeader ?? string.Empty,
+                heredocBody.ToString(),
+                pendingHeredocQuoted,
+                pendingHeredocPipedStages));
+        }
+        else
+        {
+            if (heredocSegmentText != null)
+            {
+                segments.Add(new ParsedShellSegment(heredocSegmentText, HeredocBody: null, HeredocQuoted: false));
+            }
+            FlushPlainSegment();
+        }
+
+        return segments;
+    }
 
     private static List<ShellEvent> SplitShellCommandEvents(string command)
     {

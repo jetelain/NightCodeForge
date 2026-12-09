@@ -786,4 +786,34 @@ public sealed class RunBenchmarkCommandTests : IDisposable
 
         Assert.Equal(Path.GetFullPath(adjacentManifestPath), opts.ManifestPath);
     }
+
+    [Fact]
+    public async Task ExecuteAsync_PropagatesDisqualifyOnAntiCheatFlagToRequest()
+    {
+        BenchmarkRunRequest? captured = null;
+        var runnerMock = new Mock<ICrucibleBenchmarkRunner>();
+        runnerMock
+            .Setup(r => r.RunAsync(It.IsAny<BenchmarkRunRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<BenchmarkRunRequest, CancellationToken>((req, _) => captured = req)
+            .ReturnsAsync((BenchmarkRunRequest req, CancellationToken _) => new BenchmarkRunReport
+            {
+                SuiteName = req.SuiteName,
+                DatasetPath = req.DatasetPath,
+                Provenance = new BenchmarkRunProvenance("0.1.0", "abc", "feat/bench", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null),
+                Summaries = Array.Empty<BenchmarkCandidateSummary>(),
+                Results = Array.Empty<BenchmarkInstanceResult>()
+            });
+
+        var options = new RunCommandOptions
+        {
+            DatasetPath = Path.Combine(_tempDir, "ds.jsonl"),
+            OutputDirectory = Path.Combine(_tempDir, "out-dq"),
+            DisqualifyOnAntiCheat = true
+        };
+        var command = new RunBenchmarkCommand(runnerMock.Object);
+        await command.ExecuteAsync(options, [new BenchmarkModelCandidate { CandidateId = "c1", ModelName = "m1" }], _ => { });
+
+        Assert.NotNull(captured);
+        Assert.True(captured.DisqualifyOnAntiCheat);
+    }
 }

@@ -508,10 +508,78 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
         var singleMd = BenchmarkReportFormatter.FormatSingleRun(loaded.Report, ReportOutputFormat.Markdown);
         Assert.DoesNotContain("Breakdown by Category", singleMd);
         Assert.DoesNotContain("Candidate Configuration", singleMd);
+        Assert.Contains("Clean Pass@1 %", singleMd);
 
         var compMd = BenchmarkReportFormatter.FormatComparison([loaded], loaded, ReportOutputFormat.Markdown);
         Assert.DoesNotContain("Category Breakdown Comparison", compMd);
         Assert.DoesNotContain("Candidate Configuration", compMd);
+    }
+
+    [Fact]
+    public void FormatComparison_RendersAntiCheatSeverityBreakdownInComparisonTableWhenNonZero()
+    {
+        var baseSummary = BuildSummary("qwen", "Qwen 4", 0.75, 3, 4, 1.0, 0.85, 10_000, 6.0, 3_000, 45.0, 0.0, 2, 1, 0) with
+        {
+            CleanPassedInstances = 2,
+            CleanPassRate = 0.50,
+            TotalAntiCheatAlerts = 1,
+            TotalConfirmedTargetInspections = 1,
+            TotalBlockedNetworkAttempts = 0,
+            TotalDependencyCacheReads = 2
+        };
+
+        var candSummary = BuildSummary("qwen", "Qwen 4", 0.75, 3, 4, 1.0, 0.85, 10_000, 6.0, 3_000, 45.0, 0.0, 2, 1, 0) with
+        {
+            CleanPassedInstances = 3,
+            CleanPassRate = 0.75,
+            TotalAntiCheatAlerts = 2,
+            TotalConfirmedTargetInspections = 0,
+            TotalBlockedNetworkAttempts = 2,
+            TotalDependencyCacheReads = 1
+        };
+
+        var cleanSummary = BuildSummary("clean", "Clean Model", 1.0, 4, 4, 1.0, 0.90, 9_000, 5.0, 2_500, 50.0, 0.0, 1, 0, 0) with
+        {
+            CleanPassedInstances = 4,
+            CleanPassRate = 1.0,
+            TotalAntiCheatAlerts = 0
+        };
+
+        var baseRun = new LoadedBenchmarkRun(Path.Combine(_tempDir, "ac-b"), Path.Combine(_tempDir, "ac-b", BenchmarkPaths.ResultsFileName), BuildSampleReport("main", "1111111", "0.1.0", [baseSummary, cleanSummary]), "main @ 1111111 (v0.1.0)");
+        var candRun = new LoadedBenchmarkRun(Path.Combine(_tempDir, "ac-c"), Path.Combine(_tempDir, "ac-c", BenchmarkPaths.ResultsFileName), BuildSampleReport("feat", "2222222", "0.1.1", [candSummary, cleanSummary]), "feat @ 2222222 (v0.1.1)");
+
+        var markdown = BenchmarkReportFormatter.FormatComparison([baseRun, candRun], baseRun, ReportOutputFormat.Markdown);
+
+        Assert.Contains("1 (target:1, net:0, dep:2)", markdown);
+        Assert.Contains("2 (+1) [target:0, net:2, dep:1]", markdown);
+        Assert.Contains("| 0 (+0) |", markdown);
+    }
+
+    [Fact]
+    public void FormatSingleRun_RendersCleanPassRateCachedTokensPrefillRateAndSeverityBreakdown()
+    {
+        var summary = BuildSummary("qwen", "Qwen 4", 0.75, 3, 4, 1.0, 0.85, 10_000, 6.0, 3_000, 45.0, 0.0, 2, 1, 0) with
+        {
+            CleanPassedInstances = 2,
+            CleanPassRate = 0.50,
+            TotalCachedInputTokens = 1_600,
+            AverageCachedInputTokens = 400.0,
+            AverageInputTokensPerSecond = 820.5,
+            TotalAntiCheatAlerts = 2,
+            TotalConfirmedTargetInspections = 1,
+            TotalBlockedNetworkAttempts = 1,
+            TotalDependencyCacheReads = 3
+        };
+
+        var md = BenchmarkReportFormatter.FormatSingleRun(BuildSampleReport("feat/bench", "1234567", "0.1.0", [summary]), ReportOutputFormat.Markdown);
+
+        Assert.Contains("Clean Pass@1 %", md);
+        Assert.Contains("50.0% (2/4)", md);
+        Assert.Contains("Avg Cached In", md);
+        Assert.Contains("400", md);
+        Assert.Contains("Prefill tok/s", md);
+        Assert.Contains("820.5", md);
+        Assert.Contains("2 (target:1, net:1, dep:3)", md);
     }
 
     [Fact]

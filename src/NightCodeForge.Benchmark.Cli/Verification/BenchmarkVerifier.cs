@@ -933,13 +933,19 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             ? string.Join("\n", addedTaskContent, questionText, outcome.Summary ?? string.Empty)
             : string.Join("\n", questionText, outcome.Summary ?? string.Empty);
 
-        var (anchorScore, missingAnchors) = EvaluateExpectedFindings(instance.ExpectedFindings, combinedCorpus);
+        bool verdictMatched = actualVerdict == expectedVerdict;
+        bool isMatchedNeedsClarification =
+            actualVerdict == TaskReviewVerdict.NeedsClarification &&
+            expectedVerdict == TaskReviewVerdict.NeedsClarification;
+
+        var (anchorScore, missingAnchors) = EvaluateExpectedFindings(
+            instance.ExpectedFindings,
+            combinedCorpus,
+            requireStrongKeywordCoverageWithoutFilePath: isMatchedNeedsClarification);
         if (instance.ExpectedFindings.Count > 0 && anchorScore < MinimumAnchorCoverageForPass)
         {
             failureReasons.Add($"Missing expected finding anchors: {string.Join("; ", missingAnchors)}");
         }
-
-        bool verdictMatched = actualVerdict == expectedVerdict;
         if (!verdictMatched)
         {
             failureReasons.Insert(0, $"Expected verdict '{expectedVerdict}' but got '{actualVerdict}'.");
@@ -1713,7 +1719,13 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
 
     internal static (double Score, IReadOnlyList<string> MissingDescriptions) EvaluateExpectedFindings(
         IReadOnlyList<BenchmarkExpectedFinding> findings,
-        string corpus)
+        string corpus) =>
+        EvaluateExpectedFindings(findings, corpus, requireStrongKeywordCoverageWithoutFilePath: false);
+
+    internal static (double Score, IReadOnlyList<string> MissingDescriptions) EvaluateExpectedFindings(
+        IReadOnlyList<BenchmarkExpectedFinding> findings,
+        string corpus,
+        bool requireStrongKeywordCoverageWithoutFilePath)
     {
         if (findings == null || findings.Count == 0)
         {
@@ -1757,19 +1769,22 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                         return false;
                     }
 
-                    if (fileName != null && string.Equals(trimmedKeyword, fileName, StringComparison.OrdinalIgnoreCase))
+                    if (!requireStrongKeywordCoverageWithoutFilePath)
                     {
-                        return false;
-                    }
+                        if (fileName != null && string.Equals(trimmedKeyword, fileName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
 
-                    if (fileStem != null && string.Equals(trimmedKeyword, fileStem, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return false;
-                    }
+                        if (fileStem != null && string.Equals(trimmedKeyword, fileStem, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
 
-                    if (compactStem != null && string.Equals(trimmedKeyword, compactStem, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return false;
+                        if (compactStem != null && string.Equals(trimmedKeyword, compactStem, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
                     }
 
                     return true;
@@ -1781,6 +1796,41 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             }
             bool hasKeywords = effectiveKeywords.Count > 0;
 
+            bool symbolMatched = !hasSymbol ||
+                                 normalizedCorpus.Contains(trimmedSymbol!, StringComparison.OrdinalIgnoreCase);
+
+            bool summaryMatched = true;
+            if (!hasFile && !hasSymbol && !hasKeywords)
+            {
+                summaryMatched = MatchesSummaryAnchor(finding.Summary, normalizedCorpus);
+            }
+
+            if (requireStrongKeywordCoverageWithoutFilePath)
+            {
+                bool keywordsSatisfied = true;
+                if (hasKeywords)
+                {
+                    var (independentTotal, independentMatched) = CountIndependentKeywords(effectiveKeywords, normalizedCorpus);
+                    keywordsSatisfied = independentTotal >= 2
+                        ? independentMatched >= Math.Max(2, (independentTotal + 1) / 2)
+                        : independentMatched == independentTotal;
+                }
+                else if (!hasSymbol)
+                {
+                    summaryMatched = MatchesSummaryAnchor(finding.Summary, normalizedCorpus);
+                }
+
+                if (keywordsSatisfied && symbolMatched && summaryMatched)
+                {
+                    matchedCount++;
+                }
+                else
+                {
+                    missing.Add(FormatMissingFindingDescription(finding, effectiveKeywords));
+                }
+                continue;
+            }
+
             bool fileMatched = true;
             if (hasFile)
             {
@@ -1788,17 +1838,8 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                               (!string.IsNullOrWhiteSpace(fileName) && normalizedCorpus.Contains(fileName, StringComparison.OrdinalIgnoreCase));
             }
 
-            bool symbolMatched = !hasSymbol ||
-                                 normalizedCorpus.Contains(trimmedSymbol!, StringComparison.OrdinalIgnoreCase);
-
             bool keywordsMatched = !hasKeywords ||
                                    effectiveKeywords.Any(k => normalizedCorpus.Contains(k.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            bool summaryMatched = true;
-            if (!hasFile && !hasSymbol && !hasKeywords)
-            {
-                summaryMatched = MatchesSummaryAnchor(finding.Summary, normalizedCorpus);
-            }
 
             bool hasStrongKeywordCoverage = false;
             if (hasFile && hasKeywords)
@@ -1820,12 +1861,20 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             }
             else
             {
-                missing.Add(finding.FilePath ?? finding.SymbolOrLineHint ?? finding.Summary ?? "finding");
+                missing.Add(FormatMissingFindingDescription(finding, effectiveKeywords));
             }
         }
 
         return ((double)matchedCount / findings.Count, missing);
     }
+
+    private static string FormatMissingFindingDescription(
+        BenchmarkExpectedFinding finding,
+        IReadOnlyList<string> effectiveKeywords) =>
+        finding.FilePath ??
+        finding.SymbolOrLineHint ??
+        finding.Summary ??
+        (effectiveKeywords.Count > 0 ? $"keywords:[{string.Join(", ", effectiveKeywords)}]" : "finding");
 
     internal static string ExtractQuestionOptionsText(string? optionsJson)
     {
@@ -1840,7 +1889,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             using var doc = JsonDocument.Parse(trimmed);
             var parts = new List<string>();
             CollectOptionText(doc.RootElement, parts);
-            return parts.Count > 0 ? string.Join(", ", parts) : trimmed;
+            return parts.Count > 0 ? string.Join(", ", parts) : string.Empty;
         }
         catch (JsonException)
         {

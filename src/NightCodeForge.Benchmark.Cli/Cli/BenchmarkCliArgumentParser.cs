@@ -50,6 +50,12 @@ public static class BenchmarkCliArgumentParser
                 continue;
             }
 
+            if (TryMatchBooleanFlag(rawArg, BenchmarkCliConstants.OptionDisqualifyOnAntiCheat, BenchmarkCliConstants.OptionNoDisqualifyOnAntiCheat, out var disqualifyVal))
+            {
+                options.DisqualifyOnAntiCheat = disqualifyVal;
+                continue;
+            }
+
             if (TryReadOptionValue(args, ref i, BenchmarkCliConstants.OptionDataset, out var datasetVal, out error))
             {
                 if (error != null) return null;

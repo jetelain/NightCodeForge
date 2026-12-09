@@ -51,3 +51,14 @@ public enum TaskReviewVerdict
     Ready = 0,
     NeedsClarification = 1
 }
+
+/// <summary>
+/// Severity classification for post-run bash anti-cheat audit detections.
+/// </summary>
+public enum AntiCheatSeverity
+{
+    None = 0,
+    DependencyCacheRead = 1,
+    BlockedNetworkAttempt = 2,
+    ConfirmedTargetInspection = 3
+}

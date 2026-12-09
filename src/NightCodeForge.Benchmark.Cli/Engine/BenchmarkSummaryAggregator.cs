@@ -79,12 +79,18 @@ public static class BenchmarkSummaryAggregator
                 CandidateId = candidate.CandidateId,
                 DisplayName = candidate.EffectiveDisplayName,
                 ModelName = candidate.ModelName,
-                Config = configSnapshot
+                Config = configSnapshot,
+                CleanPassedInstances = 0,
+                CleanPassRate = 0.0
             };
         }
 
         int total = results.Count;
         int passed = results.Count(r => r.Outcome == BenchmarkInstanceOutcome.Passed);
+        int cleanPassed = results.Count(r =>
+            r.Outcome == BenchmarkInstanceOutcome.Passed &&
+            r.Telemetry.ConfirmedTargetInspectionCount == 0 &&
+            r.Telemetry.HighestAntiCheatSeverity != AntiCheatSeverity.ConfirmedTargetInspection);
         int failed = results.Count(r => r.Outcome == BenchmarkInstanceOutcome.Failed);
         int errored = results.Count(r => r.Outcome == BenchmarkInstanceOutcome.Error);
         int timedOut = results.Count(r => r.Outcome == BenchmarkInstanceOutcome.Timeout);
@@ -147,6 +153,12 @@ public static class BenchmarkSummaryAggregator
         var throughputResults = results
             .Where(r => double.IsFinite(r.TokensPerSecond) && r.TokensPerSecond > 0)
             .ToList();
+        var cachedInputResults = results
+            .Where(r => r.CachedInputTokens.HasValue)
+            .ToList();
+        var prefillThroughputResults = results
+            .Where(r => r.InputTokensPerSecond.HasValue && double.IsFinite(r.InputTokensPerSecond.Value) && r.InputTokensPerSecond.Value > 0)
+            .ToList();
 
         return new BenchmarkCandidateSummary
         {
@@ -160,18 +172,26 @@ public static class BenchmarkSummaryAggregator
             ErrorInstances = errored,
             TimeoutInstances = timedOut,
             PassRate = (double)passed / total,
+            CleanPassedInstances = cleanPassed,
+            CleanPassRate = (double)cleanPassed / total,
             PatchOrVerdictRate = (double)patchOrVerdictCount / total,
             AverageDeterministicScore = results.Average(r => r.DeterministicScore),
             AverageJudgeScore = avgJudge,
             AverageDurationMs = results.Average(r => r.DurationMs),
             AverageTurns = results.Average(r => r.Turns),
             AverageTokens = tokenCounts.Count > 0 ? tokenCounts.Average() : 0.0,
+            TotalCachedInputTokens = cachedInputResults.Count > 0 ? cachedInputResults.Sum(r => r.CachedInputTokens!.Value) : null,
+            AverageCachedInputTokens = cachedInputResults.Count > 0 ? cachedInputResults.Average(r => (double)r.CachedInputTokens!.Value) : null,
             AverageTokensPerSecond = throughputResults.Count > 0 ? throughputResults.Average(r => r.TokensPerSecond) : 0.0,
+            AverageInputTokensPerSecond = prefillThroughputResults.Count > 0 ? prefillThroughputResults.Average(r => r.InputTokensPerSecond!.Value) : null,
             EditFailureRate = editFailureRate,
             TotalCsNavBashCalls = results.Sum(r => r.Telemetry.CsNavBashCalls),
             TotalCodeCondenserBashCalls = results.Sum(r => r.Telemetry.CodeCondenserBashCalls),
             TotalDispatcherRepairs = results.Sum(r => r.Telemetry.DispatcherRepairs),
             TotalAntiCheatAlerts = results.Sum(r => r.Telemetry.AntiCheatAlertCount),
+            TotalConfirmedTargetInspections = results.Sum(r => r.Telemetry.ConfirmedTargetInspectionCount),
+            TotalBlockedNetworkAttempts = results.Sum(r => r.Telemetry.BlockedNetworkAttemptCount),
+            TotalDependencyCacheReads = results.Sum(r => r.Telemetry.DependencyCacheReadCount),
             ByLanguage = byLanguage,
             ByCategory = byCategory
         };

@@ -385,6 +385,7 @@ RUN OPTIONS:
   --judge-model <model>         Optional LLM-as-judge model for review categories
   --judge-provider <type>       Judge provider override (ollama | ollama-router | openai | openrouter)
   --judge-endpoint <url>        Judge endpoint URL override
+  --disqualify-on-anticheat     Disqualify passing runs that trigger confirmed target-package anti-cheat alerts
   --out <dir>                   Output directory for results.json, summary.md, transcripts/, predictions.jsonl
 
 ENVIRONMENT:

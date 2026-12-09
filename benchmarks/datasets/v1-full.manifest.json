@@ -1,7 +1,7 @@
 {
   "suite_name": "v1-full",
   "version": "1.0.0",
-  "description": "Comprehensive multi-stack overnight benchmark suite (89 instances: ~52.8% C#, ~20.2% TypeScript/JavaScript, ~15.7% Python, ~11.2% Rust) spanning Implementation, CodeReview, and TaskReview.",
+  "description": "Comprehensive multi-stack overnight benchmark suite (91 instances: ~52.7% C#, ~20.9% TypeScript/JavaScript, ~15.4% Python, ~11.0% Rust) spanning Implementation, CodeReview, and TaskReview.",
   "entries": [
     {
       "instance_id": "serilog__serilog-2083",
@@ -144,7 +144,7 @@
       "custom_container_image": "ncf-bench-python-3.11:v1",
       "test_result_format": "JUnitXml",
       "custom_test_command": "pytest testing/test_mark.py --junitxml=/workspace/.ncf-bench-results/junit.xml",
-      "problem_statement_addendum": "API contract clarification: Update `get_unpacked_marks(obj, *, consider_mro: bool = True)` in `_pytest.mark.structures` so that when `obj` is a class and `consider_mro` is `True` (default), it collects marks across `obj.__mro__` in MRO precedence order (most-derived class first); when `consider_mro=False`, it returns only marks applied directly to `obj`."
+      "problem_statement_addendum": "API contract clarification: Update `get_unpacked_marks(obj, *, consider_mro: bool = True)` in `_pytest.mark.structures` so that it returns a materialized `list[Mark]` (converting any generator/iterator produced by `normalize_mark_list`, matching `assert all_marks == [...]`), and when `obj` is a class and `consider_mro` is `True` (default), it collects marks across `obj.__mro__` in MRO precedence order (most-derived class first); when `consider_mro=False`, it returns only marks applied directly to `obj`."
     },
     {
       "instance_id": "pallets__flask-5014",
@@ -1081,6 +1081,22 @@
       "language": "rust",
       "repo": "tokio-rs/tokio",
       "test_result_format": "CargoTest"
+    },
+    {
+      "instance_id": "ncf-tr-csharp-009",
+      "source": "crafted-task-review",
+      "category": "TaskReview",
+      "language": "csharp",
+      "repo": "App-vNext/Polly",
+      "test_result_format": "Trx"
+    },
+    {
+      "instance_id": "ncf-tr-ts-003",
+      "source": "crafted-task-review",
+      "category": "TaskReview",
+      "language": "typescript",
+      "repo": "facebook/docusaurus",
+      "test_result_format": "JUnitXml"
     }
   ]
 }

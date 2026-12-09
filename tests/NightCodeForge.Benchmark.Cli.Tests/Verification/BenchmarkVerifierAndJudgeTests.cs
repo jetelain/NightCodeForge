@@ -4467,6 +4467,210 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.Equal(1, parsedResult.PassToPassPassed);
     }
 
+    [Fact]
+    public async Task Step1174_VerifyTaskReviewAsync_NeedsClarification_MatchesStrongKeywordsWithoutRequiringInternalFilePaths()
+    {
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            new Mock<IContainerEnvironmentFactory>().Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "ncf-tr-clarification",
+            Category = BenchmarkProblemCategory.TaskReview,
+            WorkspacePath = _tempDir,
+            BaseCommit = "abc"
+        };
+
+        // 1. Human-facing ask() questions hitting 4/4 keywords without internal file path (short stem http.js)
+        var jsInstance = new BenchmarkInstance
+        {
+            InstanceId = "ncf-tr-js-001",
+            Category = BenchmarkProblemCategory.TaskReview,
+            Language = BenchmarkLanguages.JavaScript,
+            Repo = "axios/axios",
+            BaseCommit = "ae0039",
+            ProblemStatement = "Clarify cross-origin redirect credential forwarding policy",
+            TaskSpecification = "---\nid: 203\nstatus: Open\ndifficulty: standard\n---\n\nClarify redirect behavior.",
+            ExpectedVerdict = "NeedsClarification",
+            ExpectedFindings =
+            [
+                new BenchmarkExpectedFinding("lib/adapters/http.js", Keywords: ["withCredentials", "redirect", "Authorization", "origin"])
+            ]
+        };
+
+        var humanFacingAskOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.WaitingForHuman,
+            Summary = "Detected conflicting security policy requirements for cross-origin redirects.",
+            PendingQuestions =
+            [
+                new Question
+                {
+                    Prompt = "When withCredentials is enabled and a redirect crosses an origin boundary, should Authorization headers be stripped for all mismatched origins or retained within the same apex domain?",
+                    Rationale = "Browser XHR vs Node redirect behavior diverges.",
+                    OptionsJson = """[{"label":"Strip on any origin mismatch"},{"label":"Allow same apex domain"}]"""
+                }
+            ]
+        };
+
+        var jsResult = await verifier.VerifyAsync(jsInstance, handle, humanFacingAskOutcome, ExecutionMode.BareHost, false, null);
+        Assert.True(jsResult.Passed);
+        Assert.Equal(1.0, jsResult.DeterministicScore, 4);
+
+        // 2. Weak single-keyword match must STILL fail even when file_path is omitted (no fallback to Any())
+        var omittedFilePathInstance = jsInstance with
+        {
+            ExpectedFindings = [new BenchmarkExpectedFinding(Keywords: ["withCredentials", "redirect", "Authorization", "origin"])]
+        };
+        var singleKeywordOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.WaitingForHuman,
+            PendingQuestions =
+            [
+                new Question
+                {
+                    Prompt = "How should redirect behavior work?",
+                    Rationale = "Need more info.",
+                    OptionsJson = "[]"
+                }
+            ]
+        };
+
+        var weakResult = await verifier.VerifyAsync(omittedFilePathInstance, handle, singleKeywordOutcome, ExecutionMode.BareHost, false, null);
+        Assert.False(weakResult.Passed);
+        Assert.Equal(0.5, weakResult.DeterministicScore, 4);
+        Assert.Contains("Missing expected finding anchors", weakResult.ErrorMessage);
+
+        // 3. Single-keyword finding (1/1) passes when matched and fails when absent
+        var singleSlotInstance = omittedFilePathInstance with
+        {
+            ExpectedFindings = [new BenchmarkExpectedFinding(Keywords: ["withCredentials"])]
+        };
+        var singleSlotMatch = await verifier.VerifyAsync(singleSlotInstance, handle, humanFacingAskOutcome, ExecutionMode.BareHost, false, null);
+        Assert.True(singleSlotMatch.Passed);
+        Assert.Equal(1.0, singleSlotMatch.DeterministicScore, 4);
+
+        var singleSlotMiss = await verifier.VerifyAsync(singleSlotInstance, handle, singleKeywordOutcome, ExecutionMode.BareHost, false, null);
+        Assert.False(singleSlotMiss.Passed);
+
+        // 4. Ready verdicts still strictly require FilePath / symbol corroboration
+        var readyStrictInstance = jsInstance with { ExpectedVerdict = "Ready", ExpectedDifficulty = "standard" };
+        var readyWithoutFileOutcome = new BenchmarkAgentOutcome
+        {
+            RunStatus = AgentRunStatus.Completed,
+            TaskMarkdownBefore = readyStrictInstance.TaskSpecification,
+            UpdatedTaskMarkdown = readyStrictInstance.TaskSpecification + "\n\n## Plan\nUpdate withCredentials redirect handling for Authorization across origin mismatches with full regression tests."
+        };
+        var readyWithoutFileResult = await verifier.VerifyAsync(readyStrictInstance, handle, readyWithoutFileOutcome, ExecutionMode.BareHost, false, null);
+        Assert.False(readyWithoutFileResult.Passed);
+    }
+
+    [Theory]
+    [InlineData("difficult", "standard", "standard", true, 1.0)]
+    [InlineData("expert", "difficult", "difficult", true, 1.0)]
+    [InlineData("expert", "expert", "expert", true, 1.0)]
+    [InlineData("difficult", "difficult", "standard", false, 0.0)]
+    [InlineData("standard", "difficult", "standard", false, 0.0)]
+    [InlineData("standard", "standard", "difficult", false, 0.0)]
+    public async Task Step1176_VerifyTaskReviewAsync_HandlesSymmetricDowngradePreservationAndEscalationGates(
+        string initialDifficulty,
+        string updatedDifficulty,
+        string expectedDifficulty,
+        bool expectPassed,
+        double expectedDifficultyTierScore)
+    {
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            new Mock<IContainerEnvironmentFactory>().Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var beforeMd = $"---\nid: 901\ntitle: \"Task review rubric check\"\nstatus: Open\ndifficulty: {initialDifficulty}\n---\n\nUpdate handler logic.";
+        var afterMd = $"---\nid: 901\ntitle: \"Task review rubric check\"\nstatus: Open\ndifficulty: {updatedDifficulty}\n---\n\nUpdate handler logic.\n\n## Implementation Plan\nModify src/Service.cs `HandleAsync` and add unit tests in tests/ServiceTests.cs to cover edge cases cleanly.";
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "ncf-tr-rubric-check",
+            Category = BenchmarkProblemCategory.TaskReview,
+            Repo = "owner/repo",
+            BaseCommit = "abc",
+            ProblemStatement = "Task review rubric check",
+            TaskSpecification = beforeMd,
+            ExpectedVerdict = "Ready",
+            ExpectedDifficulty = expectedDifficulty,
+            ExpectedFindings =
+            [
+                new BenchmarkExpectedFinding("src/Service.cs", Keywords: ["HandleAsync", "unit tests"])
+            ]
+        };
+
+        var result = await verifier.VerifyAsync(
+            instance,
+            new BenchmarkWorkspaceHandle { InstanceId = "ncf-tr-rubric-check", Category = BenchmarkProblemCategory.TaskReview, WorkspacePath = _tempDir, BaseCommit = "abc" },
+            new BenchmarkAgentOutcome
+            {
+                RunStatus = AgentRunStatus.Completed,
+                TaskMarkdownBefore = beforeMd,
+                UpdatedTaskMarkdown = afterMd
+            },
+            ExecutionMode.BareHost,
+            verifyWithTests: false,
+            judgeConfig: null);
+
+        Assert.Equal(expectPassed, result.Passed);
+        Assert.Equal(updatedDifficulty, result.TaskDifficultyResult);
+        if (expectPassed)
+        {
+            Assert.Equal(1.0, result.DeterministicScore, 4);
+        }
+        else
+        {
+            Assert.Contains("Expected difficulty", result.ErrorMessage);
+        }
+
+        var (_, directScore) = BenchmarkVerifier.EvaluateTaskDifficulty(expectedDifficulty, updatedDifficulty);
+        Assert.Equal(expectedDifficultyTierScore, directScore, 4);
+    }
+
+    [Fact]
+    public void Step1174_EvaluateExpectedFindings_NeedsClarificationRetainsStemKeywordsAndFormatsMissingKeywordDiagnostics()
+    {
+        var findingWithOverlappingStem = new BenchmarkExpectedFinding(
+            FilePath: "lib/adapters/http.js",
+            Keywords: ["http", "redirect", "origin"]);
+
+        // 2/3 keywords ("http" and "redirect") must match even though "http" equals the file stem
+        var (matchedScore, matchedMissing) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [findingWithOverlappingStem],
+            "Should http redirect responses strip credentials across origins?",
+            requireStrongKeywordCoverageWithoutFilePath: true);
+
+        Assert.Equal(1.0, matchedScore, 4);
+        Assert.Empty(matchedMissing);
+
+        // When FilePath/SymbolOrLineHint/Summary are omitted, missing description should list expected keywords
+        var keywordOnlyFinding = new BenchmarkExpectedFinding(Keywords: ["withCredentials", "Authorization"]);
+        var (missedScore, missingDescriptions) = BenchmarkVerifier.EvaluateExpectedFindings(
+            [keywordOnlyFinding],
+            "Should cookies be forwarded?",
+            requireStrongKeywordCoverageWithoutFilePath: true);
+
+        Assert.Equal(0.0, missedScore, 4);
+        var description = Assert.Single(missingDescriptions);
+        Assert.Contains("withCredentials", description, StringComparison.Ordinal);
+        Assert.Contains("Authorization", description, StringComparison.Ordinal);
+
+        // ExtractQuestionOptionsText returns empty string for empty JSON containers and preserves plain text
+        Assert.Equal(string.Empty, BenchmarkVerifier.ExtractQuestionOptionsText("[]"));
+        Assert.Equal(string.Empty, BenchmarkVerifier.ExtractQuestionOptionsText("{}"));
+        Assert.Equal("plain raw fallback", BenchmarkVerifier.ExtractQuestionOptionsText("plain raw fallback"));
+    }
+
     private static string RunGit(string workingDir, params string[] args)
     {
         using var process = new System.Diagnostics.Process();

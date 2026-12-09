@@ -367,6 +367,34 @@ public sealed class BenchmarkStagePolicyResolverTests
     }
 
     [Fact]
+    public void Step1176_Resolve_TaskReview_RetainsDirectProductionRubricParityWithoutBenchmarkFork()
+    {
+        var workflow = StandardWorkflowDefinitions.CreateStandard3AgentWorkflow();
+        var taskReviewStage = Assert.Single(workflow.Stages, s => string.Equals(s.StageId, StandardStageIds.TaskReview, StringComparison.Ordinal));
+        using var doc = System.Text.Json.JsonDocument.Parse(taskReviewStage.ConfigurationJson);
+        var rawDirective = doc.RootElement.GetProperty("StageDirective").GetString()!;
+        var expectedRendered = StageDirectiveRenderer.Render(
+            rawDirective,
+            [
+                CanonicalToolNames.Read,
+                CanonicalToolNames.Edit,
+                CanonicalToolNames.Write,
+                CanonicalToolNames.Bash,
+                CanonicalToolNames.Ask
+            ]);
+
+        var trPolicy = BenchmarkStagePolicyResolver.Resolve(BenchmarkProblemCategory.TaskReview, enableStackSkills: false);
+
+        Assert.Equal(expectedRendered, trPolicy.StageDirective);
+        Assert.Contains("multi-file", trPolicy.StageDirective, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("downgrad", trPolicy.StageDirective, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("File count alone", trPolicy.StageDirective, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("'standard'", trPolicy.StageDirective, StringComparison.Ordinal);
+        Assert.Contains("'difficult'", trPolicy.StageDirective, StringComparison.Ordinal);
+        Assert.Contains("'expert'", trPolicy.StageDirective, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void GetSandboxEnvironmentGuidance_ReturnsNodeFallbackGuidanceOnlyForJsAndTs()
     {
         var tsGuidance = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.TypeScript);

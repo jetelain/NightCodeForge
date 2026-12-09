@@ -3,7 +3,7 @@
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
 > **Target Branch:** `feat/bench` (benchmark-only — MUST NOT modify `NightCodeForge.Core`, `NightCodeForge.Agents`, or `NightCodeForge.Infrastructure`)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** Proposed  
+> **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
 > **Dependencies:** [Step 11.75](STEP_11_75_DIFFICULTY_RUBRIC_RECALIBRATION_FOR_PR_TASKS.md) (**Completed & merged into `feat/bench`**), [Step 11.72](STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), `BenchmarkStagePolicyResolver`, `BenchmarkVerifier`, `CuratedDatasetsValidationTests` *(functionally independent of [Step 11.74](STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md); coordinate merges if both edit `v1-task-review.jsonl` / `CuratedDatasetsValidationTests.cs`)*  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
@@ -72,8 +72,8 @@
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] Confirm `BenchmarkStagePolicyResolver` retains 1:1 `TaskReview` directive parity with `StandardWorkflowDefinitions` (no benchmark-only rubric fork) and update `BenchmarkStagePolicyResolverTests` invariants if needed.
-- [ ] Audit `benchmarks/datasets/v1-task-review.jsonl` against the Step 11.75 rubric, add at least one multi-file `standard` anti-false-escalation `Ready` instance and at least one `difficult` `Ready` instance (both starting with frontmatter `difficulty: standard`), and mirror updates in `v1-smoke.manifest.json` and `v1-full.manifest.json` preserving superset parity, stack-mix bounds, and updated suite descriptions.
-- [ ] Add `BenchmarkVerifierAndJudgeTests` coverage for symmetric downgrade / preservation when input `task_specification` starts at `difficult` or `expert`, keeping false-escalation and missed-escalation checks failing (`0.0`).
-- [ ] Update `CuratedDatasetsValidationTests` to require `standard`, `difficult`, and `expert` `Ready` coverage in both `v1-task-review.jsonl` (`v1-full`) and `v1-smoke.manifest.json`, re-materialize local datasets with `ncf-bench dataset build`, and pass `ncf-bench dataset validate`.
-- [ ] Verify non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, then run full `dotnet test` upon completion.
+- [x] Confirm `BenchmarkStagePolicyResolver` retains 1:1 `TaskReview` directive parity with `StandardWorkflowDefinitions` (no benchmark-only rubric fork) and update `BenchmarkStagePolicyResolverTests` invariants if needed.
+- [x] Audit `benchmarks/datasets/v1-task-review.jsonl` against the Step 11.75 rubric, add at least one multi-file `standard` anti-false-escalation `Ready` instance and at least one `difficult` `Ready` instance (both starting with frontmatter `difficulty: standard`), and mirror updates in `v1-smoke.manifest.json` and `v1-full.manifest.json` preserving superset parity, stack-mix bounds, and updated suite descriptions.
+- [x] Add `BenchmarkVerifierAndJudgeTests` coverage for symmetric downgrade / preservation when input `task_specification` starts at `difficult` or `expert`, keeping false-escalation and missed-escalation checks failing (`0.0`).
+- [x] Update `CuratedDatasetsValidationTests` to require `standard`, `difficult`, and `expert` `Ready` coverage in both `v1-task-review.jsonl` (`v1-full`) and `v1-smoke.manifest.json`, re-materialize local datasets with `ncf-bench dataset build`, and pass `ncf-bench dataset validate`.
+- [x] Verify non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, then run full `dotnet test` upon completion.

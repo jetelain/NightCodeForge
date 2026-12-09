@@ -1,7 +1,7 @@
 {
   "suite_name": "v1-smoke",
   "version": "1.0.0",
-  "description": "Fast multi-stack regression suite (28 instances: ~53.6% C#, ~21.4% TypeScript/JavaScript, ~14.3% Python, ~10.7% Rust) spanning Implementation, CodeReview, and TaskReview.",
+  "description": "Fast multi-stack regression suite (29 instances: ~51.7% C#, ~24.1% TypeScript/JavaScript, ~13.8% Python, ~10.3% Rust) spanning Implementation, CodeReview, and TaskReview.",
   "entries": [
     {
       "instance_id": "serilog__serilog-2083",
@@ -264,7 +264,7 @@
       "test_result_format": "Trx"
     },
     {
-      "instance_id": "ncf-tr-csharp-003",
+      "instance_id": "ncf-tr-csharp-009",
       "source": "crafted-task-review",
       "category": "TaskReview",
       "language": "csharp",
@@ -285,6 +285,14 @@
       "category": "TaskReview",
       "language": "typescript",
       "repo": "vuejs/core",
+      "test_result_format": "JUnitXml"
+    },
+    {
+      "instance_id": "ncf-tr-ts-003",
+      "source": "crafted-task-review",
+      "category": "TaskReview",
+      "language": "typescript",
+      "repo": "facebook/docusaurus",
       "test_result_format": "JUnitXml"
     },
     {
