@@ -332,7 +332,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         progress?.Report("Configuring agent profiles...");
         try
         {
-            var defaultModel = _configuration["LlmProvider:ModelId"] ?? "Qwen3.8-27B:latest";
+            var defaultModel = _configuration["LlmProvider:DefaultModelId"] ?? _configuration["LlmProvider:ModelId"] ?? KnownDefaultModels.DefaultBaseline;
 
             if (model.UseDedicatedAgentProfiles)
             {

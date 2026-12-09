@@ -35,7 +35,7 @@
 
 ```csharp
 // Creating a chat client configured with telemetry and reasoning tracing
-var chatClient = chatClientFactory.CreateClient("Qwen3.8-27B:latest");
+var chatClient = chatClientFactory.CreateClient("Qwen4-35B-A3B:latest");
 await foreach (var update in chatClient.CompleteStreamingAsync(chatMessages, options, cancellationToken))
 {
     Console.Write(update.Text);

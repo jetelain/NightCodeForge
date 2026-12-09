@@ -9,7 +9,7 @@ public static class KnownDefaultModels
     /// Factory baseline model identifier applied when no default model is specified
     /// and dynamic catalog probing is unavailable or returns an empty catalog.
     /// </summary>
-    public const string DefaultBaseline = "Qwen3.8-27B:latest";
+    public const string DefaultBaseline = "Qwen4-35B-A3B:latest";
 
     /// <summary>
     /// Fallback dummy API key used for unauthenticated local endpoints (LM Studio, local vLLM)

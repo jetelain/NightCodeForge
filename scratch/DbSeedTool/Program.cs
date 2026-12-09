@@ -17,7 +17,7 @@ optionsBuilder.UseSqlite($"Data Source={dbPath};");
 using var context = new AppDbContext(optionsBuilder.Options);
 await context.EnsureDatabaseCreatedAndWalAsync();
 
-var defaultModel = "Qwen3.8-27B:latest";
+var defaultModel = KnownDefaultModels.DefaultBaseline;
 await context.EnsureDefaultGlobalAgentProfilesAsync(defaultModel);
 var defaultWorkflow = await context.EnsureDefaultWorkflowsAsync();
 
