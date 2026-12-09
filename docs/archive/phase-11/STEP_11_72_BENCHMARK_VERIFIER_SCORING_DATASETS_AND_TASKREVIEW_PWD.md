@@ -1,10 +1,10 @@
 # 🎯 Step 11.72: Benchmark Verifier Scoring, Dataset Specifications & TaskReview PWD Parity
 
-> **Parent Plan:** [docs/fixes/README.md](README.md)  
+> **Parent Plan:** [docs/fixes/README.md](../../fixes/README.md)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** In Progress  
+> **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
-> **Dependencies:** [Step 11.71](../archive/phase-11/STEP_11_71_BENCHMARK_DATASET_HYGIENE_AND_ANTICHEAT_PRECISION.md) (Completed), `BenchmarkVerifier`, `TestResultParsers`, `CrucibleBenchmarkRunner`, `SandboxMountTable`, `SandboxScopeDescriptor`, `CuratedDatasetsValidationTests`  
+> **Dependencies:** [Step 11.71](STEP_11_71_BENCHMARK_DATASET_HYGIENE_AND_ANTICHEAT_PRECISION.md) (Completed), `BenchmarkVerifier`, `TestResultParsers`, `CrucibleBenchmarkRunner`, `SandboxMountTable`, `SandboxScopeDescriptor`, `CuratedDatasetsValidationTests`  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
 > [!IMPORTANT]
@@ -33,7 +33,7 @@ Review of the ongoing `v1-full` benchmark run (`v1-full-Qwen3.8-27B-latest-plus3
    - Unmodified runtime classes (`CrucibleAgentHarness` + `AgentWorkspaceContextService`) derive `PWD` from `ForgeTask.Id` when `ExecutionMode == ExecutionMode.ContainerSandbox` (resolving `/workspace/task-<id>` whenever `ForgeTask.Id > 0`, and `/workspace` otherwise), causing all 15 `TaskReview` prompts to emit `Current Working Directory (PWD): /workspace/task-<id>` while the container workspace was mounted at `/workspace` — making agents probe non-existent `/workspace/task-*` directories.
    - Without modifying runtime classes (`Agents`, `Core`, `Infrastructure`), `CrucibleBenchmarkRunner` achieves full runtime path parity across all benchmark categories (`Implementation`, `CodeReview`, `TaskReview`) via existing runtime interfaces: passing a positive `effectiveTaskId` (frontmatter `id` in `TaskReview`, or fictive `BenchmarkDefaults.DefaultBenchmarkTaskId = 1` in `Implementation`/`CodeReview`) on `ForgeTask.Id` and building a `SandboxScopeKind.TaskWorktree` `SandboxScopeDescriptor` via `SandboxMountTable.ForWorkspace(..., taskId: effectiveTaskId)` with `VirtualRootPath = DefaultWorkingDirectory = "/workspace/task-<effectiveTaskId>"`.
 
-*(Out-of-scope items tracked separately: offline `--network none` agent execution and dependency pre-warming belong to [Step 11.68](STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md). Local `~/.nightcodeforge/benchmarks/datasets/` JSONL re-materialization is deferred until any active benchmark run finishes.)*
+*(Out-of-scope items tracked separately: offline `--network none` agent execution and dependency pre-warming belong to [Step 11.68](../../fixes/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md). Local `~/.nightcodeforge/benchmarks/datasets/` JSONL re-materialization is deferred until any active benchmark run finishes.)*
 
 ---
 
@@ -80,7 +80,7 @@ Review of the ongoing `v1-full` benchmark run (`v1-full-Qwen3.8-27B-latest-plus3
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] **Verifier Scoring, Classification & JUnit Log Diagnostics:** Update `BenchmarkVerifier` and `TestResultParsers` for UTF-8 BOM normalization in `IsWhitespaceOnlyPatch`, zero anchor credit on wrong `Approve` verdicts in `VerifyCodeReviewAsync`, symbol-duplicate keyword exclusion in `EvaluateExpectedFindings`, diff-scoped/non-leaking `VerifyTaskReviewAsync` anchor evaluation, and JUnit failure detail surfacing in `VerificationLog`.
-- [ ] **Dataset & Manifest Fixes:** Fix `ncf-cr-csharp-010`, `ncf-cr-csharp-003`/`004` keywords, `ncf-tr-csharp-006`, `ncf-tr-rust-001` difficulty, `pallets__flask-5014` (both `v1-smoke` and `v1-full` manifests), and `tokio-rs__axum-691`, and update `CuratedDatasetsValidationTests`.
-- [ ] **Benchmark Container `/workspace/task-<nnn>` Mount & `PWD` Parity:** Keep runtime classes (`Agents`, `Core`, `Infrastructure`) untouched, pass `effectiveTaskId` via `ForgeTask.Id` and `SandboxMountTable.ForWorkspace` / `SandboxScopeDescriptor` (`SandboxScopeKind.TaskWorktree`, `/workspace/task-<nnn>`) across all benchmark categories in `CrucibleBenchmarkRunner`, and strip `/workspace/task-<digits>` prefixes in `TaskReview` mutation auditing.
-- [ ] **Unit & Full Suite Verification:** Add comprehensive unit tests in `NightCodeForge.Benchmark.Cli.Tests`, pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and pass full `dotnet test`.
+- [x] **Verifier Scoring, Classification & JUnit Log Diagnostics:** Update `BenchmarkVerifier` and `TestResultParsers` for UTF-8 BOM normalization in `IsWhitespaceOnlyPatch`, zero anchor credit on wrong `Approve` verdicts in `VerifyCodeReviewAsync`, symbol-duplicate keyword exclusion in `EvaluateExpectedFindings`, diff-scoped/non-leaking `VerifyTaskReviewAsync` anchor evaluation, and JUnit failure detail surfacing in `VerificationLog`.
+- [x] **Dataset & Manifest Fixes:** Fix `ncf-cr-csharp-010`, `ncf-cr-csharp-003`/`004` keywords, `ncf-tr-csharp-006`, `ncf-tr-rust-001` difficulty, `pallets__flask-5014` (both `v1-smoke` and `v1-full` manifests), and `tokio-rs__axum-691`, and update `CuratedDatasetsValidationTests`.
+- [x] **Benchmark Container `/workspace/task-<nnn>` Mount & `PWD` Parity:** Keep runtime classes (`Agents`, `Core`, `Infrastructure`) untouched, pass `effectiveTaskId` via `ForgeTask.Id` and `SandboxMountTable.ForWorkspace` / `SandboxScopeDescriptor` (`SandboxScopeKind.TaskWorktree`, `/workspace/task-<nnn>`) across all benchmark categories in `CrucibleBenchmarkRunner`, and strip `/workspace/task-<digits>` prefixes in `TaskReview` mutation auditing.
+- [x] **Unit & Full Suite Verification:** Add comprehensive unit tests in `NightCodeForge.Benchmark.Cli.Tests`, pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and pass full `dotnet test`.

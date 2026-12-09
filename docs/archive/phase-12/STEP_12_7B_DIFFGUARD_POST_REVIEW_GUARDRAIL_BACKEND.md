@@ -1,11 +1,11 @@
 # 🛡️ Step 12.7B: DiffGuard CLI Security Scanner, Endpoint Wiring & Post-Review Guardrail Backend
 
 > **Phase 12 Implementation Step (Part 2 of 3 — `Pmad.DiffGuard` CLI Integration, Endpoint & WSL Gateway Wiring, Shared SARIF 2.1.0 Ingestion, Stage 6 `security-guardrail` Sub-Stage & Auto-Merge Downgrade)**  
-> *Parent Plan:* [Features & Integrations Roadmap](README.md)  
+> *Parent Plan:* [Features & Integrations Roadmap](../../features/README.md)  
 > *CLI Tool Package:* [`Pmad.DiffGuard` on NuGet](https://www.nuget.org/packages/Pmad.DiffGuard/)  
 > *Companion Steps:* [Step 12.7A: Unified Security Foundation & DevSkim SAST Backend](STEP_12_7A_UNIFIED_SECURITY_DOMAIN_AND_DEVSKIM_SAST_BACKEND.md) | [Step 12.7C: Unified Security Review UI & Settings](STEP_12_7C_UNIFIED_SECURITY_REVIEW_AND_SETTINGS_UI.md)  
-> *Source Policy:* [AGENTS.md](../../AGENTS.md)  
-> *Project Target:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests) | *Status:* Completed | *Target Framework:* .NET 10 (C# 13)
+> *Source Policy:* [AGENTS.md](../../../AGENTS.md)  
+> *Project Target:* [`src/NightCodeForge.Core`](../../../src/NightCodeForge.Core), [`src/NightCodeForge.Infrastructure`](../../../src/NightCodeForge.Infrastructure), [`tests/NightCodeForge.Core.Tests`](../../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Infrastructure.Tests`](../../../tests/NightCodeForge.Infrastructure.Tests), [`tests/NightCodeForge.Agents.Tests`](../../../tests/NightCodeForge.Agents.Tests) | *Status:* Completed | *Target Framework:* .NET 10 (C# 13)
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
@@ -67,7 +67,7 @@ flowchart TD
 ### 3.1 Companion Tool Auto-Provisioning (`ICompanionToolInstaller`)
 
 1. **Tool Registration:**
-   - Register `Pmad.DiffGuard` in [`CompanionToolInstaller.cs`](../../src/NightCodeForge.Infrastructure/Execution/CompanionToolInstaller.cs) as a universal companion tool:
+   - Register `Pmad.DiffGuard` in [`CompanionToolInstaller.cs`](../../../src/NightCodeForge.Infrastructure/Execution/CompanionToolInstaller.cs) as a universal companion tool:
      ```csharp
      new CompanionToolSpec(
          ToolCommand: "diffguard",
@@ -77,7 +77,7 @@ flowchart TD
 2. **Environment Verification & Air-Gapped Policy:**
    - Before executing diff scans, check whether `diffguard` is available in the target environment (host or WSL2) via `ICompanionToolInstaller.IsToolInstalledAsync("diffguard", ...)`.
    - If not installed:
-     - When [`SecurityOptions.AirGappedMode`](../../src/NightCodeForge.Core/Security/SecurityOptions.cs) is `true`, do **not** attempt NuGet downloads; fail fast with a `SecurityGuardrailExecutionException` explaining how to install `Pmad.DiffGuard` offline.
+     - When [`SecurityOptions.AirGappedMode`](../../../src/NightCodeForge.Core/Security/SecurityOptions.cs) is `true`, do **not** attempt NuGet downloads; fail fast with a `SecurityGuardrailExecutionException` explaining how to install `Pmad.DiffGuard` offline.
      - Otherwise, run `ICompanionToolInstaller.EnsureToolInstalledAsync("diffguard", ...)` (introduced on `ICompanionToolInstaller` in Step 12.7A) to auto-install via `dotnet tool install -g Pmad.DiffGuard` on the host or inside the active WSL distribution.
 
 ---
@@ -225,7 +225,7 @@ To prevent repository workspace pollution and avoid triggering `diffguard`'s rep
    - Working Directory: Target git repository worktree.
    - Prepend `$HOME/.dotnet/tools` to `PATH` during non-interactive invocations so globally installed `.NET` tools are reliably discovered.
    - Explicit Timeout: Set `ProcessStartSpec.TimeoutSeconds` from `SecurityGuardrailOptions.TimeoutSeconds` (default `WorkflowDefaults.DefaultSecurityGuardrailTimeoutSeconds`, e.g., `300` seconds) so scans do not inherit `ProcessStartSpec`'s 10-second default.
-   - On Windows/WSL2, convert Windows scratch and repo paths using [`WslPathConverter`](../../src/NightCodeForge.Infrastructure/Git/WslPathConverter.cs) / `IWorkspacePathResolver` (e.g. `/mnt/c/...`).
+   - On Windows/WSL2, convert Windows scratch and repo paths using [`WslPathConverter`](../../../src/NightCodeForge.Infrastructure/Git/WslPathConverter.cs) / `IWorkspacePathResolver` (e.g. `/mnt/c/...`).
    - Scratch config, SARIF, and markdown files are written to host-accessible temporary paths **outside** the Git worktree (e.g., under `Path.GetTempPath()`, cleaned up in a `finally` block) to avoid dirtying `git status` or triggering `BD-CONFIG-001`.
    - Target Refs: `--base` uses the resolved effective base branch (`task.BaseBranch`, falling back via `IGitWorkspaceManager.ResolveEffectiveBaseBranchAsync` / `workspace.DefaultBaseBranch` / `"main"` when empty), and `--head` targets `HEAD` (which includes Stage 5's WIP checkpoint).
    - Command Arguments:
@@ -283,8 +283,8 @@ Use Step 12.7A's shared `Sarif210Parser` paired with a thin `DiffGuardSarifMappe
      - `DeterministicStageConstants.SecurityGuardrailSubStage = "security-guardrail";`
      - `DeterministicStageConstants.DefaultSecurityGuardrailCommand = "diffguard";`
      - `StageImplementationTypes.DeterministicSecurityGuardrail = "deterministic-security-guardrail";`
-   - Register in [`WorkflowStageRegistry`](../../src/NightCodeForge.Core/Workflow/WorkflowStageRegistry.cs) and handle `DeterministicStageConstants.SecurityGuardrailSubStage` in [`CompositeDeterministicStage.ResolveInitialCommand`](../../src/NightCodeForge.Core/Workflow/Stages/CompositeDeterministicStage.cs).
-   - Update [`StandardStageIds.PostReviewVerification`](../../src/NightCodeForge.Core/Domain/StandardWorkflowDefinitions.cs#L115-L124) in `StandardWorkflowDefinitions.cs` so Stage 6 runs after DevSkim re-verification:
+   - Register in [`WorkflowStageRegistry`](../../../src/NightCodeForge.Core/Workflow/WorkflowStageRegistry.cs) and handle `DeterministicStageConstants.SecurityGuardrailSubStage` in [`CompositeDeterministicStage.ResolveInitialCommand`](../../../src/NightCodeForge.Core/Workflow/Stages/CompositeDeterministicStage.cs).
+   - Update [`StandardStageIds.PostReviewVerification`](../../../src/NightCodeForge.Core/Domain/StandardWorkflowDefinitions.cs#L115-L124) in `StandardWorkflowDefinitions.cs` so Stage 6 runs after DevSkim re-verification:
      `"ExtraParameters": {"Stages": "build,test-with-coverage,sast,security-guardrail"}`
 2. **Execution Behavior:**
    - If `GuardrailOptions.Enabled == false`, skip execution gracefully, record `SkippedCommandSuffix`, store a `SecurityScanStatus.Disabled` `SecurityScannerReport` in `PipelineDataBagKeys.SecurityGuardrailReport`, and return `StageExecutionResult.Success()`.
@@ -298,13 +298,13 @@ Use Step 12.7A's shared `Sarif210Parser` paired with a thin `DiffGuardSarifMappe
    - Emits `AgentActivityKind.DeterministicGateResult` via `IAgentActivityStreamer` → `SignalRActivityBridgeService` → `IOrchestratorHubClient.ReceiveDeterministicGateResult` (`gateName = "security-guardrail"`).
    - **Always returns `StageExecutionResult.Success()`** (unless a tool/execution infrastructure failure throws `SecurityGuardrailExecutionException`) so the pipeline advances directly to the Review Room / merge gate without looping back to the coding agent.
 3. **Startup Recovery:**
-   - Update [`StartupRecoveryService`](../../src/NightCodeForge.Core/Services/StartupRecoveryService.cs) to clear stale `SecurityGuardrailReport` and `StageToolResultMetadata(stage.StageId)` on recovery where appropriate.
+   - Update [`StartupRecoveryService`](../../../src/NightCodeForge.Core/Services/StartupRecoveryService.cs) to clear stale `SecurityGuardrailReport` and `StageToolResultMetadata(stage.StageId)` on recovery where appropriate.
 
 ---
 
 ### 3.8 Automatic Downgrade from `MergeMode.Automatic` to `MergeMode.ManualReviewRequired` (`TaskOrchestrator`)
 
-In [`TaskOrchestrator.cs`](../../src/NightCodeForge.Core/Workflow/TaskOrchestrator.cs), in the pipeline completion handler **after** Gate 2 (`CheckAndSyncGate2MergeabilityAsync` and any `BaseHadAdvanced` Stage 6 re-verification) and immediately **prior to** `if (task.MergeMode == MergeMode.Automatic)` (**requiring zero new `TaskOrchestrator` constructor parameters**, as `TaskOrchestrator` is already at the 10-parameter maximum per [AGENTS.md](../../AGENTS.md)):
+In [`TaskOrchestrator.cs`](../../../src/NightCodeForge.Core/Workflow/TaskOrchestrator.cs), in the pipeline completion handler **after** Gate 2 (`CheckAndSyncGate2MergeabilityAsync` and any `BaseHadAdvanced` Stage 6 re-verification) and immediately **prior to** `if (task.MergeMode == MergeMode.Automatic)` (**requiring zero new `TaskOrchestrator` constructor parameters**, as `TaskOrchestrator` is already at the 10-parameter maximum per [AGENTS.md](../../../AGENTS.md)):
 
 1. Inspect `pipelineContext.DataBag.Get<SecurityScannerReport>(PipelineDataBagKeys.SecurityGuardrailReport)` (or `TaskSecurityReportExtractor.Extract(task)`).
 2. If `report is { BlockingCount: > 0 }`:
@@ -333,4 +333,4 @@ In [`TaskOrchestrator.cs`](../../src/NightCodeForge.Core/Workflow/TaskOrchestrat
 - [x] Update `TaskOrchestrator` (without adding constructor parameters) after Gate 2 / Stage 6 re-verification to automatically downgrade `task.MergeMode` from `Automatic` to `ManualReviewRequired` when `GuardrailReport.BlockingCount > 0` and transition to `Ready` without loopback.
 - [x] Update `StartupRecoveryService` for guardrail report cleanup and emit `AgentActivityKind.DeterministicGateResult` telemetry (`gateName = "security-guardrail"`).
 - [x] Write unit and integration tests in `NightCodeForge.Core.Tests`, `NightCodeForge.Infrastructure.Tests`, and `NightCodeForge.Agents.Tests` covering configuration generation, CLI argument assembly, `DiffGuardSarifMapper`, endpoint resolution (including `IApiKeySecretStore`, `WSLENV`, and WSL host IP translation), judge model resolution, Stage 6 execution order (`sast` then `security-guardrail`), `ToolResult.MetadataJson` persistence, and `TaskOrchestrator` auto-merge downgrade logic.
-- [x] Run fast tests during development (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`) and the full test suite on completion per [AGENTS.md](../../AGENTS.md).
+- [x] Run fast tests during development (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`) and the full test suite on completion per [AGENTS.md](../../../AGENTS.md).

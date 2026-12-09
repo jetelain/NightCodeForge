@@ -1,10 +1,10 @@
 # 🎯 Step 11.73: Implementation Benchmark Dataset Curation & Problem Statement Hygiene
 
-> **Parent Plan:** [docs/fixes/README.md](README.md)  
+> **Parent Plan:** [docs/fixes/README.md](../../fixes/README.md)  
 > **Target Framework:** .NET 10 (C# 13)  
 > **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
-> **Dependencies:** [Step 11.71](../archive/phase-11/STEP_11_71_BENCHMARK_DATASET_HYGIENE_AND_ANTICHEAT_PRECISION.md) (Completed), [Step 11.72](STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md) (builds on Step 11.72's manifest/test updates and shares the deferred post-run local dataset re-materialization), `ExternalBenchmarkDatasetImporterBase`, `BenchmarkDatasetValidator`, `BenchmarkDatasetManifestLoader`, `BenchmarkTestCommandResolver`, `BenchmarkVerificationResult`, `CuratedDatasetsValidationTests`  
+> **Dependencies:** [Step 11.71](STEP_11_71_BENCHMARK_DATASET_HYGIENE_AND_ANTICHEAT_PRECISION.md) (Completed), [Step 11.72](STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md) (builds on Step 11.72's manifest/test updates and shares the deferred post-run local dataset re-materialization), `ExternalBenchmarkDatasetImporterBase`, `BenchmarkDatasetValidator`, `BenchmarkDatasetManifestLoader`, `BenchmarkTestCommandResolver`, `BenchmarkVerificationResult`, `CuratedDatasetsValidationTests`  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
 > [!IMPORTANT]
@@ -36,7 +36,7 @@ Review of the ongoing `v1-full` benchmark run (`v1-full-Qwen3.8-27B-latest-plus3
    - `ExternalBenchmarkDatasetImporterBase.StripExternalMarkdownImages` and `CountExternalMarkdownImages` currently match only Markdown image syntax (`![...](https?://...)`), leaving external HTML `<img ... src="https?://..." ...>` tags untouched in `spectreconsole__spectre-console-1308`. Meanwhile, `spectreconsole__spectre-console-1338` and `spectreconsole__spectre-console-1513` use standard Markdown `![image](https?://...)` links (already configured with `"strip_external_images": true` and stripped at runtime via manifest overlay, though still visible in the pre-re-materialization Nov 30 `.jsonl` files on disk).
    - `ExternalBenchmarkDatasetImporterBase.TryCollapseVerbatimDuplicateProblemStatement` only collapses when the entire trimmed prompt consists of two verbatim identical halves, missing prompts where a duplicated issue body is followed by a PR title/description and boilerplate HTML checklist comment (`pytest-dev__pytest-10356`). Six `v1-full` instances (`pytest-dev__pytest-10356`, `autofac__autofac-1428`, `immutable-js__immutable-js-2005`, `immutable-js__immutable-js-2006`, `pytest-dev__pytest-10081`, and `tokio-rs__axum-691`) also retain GitHub issue/PR template HTML comments (`<!-- ... -->`).
 
-*(Out-of-scope items left as-is: offline `--network none` agent execution and dependency pre-warming remain tracked in [Step 11.68](STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md); `edit` tool UTF-8 BOM preservation, `prewarm_duration_ms` stopwatch wiring, .NET 10 EOL TFM / `BinaryFormatter` roll-forward behavior, Python verifier editable-metadata exit `-11`, RestSharp `SimpleServer` startup races, and anti-cheat score discounting are intentionally outside this step.)*
+*(Out-of-scope items left as-is: offline `--network none` agent execution and dependency pre-warming remain tracked in [Step 11.68](../../fixes/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md); `edit` tool UTF-8 BOM preservation, `prewarm_duration_ms` stopwatch wiring, .NET 10 EOL TFM / `BinaryFormatter` roll-forward behavior, Python verifier editable-metadata exit `-11`, RestSharp `SimpleServer` startup races, and anti-cheat score discounting are intentionally outside this step.)*
 
 ---
 

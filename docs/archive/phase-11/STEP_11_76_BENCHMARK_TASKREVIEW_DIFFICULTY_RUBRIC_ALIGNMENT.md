@@ -1,11 +1,11 @@
 # 🧪 Step 11.76: Benchmark TaskReview Dataset & Verifier Alignment with PR-Calibrated Difficulty Rubric
 
-> **Parent Plan:** [docs/fixes/README.md](README.md)  
+> **Parent Plan:** [docs/fixes/README.md](../../fixes/README.md)  
 > **Target Branch:** `feat/bench` (benchmark-only — MUST NOT modify `NightCodeForge.Core`, `NightCodeForge.Agents`, or `NightCodeForge.Infrastructure`)  
 > **Target Framework:** .NET 10 (C# 13)  
 > **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
-> **Dependencies:** [Step 11.75](STEP_11_75_DIFFICULTY_RUBRIC_RECALIBRATION_FOR_PR_TASKS.md) (**Completed & merged into `feat/bench`**), [Step 11.72](STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), `BenchmarkStagePolicyResolver`, `BenchmarkVerifier`, `CuratedDatasetsValidationTests` *(functionally independent of [Step 11.74](STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md); coordinate merges if both edit `v1-task-review.jsonl` / `CuratedDatasetsValidationTests.cs`)*  
+> **Dependencies:** [Step 11.75](STEP_11_75_DIFFICULTY_RUBRIC_RECALIBRATION_FOR_PR_TASKS.md) (**Completed & merged into `feat/bench`**), [Step 11.72](STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), `BenchmarkStagePolicyResolver`, `BenchmarkVerifier`, `CuratedDatasetsValidationTests` *(functionally independent of [Step 11.74](../../fixes/STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md); coordinate merges if both edit `v1-task-review.jsonl` / `CuratedDatasetsValidationTests.cs`)*  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
 > [!IMPORTANT]

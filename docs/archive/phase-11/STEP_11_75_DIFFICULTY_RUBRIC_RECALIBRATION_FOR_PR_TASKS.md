@@ -1,12 +1,12 @@
 # 🎯 Step 11.75: Recalibrate Task Difficulty Rubric for PR-Sized Tasks & Break Escalation Feedback Loop
 
-> **Parent Plan:** [docs/fixes/README.md](README.md)  
+> **Parent Plan:** [docs/fixes/README.md](../../fixes/README.md)  
 > **Target Branch:** `main` (runtime & prompts only — zero `NightCodeForge.Benchmark.Cli` or `benchmarks/datasets/` changes)  
 > **Target Framework:** .NET 10 (C# 13)  
 > **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Agents`, `NightCodeForge.Core.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Infrastructure.Tests`  
 > **Follow-Up Step:** [Step 11.76](STEP_11_76_BENCHMARK_TASKREVIEW_DIFFICULTY_RUBRIC_ALIGNMENT.md) (`feat/bench` benchmark alignment)  
-> **Dependencies:** [Step 12.5B](../archive/phase-12/STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md), [Step 12.50](../archive/phase-12/STEP_12_50_AGENT_PROFILE_SETTINGS_UI_REDESIGN.md), `StandardWorkflowDefinitions`, `IdeationSystemPromptBuilder`, `BacklogManagementToolModule`, `AgentMemoryGuidelines`, `AppDbContext.EnsureDefaultWorkflowsAsync`  
+> **Dependencies:** [Step 12.5B](../phase-12/STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md), [Step 12.50](../phase-12/STEP_12_50_AGENT_PROFILE_SETTINGS_UI_REDESIGN.md), `StandardWorkflowDefinitions`, `IdeationSystemPromptBuilder`, `BacklogManagementToolModule`, `AgentMemoryGuidelines`, `AppDbContext.EnsureDefaultWorkflowsAsync`  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
 > [!IMPORTANT]
@@ -22,7 +22,7 @@
 
 Forensic review of the live NightCodeForge instance database (`2026-12-09`) revealed that agents now escalate virtually every `Standard` task during `TaskReview` (and over-rate wide-surface tasks in `Ideation`), even for straightforward fixes:
 
-- **Before the benchmark rubric commits ([Step 11.61](../archive/phase-11/STEP_11_61_BENCHMARK_SOLUTION_DISCOVERY_NODE_PROVISIONING_AND_REVIEW_GRADING.md) / [Step 11.65](../archive/phase-11/STEP_11_65_BENCHMARK_DATASET_PARITY_SCORING_FAIRNESS_AND_TELEMETRY_ACCURACY.md), Nov 16–26):** `agent:task-review` escalated `8` of `39` `Standard` tasks (`20.5%`) and kept `31` (`79.5%`) as `Standard`.
+- **Before the benchmark rubric commits ([Step 11.61](STEP_11_61_BENCHMARK_SOLUTION_DISCOVERY_NODE_PROVISIONING_AND_REVIEW_GRADING.md) / [Step 11.65](STEP_11_65_BENCHMARK_DATASET_PARITY_SCORING_FAIRNESS_AND_TELEMETRY_ACCURACY.md), Nov 16–26):** `agent:task-review` escalated `8` of `39` `Standard` tasks (`20.5%`) and kept `31` (`79.5%`) as `Standard`.
 - **After the benchmark rubric commits (Nov 28–Dec 9):** `agent:task-review` escalated **`9` of `9` `Standard` tasks (`100%`)** to `Difficult`. Even on single-production-file control-flow fixes (e.g., `OllamaRouter` `#187`), the agent explicitly noted in its reasoning that the fix belonged to a single service method, yet escalated because *"1 production file + 2 doc-comment files + 3 test files"* matched the rubric's `"multi-file"` trigger.
 
 ### Root Causes

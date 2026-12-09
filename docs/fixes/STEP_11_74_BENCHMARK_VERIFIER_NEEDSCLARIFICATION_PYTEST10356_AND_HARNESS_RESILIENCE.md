@@ -5,7 +5,7 @@
 > **Target Framework:** .NET 10 (C# 13)  
 > **Status:** In Progress (`feat/bench` implemented; awaiting Step 11.74A merge for `AgentRunMetrics.PrefillDurationMs` & harness loop/narration guards)  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
-> **Dependencies:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) (must be implemented on `main` and merged into `feat/bench` first), [Step 11.72](STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), [Step 11.73](STEP_11_73_BENCHMARK_IMPLEMENTATION_DATASET_CURATION.md), `BenchmarkVerifier`, `BenchmarkAntiCheatAuditor`, `BenchmarkSummaryAggregator`, `BenchmarkReportFormatter`, `CrucibleBenchmarkRunner`, `CuratedDatasetsValidationTests`  
+> **Dependencies:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) (must be implemented on `main` and merged into `feat/bench` first), [Step 11.72](../archive/phase-11/STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), [Step 11.73](../archive/phase-11/STEP_11_73_BENCHMARK_IMPLEMENTATION_DATASET_CURATION.md), `BenchmarkVerifier`, `BenchmarkAntiCheatAuditor`, `BenchmarkSummaryAggregator`, `BenchmarkReportFormatter`, `CrucibleBenchmarkRunner`, `CuratedDatasetsValidationTests`  
 > **Operational Prerequisite:** [Step 11.68](STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) (**P0 Blocker** for contamination-free official benchmark sweeps; does not block implementing Step 11.74)  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
