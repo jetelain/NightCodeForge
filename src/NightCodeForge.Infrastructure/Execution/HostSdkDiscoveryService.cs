@@ -16,6 +16,8 @@ namespace NightCodeForge.Infrastructure.Execution;
 /// </summary>
 public class HostSdkDiscoveryService : IHostSdkDiscoveryService
 {
+    public const int DefaultDiscoveryTimeoutSeconds = 30;
+
     internal const string ProbeScript =
 @"[ -f /etc/profile ] && . /etc/profile 2>/dev/null
 [ -f ""$HOME/.profile"" ] && . ""$HOME/.profile"" 2>/dev/null
@@ -156,7 +158,7 @@ done";
             return cached;
         }
 
-        var spec = BuildProcessSpec(distribution, timeoutSeconds: 10);
+        var spec = BuildProcessSpec(distribution, timeoutSeconds: DefaultDiscoveryTimeoutSeconds);
 
         try
         {
@@ -179,9 +181,9 @@ done";
             _logger.LogWarning(ex, "Failed to execute host SDK discovery script for '{Target}'", cacheKey);
         }
 
+        // Do not cache fallback when host SDK discovery fails transiently (e.g., WSL cold start timeout)
         var fallback = CreateFallbackDetails();
         fallback = ApplyCustomOverrides(fallback, cacheKey);
-        _cachedDetails[cacheKey] = fallback;
         return fallback;
     }
 
@@ -199,7 +201,7 @@ done";
             return cached;
         }
 
-        var spec = BuildProcessSpec(distribution, timeoutSeconds: 10);
+        var spec = BuildProcessSpec(distribution, timeoutSeconds: DefaultDiscoveryTimeoutSeconds);
 
         try
         {
@@ -222,9 +224,9 @@ done";
             _logger.LogWarning(ex, "Failed to execute host SDK discovery script for '{Target}'", cacheKey);
         }
 
+        // Do not cache fallback when host SDK discovery fails transiently (e.g., WSL cold start timeout)
         var fallback = CreateFallbackDetails();
         fallback = ApplyCustomOverrides(fallback, cacheKey);
-        _cachedDetails[cacheKey] = fallback;
         return fallback;
     }
 
@@ -248,7 +250,7 @@ done";
         .TrimStart('\uFEFF', '\r', '\n')
         .Replace("\r\n", "\n") + "\n";
 
-    private ProcessStartSpec BuildProcessSpec(string? distribution, int timeoutSeconds = 10)
+    private ProcessStartSpec BuildProcessSpec(string? distribution, int timeoutSeconds = DefaultDiscoveryTimeoutSeconds)
     {
         var (fileName, args) = BuildProcessArguments(distribution);
         return new ProcessStartSpec
