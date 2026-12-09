@@ -84,9 +84,9 @@ public static class AgentMemoryFileWriter
                     File.Move(tempPath, hostFilePath, overwrite: true);
                     break;
                 }
-                catch (IOException) when (attempt < MaxReplaceAttempts)
+                catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < MaxReplaceAttempts)
                 {
-                    // Transient sharing violation (Windows / 9P): another reader holds the target; retry shortly.
+                    // Transient sharing violation or Windows MoveFileExW ERROR_ACCESS_DENIED during rapid replacement; retry shortly.
                     await Task.Delay(ReplaceRetryDelayMilliseconds, cancellationToken);
                 }
             }

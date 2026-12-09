@@ -124,9 +124,14 @@ public sealed class Step1164ShellFramingAndEnvParityAcceptanceTests : IDisposabl
         executor.Options.AdditionalVolumeMounts.Add(new ContainerVolumeMount(roNpmHost, ContainerExecutorOptions.ContainerNpmCachePath, isReadOnly: true));
         executor.EnsureContainerRunning();
 
+        // Warm up the persistent docker exec shell session so cold WSL/Docker startup latency
+        // does not pollute the fast syntax-failure duration check below.
+        var warmupResult = await executor.ExecuteAsync("true", timeoutSeconds: 30);
+        Assert.Equal(0, warmupResult.ExitCode);
+
         // 1. Unbalanced backtick inside double quotes (exact Qwen / ncf-cr-csharp-003 command) must fail fast without hanging.
         var badBacktickCmd = "csnav decompile --type \"System.Collections.ObjectModel.ReadOnlyDictionary`2\" --format text 2>&1 | head -15";
-        var badBacktickResult = await executor.ExecuteAsync(badBacktickCmd, timeoutSeconds: 15);
+        var badBacktickResult = await executor.ExecuteAsync(badBacktickCmd, timeoutSeconds: 20);
         Assert.NotEqual(0, badBacktickResult.ExitCode);
         Assert.NotEqual(NightCodeForgeContainerExecutor.TimeoutExitCode, badBacktickResult.ExitCode);
         Assert.True(badBacktickResult.Duration < TimeSpan.FromSeconds(10), $"Expected fast syntax failure, took {badBacktickResult.Duration}");

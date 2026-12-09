@@ -35,6 +35,7 @@ public class HostSdkDiscoveryServiceTests
     {
         public int CallCount { get; private set; }
         public List<(string FileName, string? Arguments, List<string>? ArgumentList)> Invocations { get; } = new();
+        public List<ProcessStartSpec> Specs { get; } = new();
         public Func<string, string, ProcessExecutionResult>? Handler { get; set; }
 
         public ProcessExecutionResult Run(ProcessStartSpec spec)
@@ -42,6 +43,7 @@ public class HostSdkDiscoveryServiceTests
             CallCount++;
             var list = spec.ArgumentList?.ToList();
             Invocations.Add((spec.FileName, spec.Arguments, list));
+            Specs.Add(spec);
             if (Handler != null)
             {
                 var args = spec.ArgumentList != null ? string.Join(" ", spec.ArgumentList) : (spec.Arguments ?? string.Empty);
@@ -493,6 +495,61 @@ npm=/home/user/.nvm/versions/node/v20.10.0/bin/npm=/home/user/.nvm/versions/node
 
         Assert.Contains("/home/user/.nvm/versions/node/v20.10.0", details.MountPaths);
         Assert.DoesNotContain("/home/user/.nvm/versions/node/v20.10.0/lib/node_modules/npm", details.MountPaths);
+    }
+
+    [Fact]
+    public async Task DiscoverSdkDetailsAsync_UsesDefaultDiscoveryTimeoutSeconds()
+    {
+        var mockRunner = new MockProcessRunner
+        {
+            Handler = (_, _) => new ProcessExecutionResult(0, "---DIR---\n/usr/lib/dotnet\n", string.Empty)
+        };
+
+        var service = CreateService(mockRunner, isWindowsOverride: true);
+
+        await service.DiscoverSdkDetailsAsync("Ubuntu");
+
+        var spec = Assert.Single(mockRunner.Specs);
+        Assert.Equal(HostSdkDiscoveryService.DefaultDiscoveryTimeoutSeconds, spec.TimeoutSeconds);
+    }
+
+    [Fact]
+    public async Task DiscoverSdkDetailsAsync_ProcessFails_DoesNotCacheTransientFallback()
+    {
+        var attempt = 0;
+        var mockRunner = new MockProcessRunner
+        {
+            Handler = (_, _) =>
+            {
+                attempt++;
+                if (attempt == 1)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Timed out waiting for WSL");
+                }
+
+                return new ProcessExecutionResult(
+                    0,
+                    "---CMD---\ncargo=/home/user/.cargo/bin/cargo=/home/user/.rustup/toolchains/stable/bin/cargo\n---DIR---\n/home/user/.cargo\n/home/user/.rustup\n",
+                    string.Empty);
+            }
+        };
+
+        var service = CreateService(mockRunner, isWindowsOverride: true);
+
+        var first = await service.DiscoverSdkDetailsAsync("Ubuntu");
+        Assert.Empty(first.CommandPaths);
+        Assert.Equal(ContainerExecutorOptions.DefaultSdkMountPaths, first.MountPaths);
+        Assert.Equal(1, mockRunner.CallCount);
+
+        var second = await service.DiscoverSdkDetailsAsync("Ubuntu");
+        Assert.Equal(2, mockRunner.CallCount);
+        Assert.Equal("/home/user/.cargo/bin/cargo", second.CommandPaths["cargo"]);
+        Assert.Contains("/home/user/.rustup", second.MountPaths);
+
+        // Subsequent call should now hit the cache for the successful discovery
+        var third = await service.DiscoverSdkDetailsAsync("Ubuntu");
+        Assert.Equal(2, mockRunner.CallCount);
+        Assert.Equal("/home/user/.cargo/bin/cargo", third.CommandPaths["cargo"]);
     }
 
     [Fact]
