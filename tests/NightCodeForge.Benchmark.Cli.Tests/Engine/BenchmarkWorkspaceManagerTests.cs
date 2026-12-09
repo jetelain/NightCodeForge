@@ -679,9 +679,9 @@ public sealed class BenchmarkWorkspaceManagerTests : IDisposable
         var linkBtoA = Path.Combine(pkgB, "pkg-a");
         if (OperatingSystem.IsWindows())
         {
-            using var p1 = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkAtoB}\" \"{Path.Combine(packagesDir, "pkg-b")}\"") { CreateNoWindow = true, UseShellExecute = false })!;
+            using var p1 = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkAtoB}\" \"{Path.Combine(packagesDir, "pkg-b")}\"") { WorkingDirectory = AppContext.BaseDirectory, CreateNoWindow = true, UseShellExecute = false })!;
             p1.WaitForExit(5000);
-            using var p2 = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkBtoA}\" \"{Path.Combine(packagesDir, "pkg-a")}\"") { CreateNoWindow = true, UseShellExecute = false })!;
+            using var p2 = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkBtoA}\" \"{Path.Combine(packagesDir, "pkg-a")}\"") { WorkingDirectory = AppContext.BaseDirectory, CreateNoWindow = true, UseShellExecute = false })!;
             p2.WaitForExit(5000);
         }
         else
@@ -723,7 +723,7 @@ public sealed class BenchmarkWorkspaceManagerTests : IDisposable
         var danglingLink = Path.Combine(linkParent, "broken-link");
         if (OperatingSystem.IsWindows())
         {
-            using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{danglingLink}\" \"{targetDir}\"") { CreateNoWindow = true, UseShellExecute = false })!;
+            using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{danglingLink}\" \"{targetDir}\"") { WorkingDirectory = AppContext.BaseDirectory, CreateNoWindow = true, UseShellExecute = false })!;
             p.WaitForExit(5000);
         }
         else
