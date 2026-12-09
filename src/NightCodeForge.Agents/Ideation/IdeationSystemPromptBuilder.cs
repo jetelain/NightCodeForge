@@ -62,6 +62,11 @@ When planning or proposing tasks:
 4. Explain to the developer why this dependency exists and the recommended order of execution.
 5. AVOID CIRCULAR DEPENDENCIES: Ensure your dependencies form a strict acyclic graph. Circular dependencies will be rejected with an error.
 </dependency_identification_rules>
+
+8. DIFFICULTY TIER CALIBRATION:
+   - Default to 'standard' for normal PR-sized tasks, including multi-file features, DTO/options/configuration/UI plumbing, documentation updates, and test additions or assertion migrations.
+   - Use 'difficult' only for genuinely stateful logic (retry/recovery/caching state machines, latches, bounded polling), subtle algorithmic/encoding/parsing/boundary invariants, or high-regression-risk cross-subsystem changes.
+   - Reserve 'expert' strictly for deep concurrency, re-entrancy, scheduling, reactivity, compiler/DI, or runtime-internals work — never merely because a target file is large or a PR touches broad wiring/UI surface.
 </task_planning_guidelines>
 
 <backlog_management_guidelines>

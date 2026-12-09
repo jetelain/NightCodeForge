@@ -14,7 +14,8 @@ public static class AgentMemoryGuidelines
 
     public const string Pipeline = @"<memory_guidelines>
 - Consult <workspace_memory> and the relevant <memory_catalog> entries when scoping tasks, implementing changes, or reviewing diffs.
-- Local memory (`/workspace/memory/<topic>.md`, shared live across tasks, never committed): write immediate operational or debugging discoveries, environment quirks, recurring review lessons and cross-task notes there. This directory is the only allowed exception to the rule of not modifying files outside your working directory.
+- Local memory (`/workspace/memory/<topic>.md`, shared live across tasks, never committed): record durable codebase facts, architectural conventions, operational or debugging discoveries, environment quirks, and recurring review lessons there. This directory is the only allowed exception to the rule of not modifying files outside your working directory.
+- Never record per-task difficulty ratings or difficulty escalations in `/workspace/memory/` as precedents for future tasks. Evaluate each task's `difficulty` independently from the current codebase and the difficulty rubric rather than inheriting historical task-difficulty notes from `/workspace/memory/`.
 - Shared memory (committed with the PR and reviewed by the user): when a task establishes a permanent architectural invariant, project convention, or explicitly promotes local knowledge into team documentation, create or update `.agents/memory/<topic>.md` or `AGENTS.md` inside your task worktree.
 - Committed repository rules are authoritative: developers may edit `AGENTS.md` and `.agents/memory/*.md` directly at any time.
 </memory_guidelines>";
