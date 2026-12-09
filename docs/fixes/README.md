@@ -20,6 +20,8 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 | :--- | :--- | :--- | :--- |
 | **11.43C** | [⚡ Step 11.43C: `Pmad.AI` Opt-In SLM Delegating Chat Clients (`ToolCallHealing`, `ToolLoopCircuitBreaker`, `ThinkingTraceCompaction` & `ToolResultCompaction`)](STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) | Expose four opt-in (`default: false`) flags on `LocalOptimizationFlags` (`ToolCallHealing`, `ToolLoopCircuitBreaker`, `ThinkingTraceCompaction`, `ToolResultCompaction`) tailored for small local LLMs ($\le 8\text{B}$–$14\text{B}$), wiring `ToolCallHealingChatClient`, `ToolLoopCircuitBreakerChatClient`, `ThinkingTraceCompactionChatClient`, and `ToolResultCompactionChatClient` into the `IChatClient` pipeline (`MutateInPlace = false`) alongside Settings UI toggles and transcript frontmatter metadata. | Deferred (v0.2) |
 | **11.49B** | [🧹 Step 11.49B: Retire `CancellationAwareStream` Workaround Upon `OllamaSharp` PR #400 Upgrade](STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md) | Once upstream [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400) (passing `CancellationToken` to `StreamReader.ReadLineAsync` on `.NET 7+`) is released on NuGet, upgrade `OllamaSharp`, delete `CancellationAwareStream` / `CancellationAwareHttpContent`, remove ambient `CancellationToken` propagation from `StreamingCancellationScope`, and verify `StreamingIdleWatchdogIntegrationTests` pass natively. | Proposed (Blocked on upstream release) |
+| **11.75** | [🎯 Step 11.75: Recalibrate Task Difficulty Rubric for PR-Sized Tasks & Break Escalation Feedback Loop](STEP_11_75_DIFFICULTY_RUBRIC_RECALIBRATION_FOR_PR_TASKS.md) | Recalibrate `StandardWorkflowDefinitions`'s `TaskReview` difficulty rubric so multi-file PRs, routine DTO/config/UI plumbing, and test-suite migrations default to `standard` (with symmetric reassessment/downgrades), add aligned tier guidance to `IdeationSystemPromptBuilder` and `BacklogManagementToolModule`, and stop `AgentMemoryGuidelines.Pipeline` from logging per-task difficulty escalations as precedents. | Proposed (`main`) |
+| **11.76** | [🧪 Step 11.76: Benchmark TaskReview Dataset & Verifier Alignment with PR-Calibrated Difficulty Rubric](STEP_11_76_BENCHMARK_TASKREVIEW_DIFFICULTY_RUBRIC_ALIGNMENT.md) | Keep `BenchmarkStagePolicyResolver` 1:1 aligned with `StandardWorkflowDefinitions` (no prompt fork), audit `v1-task-review.jsonl` against Step 11.75's rubric, add multi-file `standard` anti-false-escalation and genuine `difficult`-tier `Ready` coverage across `v1-task-review.jsonl` and `v1-smoke`/`v1-full` manifests, and add symmetric downgrade/preservation tests in `BenchmarkVerifierAndJudgeTests` and `CuratedDatasetsValidationTests`. | Proposed (`feat/bench`, after 11.75) |
 
 ---
 
@@ -38,6 +40,18 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
   - [ ] Remove ambient `CancellationToken` propagation from `StreamingCancellationScope`, keeping only attempt/header lifecycle tracking for `PreHeaderPrefill` vs. `FirstTokenPrefill` diagnostics.
   - [ ] Remove `docs/fixes/OLLAMASHARP_STREAMING_CANCELLATION_PR_SPEC.md`.
   - [ ] Verify all `StreamingIdleWatchdogIntegrationTests` and non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+
+- [ ] **Step 11.75 (Recalibrate Task Difficulty Rubric for PR-Sized Tasks & Break Escalation Feedback Loop — `main`):**
+  - [ ] Update `StandardWorkflowDefinitions` `TaskReview` `StageDirective` with the PR-calibrated `standard` / `difficult` / `expert` rubric, explicit non-escalation on file count / routine plumbing / test migrations, and symmetric downgrade/preservation wording.
+  - [ ] Add aligned tier guidance to `IdeationSystemPromptBuilder` and calibrate `difficulty` parameter descriptions on `propose_tasks` and `edit_task` in `BacklogManagementToolModule`.
+  - [ ] Update `AgentMemoryGuidelines.Pipeline` to forbid recording per-task difficulty escalations as precedents in workspace memory.
+  - [ ] Update `StandardWorkflowDefinitionsTests`, add mid-pipeline downgrade coverage in `Step125BTaskDifficultyTests`, add/update `NightCodeForge.Agents.Tests` coverage, verify `AppDbContext.EnsureDefaultWorkflowsAsync` sync in `WorkflowDefinitionReconciliationTests`, and pass `dotnet test`.
+
+- [ ] **Step 11.76 (Benchmark TaskReview Dataset & Verifier Alignment with PR-Calibrated Difficulty Rubric — `feat/bench`):**
+  - [ ] Confirm `BenchmarkStagePolicyResolver` retains 1:1 `TaskReview` directive parity with `StandardWorkflowDefinitions` and update `BenchmarkStagePolicyResolverTests` invariants if needed.
+  - [ ] Audit `benchmarks/datasets/v1-task-review.jsonl`, add at least one multi-file `standard` anti-false-escalation `Ready` instance and at least one `difficult` `Ready` instance, and mirror in `v1-smoke.manifest.json` and `v1-full.manifest.json`.
+  - [ ] Add `BenchmarkVerifierAndJudgeTests` coverage for symmetric downgrade / preservation alongside false-escalation and missed-escalation checks.
+  - [ ] Update `CuratedDatasetsValidationTests`, pass `ncf-bench dataset validate`, and pass `dotnet test`.
 
 ---
 
