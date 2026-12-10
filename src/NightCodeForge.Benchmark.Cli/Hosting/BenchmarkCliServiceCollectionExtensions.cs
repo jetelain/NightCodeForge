@@ -9,6 +9,7 @@ using NightCodeForge.Agents.Tools;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -90,6 +91,8 @@ public static class BenchmarkCliServiceCollectionExtensions
             new InMemoryTaskAttachmentRepository(sp.GetRequiredService<ITaskRepository>()));
         services.TryAddSingleton<IWorkflowRepository, InMemoryBenchmarkWorkflowRepository>();
         services.TryAddSingleton<ITaskCancellationManager, TaskCancellationManager>();
+        services.TryAddSingleton<IMachineRoutingOverrideProvider>(NoOpMachineRoutingOverrideProvider.Instance);
+        services.TryAddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         services.TryAddSingleton<IOperationsControlService, NoOpBenchmarkOperationsControlService>();
         services.TryAddSingleton<IGlobalOptimizationSettingsService, InMemoryGlobalOptimizationSettingsService>();
         services.TryAddSingleton<IWebSearchSettingsService, InMemoryWebSearchSettingsService>();

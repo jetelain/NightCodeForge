@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
@@ -39,6 +40,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IWorkspacePathResolver _pathResolver;
+    private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly ILogger<TaskMarkdownSyncService> _logger;
     private readonly IDeserializer _yamlDeserializer;
     private readonly ISerializer _yamlSerializer;
@@ -51,13 +53,25 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
     public TaskMarkdownSyncService(
         IServiceScopeFactory scopeFactory,
         IWorkspacePathResolver pathResolver,
+        IInstanceOwnershipStore ownershipStore,
         ILogger<TaskMarkdownSyncService> logger)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
+        _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _yamlDeserializer = CreateYamlDeserializer();
         _yamlSerializer = CreateYamlSerializer();
+        _ownershipStore.OwnershipChanged += OnOwnershipChanged;
+    }
+
+    private void OnOwnershipChanged(InstanceOwnershipRecord record)
+    {
+        if (record.State == InstanceOwnershipState.Standby)
+        {
+            _logger.LogInformation("Stopping all task markdown filesystem watchers because instance entered Standby mode.");
+            StopAllWatching();
+        }
     }
 
     public static IDeserializer CreateYamlDeserializer() =>
@@ -2826,6 +2840,12 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
     public void StartWatching(int workspaceId, string workspacePath)
     {
+        if (_ownershipStore.IsStandby)
+        {
+            _logger.LogInformation("Skipping StartWatching for workspace #{WorkspaceId}: instance is in Standby mode.", workspaceId);
+            return;
+        }
+
         var tasksDir = Path.Combine(workspacePath, TaskSyncConstants.DocsSegment, TaskSyncConstants.TasksSegment);
         Directory.CreateDirectory(tasksDir);
 
@@ -2852,8 +2872,30 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         }
     }
 
+    public void StopAllWatching()
+    {
+        foreach (var workspaceId in _watchers.Keys.ToList())
+        {
+            StopWatching(workspaceId);
+        }
+
+        foreach (var path in _debounceTokens.Keys.ToList())
+        {
+            if (_debounceTokens.TryRemove(path, out var cts))
+            {
+                cts.Cancel();
+                cts.Dispose();
+            }
+        }
+    }
+
     private void OnFileEvent(string fullPath, int workspaceId)
     {
+        if (_ownershipStore.IsStandby)
+        {
+            return;
+        }
+
         if (_debounceTokens.TryGetValue(fullPath, out var existingCts))
         {
             existingCts.Cancel();
@@ -2865,7 +2907,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
         Task.Delay(_debounceWindow, cts.Token).ContinueWith(async t =>
         {
-            if (t.IsCanceled) return;
+            if (t.IsCanceled || _ownershipStore.IsStandby) return;
             _debounceTokens.TryRemove(fullPath, out _);
             try
             {
@@ -3149,18 +3191,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
     public void Dispose()
     {
-        foreach (var watcher in _watchers.Values)
-        {
-            watcher.EnableRaisingEvents = false;
-            watcher.Dispose();
-        }
-        _watchers.Clear();
-
-        foreach (var cts in _debounceTokens.Values)
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
-        _debounceTokens.Clear();
+        _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
+        StopAllWatching();
     }
 }

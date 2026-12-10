@@ -14,6 +14,7 @@ using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
@@ -531,7 +532,8 @@ public class Step1147CompactionResumeAndTelemetryTests : IDisposable
             mockOps.Object,
             TimeProvider.System,
             Options.Create(retryOptions),
-            mockStreamer.Object);
+            mockStreamer.Object,
+            NoOpMachineRoutingOverrideProvider.Instance);
 
         using var httpClient = new HttpClient();
         var sessionId = LlmSessionIds.ForStage(105, "task-implementation");

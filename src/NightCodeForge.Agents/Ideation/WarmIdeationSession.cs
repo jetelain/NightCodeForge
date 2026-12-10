@@ -105,6 +105,7 @@ internal sealed class WarmIdeationSession
     public int InFlightWarmupGeneration { get; set; }
     public IdeationSessionOptions? InFlightWarmupOptions { get; set; }
     public string? LastPreloadedSignature { get; set; }
+    public NightCodeForge.Core.Handoff.MachineRoutingTargetOverride? LastRoutingOverride { get; set; }
 
     public AgentProfile? EffectiveProfile { get; set; }
     public LocalOptimizationFlags? OptimizationFlags { get; set; }

@@ -3,6 +3,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
@@ -12,7 +14,7 @@ namespace NightCodeForge.Core.Services;
 /// <summary>
 /// Singleton service managing global execution pause, GPU VRAM eviction, and resumption reconciliation.
 /// </summary>
-public class OperationsControlService : IOperationsControlService
+public class OperationsControlService : IOperationsControlService, IDisposable
 {
     public static readonly TimeSpan DefaultWorkerDrainTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan WorkerDrainPollInterval = TimeSpan.FromMilliseconds(100);
@@ -24,6 +26,7 @@ public class OperationsControlService : IOperationsControlService
     private readonly ITaskCancellationManager _cancellationManager;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOptions<OperationsControlOptions> _options;
+    private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly ILogger<OperationsControlService> _logger;
 
     private readonly SemaphoreSlim _operationsLock = new(1, 1);
@@ -31,6 +34,7 @@ public class OperationsControlService : IOperationsControlService
     private volatile bool _isPaused;
     private OperationsReclaimStatus _reclaimStatus = OperationsReclaimStatus.Idle;
     private string? _lastReclaimError;
+    private int _disposed;
 
     public OperationsControlService(
         IOperationsStateStore stateStore,
@@ -39,6 +43,7 @@ public class OperationsControlService : IOperationsControlService
         ITaskCancellationManager cancellationManager,
         IServiceScopeFactory scopeFactory,
         IOptions<OperationsControlOptions> options,
+        IInstanceOwnershipStore ownershipStore,
         ILogger<OperationsControlService> logger)
     {
         _stateStore = stateStore ?? throw new ArgumentNullException(nameof(stateStore));
@@ -49,11 +54,50 @@ public class OperationsControlService : IOperationsControlService
         ArgumentNullException.ThrowIfNull(options);
         _ = options.Value ?? throw new ArgumentNullException(nameof(options));
         _options = options;
+        _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         // Fail fast if database cannot be queried at startup: no synthetic un-paused state
         _isPaused = _stateStore.GetIsPausedAsync().GetAwaiter().GetResult();
+        if (_ownershipStore.IsStandby && !_isPaused)
+        {
+            _logger.LogWarning("Local instance ownership is Standby; enforcing Operations.IsPaused = true on startup.");
+            _stateStore.SetIsPausedAsync(true).GetAwaiter().GetResult();
+            _isPaused = true;
+        }
+
         _reclaimStatus = _isPaused && _options.Value.ShouldReclaimVramOnPause ? OperationsReclaimStatus.Evicted : OperationsReclaimStatus.Idle;
+        _ownershipStore.OwnershipChanged += OnOwnershipChanged;
+    }
+
+    private void OnOwnershipChanged(InstanceOwnershipRecord record)
+    {
+        if (record.State == InstanceOwnershipState.Standby && !_isPaused)
+        {
+            try
+            {
+                _stateStore.SetIsPausedAsync(true).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed persisting Operations.IsPaused = true when instance entered Standby mode.");
+            }
+
+            _isPaused = true;
+            OnOperationsStateChanged?.Invoke(true);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
+        _operationsLock.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     public bool IsPaused => _isPaused;
@@ -218,6 +262,12 @@ public class OperationsControlService : IOperationsControlService
         await _operationsLock.WaitAsync(cancellationToken);
         try
         {
+            var ownership = _ownershipStore.GetCurrent();
+            if (ownership.State == InstanceOwnershipState.Standby)
+            {
+                throw new InstanceStandbyException(ownership.TargetPeerLabel, ownership.HandedOffAtUtc);
+            }
+
             if (!_isPaused)
             {
                 using var scope = _scopeFactory.CreateScope();

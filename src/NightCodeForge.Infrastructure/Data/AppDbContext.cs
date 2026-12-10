@@ -34,6 +34,29 @@ public class AppDbContext : DbContext
     {
     }
 
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        EnsureAddedWorkspaceUids();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        EnsureAddedWorkspaceUids();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void EnsureAddedWorkspaceUids()
+    {
+        foreach (var entry in ChangeTracker.Entries<Workspace>())
+        {
+            if (entry.State == EntityState.Added && entry.Entity.Uid == Guid.Empty)
+            {
+                entry.Entity.Uid = Guid.NewGuid();
+            }
+        }
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -51,6 +74,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Workspace>(b =>
         {
             b.HasKey(w => w.Id);
+            b.Property(w => w.Uid).IsRequired();
+            b.HasIndex(w => w.Uid).IsUnique();
             b.Property(w => w.Name).IsRequired().HasMaxLength(256);
             b.Property(w => w.RepositoryPath).IsRequired().HasMaxLength(1024);
             b.Property(w => w.DefaultBaseBranch).IsRequired().HasMaxLength(128);
@@ -587,6 +612,11 @@ public class AppDbContext : DbContext
     public const string DropAgentProfileMaxOutputTokensMigrationId = "20261129171143_DropAgentProfileMaxOutputTokens";
 
     /// <summary>
+    /// Migration identifier adding immutable cross-machine Workspace.Uid.
+    /// </summary>
+    public const string AddWorkspaceUidMigrationId = "20261210132121_AddWorkspaceUid";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>
@@ -802,6 +832,17 @@ VALUES ('" + AddTaskDifficultyAndProfileDifficultyOverridesMigrationId + @"', '1
                 {
                     cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
 VALUES ('" + AddTaskAttachmentsAndLinksMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Workspaces') WHERE name = 'Uid';";
+                var hasWorkspaceUidColumn = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken)) > 0;
+
+                if (hasWorkspaceUidColumn)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddWorkspaceUidMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
             }

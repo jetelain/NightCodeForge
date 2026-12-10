@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
@@ -62,8 +63,9 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
         IAgentActivityStreamer activityStreamer,
+        IMachineRoutingOverrideProvider routingOverrideProvider,
         OpenAiChatClientDependencies openAiDependencies)
-        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
+        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
     {
         ArgumentNullException.ThrowIfNull(openAiDependencies);
         _allowlistCache = openAiDependencies.AllowlistCache;

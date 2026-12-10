@@ -3,6 +3,7 @@ using Moq;
 using NightCodeForge.Agents.Triage;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Core.Repositories;
@@ -402,6 +403,7 @@ public class TriageServiceTests : IDisposable
         var realMarkdownSync = new NightCodeForge.Core.Services.TaskMarkdownSyncService(
             serviceProvider.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(),
             Mock.Of<NightCodeForge.Core.Interfaces.IWorkspacePathResolver>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Core.Services.TaskMarkdownSyncService>.Instance);
 
         _fakeHarness.OnRunStage = _ => AgentRunResult.Completed(

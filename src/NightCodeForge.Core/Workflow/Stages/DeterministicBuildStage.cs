@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 
@@ -31,6 +32,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
     private readonly string _buildCommand;
     private readonly IWorkspaceRepository? _workspaceRepository;
     private readonly IGlobalOptimizationSettingsService? _globalOptimizationSettings;
+    private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
 
     public string StageId { get; }
     public string DisplayName { get; }
@@ -43,7 +45,18 @@ public partial class DeterministicBuildStage : IWorkflowStage
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, null, null)
+        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, null, null, NoOpMachineRoutingOverrideProvider.Instance)
+    {
+    }
+
+    public DeterministicBuildStage(
+        IExecutionEnvironmentProvider envProvider,
+        ILlmModelPreloadService? preloadService,
+        IBackgroundTaskRunner backgroundTaskRunner,
+        ILogger<DeterministicBuildStage> logger,
+        IWorkspaceRepository? workspaceRepository,
+        IGlobalOptimizationSettingsService? globalOptimizationSettings)
+        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, workspaceRepository, globalOptimizationSettings, NoOpMachineRoutingOverrideProvider.Instance)
     {
     }
 
@@ -54,8 +67,9 @@ public partial class DeterministicBuildStage : IWorkflowStage
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger,
         IWorkspaceRepository? workspaceRepository,
-        IGlobalOptimizationSettingsService? globalOptimizationSettings)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, workspaceRepository, globalOptimizationSettings)
+        IGlobalOptimizationSettingsService? globalOptimizationSettings,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
+        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, workspaceRepository, globalOptimizationSettings, routingOverrideProvider)
     {
     }
 
@@ -67,7 +81,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
         string buildCommand,
         string stageId,
         string displayName)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, buildCommand, stageId, displayName, null, null)
+        : this(envProvider, preloadService, backgroundTaskRunner, logger, buildCommand, stageId, displayName, null, null, NoOpMachineRoutingOverrideProvider.Instance)
     {
     }
 
@@ -81,6 +95,21 @@ public partial class DeterministicBuildStage : IWorkflowStage
         string displayName,
         IWorkspaceRepository? workspaceRepository,
         IGlobalOptimizationSettingsService? globalOptimizationSettings)
+        : this(envProvider, preloadService, backgroundTaskRunner, logger, buildCommand, stageId, displayName, workspaceRepository, globalOptimizationSettings, NoOpMachineRoutingOverrideProvider.Instance)
+    {
+    }
+
+    public DeterministicBuildStage(
+        IExecutionEnvironmentProvider envProvider,
+        ILlmModelPreloadService? preloadService,
+        IBackgroundTaskRunner backgroundTaskRunner,
+        ILogger<DeterministicBuildStage> logger,
+        string buildCommand,
+        string stageId,
+        string displayName,
+        IWorkspaceRepository? workspaceRepository,
+        IGlobalOptimizationSettingsService? globalOptimizationSettings,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
     {
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _preloadService = preloadService;
@@ -91,6 +120,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
         DisplayName = !string.IsNullOrWhiteSpace(displayName) ? displayName : DefaultDisplayName;
         _workspaceRepository = workspaceRepository;
         _globalOptimizationSettings = globalOptimizationSettings;
+        _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
     }
 
     public async Task<StageExecutionResult> ExecuteAsync(PipelineContext context, CancellationToken cancellationToken = default)
@@ -180,7 +210,8 @@ public partial class DeterministicBuildStage : IWorkflowStage
             {
                 var modelToPreload = effectiveProfile.ModelName;
                 int? contextIntent = effectiveProfile.ContextWindowTokens is > 0 ? effectiveProfile.ContextWindowTokens : null;
-                string? target = effectiveProfile.RoutingTarget != OllamaRoutingTarget.Auto ? effectiveProfile.RoutingTarget.ToString() : null;
+                var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(effectiveProfile.RoutingTarget, _routingOverrideProvider.CurrentOverride);
+                string? target = effectiveRoutingTarget != OllamaRoutingTarget.Auto ? effectiveRoutingTarget.ToString() : null;
 
                 var preloadOptions = new ModelPreloadOptions(
                     KeepAliveSeconds: null,

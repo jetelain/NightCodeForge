@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -34,6 +35,7 @@ public class TaskFileResolverTests : BunitContext
                 var real = new TaskMarkdownSyncService(
                     new Mock<IServiceScopeFactory>().Object,
                     _pathResolverMock.Object,
+                    StaticActiveInstanceOwnershipStore.Instance,
                     NullLogger<TaskMarkdownSyncService>.Instance);
                 return real.ParseMarkdown(content, null);
             });

@@ -991,6 +991,9 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Property<int?>("TestTimeoutSeconds")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid>("Uid")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("UseWslForContainers")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -1001,6 +1004,9 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Uid")
+                        .IsUnique();
 
                     b.ToTable("Workspaces");
                 });

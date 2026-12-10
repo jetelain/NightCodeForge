@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -50,6 +51,7 @@ public class GitHubTaskMirrorServiceTests
         _deviceAuthMock.Object,
         _streamerMock.Object,
         _telemetryMock.Object,
+        StaticActiveInstanceOwnershipStore.Instance,
         Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
         NullLogger<GitHubTaskMirrorService>.Instance);
 
@@ -95,18 +97,20 @@ public class GitHubTaskMirrorServiceTests
     [Fact]
     public void Constructor_WhenAnyDependencyIsNull_ThrowsArgumentNullException()
     {
+        var ownership = StaticActiveInstanceOwnershipStore.Instance;
         var sec = Options.Create(new SecurityOptions());
         var logger = NullLogger<GitHubTaskMirrorService>.Instance;
 
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(null!, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, null!, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, null!, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, null!, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, null!, _streamerMock.Object, _telemetryMock.Object, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, null!, _telemetryMock.Object, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, null!, sec, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, null!, logger));
-        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, sec, null!));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(null!, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, null!, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, null!, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, null!, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, null!, _streamerMock.Object, _telemetryMock.Object, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, null!, _telemetryMock.Object, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, null!, ownership, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, null!, sec, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, ownership, null!, logger));
+        Assert.Throws<ArgumentNullException>(() => new GitHubTaskMirrorService(_taskRepoMock.Object, _depStoreMock.Object, _gitHubClientMock.Object, _tokenStoreMock.Object, _deviceAuthMock.Object, _streamerMock.Object, _telemetryMock.Object, ownership, sec, null!));
     }
 
     [Fact]

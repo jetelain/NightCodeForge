@@ -2,10 +2,13 @@ using Hangfire;
 using Hangfire.Storage.SQLite;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Infrastructure.Handoff;
 
 namespace NightCodeForge.Infrastructure.BackgroundJobs;
 
@@ -68,6 +71,7 @@ public static class HangfireConfigurationExtensions
         });
 
         services.AddScoped<ITaskJobQueue, HangfireTaskJobQueue>();
+        services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceActivityProbe, HangfireInferenceActivityProbe>());
 
         return services;
     }

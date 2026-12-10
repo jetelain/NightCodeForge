@@ -22,6 +22,7 @@ using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
@@ -59,6 +60,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
     private readonly ILogger<IdeationConversationCoordinator> _logger;
     private readonly TimeProvider _timeProvider;
     private readonly IAgentMemoryTurnTracker _memoryTracker;
+    private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
 
     private readonly object _registryGate = new();
     private readonly ConcurrentDictionary<int, WarmIdeationSession> _sessions = new();
@@ -83,9 +85,11 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<IdeationConversationCoordinator> logger,
         TimeProvider timeProvider,
-        IAgentMemoryTurnTracker memoryTracker)
+        IAgentMemoryTurnTracker memoryTracker,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
     {
         _memoryTracker = memoryTracker ?? throw new ArgumentNullException(nameof(memoryTracker));
+        _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
         _transcriptService = transcriptService ?? throw new ArgumentNullException(nameof(transcriptService));
@@ -924,6 +928,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 session.OptionsDirty = true;
             }
 
+            if (session.HarnessSetup != null && session.LastRoutingOverride != _routingOverrideProvider.CurrentOverride)
+            {
+                session.ConfigGeneration++;
+                session.OptionsDirty = true;
+            }
+
             if (session.HarnessSetup != null && !session.OptionsDirty && (!session.ContextDirty || hasHistory))
             {
                 return Task.CompletedTask;
@@ -1172,6 +1182,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 session.LastFrictionHotspotsDigest = hotspotsDigest;
                 session.LastWorkspaceMemory = promptContext.WorkspaceMemory;
                 session.LastMemoryCatalog = promptContext.MemoryCatalog;
+                session.LastRoutingOverride = _routingOverrideProvider.CurrentOverride;
                 session.OptionsDirty = false;
                 session.ContextDirty = false;
             }
@@ -1466,8 +1477,9 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         int contextIntentTokens = effectiveProfile.ContextWindowTokens is > 0
             ? effectiveProfile.ContextWindowTokens.Value
             : IdeationDefaultContextIntentTokens;
-        string? target = effectiveProfile.RoutingTarget != OllamaRoutingTarget.Auto
-            ? effectiveProfile.RoutingTarget.ToString()
+        var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(effectiveProfile.RoutingTarget, _routingOverrideProvider.CurrentOverride);
+        string? target = effectiveRoutingTarget != OllamaRoutingTarget.Auto
+            ? effectiveRoutingTarget.ToString()
             : null;
 
         var preloadSignature = $"{modelName.Trim()}|{target ?? "Auto"}|{contextIntentTokens}";
@@ -2652,6 +2664,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
         lock (session.StateGate)
         {
+            if (session.HarnessSetup != null && session.LastRoutingOverride != _routingOverrideProvider.CurrentOverride)
+            {
+                session.ConfigGeneration++;
+                session.OptionsDirty = true;
+            }
+
             if (session.HarnessSetup == null || session.OptionsDirty)
             {
                 needsBuild = true;
@@ -2685,6 +2703,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
         lock (session.StateGate)
         {
+            if (session.HarnessSetup != null && session.LastRoutingOverride != _routingOverrideProvider.CurrentOverride)
+            {
+                session.ConfigGeneration++;
+                session.OptionsDirty = true;
+            }
+
             needsBuild = session.HarnessSetup == null || session.OptionsDirty;
             targetGeneration = session.ConfigGeneration;
             targetOptions = session.Options;

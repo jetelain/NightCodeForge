@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using Xunit;
@@ -895,7 +896,7 @@ public class StreamingIdleWatchdogIntegrationTests
             TimeProvider timeProvider,
             IOptions<LlmRetryPolicyOptions> retryOptions,
             NightCodeForge.Core.Streaming.IAgentActivityStreamer activityStreamer)
-            : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
+            : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, NoOpMachineRoutingOverrideProvider.Instance)
         {
             _rawClient = rawClient;
         }

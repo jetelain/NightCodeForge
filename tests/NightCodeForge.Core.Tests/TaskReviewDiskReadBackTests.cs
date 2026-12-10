@@ -3,6 +3,7 @@ using Moq;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -139,6 +140,7 @@ public class TaskReviewDiskReadBackTests : IDisposable
         var syncService = new TaskMarkdownSyncService(
             syncSp.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(),
             new Mock<IWorkspacePathResolver>().Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskMarkdownSyncService>.Instance);
 
         var harness = new TestHarness();

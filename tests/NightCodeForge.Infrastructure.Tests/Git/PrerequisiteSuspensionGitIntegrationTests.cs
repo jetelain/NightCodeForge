@@ -6,6 +6,7 @@ using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -152,6 +153,7 @@ public class PrerequisiteSuspensionGitIntegrationTests : IDisposable
         var syncService = new TaskMarkdownSyncService(
             syncServices.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             pathResolverMock.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<TaskMarkdownSyncService>.Instance);
 
         var cleanupContainerCalls = 0;

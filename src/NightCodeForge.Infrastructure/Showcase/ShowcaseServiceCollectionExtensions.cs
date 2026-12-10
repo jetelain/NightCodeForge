@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NightCodeForge.Core.Concurrency;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Showcase;
@@ -29,6 +30,15 @@ public static class ShowcaseServiceCollectionExtensions
 
         services.RemoveAll<IShowcaseOverlayProvider>();
         services.AddSingleton(overlayProvider);
+
+        services.RemoveAll<IMachineBindingsStore>();
+        services.AddSingleton<IMachineBindingsStore, ShowcaseMachineBindingsStore>();
+
+        services.RemoveAll<IMachineRoutingOverrideProvider>();
+        services.AddSingleton<IMachineRoutingOverrideProvider>(sp => sp.GetRequiredService<IMachineBindingsStore>());
+
+        services.RemoveAll<IInstanceOwnershipStore>();
+        services.AddSingleton<IInstanceOwnershipStore, ShowcaseInstanceOwnershipStore>();
 
         services.RemoveAll<IOperationsControlService>();
         services.AddSingleton<IOperationsControlService, ShowcaseOperationsControlService>();

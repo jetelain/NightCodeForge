@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Infrastructure.Inference;
@@ -31,6 +32,7 @@ public class OllamaRouterModelPreloadServiceTests
             _streamerMock.Object,
             _telemetryMock.Object,
             _options,
+            NoOpMachineRoutingOverrideProvider.Instance,
             NullLogger<OllamaRouterModelPreloadService>.Instance);
     }
 

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Pmad.LocalApi.Security;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -15,6 +16,7 @@ using NightCodeForge.Infrastructure.BackgroundJobs;
 using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Data.Repositories;
 using NightCodeForge.Infrastructure.Git;
+using NightCodeForge.Infrastructure.Handoff;
 using NightCodeForge.Infrastructure.Resilience;
 using Pmad.Markitdown;
 
@@ -43,8 +45,28 @@ public static class ServiceCollectionExtensions
         services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
 
         // 2. Repositories & Stores
+        services.TryAddSingleton<IMachineBindingsStore>(sp =>
+        {
+            var contentRootPath = sp.GetService<IHostEnvironment>()?.ContentRootPath ?? AppContext.BaseDirectory;
+            return new FileMachineBindingsStore(
+                contentRootPath,
+                sp.GetRequiredService<ILogger<FileMachineBindingsStore>>());
+        });
+        services.TryAddSingleton<IMachineRoutingOverrideProvider>(sp => sp.GetRequiredService<IMachineBindingsStore>());
+        services.TryAddSingleton<IInstanceOwnershipStore>(sp =>
+        {
+            var contentRootPath = sp.GetService<IHostEnvironment>()?.ContentRootPath ?? AppContext.BaseDirectory;
+            return new FileInstanceOwnershipStore(
+                contentRootPath,
+                sp.GetRequiredService<ILogger<FileInstanceOwnershipStore>>());
+        });
+
         services.TryAddScoped<ITaskRepository, EfCoreTaskRepository>();
-        services.TryAddScoped<IWorkspaceRepository, EfCoreWorkspaceRepository>();
+        services.TryAddScoped<EfCoreWorkspaceRepository>();
+        services.TryAddScoped<IWorkspaceRepository>(sp => new MachineBindingSyncingWorkspaceRepository(
+            sp.GetRequiredService<EfCoreWorkspaceRepository>(),
+            sp.GetRequiredService<IMachineBindingsStore>(),
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddScoped<IWorkflowRepository, EfCoreWorkflowRepository>();
         services.TryAddScoped<ITaskDependencyStore, EfCoreTaskDependencyStore>();
         services.TryAddScoped<ITaskAttachmentRepository, EfCoreTaskAttachmentRepository>();
@@ -95,6 +117,7 @@ public static class ServiceCollectionExtensions
             new TaskMarkdownSyncService(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<IWorkspacePathResolver>(),
+                sp.GetRequiredService<IInstanceOwnershipStore>(),
                 sp.GetRequiredService<ILogger<TaskMarkdownSyncService>>()));
 
         // 9. Deterministic Quality Gate Stages
@@ -142,6 +165,20 @@ public static class ServiceCollectionExtensions
             FilterHiddenText = true
         }));
         services.TryAddScoped<IAttachmentIntakeService, AttachmentIntakeService>();
+
+        // 14. Handoff Mode Core & Bundle Engine
+        services.TryAddSingleton<IOperationsPauseProbe, OperationsControlPauseProbe>();
+        services.TryAddSingleton<IHangfireInferenceActivityProbe>(NoOpHangfireInferenceActivityProbe.Instance);
+        services.TryAddSingleton<IIdeationActivityProbe>(NoOpIdeationActivityProbe.Instance);
+        services.TryAddSingleton<ISqliteSnapshotService, SqliteSnapshotService>();
+        services.TryAddSingleton<ITargetDatabaseClassifier, TargetDatabaseClassifier>();
+        services.TryAddSingleton<IHandoffWslPreflightVerifier, HandoffWslPreflightVerifier>();
+        services.TryAddScoped<IHandoffPreflightService, HandoffPreflightService>();
+        services.TryAddScoped<IHandoffBindingResolver, HandoffBindingResolver>();
+        services.TryAddScoped<HandoffGitWorkspaceEngine>();
+        services.TryAddScoped<IHandoffDatabaseApplier, HandoffDatabaseApplier>();
+        services.TryAddScoped<HandoffBundleStorageDependencies>();
+        services.TryAddScoped<IHandoffBundleEngine, HandoffBundleEngine>();
 
         return services;
     }

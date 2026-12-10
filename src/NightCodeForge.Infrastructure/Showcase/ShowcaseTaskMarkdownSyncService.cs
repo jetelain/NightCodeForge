@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
 
@@ -26,7 +27,7 @@ public sealed class ShowcaseTaskMarkdownSyncService : ITaskMarkdownSyncService
         ArgumentNullException.ThrowIfNull(pathResolver);
         ArgumentNullException.ThrowIfNull(innerLogger);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _pureFormatter = new TaskMarkdownSyncService(scopeFactory, pathResolver, innerLogger);
+        _pureFormatter = new TaskMarkdownSyncService(scopeFactory, pathResolver, StaticActiveInstanceOwnershipStore.Instance, innerLogger);
     }
 
     public ShowcaseTaskMarkdownSyncService(

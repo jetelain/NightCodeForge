@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -39,6 +40,7 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
     private readonly IGitHubDeviceAuthService _authService;
     private readonly ITriageService _triageService;
     private readonly IOperationsControlService _operationsControlService;
+    private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly SecurityOptions _securityOptions;
     private readonly ILogger<GitHubIssueSyncService> _logger;
 
@@ -50,6 +52,7 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
         IGitHubDeviceAuthService authService,
         ITriageService triageService,
         IOperationsControlService operationsControlService,
+        IInstanceOwnershipStore ownershipStore,
         IOptions<SecurityOptions> securityOptions,
         ILogger<GitHubIssueSyncService> logger)
     {
@@ -60,6 +63,7 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
         _authService = authService ?? throw new ArgumentNullException(nameof(authService));
         _triageService = triageService ?? throw new ArgumentNullException(nameof(triageService));
         _operationsControlService = operationsControlService ?? throw new ArgumentNullException(nameof(operationsControlService));
+        _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         ArgumentNullException.ThrowIfNull(securityOptions);
         _securityOptions = securityOptions.Value ?? throw new ArgumentNullException(nameof(securityOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -241,6 +245,12 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
 
     private bool ShouldSkipSync(string operationName)
     {
+        if (_ownershipStore.IsStandby)
+        {
+            _logger.LogDebug("Skipping {Operation}: instance is in Standby mode.", operationName);
+            return true;
+        }
+
         if (_securityOptions.AirGappedMode)
         {
             _logger.LogDebug("Skipping {Operation}: platform is running in AirGappedMode.", operationName);

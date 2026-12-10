@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -51,6 +52,7 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
     private readonly IGitHubDeviceAuthService _deviceAuthService;
     private readonly IAgentActivityStreamer _activityStreamer;
     private readonly IOperationsTelemetryService _telemetryService;
+    private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly SecurityOptions _securityOptions;
     private readonly ILogger<GitHubTaskMirrorService> _logger;
 
@@ -62,6 +64,7 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         IGitHubDeviceAuthService deviceAuthService,
         IAgentActivityStreamer activityStreamer,
         IOperationsTelemetryService telemetryService,
+        IInstanceOwnershipStore ownershipStore,
         IOptions<SecurityOptions> securityOptions,
         ILogger<GitHubTaskMirrorService> logger)
     {
@@ -72,6 +75,7 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         _deviceAuthService = deviceAuthService ?? throw new ArgumentNullException(nameof(deviceAuthService));
         _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         ArgumentNullException.ThrowIfNull(securityOptions);
         _securityOptions = securityOptions.Value ?? throw new ArgumentNullException(nameof(securityOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -694,6 +698,12 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         ArgumentNullException.ThrowIfNull(workspace);
         ArgumentNullException.ThrowIfNull(closeExternallyMergedTaskAsync);
 
+        if (_ownershipStore.IsStandby)
+        {
+            _logger.LogDebug("Skipping GitHub PR merge sync for workspace #{WorkspaceId}: instance is in Standby mode.", workspace.Id);
+            return Array.Empty<int>();
+        }
+
         if (!TryGetConfiguredRepo(workspace, out var settings, out var owner, out var repo) ||
             !settings.PullRequestDeliveryEnabled ||
             !settings.CloseTaskOnPrMerge)
@@ -794,7 +804,8 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         out string owner,
         out string repo)
     {
-        if (_securityOptions.AirGappedMode ||
+        if (_ownershipStore.IsStandby ||
+            _securityOptions.AirGappedMode ||
             workspace.GitHubSettings is not { Enabled: true } configured ||
             string.IsNullOrWhiteSpace(configured.RepositoryOwner) ||
             string.IsNullOrWhiteSpace(configured.RepositoryName))

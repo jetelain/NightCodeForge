@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -239,6 +240,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             authService.Object,
             triageService.Object,
             control.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = false }),
             NullLogger<GitHubIssueSyncService>.Instance);
 
@@ -375,6 +377,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             authService.Object,
             new InMemoryAgentActivityStreamer(),
             Mock.Of<IOperationsTelemetryService>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = false }),
             NullLogger<GitHubTaskMirrorService>.Instance);
 
@@ -461,6 +464,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             authService.Object,
             new InMemoryAgentActivityStreamer(),
             Mock.Of<IOperationsTelemetryService>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = false }),
             NullLogger<GitHubTaskMirrorService>.Instance);
 

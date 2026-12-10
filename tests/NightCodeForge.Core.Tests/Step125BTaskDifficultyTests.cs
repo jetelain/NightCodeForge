@@ -6,6 +6,7 @@ using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -142,6 +143,7 @@ public class Step125BTaskDifficultyTests : IDisposable
         return new TaskMarkdownSyncService(
             sp.GetRequiredService<IServiceScopeFactory>(),
             new Mock<IWorkspacePathResolver>().Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<TaskMarkdownSyncService>.Instance);
     }
 

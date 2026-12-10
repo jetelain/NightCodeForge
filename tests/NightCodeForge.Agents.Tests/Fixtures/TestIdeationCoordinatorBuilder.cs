@@ -17,6 +17,7 @@ using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -65,6 +66,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
     public ILogger<HarnessAgentFactory> HarnessAgentLogger { get; set; } = NullLogger<HarnessAgentFactory>.Instance;
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
     public NoopAgentMemoryTurnTracker MemoryTracker { get; set; } = new();
+    public IMachineRoutingOverrideProvider RoutingOverrideProvider { get; set; } = NoOpMachineRoutingOverrideProvider.Instance;
     public bool ValidateScopesOnBuild { get; set; } = true;
 
     public ServiceProvider? BuiltServiceProvider => _serviceProvider;
@@ -148,6 +150,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
         services.AddSingleton(PreloadService);
         services.AddSingleton(TimeProvider);
         services.AddSingleton<NightCodeForge.Agents.Memory.IAgentMemoryTurnTracker>(MemoryTracker);
+        services.AddSingleton(RoutingOverrideProvider);
         services.AddSingleton<ICliOutputFilterRegistry>(CliOutputFilterRegistry.Default);
         services.AddSingleton(Logger);
         services.AddSingleton(HarnessAgentLogger);

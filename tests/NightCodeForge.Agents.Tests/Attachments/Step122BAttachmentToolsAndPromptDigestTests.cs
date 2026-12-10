@@ -21,6 +21,7 @@ using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Resilience;
@@ -641,7 +642,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             pathResolver,
             new AgentsMdService(),
             Mock.Of<IWorkspaceSymbolService>(),
-            new TaskMarkdownSyncService(serviceProvider.GetRequiredService<IServiceScopeFactory>(), pathResolver, NullLogger<TaskMarkdownSyncService>.Instance),
+            new TaskMarkdownSyncService(serviceProvider.GetRequiredService<IServiceScopeFactory>(), pathResolver, StaticActiveInstanceOwnershipStore.Instance, NullLogger<TaskMarkdownSyncService>.Instance),
             backlogContext,
             new TranscriptAnalysisService(),
             new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NullLogger<AgentWorkspaceContextService>.Instance);
@@ -1373,6 +1374,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             new TaskMarkdownSyncService(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<IWorkspacePathResolver>(),
+                StaticActiveInstanceOwnershipStore.Instance,
                 NullLogger<TaskMarkdownSyncService>.Instance));
         services.AddSingleton<IWorkspaceLockProvider, WorkspaceLockProvider>();
         services.AddSingleton<IAgentActivityStreamer>(Mock.Of<IAgentActivityStreamer>());

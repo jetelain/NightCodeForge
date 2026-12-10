@@ -16,6 +16,7 @@ using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
@@ -76,6 +77,7 @@ public static class ServiceCollectionExtensions
 
         // 4. Ideation & Triage Services
         services.TryAddSingleton<IIdeationConversationCoordinator, IdeationConversationCoordinator>();
+        services.Replace(ServiceDescriptor.Singleton<IIdeationActivityProbe, IdeationCoordinatorActivityProbe>());
         services.TryAddScoped<NightCodeForge.Core.Workflow.ITriageService, NightCodeForge.Agents.Triage.TriageService>();
 
         // 5. Agent Harnesses
@@ -103,6 +105,7 @@ public static class ServiceCollectionExtensions
 
         // 7. Local LLM Chat Client & Factory (Ollama / OllamaRouter via OllamaSharp with tuned timeout)
         services.AddMemoryCache();
+        services.TryAddSingleton<IMachineRoutingOverrideProvider>(NoOpMachineRoutingOverrideProvider.Instance);
         services.TryAddSingleton<ILlmContextWindowCache, NightCodeForge.Infrastructure.Inference.LlmContextWindowCache>();
         services.TryAddSingleton<IOpenAiModelAllowlistCache, NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache>();
         services.TryAddSingleton<IOpenAiCallCostCalculator, OpenAiCallCostCalculator>();

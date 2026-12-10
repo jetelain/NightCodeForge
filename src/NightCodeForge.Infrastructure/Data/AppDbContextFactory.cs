@@ -29,6 +29,12 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>, ID
         return new AppDbContext(_options);
     }
 
+    public Task<AppDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(CreateDbContext());
+    }
+
     public AppDbContext CreateDbContext(string[] args)
     {
         var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();

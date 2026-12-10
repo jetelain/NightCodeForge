@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
@@ -31,6 +32,7 @@ public static class InferenceServiceCollectionExtensions
         services.AddOptions<LlmEndpointOptions>();
         services.AddMemoryCache();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IMachineRoutingOverrideProvider>(NoOpMachineRoutingOverrideProvider.Instance);
         services.TryAddSingleton<ILlmContextWindowCache, LlmContextWindowCache>();
         services.TryAddSingleton<IOpenAiModelAllowlistCache, OpenAiModelAllowlistCache>();
         services.TryAddSingleton<IOpenAiCallCostCalculator, OpenAiCallCostCalculator>();

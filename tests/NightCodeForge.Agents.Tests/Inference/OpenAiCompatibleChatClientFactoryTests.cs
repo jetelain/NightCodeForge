@@ -10,6 +10,7 @@ using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
@@ -102,6 +103,7 @@ public class OpenAiCompatibleChatClientFactoryTests
             TimeProvider.System,
             _retryOptions,
             _activityStreamer,
+            NoOpMachineRoutingOverrideProvider.Instance,
             new OpenAiChatClientDependencies(
                 cache,
                 new OpenAiDefaultModelSelector(),

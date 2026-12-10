@@ -8,6 +8,7 @@ using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Streaming;
@@ -199,7 +200,7 @@ public class LlmCorrelationHeadersTests
             TimeProvider timeProvider,
             IOptions<LlmRetryPolicyOptions> retryOptions,
             IAgentActivityStreamer activityStreamer)
-            : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
+            : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, NoOpMachineRoutingOverrideProvider.Instance)
         {
         }
 

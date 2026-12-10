@@ -34,4 +34,5 @@ public interface ITaskMarkdownSyncService : IDisposable
         => ArchiveOrCleanupTaskFileAsync(task, workspacePath, archive, cancellationToken);
     void StartWatching(int workspaceId, string workspacePath);
     void StopWatching(int workspaceId);
+    void StopAllWatching() { }
 }

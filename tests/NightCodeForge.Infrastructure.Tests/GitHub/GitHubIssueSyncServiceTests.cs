@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -430,6 +431,7 @@ public sealed class GitHubIssueSyncServiceTests : IDisposable
         var markdownSync = new TaskMarkdownSyncService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
             pathResolverMock.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<TaskMarkdownSyncService>.Instance);
 
         var workspace = await workspaceRepo.CreateAsync(new Workspace
@@ -512,6 +514,7 @@ public sealed class GitHubIssueSyncServiceTests : IDisposable
             Mock.Of<IGitHubDeviceAuthService>(),
             triageServiceMock.Object,
             opsMock.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = false }),
             NullLogger<GitHubIssueSyncService>.Instance);
 
@@ -1025,6 +1028,7 @@ public sealed class GitHubIssueSyncServiceTests : IDisposable
             authServiceMock.Object,
             triageServiceMock.Object,
             opsControlMock.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
             NullLogger<GitHubIssueSyncService>.Instance);
 

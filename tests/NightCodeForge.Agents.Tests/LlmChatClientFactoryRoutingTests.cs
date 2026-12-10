@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
@@ -36,13 +37,13 @@ public class LlmChatClientFactoryRoutingTests
         Microsoft.Extensions.Options.Options.Create(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-        new InMemoryAgentActivityStreamer());
+        new InMemoryAgentActivityStreamer(), NoOpMachineRoutingOverrideProvider.Instance);
 
     private static StandaloneOllamaChatClientFactory StandaloneFactory() => new(
         Microsoft.Extensions.Options.Options.Create(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-        new InMemoryAgentActivityStreamer());
+        new InMemoryAgentActivityStreamer(), NoOpMachineRoutingOverrideProvider.Instance);
 
     private static HttpRequestMessage Capture(Action<HttpClient> configure, OllamaRoutingTarget target, string? sessionId, bool router)
     {

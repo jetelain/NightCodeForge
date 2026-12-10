@@ -11,6 +11,7 @@ using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -1243,6 +1244,7 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
         var realSyncService = new TaskMarkdownSyncService(
             syncSp.GetRequiredService<IServiceScopeFactory>(),
             harness.PathResolver,
+            StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<TaskMarkdownSyncService>.Instance);
 
         var visionMock = new Mock<IVisionCapabilityUiService>();

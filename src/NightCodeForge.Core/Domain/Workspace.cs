@@ -16,6 +16,7 @@ public enum GlobalSkillsInjectionMode
 public class Workspace
 {
     public int Id { get; set; }
+    public Guid Uid { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
     public string? Emoji { get; set; }
     public string? ColorCode { get; set; }

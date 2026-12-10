@@ -83,7 +83,7 @@ public class DatabaseMigrationTests : IDisposable
             historyRows.Add((reader.GetString(0), reader.GetString(1)));
         }
 
-        Assert.Equal(15, historyRows.Count);
+        Assert.Equal(16, historyRows.Count);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.InitialCreateMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddAgentProfileContextWindowTokensMigrationId);
@@ -99,6 +99,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddTaskDifficultyAndProfileDifficultyOverridesMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddTaskAttachmentsAndLinksMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.DropAgentProfileMaxOutputTokensMigrationId);
+        Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddWorkspaceUidMigrationId);
 
         using var colCmd = _inMemoryConnection.CreateCommand();
         colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
@@ -266,7 +267,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Null(ex);
 
         var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(15, appliedMigrations.Count);
+        Assert.Equal(16, appliedMigrations.Count);
         Assert.Contains(AppDbContext.InitialCreateMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddAgentProfileContextWindowTokensMigrationId, appliedMigrations);
@@ -282,6 +283,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(AppDbContext.AddTaskDifficultyAndProfileDifficultyOverridesMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddTaskAttachmentsAndLinksMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.DropAgentProfileMaxOutputTokensMigrationId, appliedMigrations);
+        Assert.Contains(AppDbContext.AddWorkspaceUidMigrationId, appliedMigrations);
     }
 
     [Fact]

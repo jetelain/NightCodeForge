@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -48,6 +49,7 @@ public class TaskSyncVersionAndInterruptionTests : IDisposable
         return new TaskMarkdownSyncService(
             sp.GetRequiredService<IServiceScopeFactory>(),
             new Mock<IWorkspacePathResolver>().Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<TaskMarkdownSyncService>.Instance);
     }
 

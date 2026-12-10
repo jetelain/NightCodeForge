@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Crucible;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Streaming;
@@ -499,7 +500,8 @@ public class CrucibleTransientRetryTests : IDisposable
             opsControlMock.Object,
             TimeProvider.System,
             Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-            streamer);
+            streamer,
+            NoOpMachineRoutingOverrideProvider.Instance);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
         request.Headers.Add(NightCodeForge.Agents.Inference.LlmCorrelationHeaders.TaskId, "101");

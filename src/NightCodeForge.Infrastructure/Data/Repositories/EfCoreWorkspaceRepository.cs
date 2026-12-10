@@ -27,6 +27,22 @@ public class EfCoreWorkspaceRepository : IWorkspaceRepository
             .FirstOrDefaultAsync(w => w.Id == id, cancellationToken);
     }
 
+    public async Task<Workspace?> GetByUidAsync(Guid uid, CancellationToken cancellationToken = default)
+    {
+        if (uid == Guid.Empty)
+        {
+            return null;
+        }
+
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Workspaces
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(w => w.AgentProfiles)
+            .Include(w => w.Tasks)
+            .FirstOrDefaultAsync(w => w.Uid == uid, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<Workspace>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
@@ -38,6 +54,12 @@ public class EfCoreWorkspaceRepository : IWorkspaceRepository
 
     public async Task<Workspace> CreateAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(workspace);
+        if (workspace.Uid == Guid.Empty)
+        {
+            workspace.Uid = Guid.NewGuid();
+        }
+
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         context.Workspaces.Add(workspace);
         await context.SaveChangesAsync(cancellationToken);
@@ -52,10 +74,17 @@ public class EfCoreWorkspaceRepository : IWorkspaceRepository
         var existing = await context.Workspaces.FindAsync(new object[] { workspace.Id }, cancellationToken);
         if (existing != null)
         {
+            var originalUid = existing.Uid;
+            var persistedUid = originalUid != Guid.Empty
+                ? originalUid
+                : (workspace.Uid != Guid.Empty ? workspace.Uid : Guid.NewGuid());
             var existingSettings = existing.GitHubSettings;
             var incomingSettings = workspace.GitHubSettings ?? new GitHubIntegrationSettings();
             var existingTriagedNumbers = existingSettings?.TriagedIssueNumbers;
             context.Entry(existing).CurrentValues.SetValues(workspace);
+            existing.Uid = persistedUid;
+            workspace.Uid = persistedUid;
+            context.Entry(existing).Property(w => w.Uid).IsModified = persistedUid != originalUid;
             if (!GitHubIntegrationSettings.HasRepositoryChanged(existingSettings, incomingSettings))
             {
                 incomingSettings.MergeTriagedIssueNumbers(existingTriagedNumbers);
@@ -71,6 +100,11 @@ public class EfCoreWorkspaceRepository : IWorkspaceRepository
         }
         else
         {
+            if (workspace.Uid == Guid.Empty)
+            {
+                workspace.Uid = Guid.NewGuid();
+            }
+
             context.Workspaces.Update(workspace);
         }
 

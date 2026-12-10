@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -54,6 +55,7 @@ public class OperationsControlServiceTests
             _cancellationManagerMock.Object,
             scopeFactory ?? _scopeFactory,
             Options.Create(options ?? new OperationsControlOptions()),
+            StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<OperationsControlService>.Instance);
     }
 

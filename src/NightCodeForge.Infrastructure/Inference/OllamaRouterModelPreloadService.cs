@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Streaming;
 
@@ -19,6 +20,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
     private readonly IOperationsControlService _operationsControlService;
     private readonly IAgentActivityStreamer _streamer;
     private readonly IOperationsTelemetryService _telemetryService;
+    private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
     private readonly ILogger<OllamaRouterModelPreloadService> _logger;
 
     public OllamaRouterModelPreloadService(
@@ -27,12 +29,14 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         IAgentActivityStreamer streamer,
         IOperationsTelemetryService telemetryService,
         IOptions<LlmEndpointOptions> options,
+        IMachineRoutingOverrideProvider routingOverrideProvider,
         ILogger<OllamaRouterModelPreloadService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _operationsControlService = operationsControlService ?? throw new ArgumentNullException(nameof(operationsControlService));
         _streamer = streamer ?? throw new ArgumentNullException(nameof(streamer));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         LlmEndpointHttpClient.Configure(httpClient, options);
     }
@@ -54,10 +58,11 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         }
 
         var path = OllamaApiPaths.RouterModelPreload(modelName);
+        var effectiveTarget = MachineRoutingOverrideResolver.TryApplyToTargetString(options?.Target, _routingOverrideProvider.CurrentOverride);
 
         _telemetryService.RecordModelPreload(new ModelPreloadTelemetryRecord(
             Model: modelName,
-            SelectedTarget: options?.Target,
+            SelectedTarget: effectiveTarget,
             Success: false,
             NumCtx: options?.ContextIntentTokens,
             KeepAliveSeconds: options?.KeepAliveSeconds,
@@ -70,7 +75,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         {
             KeepAliveSeconds = options?.KeepAliveSeconds,
             ContextIntentTokens = options?.ContextIntentTokens,
-            Target = options?.Target
+            Target = effectiveTarget
         };
 
         var sw = Stopwatch.StartNew();
@@ -93,7 +98,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
                 {
                     KeepAliveSeconds = options.KeepAliveSeconds,
                     ContextIntentTokens = null,
-                    Target = options.Target
+                    Target = effectiveTarget
                 };
 
                 response.Dispose();
@@ -149,7 +154,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
             sw.Stop();
             _telemetryService.RecordModelPreload(new ModelPreloadTelemetryRecord(
                 Model: modelName,
-                SelectedTarget: options?.Target,
+                SelectedTarget: effectiveTarget,
                 Success: false,
                 NumCtx: effectiveContextIntent,
                 KeepAliveSeconds: options?.KeepAliveSeconds,
@@ -167,7 +172,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
             var failResult = new ModelPreloadResult(
                 Success: false,
                 Model: modelName,
-                SelectedTarget: options?.Target,
+                SelectedTarget: effectiveTarget,
                 LoadAccepted: false,
                 PreloadDurationMs: sw.ElapsedMilliseconds,
                 Reason: ex.Message);

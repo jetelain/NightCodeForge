@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
@@ -25,6 +26,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     protected readonly TimeProvider _timeProvider;
     protected readonly IOptions<LlmRetryPolicyOptions> _retryOptions;
     protected readonly IAgentActivityStreamer _activityStreamer;
+    protected readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
     private readonly ConcurrentDictionary<string, IChatClient> _clientCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly SocketsHttpHandler _sharedSocketsHandler;
     private long _cacheGeneration;
@@ -37,7 +39,8 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         IOperationsControlService operationsControlService,
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
-        IAgentActivityStreamer activityStreamer)
+        IAgentActivityStreamer activityStreamer,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
@@ -46,8 +49,10 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _retryOptions = retryOptions ?? throw new ArgumentNullException(nameof(retryOptions));
         _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
+        _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
 
         _sharedSocketsHandler = OllamaHttpConstants.CreateSocketsHttpHandler();
+        _routingOverrideProvider.RoutingOverrideChanged += OnRoutingOverrideChanged;
     }
 
     public IChatClient CreateClient(string? modelId = null) =>
@@ -66,16 +71,17 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     {
         var options = _options.Value;
         var effectiveModel = ResolveEffectiveModelId(modelId, options);
+        var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(routingTarget, _routingOverrideProvider.CurrentOverride);
 
         // Session-bound clients are not cached: session ids are unbounded (one per task stage).
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
-            return BuildClient(options, effectiveModel, routingTarget, sessionId);
+            return BuildClient(options, effectiveModel, effectiveRoutingTarget, sessionId);
         }
 
         var generation = Volatile.Read(ref _cacheGeneration);
-        var cacheKey = $"{generation}:{effectiveModel}:{routingTarget}";
-        var client = _clientCache.GetOrAdd(cacheKey, _ => BuildClient(options, effectiveModel, routingTarget, null));
+        var cacheKey = $"{generation}:{effectiveModel}:{effectiveRoutingTarget}";
+        var client = _clientCache.GetOrAdd(cacheKey, _ => BuildClient(options, effectiveModel, effectiveRoutingTarget, null));
         if (Volatile.Read(ref _cacheGeneration) != generation)
         {
             _clientCache.TryRemove(cacheKey, out _);
@@ -297,6 +303,8 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         string? sessionId,
         SocketsHttpHandler socketsHandler);
 
+    private void OnRoutingOverrideChanged(MachineRoutingTargetOverride _) => InvalidateClientCache();
+
     protected void InvalidateClientCache()
     {
         Interlocked.Increment(ref _cacheGeneration);
@@ -316,6 +324,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 
         if (disposing)
         {
+            _routingOverrideProvider.RoutingOverrideChanged -= OnRoutingOverrideChanged;
             foreach (var client in _clientCache.Values)
             {
                 if (client is IDisposable d)
@@ -341,8 +350,9 @@ public abstract class OllamaChatClientFactoryBase : LlmChatClientFactoryBase
         IOperationsControlService operationsControlService,
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
-        IAgentActivityStreamer activityStreamer)
-        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
+        IAgentActivityStreamer activityStreamer,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
+        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
     {
     }
 
@@ -385,8 +395,9 @@ public sealed class OllamaRouterChatClientFactory : OllamaChatClientFactoryBase
         IOperationsControlService operationsControlService,
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
-        IAgentActivityStreamer activityStreamer)
-        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
+        IAgentActivityStreamer activityStreamer,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
+        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
     {
     }
 
@@ -404,8 +415,9 @@ public sealed class StandaloneOllamaChatClientFactory : OllamaChatClientFactoryB
         IOperationsControlService operationsControlService,
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
-        IAgentActivityStreamer activityStreamer)
-        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
+        IAgentActivityStreamer activityStreamer,
+        IMachineRoutingOverrideProvider routingOverrideProvider)
+        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
     {
     }
 

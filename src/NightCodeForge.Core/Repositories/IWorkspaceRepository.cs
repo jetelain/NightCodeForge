@@ -8,6 +8,7 @@ namespace NightCodeForge.Core.Repositories;
 public interface IWorkspaceRepository
 {
     Task<Workspace?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
+    Task<Workspace?> GetByUidAsync(Guid uid, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Workspace>> GetAllAsync(CancellationToken cancellationToken = default);
     Task<Workspace> CreateAsync(Workspace workspace, CancellationToken cancellationToken = default);
     Task UpdateAsync(Workspace workspace, CancellationToken cancellationToken = default);
@@ -54,6 +55,20 @@ public class InMemoryWorkspaceRepository : IWorkspaceRepository
         }
     }
 
+    public Task<Workspace?> GetByUidAsync(Guid uid, CancellationToken cancellationToken = default)
+    {
+        if (uid == Guid.Empty)
+        {
+            return Task.FromResult<Workspace?>(null);
+        }
+
+        lock (_lock)
+        {
+            var workspace = _workspaces.Values.FirstOrDefault(w => w.Uid == uid);
+            return Task.FromResult<Workspace?>(workspace);
+        }
+    }
+
     public Task<IReadOnlyList<Workspace>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         lock (_lock)
@@ -65,8 +80,14 @@ public class InMemoryWorkspaceRepository : IWorkspaceRepository
 
     public Task<Workspace> CreateAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(workspace);
         lock (_lock)
         {
+            if (workspace.Uid == Guid.Empty)
+            {
+                workspace.Uid = Guid.NewGuid();
+            }
+
             if (workspace.Id <= 0)
             {
                 workspace.Id = _nextId++;
@@ -88,6 +109,9 @@ public class InMemoryWorkspaceRepository : IWorkspaceRepository
         {
             if (_workspaces.TryGetValue(workspace.Id, out var existing))
             {
+                workspace.Uid = existing.Uid != Guid.Empty
+                    ? existing.Uid
+                    : (workspace.Uid != Guid.Empty ? workspace.Uid : Guid.NewGuid());
                 workspace.GitHubSettings ??= new GitHubIntegrationSettings();
                 if (!GitHubIntegrationSettings.HasRepositoryChanged(existing.GitHubSettings, workspace.GitHubSettings))
                 {
@@ -97,6 +121,10 @@ public class InMemoryWorkspaceRepository : IWorkspaceRepository
                 {
                     workspace.GitHubSettings.TriagedIssueNumbers = [];
                 }
+            }
+            else if (workspace.Uid == Guid.Empty)
+            {
+                workspace.Uid = Guid.NewGuid();
             }
 
             _workspaces[workspace.Id] = workspace;

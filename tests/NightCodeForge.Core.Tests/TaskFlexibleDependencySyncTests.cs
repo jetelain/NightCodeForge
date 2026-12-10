@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -44,6 +45,7 @@ public class TaskFlexibleDependencySyncTests : IDisposable
         return new TaskMarkdownSyncService(
             sp.GetRequiredService<IServiceScopeFactory>(),
             new Mock<IWorkspacePathResolver>().Object,
+            StaticActiveInstanceOwnershipStore.Instance,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskMarkdownSyncService>.Instance);
     }
 
