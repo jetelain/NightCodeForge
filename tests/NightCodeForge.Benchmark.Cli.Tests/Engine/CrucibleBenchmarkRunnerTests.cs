@@ -4251,4 +4251,331 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             taskMarkdownBefore: null,
             updatedTaskMarkdown: null));
     }
+
+    [Fact]
+    public void Step1174_ResolveEffectiveMetrics_UsesPrefillDurationMsWithPrimaryAndCapturedFallback()
+    {
+        // 1. Primary prefill duration takes precedence
+        var primary = new AgentRunMetrics(DurationMs: 1_000, PromptTokens: 1_200, CompletionTokens: 100, TotalTokens: 1_300, CachedInputTokens: 200, InferenceDurationMs: 900, PrefillDurationMs: 250);
+        var captured = new AgentRunMetrics(DurationMs: 1_000, PromptTokens: 1_200, CompletionTokens: 100, TotalTokens: 1_300, CachedInputTokens: 200, InferenceDurationMs: 900, PrefillDurationMs: 500);
+        var fromPrimary = CrucibleBenchmarkRunner.ResolveEffectiveMetrics(primary, captured, fallbackAgentDurationMs: 1_500);
+        Assert.NotNull(fromPrimary.InputTokensPerSecond);
+        Assert.Equal(4_000.0, fromPrimary.InputTokensPerSecond!.Value, 2);
+
+        // 2. Falls back to captured prefill duration when primary prefill duration is 0
+        var primaryZeroPrefill = primary with { PrefillDurationMs = 0 };
+        var fallbackFromCaptured = CrucibleBenchmarkRunner.ResolveEffectiveMetrics(primaryZeroPrefill, captured, fallbackAgentDurationMs: 1_500);
+        Assert.NotNull(fallbackFromCaptured.InputTokensPerSecond);
+        Assert.Equal(2_000.0, fallbackFromCaptured.InputTokensPerSecond!.Value, 2);
+
+        // 3. When primary has zero tokens, uses captured metrics and falls back to primary PrefillDurationMs if captured is 0
+        var primaryEmpty = new AgentRunMetrics(DurationMs: 0, PromptTokens: 0, CompletionTokens: 0, TotalTokens: 0, PrefillDurationMs: 200);
+        var capturedZeroPrefill = new AgentRunMetrics(DurationMs: 800, PromptTokens: 1_000, CompletionTokens: 50, TotalTokens: 1_050, CachedInputTokens: 0, PrefillDurationMs: 0);
+        var crossPrefill = CrucibleBenchmarkRunner.ResolveEffectiveMetrics(primaryEmpty, capturedZeroPrefill, fallbackAgentDurationMs: 800);
+        Assert.NotNull(crossPrefill.InputTokensPerSecond);
+        Assert.Equal(5_000.0, crossPrefill.InputTokensPerSecond!.Value, 2);
+
+        // 4. Returns null when PrefillDurationMs is 0 on both or when all input tokens were cached
+        var noPrefill = CrucibleBenchmarkRunner.ResolveEffectiveMetrics(primaryZeroPrefill, capturedZeroPrefill, fallbackAgentDurationMs: 800);
+        Assert.Null(noPrefill.InputTokensPerSecond);
+
+        var fullyCached = primary with { CachedInputTokens = 1_200 };
+        var fullyCachedResolved = CrucibleBenchmarkRunner.ResolveEffectiveMetrics(fullyCached, capturedMetrics: null, fallbackAgentDurationMs: 800);
+        Assert.Null(fullyCachedResolved.InputTokensPerSecond);
+    }
+
+    [Fact]
+    public async Task Step1174_RunAsync_LivePrefillAndCachedTokens_PopulatesResultsJsonAndSummaryMarkdown()
+    {
+        var datasetPath = Path.Combine(_tempDir, "prefill-live.jsonl");
+        await File.WriteAllTextAsync(datasetPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "inst-prefill-1",
+            category = "implementation",
+            language = "csharp",
+            repo = "owner/repo",
+            base_commit = "abc",
+            problem_statement = "Implement feature"
+        }));
+
+        var wks = Path.Combine(_tempDir, "wks-prefill");
+        Directory.CreateDirectory(wks);
+
+        var workspaceMock = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMock.Setup(w => w.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-prefill-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "abc" });
+        workspaceMock.Setup(w => w.ExtractPatchAsync(wks, "abc", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("diff --git a/a.cs b/a.cs\n+x\n");
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Completed(
+                new AgentRunMetrics(
+                    DurationMs: 1_200,
+                    PromptTokens: 2_000,
+                    CompletionTokens: 200,
+                    TotalTokens: 2_200,
+                    CachedInputTokens: 500,
+                    InferenceDurationMs: 800,
+                    PrefillDurationMs: 300),
+                summary: "Implemented."));
+
+        var verifierMock = new Mock<IBenchmarkVerifier>();
+        verifierMock.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), It.IsAny<ExecutionMode>(), It.IsAny<bool>(), It.IsAny<BenchmarkJudgeConfig?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, DeterministicScore = 1.0 });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        registryMock.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harnessMock.Object);
+        var provenanceMock = new Mock<IBenchmarkProvenanceProvider>();
+        provenanceMock.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "deadbeef", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMock.Object,
+            registryMock.Object,
+            verifierMock.Object,
+            provenanceMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var outDir = Path.Combine(_tempDir, "out-prefill");
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "prefill",
+            DatasetPath = datasetPath,
+            OutputDirectory = outDir,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        Assert.Equal(500, result.CachedInputTokens);
+        Assert.NotNull(result.InputTokensPerSecond);
+        Assert.Equal(5_000.0, result.InputTokensPerSecond!.Value, 2);
+
+        var summary = Assert.Single(report.Summaries);
+        Assert.Equal(500, summary.TotalCachedInputTokens);
+        Assert.NotNull(summary.AverageCachedInputTokens);
+        Assert.Equal(500.0, summary.AverageCachedInputTokens!.Value, 2);
+        Assert.NotNull(summary.AverageInputTokensPerSecond);
+        Assert.Equal(5_000.0, summary.AverageInputTokensPerSecond!.Value, 2);
+
+        var resultsJson = await File.ReadAllTextAsync(Path.Combine(outDir, BenchmarkPaths.ResultsFileName));
+        Assert.Contains("\"cached_input_tokens\": 500", resultsJson);
+        Assert.Contains("\"input_tokens_per_second\": 5000", resultsJson);
+
+        var summaryMd = NightCodeForge.Benchmark.Cli.Reporting.BenchmarkReportFormatter.FormatSingleRun(report, NightCodeForge.Benchmark.Cli.Cli.ReportOutputFormat.Markdown);
+        Assert.Contains("Avg Cached In", summaryMd);
+        Assert.Contains("Prefill tok/s", summaryMd);
+        Assert.Contains("500", summaryMd);
+        Assert.Contains("5000.0", summaryMd);
+    }
+
+    [Fact]
+    public async Task Step1174_RunAsync_Step1174ALoopCapAndTurnBudgetFailedAborts_ClassifyAsErrorPreservingDiagnosticsAndMetrics()
+    {
+        var datasetPath = Path.Combine(_tempDir, "step1174a-failures.jsonl");
+        await File.WriteAllLinesAsync(datasetPath,
+        [
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "inst-loop-cap",
+                category = "implementation",
+                language = "csharp",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = "Loop cap test"
+            }),
+            JsonSerializer.Serialize(new
+            {
+                instance_id = "inst-turn-budget",
+                category = "implementation",
+                language = "csharp",
+                repo = "owner/repo",
+                base_commit = "abc",
+                problem_statement = "Turn budget test"
+            })
+        ]);
+
+        var wks1 = Path.Combine(_tempDir, "wks-loop-cap");
+        var wks2 = Path.Combine(_tempDir, "wks-turn-budget");
+        Directory.CreateDirectory(wks1);
+        Directory.CreateDirectory(wks2);
+
+        var workspaceMock = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMock.Setup(w => w.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "inst-loop-cap"), It.IsAny<BenchmarkProblemCategory>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-loop-cap", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks1, BaseCommit = "abc" });
+        workspaceMock.Setup(w => w.ProvisionAsync(It.Is<BenchmarkInstance>(i => i.InstanceId == "inst-turn-budget"), It.IsAny<BenchmarkProblemCategory>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "inst-turn-budget", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks2, BaseCommit = "abc" });
+
+        const string loopCapError = "Model repeatedly emitted interrupted/truncated responses (mid-thought text truncation; session limit of 6 total continuation prompts reached without recovery).";
+        const string turnBudgetError = "Model response was interrupted (unexecuted tool call) and the turn budget (10) is exhausted.";
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.RunStageAsync(It.Is<AgentSessionContext>(c => c.WorkspacePath == wks1), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Failed(
+                loopCapError,
+                new AgentRunMetrics(DurationMs: 400, PromptTokens: 1_000, CompletionTokens: 100, TotalTokens: 1_100, CachedInputTokens: 200, InferenceDurationMs: 350, PrefillDurationMs: 200)));
+        harnessMock.Setup(h => h.RunStageAsync(It.Is<AgentSessionContext>(c => c.WorkspacePath == wks2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.Failed(
+                turnBudgetError,
+                new AgentRunMetrics(DurationMs: 500, PromptTokens: 1_500, CompletionTokens: 150, TotalTokens: 1_650, CachedInputTokens: 300, InferenceDurationMs: 450, PrefillDurationMs: 300)));
+
+        var verifierMock = new Mock<IBenchmarkVerifier>();
+        var registryMock = new Mock<IHarnessRegistry>();
+        registryMock.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harnessMock.Object);
+        var provenanceMock = new Mock<IBenchmarkProvenanceProvider>();
+        provenanceMock.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "deadbeef", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMock.Object,
+            registryMock.Object,
+            verifierMock.Object,
+            provenanceMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var outDir = Path.Combine(_tempDir, "out-step1174a-failures");
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "step1174a-failures",
+            DatasetPath = datasetPath,
+            OutputDirectory = outDir,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+
+        verifierMock.Verify(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), It.IsAny<ExecutionMode>(), It.IsAny<bool>(), It.IsAny<BenchmarkJudgeConfig?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        var loopCapResult = Assert.Single(report.Results, r => r.InstanceId == "inst-loop-cap");
+        Assert.Equal(BenchmarkInstanceOutcome.Error, loopCapResult.Outcome);
+        Assert.Equal(loopCapError, loopCapResult.ErrorMessage);
+        Assert.Equal(200, loopCapResult.CachedInputTokens);
+        Assert.NotNull(loopCapResult.InputTokensPerSecond);
+        Assert.Equal(4_000.0, loopCapResult.InputTokensPerSecond!.Value, 2);
+
+        var turnBudgetResult = Assert.Single(report.Results, r => r.InstanceId == "inst-turn-budget");
+        Assert.Equal(BenchmarkInstanceOutcome.Error, turnBudgetResult.Outcome);
+        Assert.Equal(turnBudgetError, turnBudgetResult.ErrorMessage);
+        Assert.Equal(300, turnBudgetResult.CachedInputTokens);
+        Assert.NotNull(turnBudgetResult.InputTokensPerSecond);
+        Assert.Equal(4_000.0, turnBudgetResult.InputTokensPerSecond!.Value, 2);
+
+        var resultsJson = await File.ReadAllTextAsync(Path.Combine(outDir, BenchmarkPaths.ResultsFileName));
+        Assert.Contains("session limit of 6 total continuation prompts reached", resultsJson);
+        Assert.Contains("turn budget (10) is exhausted", resultsJson);
+    }
+
+    [Fact]
+    public async Task Step1174_RunAsync_TaskReviewWaitingForHuman_PersistsPendingQuestionsInResultsJson()
+    {
+        var datasetPath = Path.Combine(_tempDir, "tr-waiting.jsonl");
+        await File.WriteAllTextAsync(datasetPath, JsonSerializer.Serialize(new
+        {
+            instance_id = "tr-wait-1",
+            category = "task_review",
+            language = "csharp",
+            repo = "owner/repo",
+            base_commit = "abc",
+            problem_statement = "Clarify caching policy",
+            task_specification = "Clarify caching policy",
+            expected_verdict = "NeedsClarification"
+        }));
+
+        var wks = Path.Combine(_tempDir, "wks-tr-wait");
+        Directory.CreateDirectory(wks);
+
+        var workspaceMock = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceMock.Setup(w => w.ProvisionAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkProblemCategory>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "tr-wait-1", Category = BenchmarkProblemCategory.TaskReview, WorkspacePath = wks, BaseCommit = "abc", TaskMarkdownPath = "docs/tasks/task-1.md" });
+        workspaceMock.Setup(w => w.GetModifiedFilesAsync(wks, "abc", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<string>());
+
+        var questions = new List<Question>
+        {
+            new()
+            {
+                Prompt = "Should stale cache entries be evicted synchronously?",
+                Rationale = "Eviction strategy affects latency budget.",
+                OptionsJson = """[{"label":"Synchronous"},{"label":"Background"}]"""
+            },
+            new()
+            {
+                Prompt = "Which TTL default should apply when config omits it?",
+                Rationale = "Unspecified fallback value.",
+                OptionsJson = "[]"
+            }
+        };
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AgentRunResult.WaitingForHuman(
+                questions,
+                new AgentRunMetrics(DurationMs: 400, PromptTokens: 900, CompletionTokens: 80, TotalTokens: 980, CachedInputTokens: 300, InferenceDurationMs: 350, PrefillDurationMs: 150),
+                summary: "Needs clarification on eviction and TTL."));
+
+        var verifierMock = new Mock<IBenchmarkVerifier>();
+        verifierMock.Setup(v => v.VerifyAsync(It.IsAny<BenchmarkInstance>(), It.IsAny<BenchmarkWorkspaceHandle>(), It.IsAny<BenchmarkAgentOutcome>(), It.IsAny<ExecutionMode>(), It.IsAny<bool>(), It.IsAny<BenchmarkJudgeConfig?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkVerificationResult { Passed = true, ActualVerdict = "NeedsClarification", DeterministicScore = 1.0 });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        registryMock.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harnessMock.Object);
+        var provenanceMock = new Mock<IBenchmarkProvenanceProvider>();
+        provenanceMock.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "deadbeef", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var runner = new CrucibleBenchmarkRunner(
+            new BenchmarkDatasetLoader(),
+            workspaceMock.Object,
+            registryMock.Object,
+            verifierMock.Object,
+            provenanceMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var outDir = Path.Combine(_tempDir, "out-tr-wait");
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "tr-wait",
+            DatasetPath = datasetPath,
+            OutputDirectory = outDir,
+            VerifyWithTests = false,
+            ExecutionMode = ExecutionMode.BareHost,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" }]
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Passed, result.Outcome);
+        Assert.NotNull(result.PendingQuestions);
+        Assert.Equal(2, result.PendingQuestions!.Count);
+        Assert.Equal("Should stale cache entries be evicted synchronously?", result.PendingQuestions[0].Prompt);
+        Assert.Equal("Eviction strategy affects latency budget.", result.PendingQuestions[0].Rationale);
+        Assert.Equal("Synchronous, Background", result.PendingQuestions[0].Options);
+        Assert.Equal("Which TTL default should apply when config omits it?", result.PendingQuestions[1].Prompt);
+        Assert.Null(result.PendingQuestions[1].Options);
+
+        Assert.Equal(300, result.CachedInputTokens);
+        Assert.NotNull(result.InputTokensPerSecond);
+        Assert.Equal(4_000.0, result.InputTokensPerSecond!.Value, 2);
+
+        var resultsJson = await File.ReadAllTextAsync(Path.Combine(outDir, BenchmarkPaths.ResultsFileName));
+        using var doc = JsonDocument.Parse(resultsJson);
+        var pendingJson = doc.RootElement.GetProperty("results")[0].GetProperty("pending_questions");
+        Assert.Equal(2, pendingJson.GetArrayLength());
+        Assert.Equal("Should stale cache entries be evicted synchronously?", pendingJson[0].GetProperty("prompt").GetString());
+        Assert.Equal("Synchronous, Background", pendingJson[0].GetProperty("options").GetString());
+        Assert.Equal("Which TTL default should apply when config omits it?", pendingJson[1].GetProperty("prompt").GetString());
+    }
 }

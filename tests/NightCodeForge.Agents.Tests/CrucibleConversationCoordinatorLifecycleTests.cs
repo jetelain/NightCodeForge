@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Agents.Crucible;
+using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
@@ -463,6 +464,155 @@ public class CrucibleConversationCoordinatorLifecycleTests
 
             Assert.True(releaseCalledWithNonCancelledToken);
             _mockGateway.Verify(g => g.ReleaseSessionAffinityAsync(expectedSessionId, It.IsAny<CancellationToken>()), Times.Once);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CrucibleAgentHarness_And_Coordinator_WhenRouterUsageIsNull_PropagateTracingCachedTokensAndPrefill_AndPreserveNullWhenOmitted()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "crucible-null-router-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // Case 1: GetSessionUsageAsync returns null & provider omits cached tokens -> CachedInputTokens stays null, PrefillDurationMs propagated
+            var session1 = LlmSessionIds.ForStage(191, StandardStageIds.CodeReviewAndFix);
+            _mockGateway.Setup(g => g.GetSessionUsageAsync(session1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null);
+            _mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(session1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+            _mockGateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(131072);
+
+            var client1 = new Mock<IChatClient>();
+            client1.Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns(new[]
+                {
+                    new ChatResponseUpdate
+                    {
+                        Role = ChatRole.Assistant,
+                        Contents =
+                        [
+                            new TextContent("Approved."),
+                            new UsageContent(new UsageDetails { InputTokenCount = 300, OutputTokenCount = 30 })
+                        ],
+                        AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = TimeSpan.FromMilliseconds(140) }
+                    }
+                }.ToAsyncEnumerable());
+
+            var harness1 = new TestCrucibleHarnessBuilder
+            {
+                TaskRepository = _repository,
+                GatewayService = _mockGateway.Object,
+                BaseChatClient = client1.Object
+            }.Build();
+
+            var result1 = await harness1.RunStageAsync(CreateContext(taskId: 191, stageId: StandardStageIds.CodeReviewAndFix, workspacePath: tempDir), CancellationToken.None);
+            Assert.Equal(AgentRunStatus.Completed, result1.Status);
+            Assert.Null(result1.Metrics.CachedInputTokens);
+            Assert.Equal(140, result1.Metrics.PrefillDurationMs);
+
+            var conv1 = (await _repository.GetConversationsAsync(191)).Single();
+            Assert.Null(conv1.CachedInputTokens);
+
+            // Case 2: GetSessionUsageAsync returns null & tracing client reports cached tokens + prefill -> both propagated
+            var session2 = LlmSessionIds.ForStage(192, StandardStageIds.CodeReviewAndFix);
+            _mockGateway.Setup(g => g.GetSessionUsageAsync(session2, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null);
+            _mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(session2, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+
+            var client2 = new Mock<IChatClient>();
+            client2.Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns(new[]
+                {
+                    new ChatResponseUpdate
+                    {
+                        Role = ChatRole.Assistant,
+                        Contents =
+                        [
+                            new TextContent("Approved with cache."),
+                            new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 45, CachedInputTokenCount = 360 })
+                        ],
+                        AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = 95_000_000L }
+                    }
+                }.ToAsyncEnumerable());
+
+            var harness2 = new TestCrucibleHarnessBuilder
+            {
+                TaskRepository = _repository,
+                GatewayService = _mockGateway.Object,
+                BaseChatClient = client2.Object
+            }.Build();
+
+            var result2 = await harness2.RunStageAsync(CreateContext(taskId: 192, stageId: StandardStageIds.CodeReviewAndFix, workspacePath: tempDir), CancellationToken.None);
+            Assert.Equal(AgentRunStatus.Completed, result2.Status);
+            Assert.Equal(360, result2.Metrics.CachedInputTokens);
+            Assert.Equal(95, result2.Metrics.PrefillDurationMs);
+
+            var conv2 = (await _repository.GetConversationsAsync(192)).Single();
+            Assert.Equal(360, conv2.CachedInputTokens);
+
+            // Case 3: Both router and tracing client report cached tokens -> merged via Math.Max and PrefillDurationMs preserved
+            var session3 = LlmSessionIds.ForStage(193, StandardStageIds.CodeReviewAndFix);
+            var routerFinal = new RouterSessionUsage(
+                SessionId: session3,
+                Requests: 1,
+                InputTokens: 800,
+                CachedInputTokens: 420,
+                OutputTokens: 60,
+                ElapsedMs: 500.0,
+                LastSeenAt: DateTimeOffset.UtcNow,
+                CloudValue: 0.02,
+                ElectricityCost: 0.001,
+                Savings: 0.019,
+                ActualCloudCost: 0.0,
+                Cost: 0.001,
+                Currency: "$",
+                PerTarget: null);
+
+            _mockGateway.SetupSequence(g => g.GetSessionUsageAsync(session3, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null)
+                .ReturnsAsync(routerFinal);
+            _mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(session3, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+
+            var client3 = new Mock<IChatClient>();
+            client3.Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions>(), It.IsAny<CancellationToken>()))
+                .Returns(new[]
+                {
+                    new ChatResponseUpdate
+                    {
+                        Role = ChatRole.Assistant,
+                        Contents =
+                        [
+                            new TextContent("Approved merged."),
+                            new UsageContent(new UsageDetails { InputTokenCount = 800, OutputTokenCount = 60, CachedInputTokenCount = 610 })
+                        ],
+                        AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = TimeSpan.FromMilliseconds(210) }
+                    }
+                }.ToAsyncEnumerable());
+
+            var harness3 = new TestCrucibleHarnessBuilder
+            {
+                TaskRepository = _repository,
+                GatewayService = _mockGateway.Object,
+                BaseChatClient = client3.Object
+            }.Build();
+
+            var result3 = await harness3.RunStageAsync(CreateContext(taskId: 193, stageId: StandardStageIds.CodeReviewAndFix, workspacePath: tempDir), CancellationToken.None);
+            Assert.Equal(AgentRunStatus.Completed, result3.Status);
+            Assert.Equal(610, result3.Metrics.CachedInputTokens);
+            Assert.Equal(210, result3.Metrics.PrefillDurationMs);
+
+            var conv3 = (await _repository.GetConversationsAsync(193)).Single();
+            Assert.Equal(610, conv3.CachedInputTokens);
         }
         finally
         {

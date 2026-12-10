@@ -285,7 +285,8 @@ public class CrucibleAgentHarnessReviewFixesTests : IDisposable
                 Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "final answer"))));
         var harness = CreateHarness(client);
 
-        var result = await harness.RunStageAsync(NewContext());
+        var ctx = NewContext(stageId: StandardStageIds.CodeReviewAndFix);
+        var result = await harness.RunStageAsync(ctx);
 
         Assert.Equal(AgentRunStatus.Completed, result.Status);
         Assert.Equal("final answer", result.Summary);
@@ -307,7 +308,8 @@ public class CrucibleAgentHarnessReviewFixesTests : IDisposable
             Task.FromResult<IReadOnlyList<ChatResponseUpdate>>([new ChatResponseUpdate { Contents = [new TextContent("all good")] }]));
         var harness = CreateHarness(client, streamer: new ThrowingStreamer());
 
-        var result = await harness.RunStageAsync(NewContext());
+        var ctx = NewContext(stageId: StandardStageIds.CodeReviewAndFix);
+        var result = await harness.RunStageAsync(ctx);
 
         Assert.Equal(AgentRunStatus.Completed, result.Status);
         Assert.Contains("all good", result.Summary);
@@ -321,7 +323,8 @@ public class CrucibleAgentHarnessReviewFixesTests : IDisposable
         var streamer = new RecordingStreamer();
         var harness = CreateHarness(client, streamer: streamer);
 
-        await harness.RunStageAsync(NewContext());
+        var ctx = NewContext(stageId: StandardStageIds.CodeReviewAndFix);
+        await harness.RunStageAsync(ctx);
         await Task.Delay(100); // the tracing client broadcasts deltas without awaiting them
 
         Assert.Equal(1, streamer.Events.Count(e => e.Kind == AgentActivityKind.MessageDelta && e.Content == "unique-delta"));
@@ -675,7 +678,7 @@ public class CrucibleAgentHarnessReviewFixesTests : IDisposable
 
     // ---------- Helpers ----------
 
-    private AgentSessionContext NewContext(AgentProfile? profile = null, string? state = null, string? bootstrap = null)
+    private AgentSessionContext NewContext(AgentProfile? profile = null, string? state = null, string? bootstrap = null, string? stageId = null)
     {
         var task = new ForgeTask { Id = 42, Title = "Review task", Description = "Do the thing" };
         return new AgentSessionContext
@@ -683,7 +686,7 @@ public class CrucibleAgentHarnessReviewFixesTests : IDisposable
             ForgeTask = task,
             Workspace = new Workspace { Id = 1, RepositoryPath = _tempDir },
             Profile = profile ?? new AgentProfile { Id = "dev", Mode = AgentMode.Full },
-            StageId = "implementation",
+            StageId = stageId ?? "implementation",
             RequiredMode = AgentMode.Full,
             WorkspacePath = _tempDir,
             SerializedStateJson = state,

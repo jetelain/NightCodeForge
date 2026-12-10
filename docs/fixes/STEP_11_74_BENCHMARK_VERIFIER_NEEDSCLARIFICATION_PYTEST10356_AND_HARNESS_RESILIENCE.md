@@ -3,9 +3,9 @@
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
 > **Target Branch:** `main` (initially landed on `feat/bench`, synced into `main`; remaining Step 11.74A integration completes on `main`, with `feat/bench` kept in sync until `v0.2`)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** In Progress (benchmark changes landed; awaiting Step 11.74A on `main` for `AgentRunMetrics.PrefillDurationMs` & harness loop/narration guards)  
+> **Status:** Completed (`main`, `v0.1.0`)  
 > **Target Projects:** `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, `benchmarks/datasets/`  
-> **Dependencies:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) (completes on `main` first), [Step 11.72](../archive/phase-11/STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), [Step 11.73](../archive/phase-11/STEP_11_73_BENCHMARK_IMPLEMENTATION_DATASET_CURATION.md), `BenchmarkVerifier`, `BenchmarkAntiCheatAuditor`, `BenchmarkSummaryAggregator`, `BenchmarkReportFormatter`, `CrucibleBenchmarkRunner`, `CuratedDatasetsValidationTests`  
+> **Dependencies:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) (Completed on `main`), [Step 11.72](../archive/phase-11/STEP_11_72_BENCHMARK_VERIFIER_SCORING_DATASETS_AND_TASKREVIEW_PWD.md), [Step 11.73](../archive/phase-11/STEP_11_73_BENCHMARK_IMPLEMENTATION_DATASET_CURATION.md), `BenchmarkVerifier`, `BenchmarkAntiCheatAuditor`, `BenchmarkSummaryAggregator`, `BenchmarkReportFormatter`, `CrucibleBenchmarkRunner`, `CuratedDatasetsValidationTests`  
 > **Operational Prerequisite:** [Step 11.68](STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) (deferred to `v0.2` alongside `12.45A/B` for contamination-free official benchmark sweeps; does not block completing Step 11.74)  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
@@ -14,7 +14,7 @@
 
 > [!NOTE]
 > **Branch Workflow (`main` Execution & `feat/bench` Sync Until `v0.2`):**
-> - [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) lands on `main` first.
+> - [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) is completed on `main`.
 > - Remaining **Step 11.74** work (`NightCodeForge.Benchmark.Cli`, `NightCodeForge.Benchmark.Cli.Tests`, and `benchmarks/datasets/`) is completed directly on `main`, and `feat/bench` is kept in sync with `main` until `v0.2`.
 
 ---
@@ -87,11 +87,11 @@ Forensic audit of the December 2026 `v1-full` sweeps across `aiserver` and `aise
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] **Step 11.74A Integrated on `main`:** Confirm [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) is landed on `main` and wired into `CrucibleBenchmarkRunner` on `main` (`feat/bench` kept in sync until `v0.2`), with an end-to-end `RunAsync` test covering loop-cap / turn-budget `AgentRunStatus.Failed` -> `BenchmarkInstanceOutcome.Error`.
+- [x] **Step 11.74A Integrated on `main`:** [Step 11.74A](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) is completed on `main`; wire it into `CrucibleBenchmarkRunner` on `main` (`feat/bench` kept in sync until `v0.2`) and add an end-to-end `RunAsync` test covering loop-cap / turn-budget `AgentRunStatus.Failed` -> `BenchmarkInstanceOutcome.Error`.
 - [x] **`TaskReview` `NeedsClarification` & `pytest-10356` Fixes:** Update `BenchmarkVerifier.VerifyTaskReviewAsync` / `EvaluateExpectedFindings` so `NeedsClarification` questions pass on strong independent keyword coverage without requiring internal file paths (and without weakening to 1-keyword `Any()` matching), align `v1-task-review.jsonl`, clarify `list[Mark]` return type in `v1-full.manifest.json` for `pytest-dev__pytest-10356`, and update `CuratedDatasetsValidationTests`.
 - [x] **Anti-Cheat Auditor Precision & Clean Scoring:** Eliminate heredoc URL false positives, recognize `/workspace/task-<nnn>` roots, separate target-package vs third-party dependency cache signals into explicit severity categories, report raw and clean Pass@1 in `BenchmarkSummaryAggregator` / `BenchmarkReportFormatter` (`summary.md`), and add opt-in `--disqualify-on-anticheat` to `ncf-bench run`.
 - [x] **Runner Zero-Token Resilience:** Classify zero-token completions (`PromptTokens == 0 && CompletionTokens == 0` with no substantive actions) as `BenchmarkInstanceOutcome.Error` in `CrucibleBenchmarkRunner` so `--resume` retries them.
-- [ ] **Telemetry & Review Audit Fields:** Wire `AgentRunMetrics.PrefillDurationMs` in `CrucibleBenchmarkRunner.ResolveEffectiveMetrics` (replacing `prefillDurationMs: 0`) so `cached_input_tokens`, `input_tokens_per_second`, `reviewer_feedback`, `reviewer_rejection_reason`, and `pending_questions` populate end-to-end in `results.json` and `summary.md`, and add tests covering live `PrefillDurationMs` -> `input_tokens_per_second` in `CrucibleBenchmarkRunnerTests`, end-to-end `pending_questions` persistence in `results.json` on a `WaitingForHuman` `TaskReview` `RunAsync` run, and `ReportOutputFormat.Json` formatting in `BenchmarkReportFormatterTests`.
+- [x] **Telemetry & Review Audit Fields:** Wire `AgentRunMetrics.PrefillDurationMs` in `CrucibleBenchmarkRunner.ResolveEffectiveMetrics` (replacing `prefillDurationMs: 0`) so `cached_input_tokens`, `input_tokens_per_second`, `reviewer_feedback`, `reviewer_rejection_reason`, and `pending_questions` populate end-to-end in `results.json` and `summary.md`, and add tests covering live `PrefillDurationMs` -> `input_tokens_per_second` in `CrucibleBenchmarkRunnerTests`, end-to-end `pending_questions` persistence in `results.json` on a `WaitingForHuman` `TaskReview` `RunAsync` run, and `ReportOutputFormat.Json` formatting in `BenchmarkReportFormatterTests`.
 - [x] **Dataset Follow-Ups & Verification:** Harden `ncf-cr-py-001` and refine `ncf-tr-csharp-004`, re-materialize local datasets via `ncf-bench dataset build`, validate modified instances via `ncf-bench dataset validate --verify` and `benchmarks/validate-golden.ps1` (or `.sh`), update `NightCodeForge.Benchmark.Cli.Tests`, pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and pass full `dotnet test`.
 
 > [!NOTE]

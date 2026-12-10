@@ -545,7 +545,7 @@ public class TelemetryChatClient : DelegatingChatClient
         return await moveNextTask.WaitAsync(remaining, _timeProvider, cancellationToken);
     }
 
-    private static bool HasNonEmptyStreamContent(ChatResponseUpdate update)
+    internal static bool HasNonEmptyStreamContent(ChatResponseUpdate update)
     {
         if (!string.IsNullOrEmpty(update.Text))
         {

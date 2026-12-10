@@ -610,18 +610,19 @@ Passed!  - échec : 2, réussite : 644, ignorée(s) : 0, total : 646
             dbContext.Tasks.Add(task);
             await dbContext.SaveChangesAsync();
 
-            int agentTurn = 0;
+            int implRun = 0;
             mockLlm.StreamHandler = (ctx, msgs, opts) =>
             {
-                agentTurn++;
-                if (agentTurn == 1)
+                if (!HasMockBashResult(msgs))
                 {
-                    // First implementation attempt produces code edits
-                    return ToAsyncEnumerable("Attempt 1: Implemented terminal monitor logic.");
+                    implRun++;
                 }
 
-                // Second implementation attempt (after loopback): fixes the test failure
-                return ToAsyncEnumerable("Attempt 2: Fixed duplicate element selection in fleet target group.");
+                var callId = $"impl-bash-{implRun}";
+                var summary = implRun == 1
+                    ? "Attempt 1: Implemented terminal monitor logic."
+                    : "Attempt 2: Fixed duplicate element selection in fleet target group.";
+                return BashOrComplete(msgs, callId, summary);
             };
 
             // Process the Implementation cohort in a single worker turn
@@ -634,9 +635,12 @@ Passed!  - échec : 2, réussite : 644, ignorée(s) : 0, total : 646
             }
 
             // Assertions on LLM Invocations
-            Assert.True(mockLlm.Invocations.Count >= 2, $"Expected at least 2 LLM invocations for Implementation (initial + loopback), but got {mockLlm.Invocations.Count}.");
+            var stageRunInvocations = mockLlm.Invocations
+                .Where(i => !HasMockBashResult(i.Messages))
+                .ToList();
+            Assert.True(stageRunInvocations.Count >= 2, $"Expected at least 2 LLM stage invocations for Implementation (initial + loopback), but got {stageRunInvocations.Count}.");
 
-            var secondInvocation = mockLlm.Invocations[1];
+            var secondInvocation = stageRunInvocations[1];
             Assert.Equal(StandardStageIds.Implementation, secondInvocation.Context.StageId);
 
             var allMessagesText = string.Join("\n", secondInvocation.Messages.Select(m =>
@@ -942,7 +946,9 @@ diff --git a/tests/SyntheticLib.Tests/CalculatorTests.cs b/tests/SyntheticLib.Te
             {
                 if (ctx.StageId == StandardStageIds.TaskReview)
                 {
-                    task.Description = """
+                    if (!HasMockBashResult(msgs))
+                    {
+                        task.Description = """
 # Task Specification: Add Multiply method to Calculator
 
 ## Approved Architecture & Implementation Plan
@@ -955,14 +961,16 @@ diff --git a/tests/SyntheticLib.Tests/CalculatorTests.cs b/tests/SyntheticLib.Te
 - [x] Full XML documentation comments on public method.
 - [x] Unit test verifying arithmetic output is included and passes.
 """;
-                    task.Version = 2;
-                    dbContext.SaveChanges();
-                    return ToAsyncEnumerable("Task Review complete: Formulated and documented approved architecture and implementation plan.");
+                        task.Version = 2;
+                        dbContext.SaveChanges();
+                    }
+
+                    return BashOrComplete(msgs, "tr-bash-1", "Task Review complete: Formulated and documented approved architecture and implementation plan.");
                 }
 
                 if (ctx.StageId == StandardStageIds.Implementation)
                 {
-                    return ToAsyncEnumerable("Implementation complete: Implemented Multiply(int a, int b) with XML doc comments in Calculator.cs and added Multiply_ReturnsCorrectProduct unit test in CalculatorTests.cs.");
+                    return BashOrComplete(msgs, "impl-bash-1", "Implementation complete: Implemented Multiply(int a, int b) with XML doc comments in Calculator.cs and added Multiply_ReturnsCorrectProduct unit test in CalculatorTests.cs.");
                 }
 
                 if (ctx.StageId == StandardStageIds.CodeReviewAndFix)
@@ -1010,17 +1018,20 @@ No regressions detected.
             // =============================================================
             // Deep Workflow Invariants & Prompt Integrity Checks
             // =============================================================
-            Assert.Equal(3, mockLlm.Invocations.Count);
+            var stageStartInvocations = mockLlm.Invocations
+                .Where(i => !HasMockBashResult(i.Messages))
+                .ToList();
+            Assert.Equal(3, stageStartInvocations.Count);
 
             // 1. Task Review Invocation
-            var trInvocation = mockLlm.Invocations[0];
+            var trInvocation = stageStartInvocations[0];
             Assert.Equal(StandardStageIds.TaskReview, trInvocation.Context.StageId);
             var trPrompt = string.Join("\n", trInvocation.Messages.Select(m => m.Text));
             Assert.Contains("Multiply", trPrompt);
             Assert.Contains("[ForgeTask Specification Document]", trPrompt);
 
             // 2. Implementation Invocation
-            var implInvocation = mockLlm.Invocations[1];
+            var implInvocation = stageStartInvocations[1];
             Assert.Equal(StandardStageIds.Implementation, implInvocation.Context.StageId);
             var implPrompt = string.Join("\n", implInvocation.Messages.Select(m => m.Text));
             Assert.Contains("[Approved Implementation Plan]", implPrompt);
@@ -1030,7 +1041,7 @@ No regressions detected.
             Assert.DoesNotContain("no changes", implPrompt);
 
             // 3. Code Review Invocation
-            var crInvocation = mockLlm.Invocations[2];
+            var crInvocation = stageStartInvocations[2];
             Assert.Equal(StandardStageIds.CodeReviewAndFix, crInvocation.Context.StageId);
             var crPrompt = string.Join("\n", crInvocation.Messages.Select(m => m.Text));
             // CRITICAL INVARIANT: Code Review prompt MUST contain the Git Diff of the feature
@@ -1105,23 +1116,29 @@ Build FAILED.
             dbContext.Tasks.Add(task);
             await dbContext.SaveChangesAsync();
 
-            int agentTurn = 0;
+            int implRun = 0;
             mockLlm.StreamHandler = (ctx, msgs, opts) =>
             {
-                agentTurn++;
-                if (agentTurn == 1)
+                if (!HasMockBashResult(msgs))
                 {
-                    return ToAsyncEnumerable("Attempt 1: Implemented logic but made syntax error.");
+                    implRun++;
                 }
 
-                return ToAsyncEnumerable("Attempt 2: Fixed semicolon and variable name.");
+                var callId = $"impl-bash-{implRun}";
+                var summary = implRun == 1
+                    ? "Attempt 1: Implemented logic but made syntax error."
+                    : "Attempt 2: Fixed semicolon and variable name.";
+                return BashOrComplete(msgs, callId, summary);
             };
 
             await orchestrator.ProcessTaskAsync(task.Id);
 
-            Assert.True(mockLlm.Invocations.Count >= 2, $"Expected at least 2 LLM invocations for Implementation, got {mockLlm.Invocations.Count}");
+            var stageRunInvocations = mockLlm.Invocations
+                .Where(i => !HasMockBashResult(i.Messages))
+                .ToList();
+            Assert.True(stageRunInvocations.Count >= 2, $"Expected at least 2 LLM stage invocations for Implementation, got {stageRunInvocations.Count}");
 
-            var retryInvocation = mockLlm.Invocations[1];
+            var retryInvocation = stageRunInvocations[1];
             Assert.Equal(StandardStageIds.Implementation, retryInvocation.Context.StageId);
 
             var retryPrompt = string.Join("\n", retryInvocation.Messages.Select(m =>
@@ -1188,23 +1205,29 @@ Build FAILED.
             dbContext.Tasks.Add(task);
             await dbContext.SaveChangesAsync();
 
-            int agentTurn = 0;
+            int implRun = 0;
             mockLlm.StreamHandler = (ctx, msgs, opts) =>
             {
-                agentTurn++;
-                if (agentTurn == 1)
+                if (!HasMockBashResult(msgs))
                 {
-                    return ToAsyncEnumerable("Attempt 1: Implemented feature but accidentally commented out tests.");
+                    implRun++;
                 }
 
-                return ToAsyncEnumerable("Attempt 2: Restored commented tests and added new unit tests.");
+                var callId = $"impl-bash-{implRun}";
+                var summary = implRun == 1
+                    ? "Attempt 1: Implemented feature but accidentally commented out tests."
+                    : "Attempt 2: Restored commented tests and added new unit tests.";
+                return BashOrComplete(msgs, callId, summary);
             };
 
             await orchestrator.ProcessTaskAsync(task.Id);
 
-            Assert.True(mockLlm.Invocations.Count >= 2, $"Expected at least 2 LLM invocations for Implementation, got {mockLlm.Invocations.Count}");
+            var stageRunInvocations = mockLlm.Invocations
+                .Where(i => !HasMockBashResult(i.Messages))
+                .ToList();
+            Assert.True(stageRunInvocations.Count >= 2, $"Expected at least 2 LLM stage invocations for Implementation, got {stageRunInvocations.Count}");
 
-            var retryInvocation = mockLlm.Invocations[1];
+            var retryInvocation = stageRunInvocations[1];
             Assert.Equal(StandardStageIds.Implementation, retryInvocation.Context.StageId);
 
             var retryPrompt = string.Join("\n", retryInvocation.Messages.Select(m =>
@@ -2887,6 +2910,22 @@ Build FAILED.
         Assert.Equal(TaskOverallStatus.Ready, readyTask.Status);
         Assert.Equal(2, reviewCalls);
         Assert.Equal(3, sastCalls);
+    }
+
+    private static bool HasMockBashResult(IReadOnlyList<ChatMessage> msgs) =>
+        msgs.Any(m => m.Role == ChatRole.Tool && m.Contents.OfType<FunctionResultContent>().Any(f =>
+            f.CallId.StartsWith("impl-bash-", StringComparison.Ordinal) ||
+            f.CallId.StartsWith("tr-bash-", StringComparison.Ordinal)));
+
+    private static IAsyncEnumerable<ChatResponseUpdate> BashOrComplete(IReadOnlyList<ChatMessage> msgs, string callId, string summary)
+    {
+        bool hasToolResult = msgs.Any(m => m.Role == ChatRole.Tool && m.Contents.OfType<FunctionResultContent>().Any(f => f.CallId == callId));
+        return hasToolResult
+            ? ToAsyncEnumerable(summary)
+            : ToAsyncEnumerable(new ChatResponseUpdate
+            {
+                Contents = [new FunctionCallContent(callId, CanonicalToolNames.Bash, new Dictionary<string, object?> { ["command"] = "echo ok" })]
+            });
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(string text)

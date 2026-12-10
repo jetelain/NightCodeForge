@@ -26,7 +26,8 @@ public record AgentRunMetrics(
     double? ElectricityCost = null,
     double? CloudSavings = null,
     string? Currency = null,
-    long InferenceDurationMs = 0);
+    long InferenceDurationMs = 0,
+    long PrefillDurationMs = 0);
 
 /// <summary>
 /// The result of an agent stage execution.

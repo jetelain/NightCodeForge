@@ -166,7 +166,9 @@ public sealed class InMemoryCrucibleConversationCoordinator : ICrucibleConversat
             PromptTokens: request.PromptTokens,
             CompletionTokens: request.CompletionTokens,
             TotalTokens: request.PromptTokens + request.CompletionTokens,
-            InferenceDurationMs: CrucibleConversationCoordinator.ComputeTotalInferenceDurationMs(tracingClient, harnessOptions));
+            CachedInputTokens: CrucibleConversationCoordinator.ResolveEffectiveCachedInputTokens(null, tracingClient?.TotalMeasuredCachedInputTokens),
+            InferenceDurationMs: CrucibleConversationCoordinator.ComputeTotalInferenceDurationMs(tracingClient, harnessOptions),
+            PrefillDurationMs: CrucibleConversationCoordinator.ComputeTotalPrefillDurationMs(tracingClient));
 
         if (capture != null)
         {

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -8,6 +9,7 @@ using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
+using ChatDoneResponseStream = OllamaSharp.Models.Chat.ChatDoneResponseStream;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -32,6 +34,16 @@ public readonly record struct MeasuredCallTokenUsage(
 /// </summary>
 public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
 {
+    private const string UsagePropertyKey = "usage";
+    private const string PromptTokensPropertyKey = "prompt_tokens";
+    private const string CompletionTokensPropertyKey = "completion_tokens";
+    private const string PromptTokensDetailsPropertyKey = "prompt_tokens_details";
+    private const string CachedTokensPropertyKey = "cached_tokens";
+    private const string CacheReadInputTokensPropertyKey = "cache_read_input_tokens";
+    private const string PromptEvalDurationPropertyKey = "prompt_eval_duration";
+    private const char TimeSpanSeparator = ':';
+    private const double NanosecondsPerMillisecond = 1_000_000.0;
+
     private readonly List<TranscriptEntry> _capturedEntries = new();
     private readonly object _lock = new();
     private readonly Action<TranscriptEntry>? _onEntry;
@@ -43,7 +55,9 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
     private MeasuredCallTokenUsage? _lastMeasuredUsage;
     private long _totalMeasuredInputTokens;
     private long _totalMeasuredOutputTokens;
+    private long? _totalMeasuredCachedInputTokens;
     private long _totalInferenceDurationTicks;
+    private TimeSpan _totalPrefillDuration;
 
     public string? LastCapturedSystemPrompt { get; private set; }
     public IReadOnlyList<string> LastCapturedTools { get; private set; } = Array.Empty<string>();
@@ -81,6 +95,33 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
             lock (_lock)
             {
                 return (long)Stopwatch.GetElapsedTime(0, _totalInferenceDurationTicks).TotalMilliseconds;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Cumulative provider-reported cached input tokens across completed LLM calls on this client,
+    /// or <see langword="null"/> when no call reported cached token counts.
+    /// </summary>
+    public long? TotalMeasuredCachedInputTokens
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _totalMeasuredCachedInputTokens;
+            }
+        }
+    }
+
+    /// <summary>Cumulative prompt prefill duration in milliseconds across all model calls on this client.</summary>
+    public long TotalPrefillDurationMs
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return (long)_totalPrefillDuration.TotalMilliseconds;
             }
         }
     }
@@ -217,6 +258,17 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
             RecordMeasuredUsage(inputTokens, outputTokens, sentIncludedCount, responseMsgCount);
         }
 
+        long? cachedInputTokens = usageDetails != null
+            ? ExtractCachedInputTokens(usageDetails)
+            : null;
+        cachedInputTokens ??= ExtractCachedInputTokensFromRawUsage(response.AdditionalProperties);
+        RecordMeasuredCachedInputTokens(cachedInputTokens);
+
+        if (TryExtractProviderPrefillDuration(response.AdditionalProperties, response.RawRepresentation, out var providerPrefill))
+        {
+            AddPrefillDuration(providerPrefill);
+        }
+
         return response;
     }
 
@@ -233,7 +285,12 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         var functionCalls = new List<FunctionCallContent>();
         int? measuredInputTokens = null;
         int? measuredOutputTokens = null;
+        long? measuredCachedInputTokens = null;
         bool sawUsageContent = false;
+        bool sawUsageContentCachedTokens = false;
+        long callInferenceTicksBeforeFirstContent = 0;
+        bool sawFirstNonEmptyContent = false;
+        TimeSpan? providerPrefillDuration = null;
 
         IAsyncEnumerator<ChatResponseUpdate> enumerator;
         long openStartTicks = Stopwatch.GetTimestamp();
@@ -243,96 +300,149 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         }
         finally
         {
-            AddInferenceDurationTicks(Stopwatch.GetTimestamp() - openStartTicks);
+            long openElapsedTicks = Stopwatch.GetTimestamp() - openStartTicks;
+            AddInferenceDurationTicks(openElapsedTicks);
+            if (openElapsedTicks > 0)
+            {
+                callInferenceTicksBeforeFirstContent += openElapsedTicks;
+            }
         }
 
         await using (enumerator)
         {
-            while (true)
+            try
             {
-                ChatResponseUpdate? update = null;
-                bool hasMore = false;
-                try
+                while (true)
                 {
-                    long chunkStartTicks = Stopwatch.GetTimestamp();
+                    ChatResponseUpdate? update = null;
+                    bool hasMore = false;
                     try
                     {
-                        hasMore = await enumerator.MoveNextAsync();
-                        if (hasMore)
+                        long chunkStartTicks = Stopwatch.GetTimestamp();
+                        try
                         {
-                            update = enumerator.Current;
-                        }
-                    }
-                    finally
-                    {
-                        AddInferenceDurationTicks(Stopwatch.GetTimestamp() - chunkStartTicks);
-                    }
-                }
-                catch (Exception)
-                {
-                    FlushStream(reasoningBuilder, textBuilder, functionCalls);
-                    throw;
-                }
-
-                if (!hasMore || update == null)
-                {
-                    break;
-                }
-
-                if (update.Contents != null)
-                {
-                    foreach (var content in update.Contents)
-                    {
-                        if (content is FunctionCallContent fc)
-                        {
-                            functionCalls.Add(fc);
-                        }
-                        else if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
-                        {
-                            reasoningBuilder.Append(reasoning.Text);
-                            BroadcastStreamDelta(AgentActivityKind.ThinkingDelta, reasoning.Text, cancellationToken);
-                        }
-                        else if (content is UsageContent uc && uc.Details != null)
-                        {
-                            sawUsageContent = true;
-                            var (ucInput, ucOutput) = ExtractUsageTokens(uc.Details);
-                            if (ucInput > 0)
+                            hasMore = await enumerator.MoveNextAsync();
+                            if (hasMore)
                             {
-                                measuredInputTokens = ucInput;
+                                update = enumerator.Current;
                             }
-                            if (ucOutput >= 0 && (uc.Details.OutputTokenCount.HasValue || ucOutput > 0))
+                        }
+                        finally
+                        {
+                            long chunkElapsedTicks = Stopwatch.GetTimestamp() - chunkStartTicks;
+                            AddInferenceDurationTicks(chunkElapsedTicks);
+                            if (!sawFirstNonEmptyContent && chunkElapsedTicks > 0)
                             {
-                                measuredOutputTokens = ucOutput;
+                                callInferenceTicksBeforeFirstContent += chunkElapsedTicks;
                             }
                         }
                     }
-                }
-
-                if (!sawUsageContent && update.AdditionalProperties != null
-                    && update.AdditionalProperties.TryGetValue("usage", out var rawUsage)
-                    && rawUsage is JsonElement je && je.ValueKind == JsonValueKind.Object)
-                {
-                    if (je.TryGetProperty("prompt_tokens", out var pt) && pt.TryGetInt32(out var ptVal) && ptVal > 0)
+                    catch (Exception)
                     {
-                        measuredInputTokens = ptVal;
+                        FlushStream(reasoningBuilder, textBuilder, functionCalls);
+                        throw;
                     }
-                    if (je.TryGetProperty("completion_tokens", out var ct) && ct.TryGetInt32(out var ctVal) && ctVal >= 0)
+
+                    if (!hasMore || update == null)
                     {
-                        measuredOutputTokens = ctVal;
+                        break;
                     }
-                }
 
-                if (!string.IsNullOrEmpty(update.Text))
+                    if (TryExtractProviderPrefillDuration(update.AdditionalProperties, update.RawRepresentation, out var chunkProviderPrefill))
+                    {
+                        providerPrefillDuration = chunkProviderPrefill;
+                    }
+
+                    if (!sawFirstNonEmptyContent && TelemetryChatClient.HasNonEmptyStreamContent(update))
+                    {
+                        sawFirstNonEmptyContent = true;
+                    }
+
+                    if (update.Contents != null)
+                    {
+                        foreach (var content in update.Contents)
+                        {
+                            if (content is FunctionCallContent fc)
+                            {
+                                functionCalls.Add(fc);
+                            }
+                            else if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
+                            {
+                                reasoningBuilder.Append(reasoning.Text);
+                                BroadcastStreamDelta(AgentActivityKind.ThinkingDelta, reasoning.Text, cancellationToken);
+                            }
+                            else if (content is UsageContent uc && uc.Details != null)
+                            {
+                                sawUsageContent = true;
+                                var (ucInput, ucOutput) = ExtractUsageTokens(uc.Details);
+                                if (ucInput > 0)
+                                {
+                                    measuredInputTokens = ucInput;
+                                }
+                                if (ucOutput >= 0 && (uc.Details.OutputTokenCount.HasValue || ucOutput > 0))
+                                {
+                                    measuredOutputTokens = ucOutput;
+                                }
+                                var ucCached = ExtractCachedInputTokens(uc.Details);
+                                if (ucCached.HasValue)
+                                {
+                                    sawUsageContentCachedTokens = true;
+                                    measuredCachedInputTokens = ucCached.Value;
+                                }
+                            }
+                        }
+                    }
+
+                    if (update.AdditionalProperties != null
+                        && update.AdditionalProperties.TryGetValue(UsagePropertyKey, out var rawUsage)
+                        && rawUsage is JsonElement je && je.ValueKind == JsonValueKind.Object)
+                    {
+                        if (!sawUsageContent)
+                        {
+                            if (je.TryGetProperty(PromptTokensPropertyKey, out var pt) && pt.TryGetInt32(out var ptVal) && ptVal > 0)
+                            {
+                                measuredInputTokens = ptVal;
+                            }
+                            if (je.TryGetProperty(CompletionTokensPropertyKey, out var ct) && ct.TryGetInt32(out var ctVal) && ctVal >= 0)
+                            {
+                                measuredOutputTokens = ctVal;
+                            }
+                        }
+
+                        if (!sawUsageContentCachedTokens)
+                        {
+                            var rawCached = ExtractCachedInputTokensFromRawUsage(update.AdditionalProperties);
+                            if (rawCached.HasValue)
+                            {
+                                measuredCachedInputTokens = rawCached.Value;
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(update.Text))
+                    {
+                        textBuilder.Append(update.Text);
+                        BroadcastStreamDelta(AgentActivityKind.MessageDelta, update.Text, cancellationToken);
+                    }
+
+                    yield return update;
+                }
+            }
+            finally
+            {
+                if (providerPrefillDuration.HasValue)
                 {
-                    textBuilder.Append(update.Text);
-                    BroadcastStreamDelta(AgentActivityKind.MessageDelta, update.Text, cancellationToken);
+                    AddPrefillDuration(providerPrefillDuration.Value);
                 }
-
-                yield return update;
+                else if (sawFirstNonEmptyContent && callInferenceTicksBeforeFirstContent > 0)
+                {
+                    AddPrefillDuration(Stopwatch.GetElapsedTime(0, callInferenceTicksBeforeFirstContent));
+                }
             }
         }
 
         FlushStream(reasoningBuilder, textBuilder, functionCalls);
+        RecordMeasuredCachedInputTokens(measuredCachedInputTokens);
         if (measuredInputTokens.HasValue || measuredOutputTokens.HasValue)
         {
             int sentIncludedCount = Math.Max(0, messages.Count - CountNewlyInjectedMiddlewareMessages(messages));
@@ -401,6 +511,185 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         {
             _totalInferenceDurationTicks += elapsedTicks;
         }
+    }
+
+    private void RecordMeasuredCachedInputTokens(long? cachedInputTokens)
+    {
+        if (cachedInputTokens is not >= 0)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            _totalMeasuredCachedInputTokens = (_totalMeasuredCachedInputTokens ?? 0L) + cachedInputTokens.Value;
+        }
+    }
+
+    private void AddPrefillDuration(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            _totalPrefillDuration += duration;
+        }
+    }
+
+    private static long? ExtractCachedInputTokens(UsageDetails details)
+    {
+        if (details.CachedInputTokenCount is >= 0)
+        {
+            return details.CachedInputTokenCount.Value;
+        }
+
+        if (details.AdditionalCounts == null || details.AdditionalCounts.Count == 0)
+        {
+            return null;
+        }
+
+        long? cacheReadInputTokens = null;
+        foreach (var (key, value) in details.AdditionalCounts)
+        {
+            if (value < 0)
+            {
+                continue;
+            }
+
+            if (string.Equals(key, CachedTokensPropertyKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+
+            if (string.Equals(key, CacheReadInputTokensPropertyKey, StringComparison.OrdinalIgnoreCase))
+            {
+                cacheReadInputTokens = value;
+            }
+        }
+
+        return cacheReadInputTokens;
+    }
+
+    private static long? ExtractCachedInputTokensFromRawUsage(AdditionalPropertiesDictionary? additionalProperties)
+    {
+        if (additionalProperties == null
+            || !additionalProperties.TryGetValue(UsagePropertyKey, out var rawUsage)
+            || rawUsage is not JsonElement je
+            || je.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (je.TryGetProperty(PromptTokensDetailsPropertyKey, out var details)
+            && details.ValueKind == JsonValueKind.Object
+            && details.TryGetProperty(CachedTokensPropertyKey, out var nestedCached)
+            && nestedCached.TryGetInt64(out var nestedVal)
+            && nestedVal >= 0)
+        {
+            return nestedVal;
+        }
+
+        if (je.TryGetProperty(CachedTokensPropertyKey, out var directCached)
+            && directCached.TryGetInt64(out var directVal)
+            && directVal >= 0)
+        {
+            return directVal;
+        }
+
+        if (je.TryGetProperty(CacheReadInputTokensPropertyKey, out var cacheRead)
+            && cacheRead.TryGetInt64(out var cacheReadVal)
+            && cacheReadVal >= 0)
+        {
+            return cacheReadVal;
+        }
+
+        return null;
+    }
+
+    private static bool TryExtractProviderPrefillDuration(
+        AdditionalPropertiesDictionary? additionalProperties,
+        object? rawRepresentation,
+        out TimeSpan duration)
+    {
+        if (additionalProperties != null
+            && additionalProperties.TryGetValue(PromptEvalDurationPropertyKey, out var rawValue)
+            && rawValue != null)
+        {
+            switch (rawValue)
+            {
+                case TimeSpan ts when ts > TimeSpan.Zero:
+                    duration = ts;
+                    return true;
+                case long ns when TryNanosecondsToTimeSpan(ns, out duration):
+                    return true;
+                case int nsInt when TryNanosecondsToTimeSpan(nsInt, out duration):
+                    return true;
+                case double nsDouble when TryNanosecondsToTimeSpan(nsDouble, out duration):
+                    return true;
+                case JsonElement je:
+                    if (je.ValueKind == JsonValueKind.Number
+                        && ((je.TryGetInt64(out var jeNs) && TryNanosecondsToTimeSpan(jeNs, out duration))
+                            || (je.TryGetDouble(out var jeDouble) && TryNanosecondsToTimeSpan(jeDouble, out duration))))
+                    {
+                        return true;
+                    }
+                    if (je.ValueKind == JsonValueKind.String
+                        && TryParseTimeSpanString(je.GetString(), out duration))
+                    {
+                        return true;
+                    }
+                    break;
+                case string s when TryParseTimeSpanString(s, out duration):
+                    return true;
+            }
+        }
+
+        if (rawRepresentation is ChatDoneResponseStream { PromptEvalDuration: > 0 } doneStream
+            && TryNanosecondsToTimeSpan(doneStream.PromptEvalDuration, out duration))
+        {
+            return true;
+        }
+
+        duration = TimeSpan.Zero;
+        return false;
+    }
+
+    private static bool TryNanosecondsToTimeSpan(double nanoseconds, out TimeSpan duration)
+    {
+        if (nanoseconds > 0 && double.IsFinite(nanoseconds))
+        {
+            double ms = nanoseconds / NanosecondsPerMillisecond;
+            if (ms < TimeSpan.MaxValue.TotalMilliseconds)
+            {
+                var ts = TimeSpan.FromMilliseconds(ms);
+                if (ts > TimeSpan.Zero)
+                {
+                    duration = ts;
+                    return true;
+                }
+            }
+        }
+
+        duration = TimeSpan.Zero;
+        return false;
+    }
+
+    private static bool TryParseTimeSpanString(string? text, out TimeSpan duration)
+    {
+        if (!string.IsNullOrWhiteSpace(text)
+            && text.Contains(TimeSpanSeparator)
+            && TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out var parsed)
+            && parsed > TimeSpan.Zero)
+        {
+            duration = parsed;
+            return true;
+        }
+
+        duration = TimeSpan.Zero;
+        return false;
     }
 
     private void InspectIncomingRequest(IReadOnlyList<ChatMessage> messages, ChatOptions? options)

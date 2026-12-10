@@ -2351,6 +2351,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         long completionTokens;
         long totalTokens;
         long tpsDurationMs;
+        long prefillDurationMs;
         long? cachedInputTokens;
 
         if (HasTokens(primaryMetrics))
@@ -2365,6 +2366,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             tpsDurationMs = primaryMetrics.InferenceDurationMs > 0
                 ? primaryMetrics.InferenceDurationMs
                 : (capturedMetrics is { InferenceDurationMs: > 0 } ? capturedMetrics.InferenceDurationMs : agentDurationMs);
+            prefillDurationMs = primaryMetrics.PrefillDurationMs > 0
+                ? primaryMetrics.PrefillDurationMs
+                : (capturedMetrics is { PrefillDurationMs: > 0 } ? capturedMetrics.PrefillDurationMs : 0);
         }
         else if (HasTokens(capturedMetrics))
         {
@@ -2378,6 +2382,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             tpsDurationMs = capturedMetrics.InferenceDurationMs > 0
                 ? capturedMetrics.InferenceDurationMs
                 : (primaryMetrics is { InferenceDurationMs: > 0 } ? primaryMetrics.InferenceDurationMs : agentDurationMs);
+            prefillDurationMs = capturedMetrics.PrefillDurationMs > 0
+                ? capturedMetrics.PrefillDurationMs
+                : (primaryMetrics is { PrefillDurationMs: > 0 } ? primaryMetrics.PrefillDurationMs : 0);
         }
         else
         {
@@ -2386,11 +2393,13 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             totalTokens = 0;
             cachedInputTokens = primaryMetrics?.CachedInputTokens ?? capturedMetrics?.CachedInputTokens;
             tpsDurationMs = Math.Max(1, fallbackAgentDurationMs);
+            prefillDurationMs = primaryMetrics is { PrefillDurationMs: > 0 }
+                ? primaryMetrics.PrefillDurationMs
+                : (capturedMetrics is { PrefillDurationMs: > 0 } ? capturedMetrics.PrefillDurationMs : 0);
         }
 
         double tokensPerSecond = completionTokens > 0 ? completionTokens / (tpsDurationMs / 1000.0) : 0.0;
-        // PrefillDurationMs will be provided by Step 11.74A on AgentRunMetrics; until then prefill rate remains null.
-        double? inputTokensPerSecond = ComputeInputTokensPerSecond(promptTokens, cachedInputTokens, prefillDurationMs: 0);
+        double? inputTokensPerSecond = ComputeInputTokensPerSecond(promptTokens, cachedInputTokens, prefillDurationMs);
         return new EffectiveRunMetrics(promptTokens, completionTokens, totalTokens, tokensPerSecond, cachedInputTokens, inputTokensPerSecond);
     }
 

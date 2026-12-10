@@ -268,6 +268,25 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
         return primaryInferenceMs + summarizerInferenceMs;
     }
 
+    internal static long ComputeTotalPrefillDurationMs(ThinkingAndActivityTracingChatClient? tracingClient) =>
+        tracingClient?.TotalPrefillDurationMs ?? 0;
+
+    internal static int? ResolveEffectiveCachedInputTokens(
+        int? routerCachedInputTokens,
+        long? tracingCachedInputTokens)
+    {
+        int? traced = tracingCachedInputTokens.HasValue
+            ? (int)Math.Min(int.MaxValue, Math.Max(0L, tracingCachedInputTokens.Value))
+            : null;
+
+        if (routerCachedInputTokens.HasValue && traced.HasValue)
+        {
+            return Math.Max(routerCachedInputTokens.Value, traced.Value);
+        }
+
+        return routerCachedInputTokens ?? traced;
+    }
+
     private readonly ITaskRepository _taskRepository;
     private readonly SessionTranscriptService _transcriptService;
     private readonly ILlmGatewayService _llmGatewayService;
@@ -837,47 +856,66 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
         // Every queued conversation turn must be persisted before the conversation is closed.
         await state.DrainAsync();
 
-        SessionUsageDelta? usageDelta = null;
+        var context = request.Context;
+        var tracingClient = request.TracingClient;
+        var harnessOptions = request.HarnessOptions;
+        int? tracedCachedInputTokens = ResolveEffectiveCachedInputTokens(null, tracingClient?.TotalMeasuredCachedInputTokens);
+
+        SessionUsageDelta? routerUsageDelta = null;
         if (!string.IsNullOrWhiteSpace(state.SessionId))
         {
+            SessionUsageDelta? usageDeltaToPersist = null;
             try
             {
                 using var costCts = new CancellationTokenSource(SessionTelemetryTimeout);
                 var finalUsage = await _llmGatewayService.GetSessionUsageAsync(state.SessionId, costCts.Token);
-                usageDelta = SessionUsageDelta.Compute(finalUsage, state.BaselineUsage);
-                state.LastUsageDelta = usageDelta;
+                routerUsageDelta = SessionUsageDelta.Compute(finalUsage, state.BaselineUsage);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to capture final LLM session usage for session '{SessionId}'", state.SessionId);
             }
 
-            if (usageDelta == null && (request.PromptTokens > 0 || request.CompletionTokens > 0))
+            if (routerUsageDelta != null)
             {
-                usageDelta = new SessionUsageDelta(
-                    InputTokens: (int)Math.Min(int.MaxValue, request.PromptTokens),
-                    OutputTokens: (int)Math.Min(int.MaxValue, request.CompletionTokens),
-                    CachedInputTokens: 0,
-                    Cost: null,
-                    ActualCloudCost: null,
-                    ElectricityCost: null,
-                    CloudSavings: null,
-                    Currency: null);
-            }
-            else if (usageDelta != null && (request.PromptTokens > usageDelta.InputTokens || request.CompletionTokens > usageDelta.OutputTokens))
-            {
-                usageDelta = usageDelta with
+                var mergedCached = ResolveEffectiveCachedInputTokens(routerUsageDelta.CachedInputTokens, tracingClient?.TotalMeasuredCachedInputTokens);
+                if (request.PromptTokens > routerUsageDelta.InputTokens
+                    || request.CompletionTokens > routerUsageDelta.OutputTokens
+                    || (mergedCached.HasValue && mergedCached.Value != routerUsageDelta.CachedInputTokens))
                 {
-                    InputTokens = (int)Math.Min(int.MaxValue, Math.Max(request.PromptTokens, usageDelta.InputTokens)),
-                    OutputTokens = (int)Math.Min(int.MaxValue, Math.Max(request.CompletionTokens, usageDelta.OutputTokens))
-                };
+                    routerUsageDelta = routerUsageDelta with
+                    {
+                        InputTokens = (int)Math.Min(int.MaxValue, Math.Max(request.PromptTokens, routerUsageDelta.InputTokens)),
+                        OutputTokens = (int)Math.Min(int.MaxValue, Math.Max(request.CompletionTokens, routerUsageDelta.OutputTokens)),
+                        CachedInputTokens = mergedCached ?? routerUsageDelta.CachedInputTokens
+                    };
+                }
+
+                state.LastUsageDelta = routerUsageDelta;
+                usageDeltaToPersist = routerUsageDelta;
+            }
+            else
+            {
+                state.LastUsageDelta = null;
+                if (request.PromptTokens > 0 || request.CompletionTokens > 0 || tracedCachedInputTokens.HasValue)
+                {
+                    usageDeltaToPersist = new SessionUsageDelta(
+                        InputTokens: (int)Math.Min(int.MaxValue, request.PromptTokens),
+                        OutputTokens: (int)Math.Min(int.MaxValue, request.CompletionTokens),
+                        CachedInputTokens: tracedCachedInputTokens ?? 0,
+                        Cost: null,
+                        ActualCloudCost: null,
+                        ElectricityCost: null,
+                        CloudSavings: null,
+                        Currency: null);
+                }
             }
 
-            if (usageDelta != null)
+            if (usageDeltaToPersist != null)
             {
                 try
                 {
-                    await _taskRepository.UpdateConversationUsageAsync(state.Conversation.Id, usageDelta, CancellationToken.None);
+                    await _taskRepository.UpdateConversationUsageAsync(state.Conversation.Id, usageDeltaToPersist, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -886,9 +924,6 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
             }
         }
 
-        var context = request.Context;
-        var tracingClient = request.TracingClient;
-        var harnessOptions = request.HarnessOptions;
         string? transcriptFileName = null;
         try
         {
@@ -920,20 +955,21 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
                     opts.ResolutionSource ?? "Unknown");
             }
 
-            long effectivePrompt = Math.Max(request.PromptTokens, usageDelta?.InputTokens ?? 0);
-            long effectiveCompletion = Math.Max(request.CompletionTokens, usageDelta?.OutputTokens ?? 0);
+            long effectivePrompt = Math.Max(request.PromptTokens, routerUsageDelta?.InputTokens ?? 0);
+            long effectiveCompletion = Math.Max(request.CompletionTokens, routerUsageDelta?.OutputTokens ?? 0);
             var transcriptMetrics = new AgentRunMetrics(
                 DurationMs: request.ElapsedMs,
                 PromptTokens: effectivePrompt,
                 CompletionTokens: effectiveCompletion,
                 TotalTokens: effectivePrompt + effectiveCompletion,
-                CachedInputTokens: usageDelta?.CachedInputTokens,
-                Cost: usageDelta?.Cost,
-                ActualCloudCost: usageDelta?.ActualCloudCost,
-                ElectricityCost: usageDelta?.ElectricityCost,
-                CloudSavings: usageDelta?.CloudSavings,
-                Currency: usageDelta?.Currency,
-                InferenceDurationMs: ComputeTotalInferenceDurationMs(tracingClient, harnessOptions));
+                CachedInputTokens: ResolveEffectiveCachedInputTokens(routerUsageDelta?.CachedInputTokens, tracingClient?.TotalMeasuredCachedInputTokens),
+                Cost: routerUsageDelta?.Cost,
+                ActualCloudCost: routerUsageDelta?.ActualCloudCost,
+                ElectricityCost: routerUsageDelta?.ElectricityCost,
+                CloudSavings: routerUsageDelta?.CloudSavings,
+                Currency: routerUsageDelta?.Currency,
+                InferenceDurationMs: ComputeTotalInferenceDurationMs(tracingClient, harnessOptions),
+                PrefillDurationMs: ComputeTotalPrefillDurationMs(tracingClient));
 
             var meta = new TranscriptMetadata(
                 context.ForgeTask.Id,

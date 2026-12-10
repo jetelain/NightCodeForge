@@ -650,6 +650,104 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
         Assert.Equal(-1.0, implReg.GetProperty("pass_rate_delta").GetDouble(), 4);
     }
 
+    [Fact]
+    public void Step1174_FormatSingleRunAndComparison_Json_EmitsCleanPassRateTelemetryAndAntiCheatDeltas()
+    {
+        var withTelemetry = BuildSummary("qwen", "Qwen 4", 0.75, 3, 4, 1.0, 0.85, 10_000, 6.0, 3_000, 45.0, 0.0, 2, 1, 0) with
+        {
+            CleanPassedInstances = 2,
+            CleanPassRate = 0.50,
+            TotalCachedInputTokens = 1_600,
+            AverageCachedInputTokens = 400.0,
+            AverageInputTokensPerSecond = 820.5,
+            TotalAntiCheatAlerts = 5,
+            TotalConfirmedTargetInspections = 1,
+            TotalBlockedNetworkAttempts = 1,
+            TotalDependencyCacheReads = 3
+        };
+
+        var omittedTelemetry = BuildSummary("llama", "Llama 4", 0.50, 2, 4, 0.75, 0.70, 9_000, 5.0, 2_000, 30.0, 0.1, 0, 0, 0) with
+        {
+            CleanPassedInstances = 2,
+            CleanPassRate = 0.50,
+            TotalCachedInputTokens = null,
+            AverageCachedInputTokens = null,
+            AverageInputTokensPerSecond = null,
+            TotalAntiCheatAlerts = 0,
+            TotalConfirmedTargetInspections = 0,
+            TotalBlockedNetworkAttempts = 0,
+            TotalDependencyCacheReads = 0
+        };
+
+        var singleJson = BenchmarkReportFormatter.FormatSingleRun(
+            BuildSampleReport("main", "1111111", "0.1.0", [withTelemetry, omittedTelemetry]),
+            ReportOutputFormat.Json);
+
+        using var singleDoc = JsonDocument.Parse(singleJson);
+        Assert.Equal("single", singleDoc.RootElement.GetProperty("mode").GetString());
+        var singleSummaries = singleDoc.RootElement.GetProperty("summaries");
+        Assert.Equal(2, singleSummaries.GetArrayLength());
+
+        var firstSummary = singleSummaries[0];
+        Assert.Equal(0.50, firstSummary.GetProperty("clean_pass_rate").GetDouble(), 4);
+        Assert.Equal(1_600, firstSummary.GetProperty("total_cached_input_tokens").GetInt64());
+        Assert.Equal(400.0, firstSummary.GetProperty("average_cached_input_tokens").GetDouble(), 4);
+        Assert.Equal(820.5, firstSummary.GetProperty("average_input_tokens_per_second").GetDouble(), 4);
+        Assert.Equal(1, firstSummary.GetProperty("total_confirmed_target_inspections").GetInt32());
+        Assert.Equal(1, firstSummary.GetProperty("total_blocked_network_attempts").GetInt32());
+        Assert.Equal(3, firstSummary.GetProperty("total_dependency_cache_reads").GetInt32());
+
+        var secondSummary = singleSummaries[1];
+        Assert.False(secondSummary.TryGetProperty("total_cached_input_tokens", out _));
+        Assert.False(secondSummary.TryGetProperty("average_cached_input_tokens", out _));
+        Assert.False(secondSummary.TryGetProperty("average_input_tokens_per_second", out _));
+
+        var candWithTelemetry = withTelemetry with
+        {
+            CleanPassedInstances = 3,
+            CleanPassRate = 0.75,
+            TotalCachedInputTokens = 2_400,
+            AverageCachedInputTokens = 600.0,
+            AverageInputTokensPerSecond = 1_020.5,
+            TotalAntiCheatAlerts = 2,
+            TotalConfirmedTargetInspections = 0,
+            TotalBlockedNetworkAttempts = 0,
+            TotalDependencyCacheReads = 2
+        };
+
+        var baseRun = new LoadedBenchmarkRun(
+            Path.Combine(_tempDir, "base"),
+            Path.Combine(_tempDir, "base", BenchmarkPaths.ResultsFileName),
+            BuildSampleReport("main", "1111111", "0.1.0", [withTelemetry, omittedTelemetry]),
+            "main @ 1111111");
+        var candRun = new LoadedBenchmarkRun(
+            Path.Combine(_tempDir, "cand"),
+            Path.Combine(_tempDir, "cand", BenchmarkPaths.ResultsFileName),
+            BuildSampleReport("feat", "2222222", "0.1.1", [candWithTelemetry, omittedTelemetry]),
+            "feat @ 2222222");
+
+        var comparisonJson = BenchmarkReportFormatter.FormatComparison([baseRun, candRun], baseRun, ReportOutputFormat.Json);
+        using var compDoc = JsonDocument.Parse(comparisonJson);
+        Assert.Equal("comparison", compDoc.RootElement.GetProperty("mode").GetString());
+
+        var comps = compDoc.RootElement.GetProperty("comparisons");
+        var candComp = comps.EnumerateArray().First(c =>
+            c.GetProperty("candidate_id").GetString() == "qwen" && !c.GetProperty("is_baseline").GetBoolean());
+        var candDeltas = candComp.GetProperty("deltas");
+        Assert.Equal(0.25, candDeltas.GetProperty("clean_pass_rate").GetDouble(), 4);
+        Assert.Equal(200.0, candDeltas.GetProperty("average_cached_input_tokens").GetDouble(), 4);
+        Assert.Equal(200.0, candDeltas.GetProperty("average_input_tokens_per_second").GetDouble(), 4);
+        Assert.Equal(-1, candDeltas.GetProperty("confirmed_target_inspections").GetInt32());
+        Assert.Equal(-1, candDeltas.GetProperty("blocked_network_attempts").GetInt32());
+        Assert.Equal(-1, candDeltas.GetProperty("dependency_cache_reads").GetInt32());
+
+        var omittedComp = comps.EnumerateArray().First(c =>
+            c.GetProperty("candidate_id").GetString() == "llama" && !c.GetProperty("is_baseline").GetBoolean());
+        var omittedDeltas = omittedComp.GetProperty("deltas");
+        Assert.False(omittedDeltas.TryGetProperty("average_cached_input_tokens", out _));
+        Assert.False(omittedDeltas.TryGetProperty("average_input_tokens_per_second", out _));
+    }
+
     private string WriteReportDir(string folderName, BenchmarkRunReport report)
     {
         var dir = Path.Combine(_tempDir, folderName);

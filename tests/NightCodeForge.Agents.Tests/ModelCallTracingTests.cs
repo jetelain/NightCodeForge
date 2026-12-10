@@ -10,7 +10,11 @@ using NightCodeForge.Agents.Ideation;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
+using System.Text.Json;
 using NightCodeForge.Core.Interfaces;
+using ChatDoneResponseStream = OllamaSharp.Models.Chat.ChatDoneResponseStream;
+using ChatToolCallKind = OpenAI.Chat.ChatToolCallKind;
+using OpenAIChatModelFactory = OpenAI.Chat.OpenAIChatModelFactory;
 
 namespace NightCodeForge.Agents.Tests;
 
@@ -487,6 +491,399 @@ public class ModelCallTracingTests
                     // Best-effort temp directory cleanup in test teardown.
                 }
             }
+        }
+    }
+
+    private sealed class ScriptedTelemetryChatClient(
+        Func<IEnumerable<ChatMessage>, ChatResponse>? responseFactory = null,
+        Func<IEnumerable<ChatMessage>, IAsyncEnumerable<ChatResponseUpdate>>? streamFactory = null) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> chatMessages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(responseFactory!(chatMessages));
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> chatMessages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            streamFactory!(chatMessages);
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task Tracer_AccumulatesCachedInputTokens_AcrossUsageDetailsAdditionalCountsAndRawFallback_PreservingNullAndZero()
+    {
+        // 1. Omitted -> stays null
+        var omittedTracer = new ThinkingAndActivityTracingChatClient(new EchoClient());
+        await omittedTracer.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options());
+        await foreach (var _ in omittedTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options())) { }
+        Assert.Null(omittedTracer.TotalMeasuredCachedInputTokens);
+
+        // 2. Explicit 0 -> preserved as 0 (not null)
+        var zeroClient = new ScriptedTelemetryChatClient(
+            responseFactory: _ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok"))
+            {
+                Usage = new UsageDetails { InputTokenCount = 100, OutputTokenCount = 10, CachedInputTokenCount = 0 }
+            });
+        var zeroTracer = new ThinkingAndActivityTracingChatClient(zeroClient);
+        await zeroTracer.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options());
+        Assert.Equal(0L, zeroTracer.TotalMeasuredCachedInputTokens);
+
+        // 3. CachedInputTokenCount takes precedence over AdditionalCounts; fallback to AdditionalCounts and raw streaming usage
+        int syncCall = 0;
+        var mixedClient = new ScriptedTelemetryChatClient(
+            responseFactory: _ =>
+            {
+                syncCall++;
+                if (syncCall == 1)
+                {
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, "one"))
+                    {
+                        Usage = new UsageDetails
+                        {
+                            InputTokenCount = 500,
+                            OutputTokenCount = 20,
+                            CachedInputTokenCount = 400,
+                            AdditionalCounts = new AdditionalPropertiesDictionary<long> { ["cached_tokens"] = 123 }
+                        }
+                    };
+                }
+
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "two"))
+                {
+                    Usage = new UsageDetails
+                    {
+                        InputTokenCount = 100,
+                        OutputTokenCount = 10,
+                        AdditionalCounts = new AdditionalPropertiesDictionary<long> { ["cache_read_input_tokens"] = 250 }
+                    }
+                };
+            },
+            streamFactory: _ => StreamWithMultipleUsageSources());
+
+        var tracer = new ThinkingAndActivityTracingChatClient(mixedClient);
+        await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "1")], Options());
+        await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "2")], Options());
+        await foreach (var _ in tracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "3")], Options())) { }
+        await foreach (var _ in tracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "4")], Options())) { }
+
+        Assert.Equal(400L + 250L + 150L + 150L, tracer.TotalMeasuredCachedInputTokens);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> StreamWithMultipleUsageSources()
+        {
+            await Task.Yield();
+            using var rawUsageDoc = JsonDocument.Parse("""{"prompt_tokens": 300, "completion_tokens": 30, "prompt_tokens_details": {"cached_tokens": 90}}""");
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "hello")
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = rawUsageDoc.RootElement.Clone() }
+            };
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents =
+                [
+                    new UsageContent(new UsageDetails
+                    {
+                        InputTokenCount = 300,
+                        OutputTokenCount = 30,
+                        AdditionalCounts = new AdditionalPropertiesDictionary<long> { ["cached_tokens"] = 150 }
+                    })
+                ]
+            };
+        }
+
+        // 4. Raw-only streaming usage fallback without UsageContent
+        var rawOnlyClient = new ScriptedTelemetryChatClient(streamFactory: _ => RawOnlyUsageStream());
+        var rawOnlyTracer = new ThinkingAndActivityTracingChatClient(rawOnlyClient);
+        await foreach (var _ in rawOnlyTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "raw")], Options())) { }
+        Assert.Equal(175L, rawOnlyTracer.TotalMeasuredCachedInputTokens);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> RawOnlyUsageStream()
+        {
+            await Task.Yield();
+            using var doc = JsonDocument.Parse("""{"prompt_tokens": 250, "completion_tokens": 15, "prompt_tokens_details": {"cached_tokens": 175}}""");
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents = [new TextContent("ok")],
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = doc.RootElement.Clone() }
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Tracer_TracksPrefillDuration_FromProviderTimingsAndStreamingTtfcFallback()
+    {
+        // 1. Non-streaming with no provider timing -> 0
+        var plainSyncTracer = new ThinkingAndActivityTracingChatClient(new DelayedInferenceClient(nonStreamDelayMs: 40, chunkDelayMs: 10));
+        await plainSyncTracer.GetResponseAsync([new ChatMessage(ChatRole.User, "sync")], Options());
+        Assert.Equal(0, plainSyncTracer.TotalPrefillDurationMs);
+
+        // 2. Non-streaming with TimeSpan AdditionalProperties["prompt_eval_duration"] + ChatDoneResponseStream.PromptEvalDuration (ns)
+        int syncCall = 0;
+        var providerSyncClient = new ScriptedTelemetryChatClient(responseFactory: _ =>
+        {
+            syncCall++;
+            if (syncCall == 1)
+            {
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "one"))
+                {
+                    AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = TimeSpan.FromMilliseconds(125) }
+                };
+            }
+
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "two"))
+            {
+                RawRepresentation = new ChatDoneResponseStream { PromptEvalDuration = 75_000_000 }
+            };
+        });
+        var providerSyncTracer = new ThinkingAndActivityTracingChatClient(providerSyncClient);
+        await providerSyncTracer.GetResponseAsync([new ChatMessage(ChatRole.User, "1")], Options());
+        await providerSyncTracer.GetResponseAsync([new ChatMessage(ChatRole.User, "2")], Options());
+        Assert.Equal(200, providerSyncTracer.TotalPrefillDurationMs);
+
+        // 3. Streaming TTFC fallback ignores empty/role-only/usage-only chunks and stops at first non-empty content
+        var ttfcClient = new ScriptedTelemetryChatClient(streamFactory: _ => DelayedMetadataThenContentStream());
+        var ttfcTracer = new ThinkingAndActivityTracingChatClient(ttfcClient);
+        await foreach (var _ in ttfcTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "ttfc")], Options())) { }
+        Assert.InRange(ttfcTracer.TotalPrefillDurationMs, 60, ttfcTracer.TotalInferenceDurationMs);
+        Assert.True(ttfcTracer.TotalInferenceDurationMs - ttfcTracer.TotalPrefillDurationMs >= 30,
+            $"Expected decode time (>=30ms) after first content chunk; prefill={ttfcTracer.TotalPrefillDurationMs}ms, total={ttfcTracer.TotalInferenceDurationMs}ms.");
+
+        // 4. Streaming TTFC also triggers on OpenAI StreamingChatToolCallUpdate deltas
+#pragma warning disable OPENAI001
+        var openAiToolDeltaChunk = OpenAIChatModelFactory.StreamingChatCompletionUpdate(
+            completionId: "chatcmpl-ttfc",
+            toolCallUpdates:
+            [
+                OpenAIChatModelFactory.StreamingChatToolCallUpdate(
+                    index: 0,
+                    toolCallId: "call_1",
+                    kind: ChatToolCallKind.Function,
+                    functionName: "read")
+            ]);
+#pragma warning restore OPENAI001
+        var toolDeltaClient = new ScriptedTelemetryChatClient(streamFactory: _ => ToolDeltaStream(openAiToolDeltaChunk));
+        var toolDeltaTracer = new ThinkingAndActivityTracingChatClient(toolDeltaClient);
+        await foreach (var _ in toolDeltaTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "tool")], Options())) { }
+        Assert.True(toolDeltaTracer.TotalPrefillDurationMs >= 45);
+
+        // 5. Provider prompt_eval_duration on final streaming chunk overrides provisional TTFC without changing TotalInferenceDurationMs
+        var overrideClient = new ScriptedTelemetryChatClient(streamFactory: _ => StreamWithFinalProviderPrefill());
+        var overrideTracer = new ThinkingAndActivityTracingChatClient(overrideClient);
+        await foreach (var _ in overrideTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "override")], Options())) { }
+        Assert.Equal(5_000, overrideTracer.TotalPrefillDurationMs);
+        Assert.True(overrideTracer.TotalInferenceDurationMs < overrideTracer.TotalPrefillDurationMs);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> DelayedMetadataThenContentStream()
+        {
+            await Task.Delay(35);
+            yield return new ChatResponseUpdate { Role = ChatRole.Assistant }; // role-only
+            await Task.Delay(35);
+            yield return new ChatResponseUpdate { Role = ChatRole.Assistant, Contents = [new UsageContent(new UsageDetails { InputTokenCount = 50 })] }; // usage-only
+            await Task.Delay(35);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "first"); // first real content (~105ms)
+            await Task.Delay(60);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "decode");
+        }
+
+        static async IAsyncEnumerable<ChatResponseUpdate> ToolDeltaStream(object rawUpdate)
+        {
+            await Task.Delay(60);
+            yield return new ChatResponseUpdate { Role = ChatRole.Assistant, RawRepresentation = rawUpdate };
+        }
+
+        static async IAsyncEnumerable<ChatResponseUpdate> StreamWithFinalProviderPrefill()
+        {
+            await Task.Delay(25);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "chunk");
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = 5_000_000_000L }
+            };
+        }
+    }
+
+    [Fact]
+    public async Task InMemoryCrucibleConversationCoordinator_PropagatesCachedInputTokensAndPrefillDurationMs()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ncf-inmem-prefill-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var coordinator = new InMemoryCrucibleConversationCoordinator(
+                new SessionTranscriptService(dir),
+                NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
+            var context = new AgentSessionContext
+            {
+                ForgeTask = new ForgeTask { Id = 3, Title = "T", Description = "D" },
+                Workspace = new Workspace { Id = 1, Name = "W", RepositoryPath = dir },
+                Profile = new AgentProfile { Id = "p", Name = "p", ModelName = "m" },
+                StageId = StandardStageIds.Implementation,
+                StageDirective = string.Empty,
+                RequiredMode = AgentMode.Full,
+                BootstrapPrompt = "hi",
+                WorkspacePath = dir
+            };
+
+            // Case 1: Reported cached tokens + prefill duration
+            var capture1 = new InMemoryConversationCapture(Path.Combine(dir, "t1.md"));
+            using (InMemoryCrucibleConversationCoordinator.BeginCapture(capture1))
+            {
+                var client1 = new ScriptedTelemetryChatClient(responseFactory: _ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok"))
+                {
+                    Usage = new UsageDetails { InputTokenCount = 400, OutputTokenCount = 40, CachedInputTokenCount = 275 },
+                    AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = TimeSpan.FromMilliseconds(185) }
+                });
+                var tracer1 = new ThinkingAndActivityTracingChatClient(client1);
+                await tracer1.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options());
+
+                var state1 = await coordinator.BeginAsync(context, StandardHarnessIds.Crucible, CancellationToken.None);
+                await coordinator.SaveTranscriptAsync(
+                    state1,
+                    new CrucibleTranscriptRequest(context, dir, [], 500, 400, 40, AgentRunStatus.Completed, "ok", tracer1, null, null),
+                    CancellationToken.None);
+
+                Assert.NotNull(capture1.CapturedMetrics);
+                Assert.Equal(275, capture1.CapturedMetrics!.CachedInputTokens);
+                Assert.Equal(185, capture1.CapturedMetrics.PrefillDurationMs);
+            }
+
+            // Case 2: Omitted cached tokens -> stays null
+            var capture2 = new InMemoryConversationCapture(Path.Combine(dir, "t2.md"));
+            using (InMemoryCrucibleConversationCoordinator.BeginCapture(capture2))
+            {
+                var tracer2 = new ThinkingAndActivityTracingChatClient(new EchoClient());
+                await tracer2.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options());
+
+                var state2 = await coordinator.BeginAsync(context, StandardHarnessIds.Crucible, CancellationToken.None);
+                await coordinator.SaveTranscriptAsync(
+                    state2,
+                    new CrucibleTranscriptRequest(context, dir, [], 200, 100, 20, AgentRunStatus.Completed, "ok", tracer2, null, null),
+                    CancellationToken.None);
+
+                Assert.NotNull(capture2.CapturedMetrics);
+                Assert.Null(capture2.CapturedMetrics!.CachedInputTokens);
+                Assert.Equal(0, capture2.CapturedMetrics.PrefillDurationMs);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                try { Directory.Delete(dir, true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Best-effort temp cleanup */ }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Tracer_ProviderPrefillDuration_RejectsBareNumericStrings_HandlesFractionalJsonAndOverflow()
+    {
+        using var bareJsonNumberStringDoc = JsonDocument.Parse("""{"v":"500"}""");
+        using var colonJsonStringDoc = JsonDocument.Parse("""{"v":"00:00:00.150"}""");
+        using var fractionalJsonDoc = JsonDocument.Parse("""{"v":125000000.5}""");
+
+        int call = 0;
+        var client = new ScriptedTelemetryChatClient(responseFactory: _ =>
+        {
+            call++;
+            object rawPrefill = call switch
+            {
+                1 => "500",
+                2 => bareJsonNumberStringDoc.RootElement.GetProperty("v").Clone(),
+                3 => 1e25,
+                4 => double.PositiveInfinity,
+                5 => double.NaN,
+                6 => "00:00:00.150",
+                7 => colonJsonStringDoc.RootElement.GetProperty("v").Clone(),
+                _ => fractionalJsonDoc.RootElement.GetProperty("v").Clone()
+            };
+
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, $"resp-{call}"))
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = rawPrefill }
+            };
+        });
+
+        var tracer = new ThinkingAndActivityTracingChatClient(client);
+
+        // Calls 1..5: bare numeric strings and huge/non-finite doubles are safely ignored
+        for (int i = 0; i < 5; i++)
+        {
+            await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, $"bad-{i}")], Options());
+        }
+        Assert.Equal(0, tracer.TotalPrefillDurationMs);
+
+        // Calls 6..8: valid colon TimeSpan strings + fractional JSON number accumulate (150 + 150 + 125 = 425 ms)
+        for (int i = 0; i < 3; i++)
+        {
+            await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, $"good-{i}")], Options());
+        }
+        Assert.Equal(425, tracer.TotalPrefillDurationMs);
+    }
+
+    [Fact]
+    public async Task Tracer_StreamingCachedInputTokens_UpdatesAcrossRawUsageChunks_AndPreservesUsageContentPrecedence()
+    {
+        // Case 1: Intermediate raw usage with cached_tokens: 0 -> later raw usage with 175 -> trailing usage without cached_tokens
+        var rawMultiChunkClient = new ScriptedTelemetryChatClient(streamFactory: _ => MultiChunkRawUsageStream());
+        var rawMultiTracer = new ThinkingAndActivityTracingChatClient(rawMultiChunkClient);
+        await foreach (var _ in rawMultiTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "raw-multi")], Options())) { }
+        Assert.Equal(175L, rawMultiTracer.TotalMeasuredCachedInputTokens);
+
+        // Case 2: UsageContent cached tokens arrive before trailing raw usage chunk -> UsageContent value (240) is preserved
+        var usageContentFirstClient = new ScriptedTelemetryChatClient(streamFactory: _ => UsageContentThenRawUsageStream());
+        var usageContentFirstTracer = new ThinkingAndActivityTracingChatClient(usageContentFirstClient);
+        await foreach (var _ in usageContentFirstTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "uc-first")], Options())) { }
+        Assert.Equal(240L, usageContentFirstTracer.TotalMeasuredCachedInputTokens);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> MultiChunkRawUsageStream()
+        {
+            await Task.Yield();
+            using var doc1 = JsonDocument.Parse("""{"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}}""");
+            using var doc2 = JsonDocument.Parse("""{"prompt_tokens": 250, "completion_tokens": 15, "prompt_tokens_details": {"cached_tokens": 175}}""");
+            using var doc3 = JsonDocument.Parse("""{"prompt_tokens": 250, "completion_tokens": 15}""");
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "part1")
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = doc1.RootElement.Clone() }
+            };
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "part2")
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = doc2.RootElement.Clone() }
+            };
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = doc3.RootElement.Clone() }
+            };
+        }
+
+        static async IAsyncEnumerable<ChatResponseUpdate> UsageContentThenRawUsageStream()
+        {
+            await Task.Yield();
+            using var trailingRaw = JsonDocument.Parse("""{"prompt_tokens": 400, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 50}}""");
+
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents =
+                [
+                    new TextContent("answer"),
+                    new UsageContent(new UsageDetails { InputTokenCount = 400, OutputTokenCount = 20, CachedInputTokenCount = 240 })
+                ]
+            };
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = trailingRaw.RootElement.Clone() }
+            };
         }
     }
 }

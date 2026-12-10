@@ -70,7 +70,7 @@ public class CrucibleTransientRetryTests : IDisposable
             ForgeTask = task,
             Workspace = new Workspace { Id = 1, RepositoryPath = _tempDir },
             Profile = new AgentProfile { Id = "dev", Mode = AgentMode.Full },
-            StageId = "implementation",
+            StageId = StandardStageIds.CodeReviewAndFix,
             RequiredMode = AgentMode.Full,
             WorkspacePath = _tempDir
         };

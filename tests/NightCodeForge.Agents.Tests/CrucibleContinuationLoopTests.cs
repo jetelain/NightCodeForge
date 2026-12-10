@@ -66,14 +66,18 @@ public class CrucibleContinuationLoopTests : IDisposable
         public void Dispose() { }
     }
 
-    private AgentSessionContext NewContext() => new()
+    private AgentSessionContext NewContext(
+        string stageId = StandardStageIds.CodeReviewAndFix,
+        string? serializedStateJson = null,
+        AgentMode requiredMode = AgentMode.Full) => new()
     {
         ForgeTask = new ForgeTask { Id = 301, Title = "Continuation task", Description = "Implement" },
         Workspace = new Workspace { Id = 1, RepositoryPath = _tempDir },
         Profile = new AgentProfile { Id = "dev", Mode = AgentMode.Full },
-        StageId = "implementation",
-        RequiredMode = AgentMode.Full,
-        WorkspacePath = _tempDir
+        StageId = stageId,
+        RequiredMode = requiredMode,
+        WorkspacePath = _tempDir,
+        SerializedStateJson = serializedStateJson
     };
 
     private static async IAsyncEnumerable<ChatResponseUpdate> Text(string text, [EnumeratorCancellation] CancellationToken ct = default)
@@ -861,6 +865,286 @@ public class CrucibleContinuationLoopTests : IDisposable
         Assert.DoesNotContain(
             rehydratedFromTurns,
             m => m.Role == ChatRole.Assistant && !PerServiceCallChatHistoryPersistingChatClient.HasMeaningfulAssistantContent(m.Contents));
+    }
+
+    [Fact]
+    public async Task OscillatingToolCallAndInterruptedPasses_TripSessionTotalNudgeCapBeforeMaxTurns()
+    {
+        var sampleFile = Path.Combine(_tempDir, "Oscillate.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Oscillate {}");
+
+        // Each cycle executes a tool call (resetting consecutiveTruncationNudges) and then ends truncated.
+        // Without a session-wide cap, this would burn all 30 turns. With MaxTotalTruncationNudges = 6,
+        // the 7th interrupted pass fails fast!
+        int toolSeq = 0;
+        bool emitToolNext = true;
+        var client = new ScriptedChatClient((messages, call) =>
+        {
+            if (emitToolNext)
+            {
+                emitToolNext = false;
+                toolSeq++;
+                return ToolCall($"call-read-{toolSeq}", "read", new Dictionary<string, object?> { ["filePath"] = "Oscillate.cs" });
+            }
+
+            emitToolNext = true;
+            return Text("Next step:\n   - \\");
+        });
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var ctx = NewContext(StandardStageIds.Implementation);
+        ctx.Profile.MaxTurns = 30;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        var message = result.Error ?? result.Summary ?? string.Empty;
+        Assert.Contains(CrucibleAgentHarness.MaxTotalTruncationNudges.ToString(), message, StringComparison.Ordinal);
+        Assert.Contains("session limit", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal((CrucibleAgentHarness.MaxTotalTruncationNudges + 1) * 2, client.Calls);
+        Assert.True(client.Calls < ctx.Profile.MaxTurns);
+    }
+
+    [Fact]
+    public async Task TurnBudgetExhaustion_TakesPrecedenceOverConsecutiveTruncationCap()
+    {
+        var client = new ScriptedChatClient((messages, call) => Text("Next, I will"));
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var ctx = NewContext(StandardStageIds.CodeReviewAndFix);
+        ctx.Profile.MaxTurns = CrucibleAgentHarness.MaxConsecutiveTruncationNudges + 1;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(ctx.Profile.MaxTurns, client.Calls);
+        var message = result.Error ?? result.Summary ?? string.Empty;
+        Assert.Contains("turn budget", message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("repeatedly emitted", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task FinalToolStrippedCallAtMaxTurns_CompletesCleanly_WithoutFailing()
+    {
+        var sampleFile = Path.Combine(_tempDir, "FinalAllowed.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class FinalAllowed {}");
+
+        // MaxTurns = 2: FunctionInvokingChatClient permits 2 tool iterations + 1 final tool-stripped model call (call 3).
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => ToolCall("call-read-1", "read", new Dictionary<string, object?> { ["filePath"] = "FinalAllowed.cs" }),
+            2 => ToolCall("call-read-2", "read", new Dictionary<string, object?> { ["filePath"] = "FinalAllowed.cs" }),
+            _ => TextWithFinishReason("All edits applied and verified.", ChatFinishReason.Stop)
+        });
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var ctx = NewContext(StandardStageIds.Implementation);
+        ctx.Profile.MaxTurns = 2;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(3, client.Calls);
+        Assert.Contains("All edits applied", result.Summary);
+    }
+
+    [Fact]
+    public async Task CleanCompletionWithTrailingEmptyReasoningChunk_SucceedsWithoutDiscardingOutput()
+    {
+        static async IAsyncEnumerable<ChatResponseUpdate> TextThenEmptyReasoning()
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents = [new TextContent("Approved and verified.")]
+            };
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents = [new TextReasoningContent("   \t  ")],
+                FinishReason = ChatFinishReason.Stop
+            };
+        }
+
+        var client = new ScriptedChatClient((messages, call) => TextThenEmptyReasoning());
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(StandardStageIds.CodeReviewAndFix), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(1, client.Calls);
+        Assert.Contains("Approved and verified.", result.Summary);
+    }
+
+    [Theory]
+    [InlineData(StandardStageIds.Implementation)]
+    [InlineData(StandardStageIds.TaskReview)]
+    [InlineData("stage-1")]
+    [InlineData("stage-2")]
+    public async Task NarrationOnlyTurn1Exit_OnToolDrivenStages_NudgesOnceAndRecoversWithToolCall(string stageId)
+    {
+        var sampleFile = Path.Combine(_tempDir, "Work.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Work {}");
+
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("I have inspected everything mentally and will now begin."),
+            2 => ToolCall("call-read-1", "read", new Dictionary<string, object?> { ["filePath"] = "Work.cs" }),
+            _ => Text("Inspected Work.cs and completed the stage.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var ctx = NewContext(stageId);
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(3, client.Calls);
+        Assert.Contains(client.Requests[1], m => m.Role == ChatRole.User && string.Equals(m.Text?.Trim(), CrucibleAgentHarness.NarrationOnlyContinuationPrompt, StringComparison.Ordinal));
+        Assert.Contains("Inspected Work.cs", result.Summary);
+    }
+
+    [Fact]
+    public async Task NarrationOnlyGuard_InjectsAtMostOneNudge_WhenModelRepeatsNarrationOnTurn2()
+    {
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("Narration turn 1."),
+            _ => Text("Narration turn 2 without tool calls.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(StandardStageIds.Implementation), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(2, client.Calls);
+        Assert.Contains("Narration turn 2", result.Summary);
+    }
+
+    [Fact]
+    public async Task NarrationOnlyGuard_TriggersOnTurn2_AfterTurn1TruncationNudge()
+    {
+        var sampleFile = Path.Combine(_tempDir, "Turn2.cs");
+        await File.WriteAllTextAsync(sampleFile, "public class Turn2 {}");
+
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("Next I will"),
+            2 => Text("I plan to inspect the file next."),
+            3 => ToolCall("call-read-1", "read", new Dictionary<string, object?> { ["filePath"] = "Turn2.cs" }),
+            _ => Text("Stage completed after reading Turn2.cs.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(StandardStageIds.Implementation), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(4, client.Calls);
+        Assert.Contains(client.Requests[1], m => m.Role == ChatRole.User && string.Equals(m.Text?.Trim(), CrucibleAgentHarness.TruncationContinuationPrompt, StringComparison.Ordinal));
+        Assert.Contains(client.Requests[2], m => m.Role == ChatRole.User && string.Equals(m.Text?.Trim(), CrucibleAgentHarness.NarrationOnlyContinuationPrompt, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task NarrationOnlyGuard_ExemptsCodeReviewApprove_ReadOnly_Triage_Resumed_ZeroTools_BudgetExhausted_AndXmlRejection()
+    {
+        // 1. CodeReviewAndFix Approve with zero tool calls
+        var crClient = new ScriptedChatClient((_, _) => Text("<approved>Looks good from inline diff.</approved>"));
+        var crHarness = new TestCrucibleHarnessBuilder { BaseChatClient = crClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var crResult = await crHarness.RunStageAsync(NewContext(StandardStageIds.CodeReviewAndFix), CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, crResult.Status);
+        Assert.Equal(1, crClient.Calls);
+
+        // 2. Read-only mode
+        var roClient = new ScriptedChatClient((_, _) => Text("Read-only analysis complete."));
+        var roHarness = new TestCrucibleHarnessBuilder { BaseChatClient = roClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var roCtx = NewContext(StandardStageIds.TaskReview);
+        roCtx.Profile.Mode = AgentMode.ReadOnly;
+        var roResult = await roHarness.RunStageAsync(roCtx, CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, roResult.Status);
+        Assert.Equal(1, roClient.Calls);
+
+        // 3. Triage session
+        var triageClient = new ScriptedChatClient((_, _) => Text("Triage summary complete."));
+        var triageHarness = new TestCrucibleHarnessBuilder { BaseChatClient = triageClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var triageCtx = NewContext(StandardStageIds.Triage);
+        var triageResult = await triageHarness.RunStageAsync(triageCtx, CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, triageResult.Status);
+        Assert.Equal(1, triageClient.Calls);
+
+        // 4. Resumed conversation
+        var resumedClient = new ScriptedChatClient((_, _) => Text("Resumed session completed."));
+        var resumedHarness = new TestCrucibleHarnessBuilder { BaseChatClient = resumedClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var resumedCtx = NewContext(
+            StandardStageIds.Implementation,
+            serializedStateJson: CrucibleAgentHarness.SerializeSession([new ChatMessage(ChatRole.User, "Prior prompt")]));
+        var resumedResult = await resumedHarness.RunStageAsync(resumedCtx, CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, resumedResult.Status);
+        Assert.Equal(1, resumedClient.Calls);
+
+        // 5. Budget exhausted (MaxTurns = 1)
+        var budgetClient = new ScriptedChatClient((_, _) => Text("Done on single allowed turn."));
+        var budgetHarness = new TestCrucibleHarnessBuilder { BaseChatClient = budgetClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var budgetCtx = NewContext(StandardStageIds.Implementation);
+        budgetCtx.Profile.MaxTurns = 1;
+        var budgetResult = await budgetHarness.RunStageAsync(budgetCtx, CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, budgetResult.Status);
+        Assert.Equal(1, budgetClient.Calls);
+
+        // 6. Zero resolved AI tools
+        var noToolsClient = new ScriptedChatClient((_, _) => Text("Completed with zero tools configured."));
+        var noToolsHarness = new TestCrucibleHarnessBuilder { BaseChatClient = noToolsClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var noToolsCtx = NewContext(StandardStageIds.Implementation);
+        noToolsCtx.Profile.HarnessConfigurationJson = """{"AllowedTools":["nonexistent_tool"]}""";
+        var noToolsResult = await noToolsHarness.RunStageAsync(noToolsCtx, CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, noToolsResult.Status);
+        Assert.Equal(1, noToolsClient.Calls);
+
+        // 7. <request_changes> XML verdict
+        var rcClient = new ScriptedChatClient((_, _) => Text("<request_changes>Missing tests.</request_changes>"));
+        var rcHarness = new TestCrucibleHarnessBuilder { BaseChatClient = rcClient, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var rcResult = await rcHarness.RunStageAsync(NewContext(StandardStageIds.TaskReview), CancellationToken.None);
+        Assert.Equal(AgentRunStatus.Completed, rcResult.Status);
+        Assert.Equal(1, rcClient.Calls);
+        Assert.Equal(StandardStageIds.Implementation, rcResult.TargetRouting);
+    }
+
+    [Fact]
+    public async Task NarrationOnlyGuard_ResetsConsecutiveTruncationCounter_WhilePreservingTotalCap()
+    {
+        var client = new ScriptedChatClient((messages, call) => call switch
+        {
+            1 => Text("Next I will"),
+            2 => Text("I will inspect the repo."),
+            3 => Text("Step 1:\n   - \\"),
+            4 => Text("Step 2:\n   - \\"),
+            5 => Text("Step 3:\n   - \\"),
+            _ => Text("All work completed cleanly.")
+        });
+
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+
+        var result = await harness.RunStageAsync(NewContext(StandardStageIds.Implementation), CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(6, client.Calls);
+        Assert.Contains("All work completed cleanly.", result.Summary);
+    }
+
+    [Fact]
+    public async Task NarrationOnlyGuard_ExemptsRequiredModeReadOnly_EvenWhenProfileModeIsFull()
+    {
+        var client = new ScriptedChatClient((_, _) => Text("Read-only stage summary complete."));
+        var harness = new TestCrucibleHarnessBuilder { BaseChatClient = client, TaskRepository = new InMemoryTaskRepository() }.Build();
+        var ctx = NewContext(StandardStageIds.TaskReview, requiredMode: AgentMode.ReadOnly);
+        ctx.Profile.Mode = AgentMode.Full;
+
+        var result = await harness.RunStageAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(1, client.Calls);
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> WhitespaceTextAndReasoning(string text, string reasoning)

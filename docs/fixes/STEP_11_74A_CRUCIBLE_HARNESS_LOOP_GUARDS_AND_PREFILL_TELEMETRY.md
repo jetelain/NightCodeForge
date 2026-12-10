@@ -3,7 +3,7 @@
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
 > **Target Branch:** `main` (runtime & telemetry only — zero `NightCodeForge.Benchmark.Cli` or `benchmarks/datasets/` changes)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** Proposed  
+> **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Agents`, `NightCodeForge.Core.Tests`, `NightCodeForge.Agents.Tests`  
 > **Follow-Up Step:** [Step 11.74](STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md) (`main` benchmark verifier, anti-cheat, telemetry persistence, and dataset fixes; `feat/bench` kept in sync until `v0.2`)  
 > **Dependencies:** `CrucibleAgentHarness`, `InterruptedGenerationDetector`, `ThinkingAndActivityTracingChatClient`, `CrucibleConversationCoordinator`, `InMemoryCrucibleConversationCoordinator`, `AgentRunMetrics`  
@@ -74,7 +74,7 @@ Forensic analysis of the December 2026 `v1-full` sweeps (10 completed 89/89 cand
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] Add session-wide total interruption-nudge cap (`MaxTotalTruncationNudges >= 5`) and turn-budget exhaustion precedence in `CrucibleAgentHarness` while preserving captured verdicts/interruptions and respecting the 10-parameter constructor cap.
-- [ ] Add stage-scoped turn 1–2 narration-only single continuation nudge for `Implementation` and `TaskReview` in `CrucibleAgentHarness` (explicitly exempting `CodeReviewAndFix`, read-only/triage, resumed, and budget-exhausted runs) and align affected existing unit tests.
-- [ ] Extend `AgentRunMetrics` with `long PrefillDurationMs = 0` and propagate provider-reported `CachedInputTokens` (`UsageDetails.CachedInputTokenCount` / `AdditionalCounts`) and prefill duration (`AdditionalProperties["prompt_eval_duration"]` / TTFC fallback) through `ThinkingAndActivityTracingChatClient`, `CrucibleAgentHarness`, `CrucibleConversationCoordinator`, and `InMemoryCrucibleConversationCoordinator`.
-- [ ] Add unit tests in `NightCodeForge.Core.Tests` and `NightCodeForge.Agents.Tests`, pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and pass full `dotnet test`.
+- [x] Add session-wide total interruption-nudge cap (`MaxTotalTruncationNudges >= 5`) and turn-budget exhaustion precedence in `CrucibleAgentHarness` while preserving captured verdicts/interruptions and respecting the 10-parameter constructor cap.
+- [x] Add stage-scoped turn 1–2 narration-only single continuation nudge for `Implementation` and `TaskReview` in `CrucibleAgentHarness` (explicitly exempting `CodeReviewAndFix`, read-only/triage, resumed, and budget-exhausted runs) and align affected existing unit tests.
+- [x] Extend `AgentRunMetrics` with `long PrefillDurationMs = 0` and propagate provider-reported `CachedInputTokens` (`UsageDetails.CachedInputTokenCount` / `AdditionalCounts`) and prefill duration (`AdditionalProperties["prompt_eval_duration"]` / TTFC fallback) through `ThinkingAndActivityTracingChatClient`, `CrucibleAgentHarness`, `CrucibleConversationCoordinator`, and `InMemoryCrucibleConversationCoordinator`.
+- [x] Add unit tests in `NightCodeForge.Core.Tests` and `NightCodeForge.Agents.Tests`, pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`, and pass full `dotnet test`.
