@@ -178,11 +178,15 @@
             <div class="amt-grid-pricing">
                 <div>
                     <label class="forge-field-label">Prompt Cost ($ / M tokens)</label>
-                    <input type="number" step="0.01" min="0" class="forge-input font-mono" @bind="_editingModel.PromptCostPerMillion" placeholder="e.g. 0.14" />
+                    <input type="number" id="input-prompt-cost" step="any" min="0" class="forge-input font-mono" @bind="_editingModel.PromptCostPerMillion" placeholder="e.g. 0.14" />
                 </div>
                 <div>
                     <label class="forge-field-label">Completion Cost ($ / M tokens)</label>
-                    <input type="number" step="0.01" min="0" class="forge-input font-mono" @bind="_editingModel.CompletionCostPerMillion" placeholder="e.g. 0.28" />
+                    <input type="number" id="input-completion-cost" step="any" min="0" class="forge-input font-mono" @bind="_editingModel.CompletionCostPerMillion" placeholder="e.g. 0.28" />
+                </div>
+                <div>
+                    <label class="forge-field-label">Cache Read ($ / M tokens)</label>
+                    <input type="number" id="input-cached-input-cost" step="any" min="0" class="forge-input font-mono" @bind="_editingModel.CachedInputCostPerMillion" placeholder="e.g. 0.014" />
                 </div>
             </div>
 
@@ -236,7 +240,8 @@
             SupportsVision = model.SupportsVision,
             DefaultThinkingEffort = model.DefaultThinkingEffort,
             PromptCostPerMillion = model.PromptCostPerMillion,
-            CompletionCostPerMillion = model.CompletionCostPerMillion
+            CompletionCostPerMillion = model.CompletionCostPerMillion,
+            CachedInputCostPerMillion = model.CachedInputCostPerMillion
         };
         _validationError = null;
         _isEditing = true;
@@ -268,7 +273,9 @@
             return;
         }
 
-        if (_editingModel.PromptCostPerMillion < 0 || _editingModel.CompletionCostPerMillion < 0)
+        if (_editingModel.PromptCostPerMillion < 0
+            || _editingModel.CompletionCostPerMillion < 0
+            || _editingModel.CachedInputCostPerMillion < 0)
         {
             _validationError = "Token pricing cannot be negative.";
             return;

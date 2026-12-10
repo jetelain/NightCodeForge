@@ -3081,4 +3081,189 @@ public class IdeationConversationCoordinatorTests
         Assert.Equal("Healthy reply after stale warmup.", res.AssistantMessage);
         Assert.True(Volatile.Read(ref promptCtxCalls) >= 2);
     }
+
+    [Theory]
+    [InlineData(LlmProviderType.OpenAiCompatible, true)]
+    [InlineData(LlmProviderType.Ollama, false)]
+    [InlineData(LlmProviderType.OllamaRouter, false)]
+    public async Task SendMessageAsync_OpenAiCompatibleGatewaySessionStore_PopulatesCostCacheReadAndCurrency_OnlyForOpenAiProvider(
+        LlmProviderType providerType,
+        bool expectOpenAiBilling)
+    {
+        int callNum = 0;
+        var streamingClient = new MultiTurnStreamingChatClient(_ =>
+        {
+            callNum++;
+            if (callNum == 1)
+            {
+                // Turn 1 (catalog-priced): 800 uncached ($0.0016) + 1200 cached ($0.0006) + 300 output ($0.0030) = $0.0052
+                return new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    Contents =
+                    [
+                        new TextContent("Turn 1 complete."),
+                        new UsageContent(new UsageDetails
+                        {
+                            InputTokenCount = 2_000,
+                            OutputTokenCount = 300,
+                            CachedInputTokenCount = 1_200
+                        })
+                    ]
+                };
+            }
+
+            if (callNum == 2)
+            {
+                // Turn 2: explicit provider cost $0.00 and 0 cached tokens (must yield delta Cost = 0.0, not catalog rate)
+                var usageJson = JsonDocument.Parse("""{"cost":0.0}""").RootElement.Clone();
+                return new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = usageJson },
+                    Contents =
+                    [
+                        new TextContent("Turn 2 free."),
+                        new UsageContent(new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 100, CachedInputTokenCount = 0 })
+                    ]
+                };
+            }
+
+            if (callNum == 3)
+            {
+                // Turn 3 Call 1: tool call with explicit provider cost $0.0030
+                var usageJson = JsonDocument.Parse("""{"cost":0.0030}""").RootElement.Clone();
+                return new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = usageJson },
+                    Contents =
+                    [
+                        new FunctionCallContent("call_1", CanonicalToolNames.Read, new Dictionary<string, object?> { ["path"] = "missing.txt" }),
+                        new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 50, CachedInputTokenCount = 100 })
+                    ]
+                };
+            }
+
+            // Turn 3 Call 2: final answer omitting provider cost -> catalog rate:
+            // 500 uncached ($0.0010) + 500 cached ($0.00025) + 100 output ($0.0010) = $0.00225
+            return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents =
+                [
+                    new TextContent("Turn 3 mixed."),
+                    new UsageContent(new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 100, CachedInputTokenCount = 500 })
+                ]
+            };
+        });
+
+        var allowlistCache = new Mock<IOpenAiModelAllowlistCache>();
+        var discoveredModel = new AvailableModelInfo(
+            ModelId: "qwen3-coder:30b",
+            DisplayName: "Qwen3 Coder",
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 2.00m,
+            CompletionCostPerMillion: 10.00m,
+            CachedInputCostPerMillion: 0.50m);
+        allowlistCache.Setup(c => c.TryGetModel("qwen3-coder:30b", out discoveredModel)).Returns(true);
+
+        var optionsMonitor = new Mock<Microsoft.Extensions.Options.IOptionsMonitor<LlmProviderOptions>>();
+        optionsMonitor.SetupGet(m => m.CurrentValue).Returns(new LlmProviderOptions { ProviderType = providerType });
+        var calculator = new OpenAiCallCostCalculator(optionsMonitor.Object, allowlistCache.Object);
+        var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+
+        ILlmGatewayService gatewayService;
+        if (providerType == LlmProviderType.OpenAiCompatible)
+        {
+            gatewayService = new NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService(
+                new HttpClient(),
+                Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions { ProviderType = providerType }),
+                allowlistCache.Object,
+                new OpenAiDefaultModelSelector(),
+                sessionStore,
+                NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
+        }
+        else
+        {
+            var gatewayMock = new Mock<ILlmGatewayService>();
+            gatewayMock.SetupGet(g => g.ProviderType).Returns(providerType);
+            gatewayMock.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(131072);
+            gatewayMock.Setup(g => g.GetSessionUsageAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null);
+            gatewayMock.Setup(g => g.ReleaseSessionAffinityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+            gatewayService = gatewayMock.Object;
+        }
+
+        var chatFactoryMock = new Mock<ILlmChatClientFactory>();
+        chatFactoryMock
+            .Setup(f => f.CreateClient(It.IsAny<AgentProfile?>(), It.IsAny<string?>()))
+            .Returns((AgentProfile? profile, string? sessionId) => new TelemetryChatClient(
+                streamingClient,
+                Mock.Of<IOperationsTelemetryService>(),
+                NullLogger<TelemetryChatClient>.Instance,
+                TimeProvider.System,
+                new TelemetryChatClientSettings(
+                    DefaultModel: profile?.ModelName ?? "qwen3-coder:30b",
+                    DefaultTarget: providerType == LlmProviderType.OpenAiCompatible ? "OpenAI Compatible" : providerType.ToString(),
+                    Endpoint: "https://openrouter.ai/api/v1",
+                    SessionId: sessionId,
+                    FirstTokenTimeout: TimeSpan.FromMinutes(10),
+                    StreamIdleTimeout: TimeSpan.FromMinutes(5),
+                    ProviderType: providerType,
+                    OpenAiCallCostCalculator: calculator,
+                    OpenAiSessionUsageStore: providerType == LlmProviderType.OpenAiCompatible ? sessionStore : null)));
+
+        using var builder = new TestIdeationCoordinatorBuilder
+        {
+            ChatClientFactory = chatFactoryMock.Object,
+            GatewayService = gatewayService,
+            PathResolver = TestPathResolver.Create()
+        };
+
+        var ws = CreateWorkspace(210 + (int)providerType);
+        ws.AgentProfiles.First().ModelName = "qwen3-coder:30b";
+        await builder.SeedWorkspaceAsync(ws);
+        var coordinator = builder.Build();
+        var conv = (await coordinator.StartConversationAsync(ws.Id, "OpenAI Session Store Test")).Conversation;
+
+        var turn1 = await coordinator.SendMessageAsync(new IdeationSendRequest(ws.Id, conv.Id, "Turn 1"));
+        Assert.NotNull(turn1.UsageDelta);
+        Assert.Equal(2_000, turn1.UsageDelta!.InputTokens);
+        Assert.Equal(300, turn1.UsageDelta.OutputTokens);
+
+        if (!expectOpenAiBilling)
+        {
+            Assert.Null(turn1.UsageDelta.Cost);
+            Assert.Null(turn1.UsageDelta.Currency);
+            Assert.Equal(0, turn1.UsageDelta.CachedInputTokens);
+            var nonOpenAiLoaded = await builder.TaskRepository.GetConversationWithTurnsAsync(conv.Id);
+            Assert.Null(nonOpenAiLoaded!.Cost);
+            Assert.Null(nonOpenAiLoaded.Currency);
+            return;
+        }
+
+        Assert.Equal(0.0052, turn1.UsageDelta.Cost);
+        Assert.Equal(0.0052, turn1.UsageDelta.ActualCloudCost);
+        Assert.Equal(1_200, turn1.UsageDelta.CachedInputTokens);
+        Assert.Equal(TaskCostSummary.DefaultCurrency, turn1.UsageDelta.Currency);
+
+        var turn2 = await coordinator.SendMessageAsync(new IdeationSendRequest(ws.Id, conv.Id, "Turn 2"));
+        Assert.Equal(0.0, turn2.UsageDelta!.Cost);
+        Assert.Equal(0, turn2.UsageDelta.CachedInputTokens);
+        Assert.Equal("$", turn2.UsageDelta.Currency);
+
+        var turn3 = await coordinator.SendMessageAsync(new IdeationSendRequest(ws.Id, conv.Id, "Turn 3"));
+        Assert.Equal(0.00525, turn3.UsageDelta!.Cost!.Value, precision: 6);
+        Assert.Equal(600, turn3.UsageDelta.CachedInputTokens);
+
+        var loaded = await builder.TaskRepository.GetConversationWithTurnsAsync(conv.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(0.01045, loaded!.Cost!.Value, precision: 6);
+        Assert.Equal(0.01045, loaded.ActualCloudCost!.Value, precision: 6);
+        Assert.Equal(1_800, loaded.CachedInputTokens);
+        Assert.Equal("$", loaded.Currency);
+    }
 }

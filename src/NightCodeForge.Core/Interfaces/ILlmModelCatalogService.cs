@@ -17,7 +17,8 @@ public record AvailableModelInfo(
     bool SupportsVision = false,
     bool? SupportsTextInput = null,
     bool? SupportsTextOutput = null,
-    bool? SupportsTools = null)
+    bool? SupportsTools = null,
+    decimal? CachedInputCostPerMillion = null)
 {
     /// <summary>Whether any modality or tool-calling capability metadata was reported by the endpoint.</summary>
     public bool HasCapabilityMetadata => SupportsTextInput.HasValue || SupportsTextOutput.HasValue || SupportsTools.HasValue;
@@ -28,8 +29,10 @@ public record AvailableModelInfo(
     /// <summary>Provider/company prefix extracted from <see cref="ModelId"/> before the first <c>/</c>, or <c>"Other"</c>.</summary>
     public string CompanyPrefix => NightCodeForge.Core.Inference.OpenAiModelGroupingHelper.ExtractCompanyPrefix(ModelId);
 
-    /// <summary>Whether both prompt and completion pricing are explicitly reported as zero.</summary>
-    public bool IsFree => PromptCostPerMillion == 0m && CompletionCostPerMillion == 0m;
+    /// <summary>Whether prompt, completion, and optional cached-input pricing are all zero.</summary>
+    public bool IsFree => PromptCostPerMillion == 0m
+        && CompletionCostPerMillion == 0m
+        && (CachedInputCostPerMillion is null or 0m);
 
     /// <summary>Formatted badge for UI dropdowns (e.g. "19.8 GB" or "128k ctx").</summary>
     public string FormattedBadge => ContextWindowTokens.HasValue

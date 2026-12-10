@@ -1,3 +1,4 @@
+using System.ClientModel.Primitives;
 using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Agents.AI;
@@ -13,6 +14,7 @@ using NightCodeForge.Core.Domain;
 using System.Text.Json;
 using NightCodeForge.Core.Interfaces;
 using ChatDoneResponseStream = OllamaSharp.Models.Chat.ChatDoneResponseStream;
+using ChatTokenUsage = OpenAI.Chat.ChatTokenUsage;
 using ChatToolCallKind = OpenAI.Chat.ChatToolCallKind;
 using OpenAIChatModelFactory = OpenAI.Chat.OpenAIChatModelFactory;
 
@@ -557,7 +559,7 @@ public class ModelCallTracingTests
                 {
                     Usage = new UsageDetails
                     {
-                        InputTokenCount = 100,
+                        InputTokenCount = 300,
                         OutputTokenCount = 10,
                         AdditionalCounts = new AdditionalPropertiesDictionary<long> { ["cache_read_input_tokens"] = 250 }
                     }
@@ -883,6 +885,216 @@ public class ModelCallTracingTests
             {
                 Role = ChatRole.Assistant,
                 AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = trailingRaw.RootElement.Clone() }
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Tracer_OpenAiChatTokenUsagePatchCostAndCachedTokens_AccumulateAcrossStreamingAndNonStreaming()
+    {
+        var nonStreamTokenUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":1000,"completion_tokens":120,"total_tokens":1120,"prompt_tokens_details":{"cached_tokens":450},"cost":0.0042}"""));
+        Assert.NotNull(nonStreamTokenUsage);
+
+#pragma warning disable OPENAI001
+        var nonStreamCompletion = OpenAIChatModelFactory.ChatCompletion(
+            id: "chatcmpl-1",
+            model: "anthropic/claude-sonnet-4",
+            usage: nonStreamTokenUsage);
+
+        var streamTokenUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":800,"completion_tokens":80,"total_tokens":880,"prompt_tokens_details":{"cached_tokens":300},"cost":"0.0028"}"""));
+        Assert.NotNull(streamTokenUsage);
+
+        var streamChunkWithUsage = OpenAIChatModelFactory.StreamingChatCompletionUpdate(
+            completionId: "chatcmpl-2",
+            model: "anthropic/claude-sonnet-4",
+            usage: streamTokenUsage);
+#pragma warning restore OPENAI001
+
+        int callCount = 0;
+        var client = new ScriptedTelemetryChatClient(
+            responseFactory: _ =>
+            {
+                callCount++;
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "non-stream"))
+                {
+                    RawRepresentation = nonStreamCompletion,
+                    Usage = new UsageDetails
+                    {
+                        InputTokenCount = 1000,
+                        OutputTokenCount = 120,
+                        CachedInputTokenCount = 450
+                    }
+                };
+            },
+            streamFactory: _ => StreamWithPatchCost(streamChunkWithUsage));
+
+        var tracer = new ThinkingAndActivityTracingChatClient(client);
+
+        await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options());
+        Assert.Equal(450L, tracer.TotalMeasuredCachedInputTokens);
+
+        await foreach (var _ in tracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "stream")], Options())) { }
+        Assert.Equal(750L, tracer.TotalMeasuredCachedInputTokens);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> StreamWithPatchCost(object rawUpdate)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "streamed");
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                RawRepresentation = rawUpdate,
+                Contents =
+                [
+                    new UsageContent(new UsageDetails
+                    {
+                        InputTokenCount = 800,
+                        OutputTokenCount = 80,
+                        CachedInputTokenCount = 300
+                    })
+                    {
+                        RawRepresentation = (rawUpdate as OpenAI.Chat.StreamingChatCompletionUpdate)?.Usage
+                    }
+                ]
+            };
+        }
+    }
+
+    [Fact]
+    public void OpenAiUsageMetadataExtractor_UnwrapsChatResponseAndUpdate_AndRejectsInvalidPatchCostStrings()
+    {
+        var tokenUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":500,"completion_tokens":50,"total_tokens":550,"prompt_tokens_details":{"cached_tokens":125},"cost":0.0033}"""));
+        Assert.NotNull(tokenUsage);
+
+        var negativeCostUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":500,"completion_tokens":50,"total_tokens":550,"cost":"-0.01"}"""));
+        Assert.NotNull(negativeCostUsage);
+
+        var nonNumericCostUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":500,"completion_tokens":50,"total_tokens":550,"cost":"n/a"}"""));
+        Assert.NotNull(nonNumericCostUsage);
+
+#pragma warning disable OPENAI001
+        var completion = OpenAIChatModelFactory.ChatCompletion(id: "c1", model: "gpt-4o", usage: tokenUsage);
+        var streamUpdate = OpenAIChatModelFactory.StreamingChatCompletionUpdate(completionId: "c2", model: "gpt-4o", usage: tokenUsage);
+#pragma warning restore OPENAI001
+
+        var wrappedResponse = new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")) { RawRepresentation = completion };
+        var wrappedUpdate = new ChatResponseUpdate { Role = ChatRole.Assistant, RawRepresentation = streamUpdate };
+
+        Assert.Equal(125L, OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(null, null, wrappedResponse));
+        Assert.Equal(0.0033m, OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(wrappedResponse, null));
+        Assert.Equal(125L, OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(null, null, wrappedUpdate));
+        Assert.Equal(0.0033m, OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(wrappedUpdate, null));
+
+        Assert.Null(OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(negativeCostUsage, null));
+        Assert.Null(OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(nonNumericCostUsage, null));
+    }
+
+    [Fact]
+    public async Task Tracer_ClampsCachedTokensPerCall_ExtractsFromMessageUsageContent_AndTracksMixedPricedUnpricedCalls()
+    {
+        int nonStreamCall = 0;
+
+        var client = new ScriptedTelemetryChatClient(
+            responseFactory: _ =>
+            {
+                nonStreamCall++;
+                if (nonStreamCall == 1)
+                {
+                    // Call 1: bogus cached tokens (500 > 100 input) inside Message UsageContent + empty UsageContent.AdditionalProperties
+                    // with fallback cached tokens on response.AdditionalProperties when UsageDetails lacks cached count.
+                    var uc = new UsageContent(new UsageDetails { InputTokenCount = 100, OutputTokenCount = 20 })
+                    {
+                        AdditionalProperties = new AdditionalPropertiesDictionary()
+                    };
+                    var msg = new ChatMessage(ChatRole.Assistant, [new TextContent("call1"), uc]);
+                    using var usageDoc = JsonDocument.Parse("""{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":500},"cost":0.0025}""");
+                    return new ChatResponse(msg)
+                    {
+                        AdditionalProperties = new AdditionalPropertiesDictionary
+                        {
+                            ["usage"] = usageDoc.RootElement.Clone()
+                        }
+                    };
+                }
+
+                // Call 2: unpriced call with UsageContent inside Messages (cached 40, no provider cost)
+                var uc2 = new UsageContent(new UsageDetails { InputTokenCount = 200, OutputTokenCount = 40, CachedInputTokenCount = 40 });
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent("call2"), uc2]));
+            },
+            streamFactory: _ => StreamWithExcessCachedTokens());
+
+        var tracer = new ThinkingAndActivityTracingChatClient(client);
+
+        // Call 1: 100 input, cached clamped from 500 -> 100
+        await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "1")], Options());
+        Assert.Equal(100L, tracer.TotalMeasuredCachedInputTokens);
+
+        // Call 2: 200 input, 40 cached
+        await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "2")], Options());
+        Assert.Equal(140L, tracer.TotalMeasuredCachedInputTokens);
+
+        // Call 3 (streaming): 150 input, bogus 900 cached -> clamped to 150
+        await foreach (var _ in tracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "3")], Options())) { }
+        Assert.Equal(290L, tracer.TotalMeasuredCachedInputTokens);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> StreamWithExcessCachedTokens()
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents =
+                [
+                    new UsageContent(new UsageDetails
+                    {
+                        InputTokenCount = 150,
+                        OutputTokenCount = 30,
+                        CachedInputTokenCount = 900
+                    })
+                ]
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Tracer_ZeroPromptTokensClampsCachedTokens_AndNullDetailsUsageContentExtractsRawCachedTokens()
+    {
+        Assert.Equal(0L, OpenAiUsageMetadataExtractor.ClampCachedInputTokens(500, 0));
+        Assert.Equal(500L, OpenAiUsageMetadataExtractor.ClampCachedInputTokens(500, null));
+
+        var rawTokenUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":300,"completion_tokens":25,"total_tokens":325,"prompt_tokens_details":{"cached_tokens":120}}"""));
+        Assert.NotNull(rawTokenUsage);
+
+        var client = new ScriptedTelemetryChatClient(
+            responseFactory: _ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "zero-prompt"))
+            {
+                Usage = new UsageDetails { InputTokenCount = 0, OutputTokenCount = 5, CachedInputTokenCount = 200 }
+            },
+            streamFactory: _ => NullDetailsUsageContentStream(rawTokenUsage));
+
+        var tracer = new ThinkingAndActivityTracingChatClient(client);
+
+        // Non-streaming call with explicit InputTokenCount == 0 clamps cached tokens to 0
+        await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "1")], Options());
+        Assert.Equal(0L, tracer.TotalMeasuredCachedInputTokens);
+
+        // Streaming UsageContent with Details == null still extracts cached_tokens from RawRepresentation
+        await foreach (var _ in tracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "2")], Options())) { }
+        Assert.Equal(120L, tracer.TotalMeasuredCachedInputTokens);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> NullDetailsUsageContentStream(ChatTokenUsage usage)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents = [new UsageContent { RawRepresentation = usage }]
             };
         }
     }

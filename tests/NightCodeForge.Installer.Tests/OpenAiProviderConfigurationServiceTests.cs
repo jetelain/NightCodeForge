@@ -541,4 +541,57 @@ public sealed class OpenAiProviderConfigurationServiceTests : IDisposable
         Assert.Null(negPricing.CompletionCostPerMillion);
         Assert.False(negPricing.IsFree);
     }
+
+    [Fact]
+    public void ParseModelsJson_ExtractsCachedInputCostPerMillion_FromInputCacheRead()
+    {
+        const string json = """
+            {
+              "data": [
+                {
+                  "id": "anthropic/claude-sonnet-4",
+                  "context_length": 200000,
+                  "pricing": {
+                    "prompt": "0.000003",
+                    "completion": "0.000015",
+                    "input_cache_read": "0.0000003"
+                  }
+                },
+                {
+                  "id": "vendor/free-with-zero-cache",
+                  "pricing": {
+                    "prompt": "0",
+                    "completion": "0",
+                    "input_cache_read": "0"
+                  }
+                },
+                {
+                  "id": "vendor/paid-cache-only",
+                  "pricing": {
+                    "prompt": "0",
+                    "completion": "0",
+                    "input_cache_read": "0.0000001"
+                  }
+                },
+                {
+                  "id": "vendor/negative-cache",
+                  "pricing": {
+                    "prompt": "0.000001",
+                    "completion": "0.000002",
+                    "input_cache_read": "-1"
+                  }
+                }
+              ]
+            }
+            """;
+
+        var models = OpenAiProviderConfigurationService.ParseModelsJson(json).ToDictionary(m => m.ModelId);
+
+        Assert.Equal(3.0m, models["anthropic/claude-sonnet-4"].PromptCostPerMillion);
+        Assert.Equal(15.0m, models["anthropic/claude-sonnet-4"].CompletionCostPerMillion);
+        Assert.Equal(0.3m, models["anthropic/claude-sonnet-4"].CachedInputCostPerMillion);
+        Assert.True(models["vendor/free-with-zero-cache"].IsFree);
+        Assert.False(models["vendor/paid-cache-only"].IsFree);
+        Assert.Null(models["vendor/negative-cache"].CachedInputCostPerMillion);
+    }
 }

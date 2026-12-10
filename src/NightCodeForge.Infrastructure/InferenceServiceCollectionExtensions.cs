@@ -30,8 +30,11 @@ public static class InferenceServiceCollectionExtensions
 
         services.AddOptions<LlmEndpointOptions>();
         services.AddMemoryCache();
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ILlmContextWindowCache, LlmContextWindowCache>();
         services.TryAddSingleton<IOpenAiModelAllowlistCache, OpenAiModelAllowlistCache>();
+        services.TryAddSingleton<IOpenAiCallCostCalculator, OpenAiCallCostCalculator>();
+        services.TryAddSingleton<IOpenAiSessionUsageStore, OpenAiSessionUsageStore>();
         services.TryAddSingleton<ILlmConfigurationWriter, LlmConfigurationWriter>();
         services.AddHttpClient<IOpenAiEndpointProbeService, OpenAiEndpointProbeService>();
 

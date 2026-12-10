@@ -15,6 +15,32 @@ using OpenAI.Chat;
 namespace NightCodeForge.Agents.Inference;
 
 /// <summary>
+/// Cohesive OpenAI-compatible dependencies injected into <see cref="OpenAiCompatibleChatClientFactory"/>.
+/// </summary>
+public sealed class OpenAiChatClientDependencies
+{
+    public OpenAiChatClientDependencies(
+        IOpenAiModelAllowlistCache allowlistCache,
+        IDefaultModelSelector defaultModelSelector,
+        IApiKeySecretStore secretStore,
+        IOpenAiCallCostCalculator callCostCalculator,
+        IOpenAiSessionUsageStore sessionUsageStore)
+    {
+        AllowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
+        DefaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
+        SecretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
+        CallCostCalculator = callCostCalculator ?? throw new ArgumentNullException(nameof(callCostCalculator));
+        SessionUsageStore = sessionUsageStore ?? throw new ArgumentNullException(nameof(sessionUsageStore));
+    }
+
+    public IOpenAiModelAllowlistCache AllowlistCache { get; }
+    public IDefaultModelSelector DefaultModelSelector { get; }
+    public IApiKeySecretStore SecretStore { get; }
+    public IOpenAiCallCostCalculator CallCostCalculator { get; }
+    public IOpenAiSessionUsageStore SessionUsageStore { get; }
+}
+
+/// <summary>
 /// Chat client factory for OpenAI-compatible inference endpoints (vLLM, LM Studio, OpenRouter, DeepSeek, OpenAI).
 /// Validates models synchronously against the allowlist cache and manual model configuration before construction,
 /// resolves endpoint-scoped API keys via <see cref="IApiKeySecretStore"/> (with <c>OPENAI_API_KEY</c> fallback),
@@ -25,6 +51,8 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly IDefaultModelSelector _defaultModelSelector;
     private readonly IApiKeySecretStore _secretStore;
+    private readonly IOpenAiCallCostCalculator _callCostCalculator;
+    private readonly IOpenAiSessionUsageStore _sessionUsageStore;
 
     public OpenAiCompatibleChatClientFactory(
         IOptions<LlmProviderOptions> options,
@@ -33,17 +61,21 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         IOperationsControlService operationsControlService,
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
-        IOpenAiModelAllowlistCache allowlistCache,
-        IDefaultModelSelector defaultModelSelector,
         IAgentActivityStreamer activityStreamer,
-        IApiKeySecretStore secretStore)
+        OpenAiChatClientDependencies openAiDependencies)
         : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer)
     {
-        _allowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
-        _defaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
-        _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
+        ArgumentNullException.ThrowIfNull(openAiDependencies);
+        _allowlistCache = openAiDependencies.AllowlistCache;
+        _defaultModelSelector = openAiDependencies.DefaultModelSelector;
+        _secretStore = openAiDependencies.SecretStore;
+        _callCostCalculator = openAiDependencies.CallCostCalculator;
+        _sessionUsageStore = openAiDependencies.SessionUsageStore;
         _secretStore.SecretChanged += OnSecretChanged;
     }
+
+    protected override IOpenAiCallCostCalculator? CallCostCalculator => _callCostCalculator;
+    protected override IOpenAiSessionUsageStore? SessionUsageStore => _sessionUsageStore;
 
     private void OnSecretChanged(object? sender, ApiKeySecretChangedEventArgs e)
     {
@@ -93,7 +125,8 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
                     ModelId: m.ModelId.Trim(),
                     DisplayName: m.DisplayName ?? m.ModelId.Trim(),
                     PromptCostPerMillion: m.PromptCostPerMillion,
-                    CompletionCostPerMillion: m.CompletionCostPerMillion))
+                    CompletionCostPerMillion: m.CompletionCostPerMillion,
+                    CachedInputCostPerMillion: m.CachedInputCostPerMillion))
                 .ToList();
 
             var selected = _defaultModelSelector.SelectDefaultModel(candidates);

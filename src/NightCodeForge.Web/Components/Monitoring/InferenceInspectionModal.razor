@@ -56,6 +56,18 @@
                             <span> | Reasoning: <strong style="color: var(--accent-amber);">🧠 @Call.ReasoningTokens</strong></span>
                         }
                     </span>
+                    @if (Call.CachedInputTokens is > 0)
+                    {
+                        <span class="forge-badge badge-teal font-mono" title="Cached prompt tokens read from prompt cache">
+                            Cache Read: <strong>⚡ @Call.CachedInputTokens tokens</strong>
+                        </span>
+                    }
+                    @if (Call.Cost is double callCost && double.IsFinite(callCost) && callCost >= 0)
+                    {
+                        <span class="forge-badge badge-indigo font-mono" title="Estimated call cost">
+                            Cost: <strong>@TaskCostPresentationHelper.FormatCost(callCost)</strong>
+                        </span>
+                    }
                 </div>
 
                 <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1.25rem;" class="font-mono">

@@ -1,9 +1,12 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Inference;
 using Xunit;
 
@@ -20,7 +23,7 @@ public class OpenAiCompatibleGatewayServiceTests
             OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://api.openai.com/v1" }
         });
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.Equal(LlmProviderType.OpenAiCompatible, gateway.ProviderType);
         var detected = await gateway.DetectProviderAsync();
@@ -36,7 +39,7 @@ public class OpenAiCompatibleGatewayServiceTests
             OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
         });
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
 
@@ -52,7 +55,7 @@ public class OpenAiCompatibleGatewayServiceTests
     {
         var options = Options.Create(new LlmProviderOptions());
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var resident = await gateway.GetResidentModelsAsync();
         Assert.Empty(resident);
@@ -86,7 +89,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new AvailableModelInfo("cached-without-tokens", "Cached Without Tokens", ContextWindowTokens: null)
         ]);
 
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), Options.Create(options), cache, new OpenAiDefaultModelSelector(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), Options.Create(options), cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         // Priority 1: Manual AllowedModel override
         var ctx1 = await gateway.ResolveContextWindowAsync("manual-model");
@@ -124,22 +127,63 @@ public class OpenAiCompatibleGatewayServiceTests
             new AvailableModelInfo("cheap-model", "Cheap", ContextWindowTokens: 64000, PromptCostPerMillion: 0.10m)
         ]);
 
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), Options.Create(options), cache, new OpenAiDefaultModelSelector(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), Options.Create(options), cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var ctx = await gateway.ResolveContextWindowAsync(null!);
         Assert.Equal(64000, ctx);
     }
 
     [Fact]
-    public async Task SessionUsageAndAffinityRelease_OnOpenAiCompatible_ReturnNullAndFalseAsNoOps()
+    public async Task SessionUsageAndAffinityRelease_OnOpenAiCompatible_ReturnStoreUsageAndFalseForAffinity()
     {
         var options = Options.Create(new LlmProviderOptions());
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), sessionStore, NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.Null(await gateway.GetSessionUsageAsync("ncf-task1-stage-1"));
+
+        sessionStore.RecordCall("ncf-task1-stage-1", new OpenAiSessionCallUsage(
+            InputTokens: 1_200,
+            CachedInputTokens: 300,
+            OutputTokens: 150,
+            ElapsedMs: 420.0,
+            CostUsd: 0.0045m));
+
+        var usage = await gateway.GetSessionUsageAsync("ncf-task1-stage-1");
+        Assert.NotNull(usage);
+        Assert.Equal(1_200, usage!.InputTokens);
+        Assert.Equal(300, usage.CachedInputTokens);
+        Assert.Equal(150, usage.OutputTokens);
+        Assert.Equal(0.0045, usage.Cost);
+        Assert.Equal(0.0045, usage.ActualCloudCost);
+        Assert.Equal("$", usage.Currency);
+
         Assert.False(await gateway.ReleaseSessionAffinityAsync("ncf-task1-stage-1"));
+        // Mid-stage affinity release must NOT clear accumulated session usage
+        Assert.NotNull(await gateway.GetSessionUsageAsync("ncf-task1-stage-1"));
         Assert.Null(await gateway.GetRecommendationsAsync());
+    }
+
+    [Fact]
+    public async Task AddNightCodeForgeInference_OpenAiCompatible_SharesSingletonSessionUsageStoreWithGateway()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IApiKeySecretStore>());
+        services.Configure<LlmProviderOptions>(o => o.ProviderType = LlmProviderType.OpenAiCompatible);
+        services.AddNightCodeForgeInference(LlmProviderType.OpenAiCompatible);
+
+        using var provider = services.BuildServiceProvider();
+        var store = provider.GetRequiredService<IOpenAiSessionUsageStore>();
+        var gateway = provider.GetRequiredService<ILlmGatewayService>();
+
+        store.RecordCall("di-sess-1", new OpenAiSessionCallUsage(500, 100, 50, 200, 0.002m));
+        var usage = await gateway.GetSessionUsageAsync("di-sess-1");
+
+        Assert.NotNull(usage);
+        Assert.Equal(0.002, usage!.Cost);
+        Assert.Equal(100, usage.CachedInputTokens);
     }
 }
 

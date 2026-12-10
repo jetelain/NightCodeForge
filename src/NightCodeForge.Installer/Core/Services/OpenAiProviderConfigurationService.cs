@@ -24,6 +24,9 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
     private const string ModalityText = "text";
     private const string ParamTools = "tools";
     private const string ModalityArrow = "->";
+    private const string PricingPromptKey = "prompt";
+    private const string PricingCompletionKey = "completion";
+    private const string PricingInputCacheReadKey = "input_cache_read";
     private static readonly char[] ModalitySeparators = ['+', ',', '/', ' '];
     private const double MaxSafeDecimalDouble = 7.9e28;
 
@@ -520,16 +523,22 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
 
                 decimal? promptCost = null;
                 decimal? completionCost = null;
+                decimal? cachedInputCost = null;
                 if (item.TryGetProperty("pricing", out var pricingProp) && pricingProp.ValueKind == JsonValueKind.Object)
                 {
-                    if (TryGetDecimalProperty(pricingProp, "prompt", out var pCost))
+                    if (TryGetDecimalProperty(pricingProp, PricingPromptKey, out var pCost))
                     {
                         promptCost = NormalizeCostPerMillion(pCost);
                     }
 
-                    if (TryGetDecimalProperty(pricingProp, "completion", out var cCost))
+                    if (TryGetDecimalProperty(pricingProp, PricingCompletionKey, out var cCost))
                     {
                         completionCost = NormalizeCostPerMillion(cCost);
+                    }
+
+                    if (TryGetDecimalProperty(pricingProp, PricingInputCacheReadKey, out var cacheReadCost))
+                    {
+                        cachedInputCost = NormalizeCostPerMillion(cacheReadCost);
                     }
                 }
 
@@ -544,7 +553,8 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
                     CompletionCostPerMillion: completionCost,
                     SupportsTextInput: supportsTextInput,
                     SupportsTextOutput: supportsTextOutput,
-                    SupportsTools: supportsTools));
+                    SupportsTools: supportsTools,
+                    CachedInputCostPerMillion: cachedInputCost));
             }
 
             parsedModels.Sort(static (a, b) => string.Compare(a.ModelId, b.ModelId, StringComparison.OrdinalIgnoreCase));

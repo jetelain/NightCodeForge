@@ -88,7 +88,8 @@ public sealed class ShowcaseLlmModelCatalogService : ILlmModelCatalogService
             bool supportsReasoning = false,
             decimal? promptCostPerMillion = null,
             decimal? completionCostPerMillion = null,
-            bool supportsVision = false)
+            bool supportsVision = false,
+            decimal? cachedInputCostPerMillion = null)
         {
             if (string.IsNullOrWhiteSpace(modelId))
             {
@@ -110,7 +111,8 @@ public sealed class ShowcaseLlmModelCatalogService : ILlmModelCatalogService
                 SupportsReasoning: supportsReasoning,
                 PromptCostPerMillion: promptCostPerMillion,
                 CompletionCostPerMillion: completionCostPerMillion,
-                SupportsVision: supportsVision));
+                SupportsVision: supportsVision,
+                CachedInputCostPerMillion: cachedInputCostPerMillion));
         }
 
         if (overlay?.Gateway?.ResidentModels != null)
@@ -149,7 +151,8 @@ public sealed class ShowcaseLlmModelCatalogService : ILlmModelCatalogService
                     supportsReasoning: allowed.SupportsReasoning,
                     promptCostPerMillion: allowed.PromptCostPerMillion,
                     completionCostPerMillion: allowed.CompletionCostPerMillion,
-                    supportsVision: allowed.SupportsVision ?? false);
+                    supportsVision: allowed.SupportsVision ?? false,
+                    cachedInputCostPerMillion: allowed.CachedInputCostPerMillion);
             }
         }
 

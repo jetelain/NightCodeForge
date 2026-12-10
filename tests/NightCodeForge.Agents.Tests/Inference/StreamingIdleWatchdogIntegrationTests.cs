@@ -150,14 +150,9 @@ public class StreamingIdleWatchdogIntegrationTests
         var telemetryClient = new TelemetryChatClient(
             rawClient,
             telemetryService.Object,
-            "test-model",
-            "Auto",
             NullLogger<TelemetryChatClient>.Instance,
-            options.Endpoint,
-            sessionId: null,
             effectiveTimeProvider,
-            firstTokenTimeout,
-            streamIdleTimeout);
+            new TelemetryChatClientSettings("test-model", "Auto", options.Endpoint, null, firstTokenTimeout, streamIdleTimeout));
 
         return (telemetryClient, capturedRequests);
     }
@@ -466,14 +461,9 @@ public class StreamingIdleWatchdogIntegrationTests
         var client = new TelemetryChatClient(
             innerClient.Object,
             telemetryService.Object,
-            "test-model",
-            "Auto",
             NullLogger<TelemetryChatClient>.Instance,
-            "http://localhost:11434",
-            sessionId: null,
             timeProvider,
-            firstTokenTimeout: TimeSpan.FromMinutes(10),
-            streamIdleTimeout: TimeSpan.FromMinutes(5));
+            new TelemetryChatClientSettings("test-model", "Auto", "http://localhost:11434", null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5)));
 
         var receivedTokens = new List<string>();
 
@@ -590,14 +580,9 @@ public class StreamingIdleWatchdogIntegrationTests
         var client = new TelemetryChatClient(
             innerClient.Object,
             telemetryService.Object,
-            "test-model",
-            "Auto",
             NullLogger<TelemetryChatClient>.Instance,
-            "http://localhost:11434",
-            sessionId: null,
             timeProvider,
-            firstTokenTimeout: TimeSpan.FromMinutes(10),
-            streamIdleTimeout: TimeSpan.FromMinutes(5));
+            new TelemetryChatClientSettings("test-model", "Auto", "http://localhost:11434", null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5)));
 
         var receivedTokens = new List<string>();
         var enumerationTask = Task.Run(async () =>
@@ -754,14 +739,9 @@ public class StreamingIdleWatchdogIntegrationTests
         var client = new TelemetryChatClient(
             rawClient,
             telemetryService.Object,
-            "test-model",
-            "Auto",
             NullLogger<TelemetryChatClient>.Instance,
-            options.Endpoint,
-            sessionId: null,
             timeProvider,
-            firstTokenTimeout,
-            streamIdleTimeout);
+            new TelemetryChatClientSettings("test-model", "Auto", options.Endpoint, null, firstTokenTimeout, streamIdleTimeout));
 
         var received = new List<string>();
         var enumerationTask = Task.Run(async () =>
@@ -826,14 +806,9 @@ public class StreamingIdleWatchdogIntegrationTests
         var client = new TelemetryChatClient(
             innerClient.Object,
             telemetryService.Object,
-            "test-model",
-            "Auto",
             NullLogger<TelemetryChatClient>.Instance,
-            "http://localhost:11434",
-            sessionId: null,
             timeProvider,
-            firstTokenTimeout: TimeSpan.FromMinutes(10),
-            streamIdleTimeout: TimeSpan.FromMinutes(5));
+            new TelemetryChatClientSettings("test-model", "Auto", "http://localhost:11434", null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5)));
 
         var enumerationTask = Task.Run(async () =>
         {

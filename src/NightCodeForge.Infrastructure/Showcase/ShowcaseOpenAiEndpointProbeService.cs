@@ -61,7 +61,8 @@ public sealed class ShowcaseOpenAiEndpointProbeService : IOpenAiEndpointProbeSer
                     SupportsReasoning: allowed.SupportsReasoning,
                     PromptCostPerMillion: allowed.PromptCostPerMillion,
                     CompletionCostPerMillion: allowed.CompletionCostPerMillion,
-                    SupportsVision: allowed.SupportsVision ?? false));
+                    SupportsVision: allowed.SupportsVision ?? false,
+                    CachedInputCostPerMillion: allowed.CachedInputCostPerMillion));
             }
         }
 

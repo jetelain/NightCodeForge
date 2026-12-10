@@ -1,6 +1,9 @@
+using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
+using NightCodeForge.Agents.Compaction;
 using NightCodeForge.Agents.Crucible;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Tests.Fixtures;
@@ -10,6 +13,7 @@ using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Infrastructure.Inference;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests;
@@ -613,6 +617,193 @@ public class CrucibleConversationCoordinatorLifecycleTests
 
             var conv3 = (await _repository.GetConversationsAsync(193)).Single();
             Assert.Equal(610, conv3.CachedInputTokens);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SaveTranscriptAsync_OpenAiCompatibleGatewaySessionStore_AccumulatesMixedPrimaryAndSummarizerCalls_WhileOllamaRemainsUnbilled()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "crucible-openai-cost-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var allowlistCache = new Mock<IOpenAiModelAllowlistCache>();
+            var primaryModel = new AvailableModelInfo(
+                ModelId: "primary/expensive",
+                DisplayName: "Primary",
+                ProviderType: LlmProviderType.OpenAiCompatible,
+                PromptCostPerMillion: 10.0m,
+                CompletionCostPerMillion: 20.0m,
+                CachedInputCostPerMillion: 2.0m);
+            var summarizerModel = new AvailableModelInfo(
+                ModelId: "summarizer/cheap",
+                DisplayName: "Summarizer",
+                ProviderType: LlmProviderType.OpenAiCompatible,
+                PromptCostPerMillion: 1.0m,
+                CompletionCostPerMillion: 2.0m,
+                CachedInputCostPerMillion: 0.5m);
+            allowlistCache.Setup(c => c.TryGetModel("primary/expensive", out primaryModel)).Returns(true);
+            allowlistCache.Setup(c => c.TryGetModel("summarizer/cheap", out summarizerModel)).Returns(true);
+
+            var optionsMonitor = new Mock<IOptionsMonitor<LlmProviderOptions>>();
+            optionsMonitor.SetupGet(m => m.CurrentValue).Returns(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible });
+            var calculator = new OpenAiCallCostCalculator(optionsMonitor.Object, allowlistCache.Object);
+            var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+
+            var openAiGateway = new OpenAiCompatibleGatewayService(
+                new HttpClient(),
+                Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible }),
+                allowlistCache.Object,
+                new OpenAiDefaultModelSelector(),
+                sessionStore,
+                NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+            var openAiCoordinator = new CrucibleConversationCoordinator(
+                _repository,
+                _transcriptService,
+                openAiGateway,
+                NullLogger<CrucibleConversationCoordinator>.Instance);
+
+            var ctx = CreateContext(taskId: 301, stageId: StandardStageIds.Implementation, workspacePath: tempDir);
+            ctx.Profile.ModelName = "primary/expensive";
+            var state = await openAiCoordinator.BeginAsync(ctx, StandardHarnessIds.Crucible, CancellationToken.None);
+
+            // Simulate primary calls (Call 1: provider cost $0.0040; Call 2: catalog cost $0.0080) + compaction summarizer call ($0.00175)
+            // all flowing through the session-bound TelemetryChatClient.
+            int callIndex = 0;
+            var rawInner = new Mock<IChatClient>();
+            rawInner
+                .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IEnumerable<ChatMessage> _, ChatOptions? opts, CancellationToken _) =>
+                {
+                    if (string.Equals(opts?.ModelId, "summarizer/cheap", StringComparison.Ordinal))
+                    {
+                        return new ChatResponse(new ChatMessage(ChatRole.Assistant, "## Goal\nSummary"))
+                        {
+                            // 500 uncached ($0.00050) + 500 cached ($0.00025) + 500 output ($0.0010) = $0.00175
+                            Usage = new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 500, CachedInputTokenCount = 500 }
+                        };
+                    }
+
+                    callIndex++;
+                    if (callIndex == 1)
+                    {
+                        var usageJson = System.Text.Json.JsonDocument.Parse("""{"cost":0.0040}""").RootElement.Clone();
+                        return new ChatResponse(new ChatMessage(ChatRole.Assistant, "first"))
+                        {
+                            AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = usageJson },
+                            Usage = new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 100, CachedInputTokenCount = 200 }
+                        };
+                    }
+
+                    // 500 uncached ($0.0050) + 500 cached ($0.0010) + 100 output ($0.0020) = $0.0080
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, "second"))
+                    {
+                        Usage = new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 100, CachedInputTokenCount = 500 }
+                    };
+                });
+
+            var telemetryClient = new TelemetryChatClient(
+                rawInner.Object,
+                Mock.Of<IOperationsTelemetryService>(),
+                NullLogger<TelemetryChatClient>.Instance,
+                TimeProvider.System,
+                new TelemetryChatClientSettings(
+                    "primary/expensive",
+                    "OpenAI Compatible",
+                    "https://openrouter.ai/api/v1",
+                    state.SessionId,
+                    TimeSpan.FromMinutes(10),
+                    TimeSpan.FromMinutes(5),
+                    LlmProviderType.OpenAiCompatible,
+                    calculator,
+                    sessionStore));
+
+            var compaction = new PiStyleCrucibleCompactionStrategy(
+                new CrucibleCompactionOptions
+                {
+                    ContextWindowTokens = 4000,
+                    ReserveTokens = 1000,
+                    KeepRecentTokens = 500,
+                    SummarizerModelId = "summarizer/cheap"
+                },
+                telemetryClient,
+                NullLogger.Instance);
+            var index = PiStyleCrucibleCompactionStrategy.CreateIndex(new List<ChatMessage>
+            {
+                new(ChatRole.User, new string('a', 1500)),
+                new(ChatRole.Assistant, new string('b', 6000)),
+                new(ChatRole.User, new string('c', 6000)),
+                new(ChatRole.Assistant, "recent")
+            });
+            Assert.True(await compaction.CompactAsync(index, NullLogger.Instance, CancellationToken.None));
+
+            var tracing = new ThinkingAndActivityTracingChatClient(telemetryClient);
+            await tracing.GetResponseAsync([new ChatMessage(ChatRole.User, "1")]);
+            await tracing.GetResponseAsync([new ChatMessage(ChatRole.User, "2")]);
+
+            await openAiCoordinator.SaveTranscriptAsync(
+                state,
+                new CrucibleTranscriptRequest(
+                    Context: ctx,
+                    WorkspacePath: tempDir,
+                    ChatHistory: [],
+                    ElapsedMs: 1200,
+                    PromptTokens: tracing.TotalMeasuredInputTokens + compaction.TotalSummarizerInputTokens,
+                    CompletionTokens: tracing.TotalMeasuredOutputTokens + compaction.TotalSummarizerOutputTokens,
+                    Status: AgentRunStatus.Completed,
+                    Summary: "Done",
+                    TracingClient: tracing,
+                    HarnessOptions: new HarnessAgentOptions { CompactionStrategy = compaction },
+                    ActiveSkills: null),
+                CancellationToken.None);
+
+            var persistedConv = (await _repository.GetConversationsAsync(ctx.ForgeTask.Id)).Single();
+
+            // Expected total: $0.0040 + $0.0080 + $0.00175 = $0.01375; cached: 200 + 500 + 500 = 1,200
+            Assert.NotNull(state.LastUsageDelta);
+            Assert.Equal(0.01375, state.LastUsageDelta!.Cost);
+            Assert.Equal(0.01375, state.LastUsageDelta.ActualCloudCost);
+            Assert.Equal(1_200, state.LastUsageDelta.CachedInputTokens);
+            Assert.Equal(TaskCostSummary.DefaultCurrency, state.LastUsageDelta.Currency);
+
+            Assert.Equal(0.01375, persistedConv.Cost);
+            Assert.Equal(0.01375, persistedConv.ActualCloudCost);
+            Assert.Equal(1_200, persistedConv.CachedInputTokens);
+            Assert.Equal("$", persistedConv.Currency);
+
+            // Non-OpenAI gateway returning null GetSessionUsageAsync leaves Cost/Currency null
+            var ollamaGateway = new Mock<ILlmGatewayService>();
+            ollamaGateway.SetupGet(g => g.ProviderType).Returns(LlmProviderType.Ollama);
+            ollamaGateway.Setup(g => g.GetSessionUsageAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null);
+            ollamaGateway.Setup(g => g.ReleaseSessionAffinityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(false);
+
+            var ollamaCoordinator = new CrucibleConversationCoordinator(
+                _repository,
+                _transcriptService,
+                ollamaGateway.Object,
+                NullLogger<CrucibleConversationCoordinator>.Instance);
+
+            var ollamaCtx = CreateContext(taskId: 302, stageId: StandardStageIds.Implementation, workspacePath: tempDir);
+            var ollamaState = await ollamaCoordinator.BeginAsync(ollamaCtx, StandardHarnessIds.Crucible, CancellationToken.None);
+            await ollamaCoordinator.SaveTranscriptAsync(
+                ollamaState,
+                new CrucibleTranscriptRequest(ollamaCtx, tempDir, [], 500, 1000, 200, AgentRunStatus.Completed, "Done", null, null, null),
+                CancellationToken.None);
+
+            var ollamaConv = (await _repository.GetConversationsAsync(ollamaCtx.ForgeTask.Id)).Single();
+            Assert.Null(ollamaState.LastUsageDelta);
+            Assert.Null(ollamaConv.Cost);
+            Assert.Null(ollamaConv.Currency);
         }
         finally
         {

@@ -14,6 +14,10 @@ public static class OpenAiModelsResponseParser
     private const string ModalityText = "text";
     private const string ParamTools = "tools";
     private const string ModalityArrow = "->";
+    private const string PricingPromptKey = "prompt";
+    private const string PricingCompletionKey = "completion";
+    private const string PricingInputCacheReadKey = "input_cache_read";
+    private const double MaxSafeDecimalDouble = 7.9e28;
     private static readonly char[] ModalitySeparators = ['+', ',', '/', ' '];
 
     public static IReadOnlyList<AvailableModelInfo> Parse(string jsonContent, int? defaultContextTokens = null)
@@ -110,16 +114,22 @@ public static class OpenAiModelsResponseParser
                 // Pricing: check "pricing" object
                 decimal? promptCost = null;
                 decimal? completionCost = null;
+                decimal? cachedInputCost = null;
                 if (item.TryGetProperty("pricing", out var pricingProp) && pricingProp.ValueKind == JsonValueKind.Object)
                 {
-                    if (TryGetDecimalProperty(pricingProp, "prompt", out var pCost))
+                    if (TryGetDecimalProperty(pricingProp, PricingPromptKey, out var pCost))
                     {
                         promptCost = NormalizeCostPerMillion(pCost);
                     }
 
-                    if (TryGetDecimalProperty(pricingProp, "completion", out var cCost))
+                    if (TryGetDecimalProperty(pricingProp, PricingCompletionKey, out var cCost))
                     {
                         completionCost = NormalizeCostPerMillion(cCost);
+                    }
+
+                    if (TryGetDecimalProperty(pricingProp, PricingInputCacheReadKey, out var cacheReadCost))
+                    {
+                        cachedInputCost = NormalizeCostPerMillion(cacheReadCost);
                     }
                 }
 
@@ -149,7 +159,8 @@ public static class OpenAiModelsResponseParser
                     SupportsVision: supportsVision,
                     SupportsTextInput: supportsTextInput,
                     SupportsTextOutput: supportsTextOutput,
-                    SupportsTools: supportsTools));
+                    SupportsTools: supportsTools,
+                    CachedInputCostPerMillion: cachedInputCost));
             }
 
             models = results;
@@ -206,7 +217,7 @@ public static class OpenAiModelsResponseParser
                 {
                     return true;
                 }
-                if (prop.TryGetDouble(out var d) && !double.IsNaN(d) && !double.IsInfinity(d))
+                if (prop.TryGetDouble(out var d) && !double.IsNaN(d) && !double.IsInfinity(d) && Math.Abs(d) <= MaxSafeDecimalDouble)
                 {
                     value = (decimal)d;
                     return true;
@@ -218,7 +229,7 @@ public static class OpenAiModelsResponseParser
                 {
                     return true;
                 }
-                if (double.TryParse(prop.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var sd) && !double.IsNaN(sd) && !double.IsInfinity(sd))
+                if (double.TryParse(prop.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var sd) && !double.IsNaN(sd) && !double.IsInfinity(sd) && Math.Abs(sd) <= MaxSafeDecimalDouble)
                 {
                     value = (decimal)sd;
                     return true;

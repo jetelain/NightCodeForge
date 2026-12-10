@@ -681,4 +681,59 @@ public class OpenAiEndpointProbeServiceTests
             CultureInfo.CurrentUICulture = originalUiCulture;
         }
     }
+
+    [Fact]
+    public async Task ProbeEndpointAsync_AndGetManualAllowedModels_PreserveAndOverrideCachedInputCostPerMillion()
+    {
+        var stub = new DelegatingHandlerStub(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""
+                {
+                  "data": [
+                    {
+                      "id": "anthropic/claude-sonnet-4",
+                      "context_length": 200000,
+                      "pricing": { "prompt": "0.000003", "completion": "0.000015", "input_cache_read": "0.0000003" }
+                    },
+                    {
+                      "id": "openai/gpt-4o",
+                      "context_length": 128000,
+                      "pricing": { "prompt": "0.0000025", "completion": "0.000010", "input_cache_read": "0.00000125" }
+                    }
+                  ]
+                }
+                """)
+        });
+
+        var service = new OpenAiEndpointProbeService(
+            new HttpClient(stub),
+            Mock.Of<IApiKeySecretStore>(),
+            NullLogger<OpenAiEndpointProbeService>.Instance);
+
+        var allowed = new List<OpenAiAllowedModel>
+        {
+            // Matched without override -> inherits discovered CachedInputCostPerMillion (0.3m)
+            new() { ModelId = "anthropic/claude-sonnet-4", ContextWindowTokens = 200000 },
+            // Matched with explicit override -> uses override (0.99m)
+            new() { ModelId = "openai/gpt-4o", ContextWindowTokens = 128000, CachedInputCostPerMillion = 0.99m },
+            // Unmatched manual entry -> keeps manual CachedInputCostPerMillion (0.15m)
+            new() { ModelId = "custom/unmatched-model", ContextWindowTokens = 65536, PromptCostPerMillion = 1.0m, CompletionCostPerMillion = 2.0m, CachedInputCostPerMillion = 0.15m }
+        };
+
+        var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
+            Endpoint: "https://openrouter.ai/api/v1",
+            AllowedModels: allowed));
+
+        Assert.True(result.IsSuccess);
+        var verified = result.VerifiedModels!.ToDictionary(m => m.ModelId);
+        Assert.Equal(0.3m, verified["anthropic/claude-sonnet-4"].CachedInputCostPerMillion);
+        Assert.Equal(0.99m, verified["openai/gpt-4o"].CachedInputCostPerMillion);
+        Assert.Equal(0.15m, verified["custom/unmatched-model"].CachedInputCostPerMillion);
+
+        var manualOnly = OpenAiEndpointProbeService.GetManualAllowedModels(allowed, 32768)
+            .ToDictionary(m => m.ModelId);
+        Assert.Null(manualOnly["anthropic/claude-sonnet-4"].CachedInputCostPerMillion);
+        Assert.Equal(0.99m, manualOnly["openai/gpt-4o"].CachedInputCostPerMillion);
+        Assert.Equal(0.15m, manualOnly["custom/unmatched-model"].CachedInputCostPerMillion);
+    }
 }

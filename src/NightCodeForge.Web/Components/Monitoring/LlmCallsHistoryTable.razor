@@ -48,6 +48,14 @@
                             {
                                 <span title="Includes @call.ReasoningTokens reasoning tokens" style="font-size: 0.75rem; color: var(--accent-amber); margin-left: 0.25rem;">(🧠 @call.ReasoningTokens)</span>
                             }
+                            @if (call.CachedInputTokens is > 0)
+                            {
+                                <span class="llm-cache-hint" title="Cached prompt tokens read from prompt cache">(⚡ @call.CachedInputTokens)</span>
+                            }
+                            @if (call.Cost is double callCost && double.IsFinite(callCost) && callCost >= 0)
+                            {
+                                <span class="llm-cost-hint" title="Estimated call cost">@TaskCostPresentationHelper.FormatCost(callCost)</span>
+                            }
                         </td>
                         <td style="padding: 0.75rem 1rem; color: var(--accent-teal); font-weight: 600;">
                             @OperationsTelemetryUiService.FormatSpeed(call.TokensPerSecond)

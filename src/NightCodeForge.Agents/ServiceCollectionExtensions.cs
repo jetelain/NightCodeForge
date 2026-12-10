@@ -105,6 +105,8 @@ public static class ServiceCollectionExtensions
         services.AddMemoryCache();
         services.TryAddSingleton<ILlmContextWindowCache, NightCodeForge.Infrastructure.Inference.LlmContextWindowCache>();
         services.TryAddSingleton<IOpenAiModelAllowlistCache, NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache>();
+        services.TryAddSingleton<IOpenAiCallCostCalculator, OpenAiCallCostCalculator>();
+        services.TryAddSingleton<IOpenAiSessionUsageStore, OpenAiSessionUsageStore>();
         switch (providerType)
         {
             case LlmProviderType.Ollama:
@@ -118,6 +120,7 @@ public static class ServiceCollectionExtensions
             case LlmProviderType.OpenAiCompatible:
                 services.TryAddSingleton<IDefaultModelSelector, OpenAiDefaultModelSelector>();
                 services.TryAddSingleton<ILlmCapabilityResolver, Inference.OpenAiCapabilityResolver>();
+                services.TryAddSingleton<Inference.OpenAiChatClientDependencies>();
                 services.TryAddSingleton<Inference.ILlmChatClientFactory, Inference.OpenAiCompatibleChatClientFactory>();
                 break;
             default:

@@ -1,10 +1,14 @@
+using System.ClientModel.Primitives;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
 using Xunit;
+using ChatTokenUsage = OpenAI.Chat.ChatTokenUsage;
 using ChatToolCallKind = OpenAI.Chat.ChatToolCallKind;
 using OpenAIChatModelFactory = OpenAI.Chat.OpenAIChatModelFactory;
 
@@ -20,7 +24,12 @@ public class TelemetryChatClientTests
     {
         _innerClient = new Mock<IChatClient>();
         _telemetryService = new Mock<IOperationsTelemetryService>();
-        _client = new TelemetryChatClient(_innerClient.Object, _telemetryService.Object, "qwen2.5-coder:32b", "Remote", NullLogger<TelemetryChatClient>.Instance, null, null, TimeProvider.System, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5));
+        _client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings("qwen2.5-coder:32b", "Remote", null, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5)));
     }
 
     [Fact]
@@ -421,7 +430,12 @@ public class TelemetryChatClientTests
     [Fact]
     public async Task GetResponseAsync_PopulatesEndpointAndThinkingEffort()
     {
-        var client = new TelemetryChatClient(_innerClient.Object, _telemetryService.Object, "custom-model", "Auto", NullLogger<TelemetryChatClient>.Instance, "http://my-ollama:11434", null, TimeProvider.System, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5));
+        var client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings("custom-model", "Auto", "http://my-ollama:11434", null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5)));
         var messages = new List<ChatMessage> { new(ChatRole.User, "test") };
         var options = new ChatOptions
         {
@@ -616,7 +630,12 @@ public class TelemetryChatClientTests
     [InlineData(true, "medium", "medium")]
     public async Task GetResponseAsync_PopulatesExpectedThinkingEffort(bool? think, string? effort, string expectedEffort)
     {
-        var client = new TelemetryChatClient(_innerClient.Object, _telemetryService.Object, "model", "Auto", NullLogger<TelemetryChatClient>.Instance, null, null, TimeProvider.System, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5));
+        var client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings("model", "Auto", null, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5)));
         var props = new AdditionalPropertiesDictionary();
 
         if (think == true)
@@ -1099,5 +1118,548 @@ public class TelemetryChatClientTests
         Assert.True(moveNextDrained);
         Assert.NotNull(completedRecord);
         Assert.Equal(LlmCallStatus.Cancelled, completedRecord.Status);
+    }
+
+    [Fact]
+    public async Task OpenAiCompatible_TelemetryChatClient_PopulatesCallCostAndCachedInputTokens_WhileOllamaLeavesCostNull()
+    {
+        var costCalculator = new Mock<IOpenAiCallCostCalculator>();
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 1000, 400, 150, 0.0055m))
+            .Returns(0.0055m);
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 500, 200, 50, null))
+            .Returns(0.0018m);
+
+        var tokenUsageWithPatch = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":1000,"completion_tokens":150,"total_tokens":1150,"prompt_tokens_details":{"cached_tokens":400},"cost":0.0055}"""));
+
+#pragma warning disable OPENAI001
+        var completionWithPatch = OpenAIChatModelFactory.ChatCompletion(
+            id: "chatcmpl-cost",
+            model: "openai/gpt-4o",
+            usage: tokenUsageWithPatch);
+#pragma warning restore OPENAI001
+
+        _innerClient
+            .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, "priced"))
+            {
+                RawRepresentation = completionWithPatch,
+                Usage = new UsageDetails { InputTokenCount = 1000, OutputTokenCount = 150, CachedInputTokenCount = 400 }
+            });
+
+        _innerClient
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(new[]
+            {
+                new ChatResponseUpdate(ChatRole.Assistant, "chunk"),
+                new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    Contents = [new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 50, CachedInputTokenCount = 200 })]
+                }
+            }.ToAsyncEnumerable());
+
+        var completedRecords = new List<LlmCallRecord>();
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecords.Add(r));
+
+        var openAiClient = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "openai/gpt-4o",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                null,
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                costCalculator.Object));
+
+        await openAiClient.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        await foreach (var _ in openAiClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")])) { }
+
+        Assert.Equal(2, completedRecords.Count);
+        Assert.Equal(0.0055, completedRecords[0].Cost);
+        Assert.Equal(400, completedRecords[0].CachedInputTokens);
+        Assert.Equal(0.0018, completedRecords[1].Cost);
+        Assert.Equal(200, completedRecords[1].CachedInputTokens);
+
+        // Non-OpenAI provider (Ollama) never computes OpenAI call cost
+        var ollamaClient = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "openai/gpt-4o",
+                "Auto",
+                "http://localhost:11434",
+                null,
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.Ollama,
+                costCalculator.Object));
+
+        await ollamaClient.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        Assert.Equal(3, completedRecords.Count);
+        Assert.Null(completedRecords[2].Cost);
+        Assert.Equal(400, completedRecords[2].CachedInputTokens);
+    }
+
+    [Fact]
+    public async Task TelemetryChatClient_ExtractsMessageUsageContent_AndHandlesStreamingChunkFallbacksWithoutOverwritingUsageContentCost()
+    {
+        var costCalculator = new Mock<IOpenAiCallCostCalculator>();
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 600, 250, 80, null))
+            .Returns(0.0021m);
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 500, 400, 60, 0.0055m))
+            .Returns(0.0055m);
+
+        // Non-streaming response carrying UsageContent inside response.Messages instead of response.Usage
+        var msgUsage = new UsageContent(new UsageDetails
+        {
+            InputTokenCount = 600,
+            OutputTokenCount = 80,
+            CachedInputTokenCount = 250
+        });
+        _innerClient
+            .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent("ok"), msgUsage])));
+
+        // Streaming response:
+        // - Chunk 1 emits UsageContent with CachedInputTokenCount = 0
+        // - Chunk 2 has UsageContent (with Details = null, carrying cost = 0.0055 in RawRepresentation)
+        //   AND update.AdditionalProperties["usage"] carrying cached_tokens = 400 and bogus cost = 0.999.
+        //   UsageContent cost (0.0055) must NOT be overwritten by update.AdditionalProperties, while cached_tokens (400)
+        //   must be extracted since Chunk 2's UsageContent did not provide cached tokens.
+        var tokenUsageWithCost = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":500,"completion_tokens":60,"cost":0.0055}"""));
+        using var fallbackUsageDoc = System.Text.Json.JsonDocument.Parse(
+            """{"prompt_tokens":500,"completion_tokens":60,"prompt_tokens_details":{"cached_tokens":400},"cost":0.999}""");
+
+        _innerClient
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(new[]
+            {
+                new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    Contents = [new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 30, CachedInputTokenCount = 0 })]
+                },
+                new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = fallbackUsageDoc.RootElement.Clone() },
+                    Contents =
+                    [
+                        new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 60 })
+                        {
+                            RawRepresentation = tokenUsageWithCost
+                        }
+                    ]
+                }
+            }.ToAsyncEnumerable());
+
+        var completedRecords = new List<LlmCallRecord>();
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecords.Add(r));
+
+        var client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "openai/gpt-4o",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                null,
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                costCalculator.Object));
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "stream")])) { }
+
+        Assert.Equal(2, completedRecords.Count);
+        Assert.Equal(250, completedRecords[0].CachedInputTokens);
+        Assert.Equal(0.0021, completedRecords[0].Cost);
+        Assert.Equal(400, completedRecords[1].CachedInputTokens);
+        Assert.Equal(0.0055, completedRecords[1].Cost);
+    }
+
+    [Fact]
+    public async Task TelemetryChatClient_RecordsSessionUsageIntoStore_OnlyForOpenAiCompatibleWithSessionId_AndSkipsEmptyCancelledStreams()
+    {
+        var allowlistCache = new Mock<IOpenAiModelAllowlistCache>();
+        var primaryModel = new AvailableModelInfo(
+            ModelId: "primary/model",
+            DisplayName: "Primary",
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 2.00m,
+            CompletionCostPerMillion: 10.00m,
+            CachedInputCostPerMillion: 0.50m);
+        var summarizerModel = new AvailableModelInfo(
+            ModelId: "summarizer/model",
+            DisplayName: "Summarizer",
+            ProviderType: LlmProviderType.OpenAiCompatible,
+            PromptCostPerMillion: 1.00m,
+            CompletionCostPerMillion: 2.00m,
+            CachedInputCostPerMillion: 0.20m);
+        allowlistCache.Setup(c => c.TryGetModel("primary/model", out primaryModel)).Returns(true);
+        allowlistCache.Setup(c => c.TryGetModel("summarizer/model", out summarizerModel)).Returns(true);
+
+        var optionsMonitor = new Mock<Microsoft.Extensions.Options.IOptionsMonitor<LlmProviderOptions>>();
+        optionsMonitor.SetupGet(m => m.CurrentValue).Returns(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible });
+
+        var calculator = new OpenAiCallCostCalculator(optionsMonitor.Object, allowlistCache.Object);
+        var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+
+        // Call 1 (non-streaming, primary/model): 600 uncached ($0.0012) + 400 cached ($0.0002) + 100 output ($0.0010) = $0.0024
+        _innerClient
+            .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok"))
+            {
+                Usage = new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 100, CachedInputTokenCount = 400 }
+            });
+
+        // Call 2 (streaming, summarizer/model via options.ModelId): 500 uncached ($0.0005) + 500 cached ($0.0001) + 500 output ($0.0010) = $0.0016
+        _innerClient
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(new[]
+            {
+                new ChatResponseUpdate
+                {
+                    Role = ChatRole.Assistant,
+                    Contents = [new UsageContent(new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 500, CachedInputTokenCount = 500 })]
+                }
+            }.ToAsyncEnumerable());
+
+        var completedRecords = new List<LlmCallRecord>();
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecords.Add(r));
+
+        var openAiClient = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "primary/model",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                "task-77-stage-implementation",
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                calculator,
+                sessionStore));
+
+        await openAiClient.GetResponseAsync([new ChatMessage(ChatRole.User, "1")]);
+        await foreach (var _ in openAiClient.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "2")],
+            new ChatOptions { ModelId = "summarizer/model" })) { }
+
+        var usage = sessionStore.GetSessionUsage("task-77-stage-implementation");
+        Assert.NotNull(usage);
+        Assert.Equal(2, usage!.Requests);
+        Assert.Equal(2_000, usage.InputTokens);
+        Assert.Equal(900, usage.CachedInputTokens);
+        Assert.Equal(600, usage.OutputTokens);
+        Assert.Equal(0.0040, usage.Cost);
+        Assert.Equal("$", usage.Currency);
+
+        // Cancelled stream before any server output/usage must NOT record synthetic cost or store entry
+        var emptyCancelInner = new Mock<IChatClient>();
+        emptyCancelInner
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(EmptyCancelledStream());
+
+        var cancelClient = new TelemetryChatClient(
+            emptyCancelInner.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "primary/model",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                "task-88-cancelled",
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                calculator,
+                sessionStore));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var _ in cancelClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "abort")], cancellationToken: cts.Token)) { }
+        });
+
+        Assert.Null(sessionStore.GetSessionUsage("task-88-cancelled"));
+        Assert.Null(completedRecords.Last().Cost);
+
+        // Ollama provider never records into OpenAI session store
+        var ollamaClient = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "primary/model",
+                "Auto",
+                "http://localhost:11434",
+                "task-99-ollama",
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.Ollama,
+                calculator,
+                sessionStore));
+
+        await ollamaClient.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        Assert.Null(sessionStore.GetSessionUsage("task-99-ollama"));
+
+        static async IAsyncEnumerable<ChatResponseUpdate> EmptyCancelledStream()
+        {
+            await Task.Yield();
+            throw new OperationCanceledException();
+#pragma warning disable CS0162
+            yield break;
+#pragma warning restore CS0162
+        }
+    }
+
+    [Fact]
+    public async Task TelemetryChatClient_OpenAiBilling_UsesServerAuthoritativeOutputTokenCount_OverHigherHeuristicEstimate()
+    {
+        var costCalculator = new Mock<IOpenAiCallCostCalculator>();
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 1_000, 0, 10, null))
+            .Returns(0.0020m);
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 500, 0, 10, null))
+            .Returns(0.0010m);
+
+        var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+        var longText = new string('x', 400); // heuristic ~100 tokens > authoritative OutputTokenCount (10)
+
+        _innerClient
+            .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, longText))
+            {
+                Usage = new UsageDetails { InputTokenCount = 1_000, OutputTokenCount = 10 }
+            });
+
+        _innerClient
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(LongTextWithLowerUsageStream(longText));
+
+        var completedRecords = new List<LlmCallRecord>();
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecords.Add(r));
+
+        var client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "openai/gpt-4o",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                "sess-auth-output",
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                costCalculator.Object,
+                sessionStore));
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "stream")])) { }
+
+        Assert.Equal(2, completedRecords.Count);
+        Assert.Equal(0.0020, completedRecords[0].Cost);
+        Assert.Equal(0.0010, completedRecords[1].Cost);
+
+        var sessionUsage = sessionStore.GetSessionUsage("sess-auth-output");
+        Assert.NotNull(sessionUsage);
+        Assert.Equal(20, sessionUsage!.OutputTokens);
+        Assert.Equal(0.0030, sessionUsage.Cost);
+
+        costCalculator.Verify(c => c.ComputeCostUsd("openai/gpt-4o", 1_000, 0, 10, null), Times.Once);
+        costCalculator.Verify(c => c.ComputeCostUsd("openai/gpt-4o", 500, 0, 10, null), Times.Once);
+        costCalculator.VerifyNoOtherCalls();
+
+        static async IAsyncEnumerable<ChatResponseUpdate> LongTextWithLowerUsageStream(string text)
+        {
+            await Task.Yield();
+            for (int i = 0; i < 4; i++)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, text.Substring(i * 100, 100));
+            }
+
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents = [new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 10 })]
+            };
+        }
+    }
+
+    [Fact]
+    public async Task TelemetryChatClient_StreamingRawUsageWithoutUsageContent_ExtractsTokensCachedAndCost()
+    {
+        var costCalculator = new Mock<IOpenAiCallCostCalculator>();
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 600, 150, 45, 0.0021m))
+            .Returns(0.0021m);
+        costCalculator
+            .Setup(c => c.ComputeCostUsd("openai/gpt-4o", 400, 100, 25, 0.0011m))
+            .Returns(0.0011m);
+
+        var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+        var streamTokenUsage = ModelReaderWriter.Read<ChatTokenUsage>(BinaryData.FromString(
+            """{"prompt_tokens":600,"completion_tokens":45,"total_tokens":645,"prompt_tokens_details":{"cached_tokens":150},"cost":0.0021}"""));
+        Assert.NotNull(streamTokenUsage);
+
+#pragma warning disable OPENAI001
+        var streamUpdateWithRawUsage = OpenAIChatModelFactory.StreamingChatCompletionUpdate(
+            completionId: "chatcmpl-raw",
+            model: "openai/gpt-4o",
+            usage: streamTokenUsage);
+#pragma warning restore OPENAI001
+
+        using var rawUsageJson = System.Text.Json.JsonDocument.Parse(
+            """{"prompt_tokens":400,"completion_tokens":25,"prompt_tokens_details":{"cached_tokens":100},"cost":0.0011}""");
+
+        int callCount = 0;
+        _innerClient
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                callCount++;
+                return callCount == 1
+                    ? new[]
+                    {
+                        new ChatResponseUpdate(ChatRole.Assistant, "hi"),
+                        new ChatResponseUpdate { Role = ChatRole.Assistant, RawRepresentation = streamUpdateWithRawUsage }
+                    }.ToAsyncEnumerable()
+                    : new[]
+                    {
+                        new ChatResponseUpdate(ChatRole.Assistant, "ok"),
+                        new ChatResponseUpdate
+                        {
+                            Role = ChatRole.Assistant,
+                            AdditionalProperties = new AdditionalPropertiesDictionary { ["usage"] = rawUsageJson.RootElement.Clone() }
+                        }
+                    }.ToAsyncEnumerable();
+            });
+
+        var completedRecords = new List<LlmCallRecord>();
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecords.Add(r));
+
+        var client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "openai/gpt-4o",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                "sess-raw-stream",
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                costCalculator.Object,
+                sessionStore));
+
+        await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "1")])) { }
+        await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "2")])) { }
+
+        Assert.Equal(2, completedRecords.Count);
+        Assert.Equal(600, completedRecords[0].PromptTokens);
+        Assert.Equal(45, completedRecords[0].CompletionTokens);
+        Assert.Equal(150, completedRecords[0].CachedInputTokens);
+        Assert.Equal(0.0021, completedRecords[0].Cost);
+
+        Assert.Equal(400, completedRecords[1].PromptTokens);
+        Assert.Equal(25, completedRecords[1].CompletionTokens);
+        Assert.Equal(100, completedRecords[1].CachedInputTokens);
+        Assert.Equal(0.0011, completedRecords[1].Cost);
+
+        var sessionUsage = sessionStore.GetSessionUsage("sess-raw-stream");
+        Assert.NotNull(sessionUsage);
+        Assert.Equal(1_000, sessionUsage!.InputTokens);
+        Assert.Equal(250, sessionUsage.CachedInputTokens);
+        Assert.Equal(70, sessionUsage.OutputTokens);
+        Assert.Equal(0.0032, sessionUsage.Cost);
+    }
+
+    [Fact]
+    public async Task TelemetryChatClient_EarlyCancelledMetadataOnlyStream_SuppressesSyntheticCostAndStoreEntry()
+    {
+        var costCalculator = new Mock<IOpenAiCallCostCalculator>();
+        var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
+
+        _innerClient
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(MetadataOnlyThenWaitStream());
+
+        var completedRecords = new List<LlmCallRecord>();
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecords.Add(r));
+
+        var client = new TelemetryChatClient(
+            _innerClient.Object,
+            _telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                "openai/gpt-4o",
+                "OpenAI Compatible",
+                "https://openrouter.ai/api/v1",
+                "sess-early-break",
+                TimeSpan.FromMinutes(10),
+                TimeSpan.FromMinutes(5),
+                LlmProviderType.OpenAiCompatible,
+                costCalculator.Object,
+                sessionStore));
+
+        using var cts = new CancellationTokenSource();
+        await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "abort")], cancellationToken: cts.Token))
+        {
+            cts.Cancel();
+            break;
+        }
+
+        var record = Assert.Single(completedRecords);
+        Assert.Equal(LlmCallStatus.Cancelled, record.Status);
+        Assert.Null(record.Cost);
+        Assert.Null(sessionStore.GetSessionUsage("sess-early-break"));
+        costCalculator.VerifyNoOtherCalls();
+
+        static async IAsyncEnumerable<ChatResponseUpdate> MetadataOnlyThenWaitStream()
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate { Role = ChatRole.Assistant };
+        }
     }
 }

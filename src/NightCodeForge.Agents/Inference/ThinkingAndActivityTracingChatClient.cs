@@ -243,25 +243,25 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
 
         ProcessResponseMessages(response.Messages);
 
-        var usageDetails = response.Usage
-            ?? response.Messages?
-                .SelectMany(m => m.Contents ?? Array.Empty<AIContent>())
-                .OfType<UsageContent>()
-                .Select(uc => uc.Details)
-                .FirstOrDefault(d => d != null);
+        var usageContent = response.Messages?
+            .SelectMany(m => m.Contents ?? Array.Empty<AIContent>())
+            .OfType<UsageContent>()
+            .FirstOrDefault(uc => uc.Details != null);
+        var usageDetails = response.Usage ?? usageContent?.Details;
 
+        int? measuredInput = null;
         if (usageDetails != null)
         {
             var (inputTokens, outputTokens) = ExtractUsageTokens(usageDetails);
+            measuredInput = usageDetails.InputTokenCount is >= 0 ? inputTokens : null;
             int responseMsgCount = response.Messages is { Count: > 0 } ? response.Messages.Count : 1;
             int sentIncludedCount = Math.Max(0, messages.Count - CountNewlyInjectedMiddlewareMessages(messages));
             RecordMeasuredUsage(inputTokens, outputTokens, sentIncludedCount, responseMsgCount);
         }
 
-        long? cachedInputTokens = usageDetails != null
-            ? ExtractCachedInputTokens(usageDetails)
-            : null;
-        cachedInputTokens ??= ExtractCachedInputTokensFromRawUsage(response.AdditionalProperties);
+        long? cachedInputTokens = OpenAiUsageMetadataExtractor.ClampCachedInputTokens(
+            OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(response),
+            measuredInput);
         RecordMeasuredCachedInputTokens(cachedInputTokens);
 
         if (TryExtractProviderPrefillDuration(response.AdditionalProperties, response.RawRepresentation, out var providerPrefill))
@@ -371,19 +371,26 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
                                 reasoningBuilder.Append(reasoning.Text);
                                 BroadcastStreamDelta(AgentActivityKind.ThinkingDelta, reasoning.Text, cancellationToken);
                             }
-                            else if (content is UsageContent uc && uc.Details != null)
+                            else if (content is UsageContent uc)
                             {
-                                sawUsageContent = true;
-                                var (ucInput, ucOutput) = ExtractUsageTokens(uc.Details);
-                                if (ucInput > 0)
+                                if (uc.Details != null)
                                 {
-                                    measuredInputTokens = ucInput;
+                                    sawUsageContent = true;
+                                    var (ucInput, ucOutput) = ExtractUsageTokens(uc.Details);
+                                    if (ucInput > 0 || (uc.Details.InputTokenCount is >= 0 && !measuredInputTokens.HasValue))
+                                    {
+                                        measuredInputTokens = ucInput;
+                                    }
+                                    if (ucOutput >= 0 && (uc.Details.OutputTokenCount.HasValue || ucOutput > 0))
+                                    {
+                                        measuredOutputTokens = ucOutput;
+                                    }
                                 }
-                                if (ucOutput >= 0 && (uc.Details.OutputTokenCount.HasValue || ucOutput > 0))
-                                {
-                                    measuredOutputTokens = ucOutput;
-                                }
-                                var ucCached = ExtractCachedInputTokens(uc.Details);
+
+                                var ucCached = OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(
+                                    uc.Details,
+                                    uc.AdditionalProperties,
+                                    uc.RawRepresentation);
                                 if (ucCached.HasValue)
                                 {
                                     sawUsageContentCachedTokens = true;
@@ -411,11 +418,25 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
 
                         if (!sawUsageContentCachedTokens)
                         {
-                            var rawCached = ExtractCachedInputTokensFromRawUsage(update.AdditionalProperties);
+                            var rawCached = OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(
+                                null,
+                                update.AdditionalProperties,
+                                update.RawRepresentation);
                             if (rawCached.HasValue)
                             {
                                 measuredCachedInputTokens = rawCached.Value;
                             }
+                        }
+                    }
+                    else if (!sawUsageContentCachedTokens)
+                    {
+                        var rawCached = OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(
+                            null,
+                            null,
+                            update.RawRepresentation);
+                        if (rawCached.HasValue)
+                        {
+                            measuredCachedInputTokens = rawCached.Value;
                         }
                     }
 
@@ -442,7 +463,8 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         }
 
         FlushStream(reasoningBuilder, textBuilder, functionCalls);
-        RecordMeasuredCachedInputTokens(measuredCachedInputTokens);
+        var clampedCached = OpenAiUsageMetadataExtractor.ClampCachedInputTokens(measuredCachedInputTokens, measuredInputTokens);
+        RecordMeasuredCachedInputTokens(clampedCached);
         if (measuredInputTokens.HasValue || measuredOutputTokens.HasValue)
         {
             int sentIncludedCount = Math.Max(0, messages.Count - CountNewlyInjectedMiddlewareMessages(messages));
@@ -537,76 +559,6 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         {
             _totalPrefillDuration += duration;
         }
-    }
-
-    private static long? ExtractCachedInputTokens(UsageDetails details)
-    {
-        if (details.CachedInputTokenCount is >= 0)
-        {
-            return details.CachedInputTokenCount.Value;
-        }
-
-        if (details.AdditionalCounts == null || details.AdditionalCounts.Count == 0)
-        {
-            return null;
-        }
-
-        long? cacheReadInputTokens = null;
-        foreach (var (key, value) in details.AdditionalCounts)
-        {
-            if (value < 0)
-            {
-                continue;
-            }
-
-            if (string.Equals(key, CachedTokensPropertyKey, StringComparison.OrdinalIgnoreCase))
-            {
-                return value;
-            }
-
-            if (string.Equals(key, CacheReadInputTokensPropertyKey, StringComparison.OrdinalIgnoreCase))
-            {
-                cacheReadInputTokens = value;
-            }
-        }
-
-        return cacheReadInputTokens;
-    }
-
-    private static long? ExtractCachedInputTokensFromRawUsage(AdditionalPropertiesDictionary? additionalProperties)
-    {
-        if (additionalProperties == null
-            || !additionalProperties.TryGetValue(UsagePropertyKey, out var rawUsage)
-            || rawUsage is not JsonElement je
-            || je.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        if (je.TryGetProperty(PromptTokensDetailsPropertyKey, out var details)
-            && details.ValueKind == JsonValueKind.Object
-            && details.TryGetProperty(CachedTokensPropertyKey, out var nestedCached)
-            && nestedCached.TryGetInt64(out var nestedVal)
-            && nestedVal >= 0)
-        {
-            return nestedVal;
-        }
-
-        if (je.TryGetProperty(CachedTokensPropertyKey, out var directCached)
-            && directCached.TryGetInt64(out var directVal)
-            && directVal >= 0)
-        {
-            return directVal;
-        }
-
-        if (je.TryGetProperty(CacheReadInputTokensPropertyKey, out var cacheRead)
-            && cacheRead.TryGetInt64(out var cacheReadVal)
-            && cacheReadVal >= 0)
-        {
-            return cacheReadVal;
-        }
-
-        return null;
     }
 
     private static bool TryExtractProviderPrefillDuration(

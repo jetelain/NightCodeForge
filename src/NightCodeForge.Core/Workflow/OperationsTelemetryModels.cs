@@ -35,7 +35,9 @@ public record LlmCallRecord(
     string? LastRetryReason = null,
     string? SessionId = null,
     int? TaskId = null,
-    string? StageId = null);
+    string? StageId = null,
+    double? Cost = null,
+    int? CachedInputTokens = null);
 
 /// <summary>
 /// Status of an operating system shell command intercepted by telemetry.

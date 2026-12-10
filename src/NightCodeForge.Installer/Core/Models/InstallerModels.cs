@@ -297,7 +297,8 @@ public sealed record OpenAiDiscoveredModel(
     decimal? CompletionCostPerMillion,
     bool? SupportsTextInput = null,
     bool? SupportsTextOutput = null,
-    bool? SupportsTools = null)
+    bool? SupportsTools = null,
+    decimal? CachedInputCostPerMillion = null)
 {
     public bool HasCapabilityMetadata => SupportsTextInput.HasValue || SupportsTextOutput.HasValue || SupportsTools.HasValue;
 
@@ -305,7 +306,9 @@ public sealed record OpenAiDiscoveredModel(
 
     public string CompanyPrefix => NightCodeForge.Installer.Core.Services.OpenAiDiscoveredModelGroupingHelper.ExtractCompanyPrefix(ModelId);
 
-    public bool IsFree => PromptCostPerMillion == 0m && CompletionCostPerMillion == 0m;
+    public bool IsFree => PromptCostPerMillion == 0m
+        && CompletionCostPerMillion == 0m
+        && (CachedInputCostPerMillion is null or 0m);
 
     public string DisplayLabel
     {

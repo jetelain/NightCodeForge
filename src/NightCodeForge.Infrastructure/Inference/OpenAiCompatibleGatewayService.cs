@@ -18,6 +18,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
     private readonly IOptions<LlmProviderOptions> _options;
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly IDefaultModelSelector _defaultModelSelector;
+    private readonly IOpenAiSessionUsageStore _sessionUsageStore;
     private readonly ILogger<OpenAiCompatibleGatewayService> _logger;
 
     public OpenAiCompatibleGatewayService(
@@ -25,12 +26,14 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         IOptions<LlmProviderOptions> options,
         IOpenAiModelAllowlistCache allowlistCache,
         IDefaultModelSelector defaultModelSelector,
+        IOpenAiSessionUsageStore sessionUsageStore,
         ILogger<OpenAiCompatibleGatewayService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _allowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
         _defaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
+        _sessionUsageStore = sessionUsageStore ?? throw new ArgumentNullException(nameof(sessionUsageStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -71,7 +74,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         Task.FromResult<IReadOnlyList<ResidentModelInfo>>(Array.Empty<ResidentModelInfo>());
 
     public Task<RouterSessionUsage?> GetSessionUsageAsync(string sessionId, CancellationToken cancellationToken = default) =>
-        Task.FromResult<RouterSessionUsage?>(null);
+        Task.FromResult(_sessionUsageStore.GetSessionUsage(sessionId));
 
     public Task<bool> ReleaseSessionAffinityAsync(string sessionId, CancellationToken cancellationToken = default) =>
         Task.FromResult(false);
@@ -107,7 +110,8 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
                         DisplayName: m.DisplayName ?? m.ModelId.Trim(),
                         ContextWindowTokens: m.ContextWindowTokens,
                         PromptCostPerMillion: m.PromptCostPerMillion,
-                        CompletionCostPerMillion: m.CompletionCostPerMillion))
+                        CompletionCostPerMillion: m.CompletionCostPerMillion,
+                        CachedInputCostPerMillion: m.CachedInputCostPerMillion))
                     .ToList();
                 selected = _defaultModelSelector.SelectDefaultModel(candidates);
                 effectiveModel = selected?.ModelId ?? KnownDefaultModels.DefaultBaseline;

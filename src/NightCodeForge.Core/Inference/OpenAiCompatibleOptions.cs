@@ -44,6 +44,11 @@ public class OpenAiAllowedModel
     public decimal? CompletionCostPerMillion { get; set; }
 
     /// <summary>
+    /// Optional cached-input (prompt cache read) USD pricing per million tokens.
+    /// </summary>
+    public decimal? CachedInputCostPerMillion { get; set; }
+
+    /// <summary>
     /// Optional static override specifying whether this allowed model accepts multimodal image inputs.
     /// When <see langword="null"/>, dynamic discovery metadata (<c>input_modalities</c>, <c>supports_vision</c>, <c>architecture.modality</c>) is used.
     /// </summary>

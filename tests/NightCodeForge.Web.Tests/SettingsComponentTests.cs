@@ -1455,6 +1455,36 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.Contains("config/config.json", summary);
     }
 
+    [Fact]
+    public void OllamaRouterGatewayCard_OpenAiAllowedModelsHydration_PreservesCachedInputCostPerMillionOnSave()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _llmOptions.OpenAiCompatible.AllowedModels =
+        [
+            new OpenAiAllowedModel
+            {
+                ModelId = "anthropic/claude-sonnet-4",
+                DisplayName = "Claude Sonnet 4",
+                ContextWindowTokens = 200000,
+                PromptCostPerMillion = 3.0m,
+                CompletionCostPerMillion = 15.0m,
+                CachedInputCostPerMillion = 0.30m
+            }
+        ];
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        cut.Find("#btn-save-settings").Click();
+
+        Assert.True(_configWriter.SaveAllowedModelsCalled);
+        var saved = Assert.Single(_configWriter.LastSavedAllowedModels);
+        Assert.Equal("anthropic/claude-sonnet-4", saved.ModelId);
+        Assert.Equal(3.0m, saved.PromptCostPerMillion);
+        Assert.Equal(15.0m, saved.CompletionCostPerMillion);
+        Assert.Equal(0.30m, saved.CachedInputCostPerMillion);
+    }
+
     #endregion
 
     #region AgentProfilesTab Tests

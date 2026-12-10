@@ -165,6 +165,7 @@ public class VisionDiscoveryTests
             options,
             allowlistCache,
             new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.True(await gateway.ResolveVisionCapabilityAsync("discovered-vision"));

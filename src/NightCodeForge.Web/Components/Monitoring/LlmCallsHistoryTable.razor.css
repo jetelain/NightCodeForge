@@ -1,0 +1,12 @@
+.llm-cache-hint {
+    font-size: 0.75rem;
+    color: var(--text-teal);
+    margin-left: 0.35rem;
+}
+
+.llm-cost-hint {
+    font-size: 0.75rem;
+    color: var(--text-emerald);
+    margin-left: 0.45rem;
+    font-weight: 600;
+}

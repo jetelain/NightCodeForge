@@ -796,4 +796,61 @@ public class MonitoringPageTests : BunitContext
         Assert.DoesNotContain("/monitor", cut.Markup);
         Assert.DoesNotContain("Gateway Monitor", cut.Markup);
     }
+
+    [Fact]
+    public void LlmCallsHistoryTable_And_InferenceInspectionModal_RenderCachedTokensAndValidCost_AndIgnoreInvalidCost()
+    {
+        var pricedCall = new LlmCallRecord(
+            CallId: "call-priced",
+            Model: "anthropic/claude-sonnet-4",
+            TargetBackend: "OpenAI Compatible",
+            StartTime: DateTime.UtcNow,
+            DurationMs: 1200,
+            PromptTokens: 1000,
+            CompletionTokens: 200,
+            TokensPerSecond: 166.7,
+            PromptPreview: "prompt",
+            CompletionPreview: "done",
+            Status: LlmCallStatus.Completed,
+            ErrorMessage: null,
+            Cost: 0.005,
+            CachedInputTokens: 400);
+
+        var nanCostCall = new LlmCallRecord(
+            CallId: "call-nan",
+            Model: "local/model",
+            TargetBackend: "Local",
+            StartTime: DateTime.UtcNow,
+            DurationMs: 800,
+            PromptTokens: 500,
+            CompletionTokens: 100,
+            TokensPerSecond: 125.0,
+            PromptPreview: "prompt",
+            CompletionPreview: "done",
+            Status: LlmCallStatus.Completed,
+            ErrorMessage: null,
+            Cost: double.NaN,
+            CachedInputTokens: 0);
+
+        _hubConnection.TriggerLlmCallCompleted(pricedCall);
+        _hubConnection.TriggerLlmCallCompleted(nanCostCall);
+
+        var tableCut = Render<LlmCallsHistoryTable>();
+        tableCut.WaitForState(() => tableCut.FindAll(".llm-cost-hint").Count == 1);
+
+        var cacheHint = tableCut.Find(".llm-cache-hint");
+        Assert.Contains("⚡ 400", cacheHint.TextContent);
+        var costHint = tableCut.Find(".llm-cost-hint");
+        Assert.Equal("$0.005", costHint.TextContent);
+
+        var modalPriced = Render<InferenceInspectionModal>(p => p.Add(x => x.Call, pricedCall));
+        Assert.Contains("Cache Read:", modalPriced.Markup);
+        Assert.Contains("⚡ 400 tokens", modalPriced.Markup);
+        Assert.Contains("Cost:", modalPriced.Markup);
+        Assert.Contains("$0.005", modalPriced.Markup);
+
+        var modalNan = Render<InferenceInspectionModal>(p => p.Add(x => x.Call, nanCostCall));
+        Assert.DoesNotContain("Cache Read:", modalNan.Markup);
+        Assert.DoesNotContain("Cost:", modalNan.Markup);
+    }
 }

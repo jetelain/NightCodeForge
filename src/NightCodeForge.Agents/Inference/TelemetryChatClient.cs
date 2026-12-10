@@ -8,7 +8,9 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Compaction;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Workflow;
@@ -17,6 +19,20 @@ using StreamingChatCompletionUpdate = OpenAI.Chat.StreamingChatCompletionUpdate;
 using StreamingChatToolCallUpdate = OpenAI.Chat.StreamingChatToolCallUpdate;
 
 namespace NightCodeForge.Agents.Inference;
+
+/// <summary>
+/// Configuration bundle for <see cref="TelemetryChatClient"/> capturing routing, timeout, and optional OpenAI pricing context.
+/// </summary>
+public sealed record TelemetryChatClientSettings(
+    string DefaultModel,
+    string DefaultTarget,
+    string? Endpoint,
+    string? SessionId,
+    TimeSpan FirstTokenTimeout,
+    TimeSpan StreamIdleTimeout,
+    LlmProviderType ProviderType = LlmProviderType.Ollama,
+    IOpenAiCallCostCalculator? OpenAiCallCostCalculator = null,
+    IOpenAiSessionUsageStore? OpenAiSessionUsageStore = null);
 
 /// <summary>
 /// Transparent DelegatingChatClient intercepting all LLM inference calls across the application
@@ -35,25 +51,24 @@ public class TelemetryChatClient : DelegatingChatClient
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _firstTokenTimeout;
     private readonly TimeSpan _streamIdleTimeout;
+    private readonly LlmProviderType _providerType;
+    private readonly IOpenAiCallCostCalculator? _openAiCallCostCalculator;
+    private readonly IOpenAiSessionUsageStore? _openAiSessionUsageStore;
 
     public TelemetryChatClient(
         IChatClient innerClient,
         IOperationsTelemetryService telemetryService,
-        string defaultModel,
-        string defaultTarget,
         ILogger<TelemetryChatClient> logger,
-        string? endpoint,
-        string? sessionId,
         TimeProvider timeProvider,
-        TimeSpan firstTokenTimeout,
-        TimeSpan streamIdleTimeout)
+        TelemetryChatClientSettings settings)
         : base(innerClient ?? throw new ArgumentNullException(nameof(innerClient)))
     {
+        ArgumentNullException.ThrowIfNull(settings);
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
-        _defaultModel = !string.IsNullOrWhiteSpace(defaultModel) ? defaultModel : "unknown";
-        _defaultTarget = !string.IsNullOrWhiteSpace(defaultTarget) ? defaultTarget : "Auto";
-        _endpoint = !string.IsNullOrWhiteSpace(endpoint) ? endpoint : "http://localhost:11434";
-        _sessionId = !string.IsNullOrWhiteSpace(sessionId) ? sessionId.Trim() : null;
+        _defaultModel = !string.IsNullOrWhiteSpace(settings.DefaultModel) ? settings.DefaultModel : "unknown";
+        _defaultTarget = !string.IsNullOrWhiteSpace(settings.DefaultTarget) ? settings.DefaultTarget : "Auto";
+        _endpoint = !string.IsNullOrWhiteSpace(settings.Endpoint) ? settings.Endpoint : "http://localhost:11434";
+        _sessionId = !string.IsNullOrWhiteSpace(settings.SessionId) ? settings.SessionId.Trim() : null;
         if (!string.IsNullOrWhiteSpace(_sessionId))
         {
             var (parsedTaskId, parsedStageId) = LlmCorrelationHeaders.ParseSessionId(_sessionId);
@@ -62,8 +77,11 @@ public class TelemetryChatClient : DelegatingChatClient
         }
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _firstTokenTimeout = firstTokenTimeout > TimeSpan.Zero ? firstTokenTimeout : TimeSpan.FromMinutes(10);
-        _streamIdleTimeout = streamIdleTimeout > TimeSpan.Zero ? streamIdleTimeout : TimeSpan.FromMinutes(LlmProviderOptions.DefaultStreamIdleTimeoutMinutes);
+        _firstTokenTimeout = settings.FirstTokenTimeout > TimeSpan.Zero ? settings.FirstTokenTimeout : TimeSpan.FromMinutes(10);
+        _streamIdleTimeout = settings.StreamIdleTimeout > TimeSpan.Zero ? settings.StreamIdleTimeout : TimeSpan.FromMinutes(LlmProviderOptions.DefaultStreamIdleTimeoutMinutes);
+        _providerType = settings.ProviderType;
+        _openAiCallCostCalculator = settings.OpenAiCallCostCalculator;
+        _openAiSessionUsageStore = settings.OpenAiSessionUsageStore;
     }
 
     public override async Task<ChatResponse> GetResponseAsync(
@@ -112,19 +130,60 @@ public class TelemetryChatClient : DelegatingChatClient
             var durationMs = elapsed.TotalMilliseconds;
             var (completionPreview, extractedReasoningTokens, extractedTextTokens) = ExtractResponseDetails(response, estimator);
 
+            var effectiveUsage = response.Usage
+                ?? response.Messages?
+                    .SelectMany(m => m.Contents ?? Array.Empty<AIContent>())
+                    .OfType<UsageContent>()
+                    .Select(uc => uc.Details)
+                    .FirstOrDefault(d => d != null);
+
             var reasoningTokens = extractedReasoningTokens;
-            if (response.Usage?.AdditionalCounts != null)
+            if (effectiveUsage?.AdditionalCounts != null)
             {
-                foreach (var (k, v) in response.Usage.AdditionalCounts)
+                foreach (var (k, v) in effectiveUsage.AdditionalCounts)
                 {
                     if (k.Contains("reason", StringComparison.OrdinalIgnoreCase) && v > reasoningTokens)
                     {
-                        reasoningTokens = (int)v;
+                        reasoningTokens = ClampToNonNegativeInt(v);
                     }
                 }
             }
 
-            var usageOutputTokens = (int?)response.Usage?.OutputTokenCount;
+            long? rawInputTokens = null;
+            long? rawOutputTokens = null;
+            if (effectiveUsage?.InputTokenCount is null || effectiveUsage.OutputTokenCount is null)
+            {
+                (rawInputTokens, rawOutputTokens) = OpenAiUsageMetadataExtractor.ExtractTokenCounts(
+                    response.AdditionalProperties,
+                    response.RawRepresentation);
+                if ((!rawInputTokens.HasValue || !rawOutputTokens.HasValue) && response.Messages != null)
+                {
+                    foreach (var message in response.Messages)
+                    {
+                        if (message.Contents == null)
+                        {
+                            continue;
+                        }
+
+                        foreach (var content in message.Contents)
+                        {
+                            if (content is UsageContent uc)
+                            {
+                                var (ucInput, ucOutput) = OpenAiUsageMetadataExtractor.ExtractTokenCounts(
+                                    uc.AdditionalProperties,
+                                    uc.RawRepresentation);
+                                rawInputTokens ??= ucInput;
+                                rawOutputTokens ??= ucOutput;
+                            }
+                        }
+                    }
+                }
+            }
+
+            var effectiveInputCount = effectiveUsage?.InputTokenCount ?? rawInputTokens;
+            var effectiveOutputCount = effectiveUsage?.OutputTokenCount ?? rawOutputTokens;
+
+            int? usageOutputTokens = effectiveOutputCount is >= 0 ? ClampToNonNegativeInt(effectiveOutputCount.Value) : null;
             int completionTokens;
             if (usageOutputTokens.HasValue)
             {
@@ -146,10 +205,16 @@ public class TelemetryChatClient : DelegatingChatClient
                 }
             }
 
-            var finalPromptTokens = (response.Usage?.InputTokenCount.HasValue == true && response.Usage.InputTokenCount.Value > 0)
-                ? (int)response.Usage.InputTokenCount.Value
+            var finalPromptTokens = effectiveInputCount is > 0
+                ? ClampToNonNegativeInt(effectiveInputCount.Value)
                 : promptTokens;
+            var billingOutputTokens = usageOutputTokens ?? completionTokens;
             var tokensPerSec = durationMs > 50 ? (completionTokens / (durationMs / 1000.0)) : 0.0;
+            var cachedTokens = OpenAiUsageMetadataExtractor.ClampCachedInputTokens(
+                OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(response),
+                finalPromptTokens);
+            var providerCostUsd = OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(response);
+            var callCostUsd = ComputeOpenAiCallCost(model, finalPromptTokens, cachedTokens ?? 0L, billingOutputTokens, providerCostUsd);
 
             var completedRecord = runningRecord with
             {
@@ -159,10 +224,13 @@ public class TelemetryChatClient : DelegatingChatClient
                 TokensPerSecond = Math.Round(tokensPerSec, 1),
                 ReasoningTokens = reasoningTokens,
                 CompletionPreview = completionPreview,
-                Status = LlmCallStatus.Completed
+                Status = LlmCallStatus.Completed,
+                Cost = callCostUsd.HasValue ? (double)callCostUsd.Value : null,
+                CachedInputTokens = cachedTokens.HasValue ? (int)Math.Min(int.MaxValue, cachedTokens.Value) : null
             };
 
             _telemetryService.RecordLlmCallCompleted(completedRecord);
+            RecordOpenAiSessionUsage(finalPromptTokens, cachedTokens, billingOutputTokens, durationMs, callCostUsd);
             return response;
         }
         catch (Exception ex)
@@ -230,6 +298,9 @@ public class TelemetryChatClient : DelegatingChatClient
         bool sawOpenAiToolCallUpdates = false;
         bool rewoundOpenAiToolPreview = false;
         int? streamingInputTokens = null;
+        int? streamingOutputTokens = null;
+        long? streamingCachedInputTokens = null;
+        decimal? streamingProviderReportedCostUsd = null;
         bool inThinkTag = false;
         bool completionRecorded = false;
         bool completedNaturally = false;
@@ -412,6 +483,10 @@ public class TelemetryChatClient : DelegatingChatClient
                     }
                 }
 
+                bool sawUsageContentCachedInChunk = false;
+                bool sawUsageContentCostInChunk = false;
+                bool sawUsageContentInputInChunk = false;
+                bool sawUsageContentOutputInChunk = false;
                 if (update.Contents != null)
                 {
                     foreach (var content in update.Contents)
@@ -434,31 +509,125 @@ public class TelemetryChatClient : DelegatingChatClient
                                 ProcessFunctionCallChunk(fcc, ref tokenCount, textBuffer, estimator);
                             }
                         }
-                        else if (content is UsageContent uc && uc.Details != null)
+                        else if (content is UsageContent uc)
                         {
-                            if (uc.Details.InputTokenCount.HasValue && uc.Details.InputTokenCount.Value > 0)
+                            if (uc.Details != null)
                             {
-                                streamingInputTokens = (int)uc.Details.InputTokenCount.Value;
-                            }
-                            if (uc.Details.OutputTokenCount.HasValue && uc.Details.OutputTokenCount.Value > tokenCount)
-                            {
-                                tokenCount = (int)uc.Details.OutputTokenCount.Value;
-                            }
-                            if (uc.Details.AdditionalCounts != null)
-                            {
-                                foreach (var (k, v) in uc.Details.AdditionalCounts)
+                                if (uc.Details.InputTokenCount is > 0)
                                 {
-                                    if (k.Contains("reason", StringComparison.OrdinalIgnoreCase) && v > reasoningTokens)
+                                    streamingInputTokens = ClampToNonNegativeInt(uc.Details.InputTokenCount.Value);
+                                    sawUsageContentInputInChunk = true;
+                                }
+                                if (uc.Details.OutputTokenCount is >= 0)
+                                {
+                                    var clampedOutput = ClampToNonNegativeInt(uc.Details.OutputTokenCount.Value);
+                                    streamingOutputTokens = clampedOutput;
+                                    sawUsageContentOutputInChunk = true;
+                                    if (clampedOutput > tokenCount)
                                     {
-                                        reasoningTokens = (int)v;
+                                        tokenCount = clampedOutput;
+                                    }
+                                }
+                                if (uc.Details.AdditionalCounts != null)
+                                {
+                                    foreach (var (k, v) in uc.Details.AdditionalCounts)
+                                    {
+                                        if (k.Contains("reason", StringComparison.OrdinalIgnoreCase) && v > reasoningTokens)
+                                        {
+                                            reasoningTokens = ClampToNonNegativeInt(v);
+                                        }
+                                    }
+                                }
+                                if (tokenCount < reasoningTokens)
+                                {
+                                    tokenCount = reasoningTokens;
+                                }
+                            }
+                            else
+                            {
+                                var (ucInput, ucOutput) = OpenAiUsageMetadataExtractor.ExtractTokenCounts(
+                                    uc.AdditionalProperties,
+                                    uc.RawRepresentation);
+                                if (ucInput is > 0)
+                                {
+                                    streamingInputTokens = ClampToNonNegativeInt(ucInput.Value);
+                                    sawUsageContentInputInChunk = true;
+                                }
+                                if (ucOutput is >= 0)
+                                {
+                                    var clampedOutput = ClampToNonNegativeInt(ucOutput.Value);
+                                    streamingOutputTokens = clampedOutput;
+                                    sawUsageContentOutputInChunk = true;
+                                    if (clampedOutput > tokenCount)
+                                    {
+                                        tokenCount = clampedOutput;
                                     }
                                 }
                             }
-                            if (tokenCount < reasoningTokens)
+
+                            var ucCached = OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(
+                                uc.Details,
+                                uc.AdditionalProperties,
+                                uc.RawRepresentation);
+                            if (ucCached.HasValue)
                             {
-                                tokenCount = reasoningTokens;
+                                sawUsageContentCachedInChunk = true;
+                                streamingCachedInputTokens = ucCached.Value;
+                            }
+
+                            var ucCost = OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(
+                                uc.RawRepresentation,
+                                uc.AdditionalProperties);
+                            if (ucCost.HasValue)
+                            {
+                                sawUsageContentCostInChunk = true;
+                                streamingProviderReportedCostUsd = ucCost.Value;
                             }
                         }
+                    }
+                }
+
+                if (!sawUsageContentInputInChunk || !sawUsageContentOutputInChunk)
+                {
+                    var (fallbackInput, fallbackOutput) = OpenAiUsageMetadataExtractor.ExtractTokenCounts(
+                        update.AdditionalProperties,
+                        update.RawRepresentation);
+                    if (!sawUsageContentInputInChunk && fallbackInput is > 0)
+                    {
+                        streamingInputTokens = ClampToNonNegativeInt(fallbackInput.Value);
+                    }
+
+                    if (!sawUsageContentOutputInChunk && fallbackOutput is >= 0)
+                    {
+                        var clampedFallbackOutput = ClampToNonNegativeInt(fallbackOutput.Value);
+                        streamingOutputTokens = clampedFallbackOutput;
+                        if (clampedFallbackOutput > tokenCount)
+                        {
+                            tokenCount = clampedFallbackOutput;
+                        }
+                    }
+                }
+
+                if (!sawUsageContentCachedInChunk)
+                {
+                    var fallbackCached = OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(
+                        null,
+                        update.AdditionalProperties,
+                        update.RawRepresentation);
+                    if (fallbackCached.HasValue)
+                    {
+                        streamingCachedInputTokens = fallbackCached.Value;
+                    }
+                }
+
+                if (!sawUsageContentCostInChunk)
+                {
+                    var fallbackCost = OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(
+                        update.RawRepresentation,
+                        update.AdditionalProperties);
+                    if (fallbackCost.HasValue)
+                    {
+                        streamingProviderReportedCostUsd = fallbackCost.Value;
                     }
                 }
 
@@ -485,9 +654,21 @@ public class TelemetryChatClient : DelegatingChatClient
                     ? LlmCallStatus.Completed
                     : (cancellationToken.IsCancellationRequested ? LlmCallStatus.Cancelled : LlmCallStatus.Completed);
 
+                bool hasStreamUsageOrOutput = completedNaturally
+                    || streamingInputTokens.HasValue
+                    || streamingOutputTokens.HasValue
+                    || tokenCount > 0
+                    || streamingCachedInputTokens.HasValue
+                    || streamingProviderReportedCostUsd.HasValue;
+
                 var finalPromptTokens = streamingInputTokens.HasValue && streamingInputTokens.Value > 0
                     ? streamingInputTokens.Value
                     : promptTokens;
+                var clampedCached = OpenAiUsageMetadataExtractor.ClampCachedInputTokens(streamingCachedInputTokens, finalPromptTokens);
+                var billingOutputTokens = streamingOutputTokens ?? tokenCount;
+                var callCostUsd = hasStreamUsageOrOutput
+                    ? ComputeOpenAiCallCost(model, finalPromptTokens, clampedCached ?? 0L, billingOutputTokens, streamingProviderReportedCostUsd)
+                    : null;
 
                 var completedRecord = runningRecord with
                 {
@@ -497,10 +678,16 @@ public class TelemetryChatClient : DelegatingChatClient
                     TokensPerSecond = finalTps,
                     ReasoningTokens = reasoningTokens,
                     CompletionPreview = BuildCombinedPreview(reasoningBuffer, textBuffer),
-                    Status = status
+                    Status = status,
+                    Cost = callCostUsd.HasValue ? (double)callCostUsd.Value : null,
+                    CachedInputTokens = clampedCached.HasValue ? (int)Math.Min(int.MaxValue, clampedCached.Value) : null
                 };
 
                 _telemetryService.RecordLlmCallCompleted(completedRecord);
+                if (hasStreamUsageOrOutput)
+                {
+                    RecordOpenAiSessionUsage(finalPromptTokens, clampedCached, billingOutputTokens, durationMs, callCostUsd);
+                }
             }
         }
     }
@@ -604,6 +791,55 @@ public class TelemetryChatClient : DelegatingChatClient
 
         return ex is HttpRequestException or IOException or SocketException or OperationCanceledException
             || TransientErrorDetector.IsTransient(ex);
+    }
+
+    private static int ClampToNonNegativeInt(long value) => (int)Math.Min(int.MaxValue, Math.Max(0L, value));
+
+    private decimal? ComputeOpenAiCallCost(
+        string modelId,
+        long promptTokens,
+        long cachedInputTokens,
+        long completionTokens,
+        decimal? providerReportedCostUsd)
+    {
+        if (_providerType != LlmProviderType.OpenAiCompatible || _openAiCallCostCalculator == null)
+        {
+            return null;
+        }
+
+        return _openAiCallCostCalculator.ComputeCostUsd(
+            modelId,
+            promptTokens,
+            cachedInputTokens,
+            completionTokens,
+            providerReportedCostUsd);
+    }
+
+    private void RecordOpenAiSessionUsage(
+        int promptTokens,
+        long? cachedInputTokens,
+        int completionTokens,
+        double durationMs,
+        decimal? callCostUsd)
+    {
+        if (_providerType != LlmProviderType.OpenAiCompatible
+            || _openAiSessionUsageStore == null
+            || string.IsNullOrWhiteSpace(_sessionId))
+        {
+            return;
+        }
+
+        var cachedCount = cachedInputTokens.HasValue
+            ? (int)Math.Min(int.MaxValue, Math.Max(0L, cachedInputTokens.Value))
+            : 0;
+        _openAiSessionUsageStore.RecordCall(
+            _sessionId,
+            new OpenAiSessionCallUsage(
+                InputTokens: Math.Max(0, promptTokens),
+                CachedInputTokens: cachedCount,
+                OutputTokens: Math.Max(0, completionTokens),
+                ElapsedMs: durationMs,
+                CostUsd: callCostUsd));
     }
 
     private string ResolveTarget(ChatOptions? options)

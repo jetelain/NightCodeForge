@@ -459,5 +459,69 @@ public class OpenAiModelsResponseParserTests
         Assert.Null(negPricing.CompletionCostPerMillion);
         Assert.False(negPricing.IsFree);
     }
+
+    [Fact]
+    public void Parse_InputCacheReadPricing_HandlesStringNumericScientificZeroNegativeAndOutOfRangeValues()
+    {
+        const string json = """
+        {
+          "data": [
+            {
+              "id": "vendor/string-cache",
+              "pricing": { "prompt": "0.000003", "completion": "0.000015", "input_cache_read": "0.0000003" }
+            },
+            {
+              "id": "vendor/numeric-and-scientific-cache",
+              "pricing": { "prompt": 0.000002, "completion": 0.000006, "input_cache_read": 2.5e-7 }
+            },
+            {
+              "id": "vendor/zero-cache",
+              "pricing": { "prompt": "0", "completion": "0", "input_cache_read": "0" }
+            },
+            {
+              "id": "vendor/paid-cache",
+              "pricing": { "prompt": "0", "completion": "0", "input_cache_read": "0.0000001" }
+            },
+            {
+              "id": "vendor/negative-cache",
+              "pricing": { "prompt": "0.000001", "completion": "0.000002", "input_cache_read": "-1" }
+            },
+            {
+              "id": "vendor/overflow-cache",
+              "pricing": { "prompt": 1e308, "completion": "1e308", "input_cache_read": 1e308 }
+            }
+          ]
+        }
+        """;
+
+        var models = OpenAiModelsResponseParser.Parse(json).ToDictionary(m => m.ModelId);
+
+        var strCache = models["vendor/string-cache"];
+        Assert.Equal(3.0m, strCache.PromptCostPerMillion);
+        Assert.Equal(15.0m, strCache.CompletionCostPerMillion);
+        Assert.Equal(0.3m, strCache.CachedInputCostPerMillion);
+
+        var sciCache = models["vendor/numeric-and-scientific-cache"];
+        Assert.Equal(2.0m, sciCache.PromptCostPerMillion);
+        Assert.Equal(6.0m, sciCache.CompletionCostPerMillion);
+        Assert.Equal(0.25m, sciCache.CachedInputCostPerMillion);
+
+        var zeroCache = models["vendor/zero-cache"];
+        Assert.Equal(0m, zeroCache.CachedInputCostPerMillion);
+        Assert.True(zeroCache.IsFree);
+
+        var paidCache = models["vendor/paid-cache"];
+        Assert.Equal(0.1m, paidCache.CachedInputCostPerMillion);
+        Assert.False(paidCache.IsFree);
+
+        var negCache = models["vendor/negative-cache"];
+        Assert.Equal(1.0m, negCache.PromptCostPerMillion);
+        Assert.Null(negCache.CachedInputCostPerMillion);
+
+        var overflow = models["vendor/overflow-cache"];
+        Assert.Null(overflow.PromptCostPerMillion);
+        Assert.Null(overflow.CompletionCostPerMillion);
+        Assert.Null(overflow.CachedInputCostPerMillion);
+    }
 }
 

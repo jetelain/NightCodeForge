@@ -12,6 +12,9 @@ namespace NightCodeForge.Web.Services;
 public static class TaskCostPresentationHelper
 {
     private const double MinimumDisplayableCost = 0.001;
+    private const string UsdCurrencyCode = "USD";
+    private const string EurCurrencyCode = "EUR";
+    private const string EuroSymbol = "€";
 
     /// <summary>
     /// Computes the authoritative task cost summary across all execution records and retried attempts.
@@ -157,7 +160,7 @@ public static class TaskCostPresentationHelper
             return string.Empty;
         }
 
-        var sym = string.IsNullOrWhiteSpace(currency) ? TaskCostSummary.DefaultCurrency : currency;
+        var sym = NormalizeCurrencySymbol(currency);
         var val = cost.Value;
 
         if (val > 0 && val < MinimumDisplayableCost)
@@ -166,6 +169,27 @@ public static class TaskCostPresentationHelper
         }
 
         return $"{sym}{val.ToString("F3", CultureInfo.InvariantCulture)}";
+    }
+
+    private static string NormalizeCurrencySymbol(string? currency)
+    {
+        if (string.IsNullOrWhiteSpace(currency))
+        {
+            return TaskCostSummary.DefaultCurrency;
+        }
+
+        var trimmed = currency.Trim();
+        if (string.Equals(trimmed, UsdCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return TaskCostSummary.DefaultCurrency;
+        }
+
+        if (string.Equals(trimmed, EurCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return EuroSymbol;
+        }
+
+        return trimmed;
     }
 
     /// <summary>

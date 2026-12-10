@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -13,6 +15,7 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
+using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.Inference;
 using Xunit;
 
@@ -88,7 +91,9 @@ public class OpenAiCompatibleChatClientFactoryTests
     private OpenAiCompatibleChatClientFactory CreateFactory(
         LlmProviderOptions options,
         IOpenAiModelAllowlistCache cache,
-        IApiKeySecretStore? secretStore = null) =>
+        IApiKeySecretStore? secretStore = null,
+        NightCodeForge.Core.Inference.IOpenAiCallCostCalculator? costCalculator = null,
+        NightCodeForge.Core.Inference.IOpenAiSessionUsageStore? sessionUsageStore = null) =>
         new(
             Options.Create(options),
             NullLoggerFactory.Instance,
@@ -96,10 +101,13 @@ public class OpenAiCompatibleChatClientFactoryTests
             _opsControlMock.Object,
             TimeProvider.System,
             _retryOptions,
-            cache,
-            new OpenAiDefaultModelSelector(),
             _activityStreamer,
-            secretStore ?? new FakeSecretStore());
+            new OpenAiChatClientDependencies(
+                cache,
+                new OpenAiDefaultModelSelector(),
+                secretStore ?? new FakeSecretStore(),
+                costCalculator ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
+                sessionUsageStore ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>()));
 
     [Fact]
     public void CreateClient_WhenModelNotAllowed_ThrowsModelNotAllowedException()
@@ -515,5 +523,32 @@ public class OpenAiCompatibleChatClientFactoryTests
         headerText = string.Empty;
         alreadyReadBodyBytes = 0;
         return false;
+    }
+
+    [Fact]
+    public void AddNightCodeForgeInferenceAndAgents_OpenAiCompatible_ShareSingletonSessionUsageStore()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(_telemetryMock.Object);
+        services.AddSingleton(_opsControlMock.Object);
+        services.AddSingleton<IApiKeySecretStore>(new FakeSecretStore());
+        services.Configure<LlmProviderOptions>(o =>
+        {
+            o.ProviderType = LlmProviderType.OpenAiCompatible;
+            o.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        });
+
+        services.AddNightCodeForgeInference(LlmProviderType.OpenAiCompatible);
+        services.AddNightCodeForgeAgents(LlmProviderType.OpenAiCompatible);
+
+        using var provider = services.BuildServiceProvider();
+        var storeFromDi = provider.GetRequiredService<IOpenAiSessionUsageStore>();
+        var deps = provider.GetRequiredService<OpenAiChatClientDependencies>();
+        var gateway = provider.GetRequiredService<ILlmGatewayService>();
+
+        Assert.Same(storeFromDi, deps.SessionUsageStore);
+        Assert.IsType<OpenAiCompatibleGatewayService>(gateway);
     }
 }

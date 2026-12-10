@@ -657,7 +657,8 @@
                 SupportsVision = m.SupportsVision,
                 DefaultThinkingEffort = m.DefaultThinkingEffort,
                 PromptCostPerMillion = m.PromptCostPerMillion,
-                CompletionCostPerMillion = m.CompletionCostPerMillion
+                CompletionCostPerMillion = m.CompletionCostPerMillion,
+                CachedInputCostPerMillion = m.CachedInputCostPerMillion
             }).ToList() ?? [];
 
         var expectedRefreshVersion = _refreshVersion + 1;

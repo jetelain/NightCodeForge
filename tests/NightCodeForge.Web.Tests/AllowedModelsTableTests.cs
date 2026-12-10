@@ -317,4 +317,71 @@ public class AllowedModelsTableTests : BunitContext
         Assert.Contains("Allowed Models &amp; Context Sizing", cut.Markup);
         Assert.Contains("No manual model overrides configured", cut.Markup);
     }
+
+    [Fact]
+    public void AllowedModelsTable_CachedInputCost_BindsPreservesOnEditAndRejectsNegative()
+    {
+        List<OpenAiAllowedModel> models =
+        [
+            new OpenAiAllowedModel
+            {
+                ModelId = "anthropic/claude-sonnet-4",
+                ContextWindowTokens = 200000,
+                PromptCostPerMillion = 3.0m,
+                CompletionCostPerMillion = 15.0m,
+                CachedInputCostPerMillion = 0.30m
+            }
+        ];
+
+        var cut = Render<AllowedModelsTable>(p => p
+            .Add(x => x.Models, models)
+            .Add(x => x.ModelsChanged, EventCallback.Factory.Create<List<OpenAiAllowedModel>>(this, (List<OpenAiAllowedModel> m) => models = m)));
+
+        // Edit existing model: Cache Read input must preserve 0.30 and reject negative
+        cut.Find(".btn-edit-model").Click();
+        var cacheInput = cut.Find("#input-cached-input-cost");
+        Assert.Equal("0.30", cacheInput.GetAttribute("value"));
+
+        cacheInput.Change("-0.05");
+        cut.Find("#btn-save-model").Click();
+        Assert.Contains("Token pricing cannot be negative.", cut.Markup);
+
+        cacheInput = cut.Find("#input-cached-input-cost");
+        cacheInput.Change("0.45");
+        cut.Find("#btn-save-model").Click();
+
+        Assert.Equal(0.45m, models[0].CachedInputCostPerMillion);
+        Assert.Equal(3.0m, models[0].PromptCostPerMillion);
+        Assert.Equal(15.0m, models[0].CompletionCostPerMillion);
+    }
+
+    [Fact]
+    public void AllowedModelsTable_PricingInputs_UseStepAnyAndAcceptSubCentRates()
+    {
+        List<OpenAiAllowedModel> models = [];
+        var cut = Render<AllowedModelsTable>(p => p
+            .Add(x => x.Models, models)
+            .Add(x => x.ModelsChanged, EventCallback.Factory.Create<List<OpenAiAllowedModel>>(this, (List<OpenAiAllowedModel> m) => models = m)));
+
+        cut.Find("#btn-add-allowed-model").Click();
+
+        var promptInput = cut.Find("#input-prompt-cost");
+        var completionInput = cut.Find("#input-completion-cost");
+        var cacheInput = cut.Find("#input-cached-input-cost");
+
+        Assert.Equal("any", promptInput.GetAttribute("step"));
+        Assert.Equal("any", completionInput.GetAttribute("step"));
+        Assert.Equal("any", cacheInput.GetAttribute("step"));
+
+        cut.Find("#input-model-id").Change("deepseek/deepseek-chat");
+        promptInput.Change("0.14");
+        completionInput.Change("0.28");
+        cacheInput.Change("0.014");
+        cut.Find("#btn-save-model").Click();
+
+        var saved = Assert.Single(models);
+        Assert.Equal(0.14m, saved.PromptCostPerMillion);
+        Assert.Equal(0.28m, saved.CompletionCostPerMillion);
+        Assert.Equal(0.014m, saved.CachedInputCostPerMillion);
+    }
 }

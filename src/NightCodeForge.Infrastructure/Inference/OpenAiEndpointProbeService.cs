@@ -289,7 +289,8 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                 PromptCostPerMillion: m.PromptCostPerMillion,
                 CompletionCostPerMillion: m.CompletionCostPerMillion,
                 IsMoE: false,
-                SupportsVision: m.SupportsVision ?? false))
+                SupportsVision: m.SupportsVision ?? false,
+                CachedInputCostPerMillion: m.CachedInputCostPerMillion))
             .ToList();
     }
 
@@ -462,7 +463,8 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                     SupportsVision: m.SupportsVision ?? matched.SupportsVision,
                     SupportsTextInput: matched.SupportsTextInput,
                     SupportsTextOutput: matched.SupportsTextOutput,
-                    SupportsTools: matched.SupportsTools));
+                    SupportsTools: matched.SupportsTools,
+                    CachedInputCostPerMillion: m.CachedInputCostPerMillion ?? matched.CachedInputCostPerMillion));
             }
             else
             {
@@ -476,7 +478,8 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                     PromptCostPerMillion: m.PromptCostPerMillion,
                     CompletionCostPerMillion: m.CompletionCostPerMillion,
                     IsMoE: false,
-                    SupportsVision: m.SupportsVision ?? false));
+                    SupportsVision: m.SupportsVision ?? false,
+                    CachedInputCostPerMillion: m.CachedInputCostPerMillion));
             }
         }
 

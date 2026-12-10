@@ -103,6 +103,9 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         return KnownDefaultModels.DefaultBaseline;
     }
 
+    protected virtual IOpenAiCallCostCalculator? CallCostCalculator => null;
+    protected virtual IOpenAiSessionUsageStore? SessionUsageStore => null;
+
     private IChatClient BuildClient(LlmProviderOptions options, string effectiveModel, OllamaRoutingTarget routingTarget, string? sessionId)
     {
         var rawClient = CreateRawChatClient(options, effectiveModel, routingTarget, sessionId, _sharedSocketsHandler);
@@ -116,14 +119,18 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         var telemetryClient = new TelemetryChatClient(
             rawClient,
             _telemetryService,
-            effectiveModel,
-            targetLabel,
             _loggerFactory.CreateLogger<TelemetryChatClient>(),
-            options.EffectiveEndpoint,
-            sessionId,
             _timeProvider,
-            firstTokenTimeout,
-            streamIdleTimeout);
+            new TelemetryChatClientSettings(
+                DefaultModel: effectiveModel,
+                DefaultTarget: targetLabel,
+                Endpoint: options.EffectiveEndpoint,
+                SessionId: sessionId,
+                FirstTokenTimeout: firstTokenTimeout,
+                StreamIdleTimeout: streamIdleTimeout,
+                ProviderType: options.ProviderType,
+                OpenAiCallCostCalculator: CallCostCalculator,
+                OpenAiSessionUsageStore: SessionUsageStore));
         return new OperationsPauseGatingChatClient(telemetryClient, _operationsControlService);
     }
 
