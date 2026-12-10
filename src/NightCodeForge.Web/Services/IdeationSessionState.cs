@@ -171,6 +171,18 @@ public record ChatMessage(
 /// </summary>
 public class IdeationProposalViewModel
 {
+    private sealed record PersistedTaskSnapshot(
+        string Title,
+        string Description,
+        int Priority,
+        TaskDifficulty Difficulty,
+        MergeMode MergeMode,
+        TaskOverallStatus Status,
+        IReadOnlyList<int> DependencyIds,
+        IReadOnlyList<int> AttachmentIds);
+
+    private PersistedTaskSnapshot? _lastSyncedSnapshot;
+
     public Guid ClientId { get; } = Guid.NewGuid();
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
@@ -179,7 +191,22 @@ public class IdeationProposalViewModel
     public List<int> SelectedDependencyIds { get; set; } = new();
     public List<string> DependsOnTitles { get; set; } = new();
     public List<int> SelectedAttachmentIds { get; set; } = new();
-    public bool IsAdded { get; set; }
+    public MergeMode MergeMode { get; set; } = MergeMode.ManualReviewRequired;
+    public TaskOverallStatus PersistedStatus { get; set; } = TaskOverallStatus.Draft;
+    public bool IsDraft => PersistedStatus == TaskOverallStatus.Draft;
+    public bool IsSavedAsSuggestion => PersistedStatus == TaskOverallStatus.Suggested;
+    public bool IsApprovedAndQueued => PersistedStatus is
+        TaskOverallStatus.Open or
+        TaskOverallStatus.Reviewed or
+        TaskOverallStatus.Implemented or
+        TaskOverallStatus.Ready or
+        TaskOverallStatus.Closed or
+        TaskOverallStatus.Failed;
+    public bool IsAdded => PersistedStatus is not (
+        TaskOverallStatus.Draft or
+        TaskOverallStatus.Triage or
+        TaskOverallStatus.Cancelled or
+        TaskOverallStatus.Rejected);
     public int? CreatedTaskId { get; set; }
     public bool IsSyncedFromPersistedTask { get; private set; }
     public bool IsEditingDescription { get; set; }
@@ -254,31 +281,114 @@ public class IdeationProposalViewModel
     public void SyncFromTask(ForgeTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
+        var snapshot = CreateSnapshotFromTask(task);
+
         IsSyncedFromPersistedTask = true;
         CreatedTaskId = task.Id;
-        Title = task.Title ?? string.Empty;
-        Description = task.Description ?? string.Empty;
-        Priority = task.Priority > 0 ? task.Priority : TaskPriority.Normal;
-        Difficulty = task.Difficulty;
-        IsAdded = task.Status != TaskOverallStatus.Draft &&
-                  task.Status is not (TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected);
+        Title = snapshot.Title;
+        Description = snapshot.Description;
+        Priority = snapshot.Priority;
+        Difficulty = snapshot.Difficulty;
+        MergeMode = snapshot.MergeMode;
+        PersistedStatus = snapshot.Status;
+        SelectedDependencyIds = snapshot.DependencyIds.ToList();
+        DependsOnTitles.Clear();
+        SelectedAttachmentIds = snapshot.AttachmentIds.ToList();
+        _lastSyncedSnapshot = snapshot;
+    }
 
-        SelectedDependencyIds = (task.Dependencies ?? Enumerable.Empty<TaskDependency>())
+    /// <summary>
+    /// Merges updated workspace task state into this proposal card without clobbering
+    /// unsaved local edits while the task remains in <see cref="TaskOverallStatus.Draft"/>.
+    /// Fields are only updated when the persisted DB value itself changed since the last sync.
+    /// </summary>
+    public void MergeFromTask(ForgeTask task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        if (!IsSyncedFromPersistedTask || _lastSyncedSnapshot is null || task.Status != TaskOverallStatus.Draft)
+        {
+            SyncFromTask(task);
+            return;
+        }
+
+        var prev = _lastSyncedSnapshot;
+        var incoming = CreateSnapshotFromTask(task);
+
+        CreatedTaskId = task.Id;
+        if (!string.Equals(incoming.Title, prev.Title, StringComparison.Ordinal))
+        {
+            Title = incoming.Title;
+        }
+
+        if (!string.Equals(incoming.Description, prev.Description, StringComparison.Ordinal))
+        {
+            Description = incoming.Description;
+        }
+
+        if (incoming.Priority != prev.Priority)
+        {
+            Priority = incoming.Priority;
+        }
+
+        if (incoming.Difficulty != prev.Difficulty)
+        {
+            Difficulty = incoming.Difficulty;
+        }
+
+        if (incoming.MergeMode != prev.MergeMode)
+        {
+            MergeMode = incoming.MergeMode;
+        }
+
+        if (incoming.Status != prev.Status)
+        {
+            PersistedStatus = incoming.Status;
+        }
+
+        if (!AreSameIdSet(incoming.DependencyIds, prev.DependencyIds))
+        {
+            SelectedDependencyIds = incoming.DependencyIds.ToList();
+            DependsOnTitles.Clear();
+        }
+
+        if (!AreSameIdSet(incoming.AttachmentIds, prev.AttachmentIds))
+        {
+            SelectedAttachmentIds = incoming.AttachmentIds.ToList();
+        }
+
+        _lastSyncedSnapshot = incoming;
+    }
+
+    private static PersistedTaskSnapshot CreateSnapshotFromTask(ForgeTask task)
+    {
+        var deps = (task.Dependencies ?? Enumerable.Empty<TaskDependency>())
             .Select(d => d.DependsOnTaskId)
             .Where(id => id != task.Id)
             .Distinct()
-            .ToList();
-        DependsOnTitles.Clear();
+            .ToArray();
 
         var taskAttachmentIds = task.AttachmentLinks?
             .Select(l => l.TaskAttachmentId)
             .Where(id => id > 0);
-        SelectedAttachmentIds = AttachmentCitationParser
+        var attachments = AttachmentCitationParser
             .UnionAttachmentIds(taskAttachmentIds, task.Description)
             .Where(id => id > 0)
             .Distinct()
-            .ToList();
+            .ToArray();
+
+        return new PersistedTaskSnapshot(
+            Title: task.Title ?? string.Empty,
+            Description: task.Description ?? string.Empty,
+            Priority: task.Priority > 0 ? task.Priority : TaskPriority.Normal,
+            Difficulty: task.Difficulty,
+            MergeMode: task.MergeMode,
+            Status: task.Status,
+            DependencyIds: deps,
+            AttachmentIds: attachments);
     }
+
+    private static bool AreSameIdSet(IReadOnlyList<int> a, IReadOnlyList<int> b) =>
+        a.Count == b.Count && a.All(b.Contains);
 
     public void ResolveDependencies(IReadOnlyList<ForgeTask>? existingTasks)
     {
@@ -565,7 +675,7 @@ public class IdeationSessionState : IDisposable
                     continue;
                 }
 
-                proposal.SyncFromTask(matched);
+                proposal.MergeFromTask(matched);
             }
 
             if (!proposal.IsAdded)
@@ -1194,19 +1304,26 @@ public class IdeationSessionState : IDisposable
         }
     }
 
-    public async Task AddProposalToBacklogAsync(
+    public async Task RefreshWorkspaceTasksAsync(int workspaceId, CancellationToken cancellationToken = default)
+    {
+        WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(workspaceId, cancellationToken) ?? Array.Empty<ForgeTask>();
+        SyncProposalsWithWorkspaceTasks(WorkspaceTasks);
+        NotifyStateChanged();
+    }
+
+    public async Task<bool> ApproveAndQueueProposalAsync(
         Workspace? workspace,
         IdeationProposalViewModel proposal,
         CancellationToken cancellationToken = default)
     {
         if (workspace == null)
         {
-            return;
+            return false;
         }
 
         try
         {
-            var result = await _proposalService.PromoteOrCreateProposalAsync(workspace, proposal, cancellationToken);
+            var result = await _proposalService.ApproveAndQueueProposalAsync(workspace, proposal, cancellationToken);
             if (!string.IsNullOrWhiteSpace(result.MarkdownSyncWarning))
             {
                 OnNotification?.Invoke("Markdown Sync Warning", result.MarkdownSyncWarning, ToastLevel.Warning);
@@ -1215,44 +1332,101 @@ public class IdeationSessionState : IDisposable
             WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(workspace.Id, cancellationToken);
             SyncProposalsWithWorkspaceTasks(WorkspaceTasks);
 
-            OnNotification?.Invoke("Added to Backlog", $"ForgeTask #{result.CreatedTask.Id} created with status Suggested.", ToastLevel.Success);
+            var statusDetail = result.WasScheduled
+                ? $"ForgeTask #{result.CreatedTask.Id} approved and queued for autonomous execution."
+                : $"ForgeTask #{result.CreatedTask.Id} approved as Open (waiting on prerequisites).";
+            OnNotification?.Invoke("Approved & Queued", statusDetail, ToastLevel.Success);
             NotifyStateChanged();
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            OnNotification?.Invoke("Creation Error", $"Failed to add proposal to backlog: {ex.Message}", ToastLevel.Error);
+            _logger.LogWarning(ex, "Failed approving and queuing ideation proposal '{Title}'.", proposal?.Title);
+            OnNotification?.Invoke("Approval Error", $"Failed to approve and queue proposal: {ex.Message}", ToastLevel.Error);
+            return false;
         }
     }
 
-    public async Task AddAllProposalsToBacklogAsync(
+    public async Task<bool> KeepProposalAsSuggestionAsync(
+        Workspace? workspace,
+        IdeationProposalViewModel proposal,
+        CancellationToken cancellationToken = default)
+    {
+        if (workspace == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = await _proposalService.KeepProposalAsSuggestionAsync(workspace, proposal, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(result.MarkdownSyncWarning))
+            {
+                OnNotification?.Invoke("Markdown Sync Warning", result.MarkdownSyncWarning, ToastLevel.Warning);
+            }
+
+            WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(workspace.Id, cancellationToken);
+            SyncProposalsWithWorkspaceTasks(WorkspaceTasks);
+
+            OnNotification?.Invoke("Saved as Suggestion", $"ForgeTask #{result.CreatedTask.Id} saved to Ideation Backlog as Suggested.", ToastLevel.Success);
+            NotifyStateChanged();
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed saving ideation proposal '{Title}' as suggestion.", proposal?.Title);
+            OnNotification?.Invoke("Creation Error", $"Failed to save proposal as suggestion: {ex.Message}", ToastLevel.Error);
+            return false;
+        }
+    }
+
+    public Task<bool> AddProposalToBacklogAsync(
+        Workspace? workspace,
+        IdeationProposalViewModel proposal,
+        CancellationToken cancellationToken = default) =>
+        KeepProposalAsSuggestionAsync(workspace, proposal, cancellationToken);
+
+    public async Task<int> KeepAllProposalsAsSuggestionsAsync(
         Workspace? workspace,
         CancellationToken cancellationToken = default)
     {
         if (workspace == null)
         {
-            return;
+            return 0;
         }
 
         var pendingProposals = Proposals.Where(p => !p.IsAdded && !string.IsNullOrWhiteSpace(p.Title)).ToList();
         if (pendingProposals.Count == 0)
         {
-            return;
+            return 0;
         }
 
-        int addedCount = 0;
+        int savedCount = 0;
         foreach (var proposal in pendingProposals)
         {
-            await AddProposalToBacklogAsync(workspace, proposal, cancellationToken);
-            if (proposal.IsAdded)
+            if (await KeepProposalAsSuggestionAsync(workspace, proposal, cancellationToken))
             {
-                addedCount++;
+                savedCount++;
             }
         }
 
-        OnNotification?.Invoke("All Proposals Ingested", $"Successfully added {addedCount} proposal(s) sequentially into the backlog.", ToastLevel.Success);
+        if (savedCount > 0)
+        {
+            OnNotification?.Invoke(
+                "All Proposals Saved as Suggestions",
+                $"Successfully saved {savedCount} proposal(s) sequentially to the Ideation Backlog.",
+                ToastLevel.Success);
+        }
+
+        return savedCount;
     }
 
-    public async Task DismissProposalAsync(
+    public Task<int> AddAllProposalsToBacklogAsync(
+        Workspace? workspace,
+        CancellationToken cancellationToken = default) =>
+        KeepAllProposalsAsSuggestionsAsync(workspace, cancellationToken);
+
+    public async Task<bool> DismissProposalAsync(
         Workspace? workspace,
         IdeationProposalViewModel proposal,
         CancellationToken cancellationToken = default)
@@ -1265,14 +1439,17 @@ public class IdeationSessionState : IDisposable
             if (workspace != null && proposal.CreatedTaskId.HasValue)
             {
                 WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(workspace.Id, cancellationToken);
+                SyncProposalsWithWorkspaceTasks(WorkspaceTasks);
             }
 
-            OnNotification?.Invoke("Proposal Dismissed", $"Proposal '{proposal.Title}' removed.", ToastLevel.Info);
+            OnNotification?.Invoke("Proposal Discarded", $"Proposal '{proposal.Title}' removed.", ToastLevel.Info);
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed dismissing ideation proposal '{Title}'.", proposal?.Title);
             OnNotification?.Invoke("Dismissal Error", ex.Message, ToastLevel.Error);
+            return false;
         }
     }
 

@@ -413,7 +413,7 @@ public class IdeationPageTests : BunitContext
             Assert.Equal(created.Id, _markdownSync.SyncedTasks[0].Id);
 
             // Verify success banner in UI
-            Assert.Contains($"Added as ForgeTask #{created.Id} (Suggested)", cut.Markup);
+            Assert.Contains($"Saved as Suggestion: ForgeTask #{created.Id} (Suggested)", cut.Markup);
         }
         finally
         {

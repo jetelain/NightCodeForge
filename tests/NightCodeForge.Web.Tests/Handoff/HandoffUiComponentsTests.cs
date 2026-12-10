@@ -114,6 +114,7 @@ public class HandoffUiComponentsTests : BunitContext
             Services.AddSingleton(ops.Object);
             Services.AddSingleton<IInstanceOwnershipStore>(ownershipStore);
             Services.AddSingleton(gateway.Object);
+            Services.AddSingleton(new Mock<IIdeationBacklogService>().Object);
             Services.AddSingleton(NullLogger<TopNavBar>.Instance);
 
             var cut = Render<TopNavBar>();

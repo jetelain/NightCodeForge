@@ -4,7 +4,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Acp;
+using NightCodeForge.Agents.Tools;
 using NightCodeForge.Core.Concurrency;
+using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
@@ -42,6 +44,7 @@ public static class TestServices
         services.TryAddSingleton<IWorkspaceRepository>(new InMemoryWorkspaceRepository());
         services.TryAddSingleton<IWorkflowRepository>(new InMemoryWorkflowRepository());
         services.TryAddSingleton<ITaskRepository>(new InMemoryTaskRepository());
+        services.TryAddSingleton<ITaskDependencyStore>(new InMemoryTaskDependencyStore());
         services.TryAddSingleton<IIdeationConversationCoordinator>(sp =>
             new MockIdeationConversationCoordinator(sp.GetRequiredService<ITaskRepository>()));
         services.TryAddSingleton<ITaskAttachmentRepository>(sp =>
@@ -103,13 +106,31 @@ public static class TestServices
             NullLogger<AttachmentUiService>.Instance));
         services.TryAddSingleton<ICompanionTriageDraftStore>(_ => new CompanionTriageDraftStore(TimeProvider.System));
         services.TryAddSingleton<IdeationRefinementService>(sp => new IdeationRefinementService(sp.GetRequiredService<ITaskRepository>()));
+        services.TryAddSingleton<IBacklogMergeModeValidator>(sp => new BacklogMergeModeValidator(
+            sp.GetRequiredService<IWorkspaceRepository>(),
+            sp.GetRequiredService<IGitHubPullRequestDeliveryService>(),
+            sp.GetRequiredService<IOptions<SecurityOptions>>()));
         services.TryAddSingleton<IIdeationProposalService>(sp => new IdeationProposalService(
             sp.GetRequiredService<ITaskRepository>(),
             sp.GetRequiredService<IWorkflowRepository>(),
             sp.GetRequiredService<ITaskAttachmentRepository>(),
+            sp.GetRequiredService<ITaskDependencyStore>(),
             sp.GetRequiredService<ITaskMarkdownSyncService>(),
+            sp.GetRequiredService<IGitHubTaskMirrorService>(),
+            sp.GetRequiredService<IBacklogMergeModeValidator>(),
+            sp.GetRequiredService<ITaskOrchestrator>(),
             sp.GetRequiredService<IIdeationConversationCoordinator>(),
             NullLogger<IdeationProposalService>.Instance));
+        services.TryAddSingleton<WorkspaceStateService>();
+        services.TryAddSingleton<IIdeationBacklogService>(sp => new IdeationBacklogService(
+            sp.GetRequiredService<ITaskRepository>(),
+            sp.GetRequiredService<IWorkflowRepository>(),
+            sp.GetRequiredService<ITaskDependencyStore>(),
+            sp.GetRequiredService<ITaskMarkdownSyncService>(),
+            sp.GetRequiredService<IIdeationConversationCoordinator>(),
+            sp.GetRequiredService<WorkspaceStateService>(),
+            TimeProvider.System,
+            NullLogger<IdeationBacklogService>.Instance));
         services.TryAddSingleton<IdeationSessionState>(sp => new IdeationSessionState(
             sp.GetRequiredService<IIdeationConversationCoordinator>(),
             sp.GetRequiredService<IIdeationProposalService>(),
@@ -197,17 +218,32 @@ public static class TestServices
         ITaskAttachmentRepository? attachmentRepository = null,
         ITaskMarkdownSyncService? markdownSync = null,
         ICompanionTriageDraftStore? companionDraftStore = null,
-        IAttachmentUiService? attachmentUiService = null)
+        IAttachmentUiService? attachmentUiService = null,
+        ITaskDependencyStore? dependencyStore = null,
+        ITaskOrchestrator? taskOrchestrator = null,
+        IBacklogMergeModeValidator? mergeModeValidator = null,
+        IGitHubTaskMirrorService? gitHubTaskMirrorService = null)
     {
         var tasks = taskRepository ?? new InMemoryTaskRepository();
         var effectiveCoordinator = coordinator ?? new MockIdeationConversationCoordinator(tasks);
         var workflows = workflowRepository ?? new InMemoryWorkflowRepository();
         var attachments = attachmentRepository ?? new InMemoryTaskAttachmentRepository(tasks);
+        var effectiveDepStore = dependencyStore ?? new InMemoryTaskDependencyStore();
+        var effectiveOrchestrator = taskOrchestrator ?? new MockTaskOrchestrator();
+        var effectiveMirror = gitHubTaskMirrorService ?? new Mock<IGitHubTaskMirrorService>().Object;
+        var effectiveMergeValidator = mergeModeValidator ?? new BacklogMergeModeValidator(
+            new InMemoryWorkspaceRepository(),
+            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            Options.Create(new SecurityOptions { AirGappedMode = false }));
         var proposalService = new IdeationProposalService(
             tasks,
             workflows,
             attachments,
+            effectiveDepStore,
             markdownSync ?? new MockTaskMarkdownSyncService(),
+            effectiveMirror,
+            effectiveMergeValidator,
+            effectiveOrchestrator,
             effectiveCoordinator,
             NullLogger<IdeationProposalService>.Instance);
 

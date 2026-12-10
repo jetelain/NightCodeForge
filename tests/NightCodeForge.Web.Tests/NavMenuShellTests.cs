@@ -87,7 +87,8 @@ public class NavMenuShellTests : BunitContext
         Services.AddSingleton(new Moq.Mock<IWorkspaceProvisioningService>().Object);
         Services.AddSingleton(new Moq.Mock<NightCodeForge.Core.Interfaces.IWorkspaceTemplateService>().Object);
         Services.AddSingleton(new Moq.Mock<IWorkspaceTemplateUiService>().Object);
-        Services.AddSingleton(new Moq.Mock<NightCodeForge.Web.Services.IWebNotificationService>().Object);
+        Services.AddSingleton(new Moq.Mock<IWebNotificationService>().Object);
+        Services.AddSingleton(new Moq.Mock<IIdeationBacklogService>().Object);
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<TopNavBar>.Instance);
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Web.Components.Handoff.PostImportReadinessPanel>.Instance);
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Web.Components.Handoff.StandbyModeBanner>.Instance);

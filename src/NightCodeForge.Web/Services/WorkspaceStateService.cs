@@ -17,10 +17,16 @@ public class WorkspaceStateService
 
     public event Action? OnWorkspaceChanged;
     public event Action? OnOpenWizardRequested;
+    public event Action<int>? OnWorkspaceTasksChanged;
 
     public void RequestOpenWizard()
     {
         OnOpenWizardRequested?.Invoke();
+    }
+
+    public void NotifyWorkspaceTasksChanged(int workspaceId)
+    {
+        OnWorkspaceTasksChanged?.Invoke(workspaceId);
     }
 
     public void SetKnownWorkspaces(IReadOnlyList<Workspace> workspaces)

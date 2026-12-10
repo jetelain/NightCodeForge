@@ -223,10 +223,10 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
 
         Assert.True(proposalFound, $"Ideation proposal card for 'Multiply' did not appear within {ideationTimeout.TotalMinutes} minutes.");
 
-        // Ingest proposal into backlog
-        var addBtn = proposalCard.First.Locator("button:has-text('Add to Backlog'), button.add-backlog-btn");
+        // Save proposal as Suggestion in Ideation Backlog
+        var addBtn = proposalCard.First.Locator("button.keep-suggestion-btn, button.add-backlog-btn");
         await addBtn.ClickAsync();
-        await _page.WaitForSelectorAsync(".toast-item.toast-success:has-text('Added to Backlog')", new PageWaitForSelectorOptions { Timeout = 45000 });
+        await _page.WaitForSelectorAsync(".toast-item.toast-success:has-text('Saved as Suggestion')", new PageWaitForSelectorOptions { Timeout = 45000 });
 
         // =============================================================
         // Step 3: Validate the Task (Auto-Merge)

@@ -71,6 +71,7 @@ public static class HangfireConfigurationExtensions
         });
 
         services.AddScoped<ITaskJobQueue, HangfireTaskJobQueue>();
+        services.TryAddScoped<IIdeationDraftPruningService, IdeationDraftPruningService>();
         services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceActivityProbe, HangfireInferenceActivityProbe>());
 
         return services;

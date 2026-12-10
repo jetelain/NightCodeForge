@@ -324,6 +324,7 @@ public class IdeationCoordinatorWebIntegrationTests
             services.AddSingleton<WorkerStateService>();
             services.AddScoped<ToastService>();
             services.AddScoped<IIdeationProposalService, IdeationProposalService>();
+            services.AddScoped<IIdeationBacklogService, IdeationBacklogService>();
             services.AddScoped<IdeationSessionState>();
             services.AddScoped<IdeationRefinementService>();
             services.AddScoped<IWorkspaceProvisioningService, WorkspaceProvisioningService>();
@@ -381,6 +382,8 @@ public class IdeationCoordinatorWebIntegrationTests
 
             await using var scope = sp.CreateAsyncScope();
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<IIdeationProposalService>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<IIdeationBacklogService>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<IIdeationDraftPruningService>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<IdeationSessionState>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ITaskMutationService>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<IAttachmentUiService>());

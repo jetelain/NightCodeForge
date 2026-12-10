@@ -331,6 +331,7 @@
     protected override async Task OnInitializedAsync()
     {
         WorkspaceState.OnWorkspaceChanged += HandleWorkspaceChanged;
+        WorkspaceState.OnWorkspaceTasksChanged += HandleWorkspaceTasksChanged;
         WorkerState.OnWorkerStateChanged += HandleWorkerStateChanged;
 
         HubConnection.OnStageTransitionReceived += HandleStageTransition;
@@ -382,6 +383,24 @@
             {
                 Logger.LogError(ex, "Failed to update backlog on workspace change.");
                 ToastService.Show("Error", "Failed to update backlog.", ToastLevel.Error);
+            }
+        });
+    }
+
+    private void HandleWorkspaceTasksChanged(int workspaceId)
+    {
+        if (_disposed || WorkspaceState.ActiveWorkspaceId != workspaceId) return;
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                if (_disposed || WorkspaceState.ActiveWorkspaceId != workspaceId) return;
+                await LoadDataAsync();
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Failed to refresh backlog on workspace tasks change for workspace #{WorkspaceId}.", workspaceId);
             }
         });
     }
@@ -718,6 +737,7 @@
     {
         _disposed = true;
         WorkspaceState.OnWorkspaceChanged -= HandleWorkspaceChanged;
+        WorkspaceState.OnWorkspaceTasksChanged -= HandleWorkspaceTasksChanged;
         WorkerState.OnWorkerStateChanged -= HandleWorkerStateChanged;
         HubConnection.OnStageTransitionReceived -= HandleStageTransition;
         HubConnection.OnDeterministicGateResultReceived -= HandleGateResult;

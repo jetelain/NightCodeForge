@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -126,9 +127,10 @@ public static class IdeationPresentationHelper
         ITaskRepository taskRepository,
         IWorkflowRepository workflowRepository,
         CancellationToken cancellationToken = default) =>
-        PromoteOrCreateProposalTaskAsync(
+        SaveProposalTaskAsync(
             workspace,
             proposal,
+            TaskOverallStatus.Suggested,
             taskRepository,
             workflowRepository,
             attachmentRepository: null,
@@ -138,9 +140,30 @@ public static class IdeationPresentationHelper
     /// Promotes an existing Draft task to Suggested or creates a new Suggested task from an ideation proposal,
     /// persisting linked workspace attachments when <paramref name="attachmentRepository"/> is supplied.
     /// </summary>
-    public static async Task<ForgeTask> PromoteOrCreateProposalTaskAsync(
+    public static Task<ForgeTask> PromoteOrCreateProposalTaskAsync(
         Workspace workspace,
         IdeationProposalViewModel proposal,
+        ITaskRepository taskRepository,
+        IWorkflowRepository workflowRepository,
+        ITaskAttachmentRepository? attachmentRepository,
+        CancellationToken cancellationToken = default) =>
+        SaveProposalTaskAsync(
+            workspace,
+            proposal,
+            TaskOverallStatus.Suggested,
+            taskRepository,
+            workflowRepository,
+            attachmentRepository,
+            cancellationToken);
+
+    /// <summary>
+    /// Atomically persists a proposal's edits, dependencies, attachments, and selected <see cref="MergeMode"/>
+    /// into <see cref="TaskOverallStatus.Suggested"/> or <see cref="TaskOverallStatus.Open"/>.
+    /// </summary>
+    public static async Task<ForgeTask> SaveProposalTaskAsync(
+        Workspace workspace,
+        IdeationProposalViewModel proposal,
+        TaskOverallStatus targetStatus,
         ITaskRepository taskRepository,
         IWorkflowRepository workflowRepository,
         ITaskAttachmentRepository? attachmentRepository,
@@ -150,6 +173,19 @@ public static class IdeationPresentationHelper
         ArgumentNullException.ThrowIfNull(proposal);
         ArgumentNullException.ThrowIfNull(taskRepository);
         ArgumentNullException.ThrowIfNull(workflowRepository);
+
+        if (targetStatus is not (TaskOverallStatus.Suggested or TaskOverallStatus.Open))
+        {
+            throw new ArgumentException(
+                $"Target status '{targetStatus}' is invalid for proposal persistence. Must be Suggested or Open.",
+                nameof(targetStatus));
+        }
+
+        var trimmedTitle = proposal.Title?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedTitle))
+        {
+            throw new ArgumentException("Proposal title cannot be empty.", nameof(proposal));
+        }
 
         IReadOnlyList<int> validatedAttachmentIds = Array.Empty<int>();
         var effectiveAttachmentIds = AttachmentCitationParser.UnionAttachmentIds(
@@ -179,7 +215,11 @@ public static class IdeationPresentationHelper
 
         var effectiveBaseBranch = string.IsNullOrWhiteSpace(workspace.DefaultBaseBranch)
             ? WorkflowDefaults.DefaultBaseBranch
-            : workspace.DefaultBaseBranch;
+            : workspace.DefaultBaseBranch.Trim();
+
+        var updateReason = targetStatus == TaskOverallStatus.Open
+            ? IdeationLifecycleConstants.ApproveProposalAuditReason
+            : IdeationLifecycleConstants.KeepProposalAsSuggestionAuditReason;
 
         ForgeTask savedTask;
         if (proposal.CreatedTaskId.HasValue)
@@ -187,11 +227,23 @@ public static class IdeationPresentationHelper
             var existing = await taskRepository.GetByIdAsync(proposal.CreatedTaskId.Value, cancellationToken);
             if (existing != null && existing.WorkspaceId == workspace.Id)
             {
-                existing.Title = proposal.Title.Trim();
-                existing.Description = proposal.Description.Trim();
+                if (existing.Status != TaskOverallStatus.Draft || existing.HasExecutionRun)
+                {
+                    throw new TaskCannotBeModifiedException(
+                        existing.Id,
+                        $"Proposal task #{existing.Id} is already in status '{existing.Status}' (HasExecutionRun={existing.HasExecutionRun}) and cannot be overwritten from a Draft proposal card.");
+                }
+
+                existing.Title = trimmedTitle;
+                existing.Description = proposal.Description?.Trim() ?? string.Empty;
                 existing.Priority = proposal.Priority;
                 existing.Difficulty = proposal.Difficulty;
-                existing.Status = TaskOverallStatus.Suggested;
+                existing.MergeMode = proposal.MergeMode;
+                existing.Status = targetStatus;
+                if (existing.Origin == TaskOrigin.Manual)
+                {
+                    existing.Origin = TaskOrigin.Ideation;
+                }
                 if ((!existing.WorkflowId.HasValue || existing.WorkflowId.Value <= 0) && workflowId.HasValue)
                 {
                     existing.WorkflowId = workflowId;
@@ -207,26 +259,32 @@ public static class IdeationPresentationHelper
                     existing,
                     selectedDeps,
                     AuditActors.User,
-                    "Promoted draft proposal to Suggested",
+                    updateReason,
                     cancellationToken);
 
                 savedTask = existing;
                 proposal.SelectedDependencyIds = selectedDeps;
+                proposal.PersistedStatus = savedTask.Status;
                 await PersistProposalAttachmentLinksAsync(savedTask, proposal, attachmentRepository, validatedAttachmentIds, cancellationToken);
                 return savedTask;
             }
         }
 
+        var createReason = targetStatus == TaskOverallStatus.Open
+            ? IdeationLifecycleConstants.CreateApprovedProposalAuditReason
+            : IdeationLifecycleConstants.CreateSuggestionProposalAuditReason;
+
         var newTask = new ForgeTask
         {
             WorkspaceId = workspace.Id,
             WorkflowId = workflowId,
-            Title = proposal.Title.Trim(),
-            Description = proposal.Description.Trim(),
-            Status = TaskOverallStatus.Suggested,
+            Title = trimmedTitle,
+            Description = proposal.Description?.Trim() ?? string.Empty,
+            Status = targetStatus,
+            Origin = TaskOrigin.Ideation,
             Priority = proposal.Priority,
             Difficulty = proposal.Difficulty,
-            MergeMode = MergeMode.ManualReviewRequired,
+            MergeMode = proposal.MergeMode,
             BaseBranch = effectiveBaseBranch,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
@@ -235,10 +293,12 @@ public static class IdeationPresentationHelper
         savedTask = await taskRepository.CreateWithBaselineAsync(
             newTask,
             selectedDeps,
-            AuditActors.IdeationAgent,
-            "Created task proposal from Ideation",
+            AuditActors.User,
+            createReason,
             cancellationToken);
 
+        proposal.CreatedTaskId = savedTask.Id;
+        proposal.PersistedStatus = savedTask.Status;
         proposal.SelectedDependencyIds = selectedDeps;
         await PersistProposalAttachmentLinksAsync(savedTask, proposal, attachmentRepository, validatedAttachmentIds, cancellationToken);
         return savedTask;
@@ -280,15 +340,17 @@ public static class IdeationPresentationHelper
     }
 
     /// <summary>
-    /// Deletes an unpromoted Draft task from the repository and removes its markdown file on dismissal.
+    /// Deletes an unpromoted Draft task from the repository and performs best-effort cleanup of its markdown file on dismissal.
     /// </summary>
-    public static async Task PurgeDraftProposalAsync(
+    /// <returns><c>true</c> if a persisted Draft task was deleted; otherwise <c>false</c>.</returns>
+    public static async Task<bool> PurgeDraftProposalAsync(
         Workspace? workspace,
         IdeationProposalViewModel proposal,
         ITaskRepository taskRepository,
         ITaskMarkdownSyncService markdownSync,
         ILogger logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? onDbDeleted = null)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         ArgumentNullException.ThrowIfNull(taskRepository);
@@ -297,24 +359,45 @@ public static class IdeationPresentationHelper
 
         if (!proposal.CreatedTaskId.HasValue || workspace == null)
         {
-            return;
+            return false;
         }
 
-        try
+        var task = await taskRepository.GetByIdAsync(proposal.CreatedTaskId.Value, cancellationToken);
+        if (task == null || task.WorkspaceId != workspace.Id || task.Status != TaskOverallStatus.Draft)
         {
-            var task = await taskRepository.GetByIdAsync(proposal.CreatedTaskId.Value, cancellationToken);
-            if (task != null && task.WorkspaceId == workspace.Id && task.Status == TaskOverallStatus.Draft)
+            return false;
+        }
+
+        if (task.HasExecutionRun)
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                $"Draft task #{task.Id} has already executed and cannot be discarded.");
+        }
+
+        await taskRepository.DeleteAsync(task.Id, cancellationToken);
+        onDbDeleted?.Invoke();
+
+        if (!string.IsNullOrWhiteSpace(workspace.RepositoryPath) && Directory.Exists(workspace.RepositoryPath))
+        {
+            try
             {
-                await taskRepository.DeleteAsync(task.Id, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(workspace.RepositoryPath) && Directory.Exists(workspace.RepositoryPath))
-                {
-                    await markdownSync.ArchiveOrCleanupTaskFileAsync(task, workspace.RepositoryPath, archive: false, cancellationToken);
-                }
+                await markdownSync.ArchiveOrCleanupTaskFileAsync(task, workspace.RepositoryPath, archive: false, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Deleted Draft task #{TaskId} from DB, but failed removing its markdown file in '{RepositoryPath}' on dismissal.",
+                    task.Id,
+                    workspace.RepositoryPath);
             }
         }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to purge draft task #{TaskId} on dismissal", proposal.CreatedTaskId.Value);
-        }
+
+        return true;
     }
 }

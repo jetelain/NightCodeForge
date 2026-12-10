@@ -144,10 +144,32 @@ public class IdeationProposalCardTests : BunitContext
             .Add(p => p.Proposal, proposal)
             .Add(p => p.OnAddToBacklog, EventCallback.Factory.Create<IdeationProposalViewModel>(this, p => addedProposal = p)));
 
-        cut.Find("button.add-backlog-btn").Click();
+        cut.Find("button.keep-suggestion-btn").Click();
 
         Assert.NotNull(addedProposal);
         Assert.Same(proposal, addedProposal);
+    }
+
+    [Fact]
+    public void ClickApproveAndQueue_TriggersOnApproveAndQueueCallback()
+    {
+        var proposal = new IdeationProposalViewModel
+        {
+            Title = "Approve Directly",
+            MergeMode = MergeMode.Automatic
+        };
+
+        IdeationProposalViewModel? approvedProposal = null;
+
+        var cut = Render<IdeationProposalCard>(parameters => parameters
+            .Add(p => p.Proposal, proposal)
+            .Add(p => p.OnApproveAndQueue, EventCallback.Factory.Create<IdeationProposalViewModel>(this, p => approvedProposal = p)));
+
+        cut.Find("button.approve-queue-btn").Click();
+
+        Assert.NotNull(approvedProposal);
+        Assert.Same(proposal, approvedProposal);
+        Assert.Equal(MergeMode.Automatic, approvedProposal!.MergeMode);
     }
 
     [Fact]
@@ -156,7 +178,7 @@ public class IdeationProposalCardTests : BunitContext
         var proposal = new IdeationProposalViewModel
         {
             Title = "Completed Formulation",
-            IsAdded = true,
+            PersistedStatus = TaskOverallStatus.Suggested,
             CreatedTaskId = 42
         };
 
@@ -164,27 +186,37 @@ public class IdeationProposalCardTests : BunitContext
             .Add(p => p.Proposal, proposal));
 
         var banner = cut.Find(".proposal-success-box");
-        Assert.Contains("Added as ForgeTask #42 (Suggested)", banner.TextContent);
+        Assert.Contains("Saved as Suggestion: ForgeTask #42 (Suggested)", banner.TextContent);
 
         var titleInput = cut.Find("input.proposal-title-input");
         Assert.True(titleInput.HasAttribute("disabled"));
 
-        Assert.Empty(cut.FindAll("button.add-backlog-btn"));
+        Assert.Empty(cut.FindAll("button.keep-suggestion-btn"));
+        Assert.Empty(cut.FindAll("button.approve-queue-btn"));
     }
 
     [Fact]
     public void WhenAdded_AndTaskPresentInWorkspaceTasks_DisplaysActualTaskStatus()
     {
+        var wsState = Services.GetRequiredService<WorkspaceStateService>();
+        wsState.SetActiveWorkspace(new Workspace
+        {
+            Id = 7,
+            Name = "WS",
+            RepositoryPath = "/repos/ws",
+            DefaultBaseBranch = "main"
+        });
+
         var proposal = new IdeationProposalViewModel
         {
             Title = "Track per-model cost",
-            IsAdded = true,
+            PersistedStatus = TaskOverallStatus.Open,
             CreatedTaskId = 178
         };
 
         var workspaceTasks = new List<ForgeTask>
         {
-            new() { Id = 178, Title = "Track per-model cost", Status = TaskOverallStatus.Open }
+            new() { Id = 178, WorkspaceId = 7, Title = "Track per-model cost", Status = TaskOverallStatus.Open }
         };
 
         var cut = Render<IdeationProposalCard>(parameters => parameters
@@ -192,8 +224,10 @@ public class IdeationProposalCardTests : BunitContext
             .Add(p => p.WorkspaceTasks, workspaceTasks));
 
         var banner = cut.Find(".proposal-success-box");
-        Assert.Contains("Added as ForgeTask #178 (Open)", banner.TextContent);
+        Assert.Contains("Approved & Queued: ForgeTask #178 (Open)", banner.TextContent);
         Assert.DoesNotContain("(Suggested)", banner.TextContent);
+        Assert.Equal("/w/7/tasks/178", cut.Find("a.task-link").GetAttribute("href"));
+        Assert.Equal("/w/7/backlog", cut.Find("a.backlog-link").GetAttribute("href"));
     }
 
     [Fact]
@@ -208,9 +242,9 @@ public class IdeationProposalCardTests : BunitContext
 
         var cut = Render<IdeationProposalCard>(parameters => parameters
             .Add(p => p.Proposal, proposal)
-            .Add(p => p.OnDismiss, EventCallback.Factory.Create<IdeationProposalViewModel>(this, p => dismissedProposal = p)));
+            .Add(p => p.OnDiscard, EventCallback.Factory.Create<IdeationProposalViewModel>(this, p => dismissedProposal = p)));
 
-        cut.Find("button.dismiss-btn").Click();
+        cut.Find("button.discard-btn").Click();
 
         Assert.NotNull(dismissedProposal);
         Assert.Same(proposal, dismissedProposal);

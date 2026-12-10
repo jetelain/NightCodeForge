@@ -65,7 +65,7 @@ public static class TaskTableFilterService
 
         var materializedTasks = tasks as IReadOnlyList<ForgeTask> ?? tasks.ToList();
         var lookupTasks = allTasksForDependencyLookup ?? materializedTasks;
-        var query = materializedTasks.Where(t => t.Status != TaskOverallStatus.Triage);
+        var query = materializedTasks.Where(t => t.Status is not (TaskOverallStatus.Triage or TaskOverallStatus.Draft));
         var now = utcNow ?? DateTime.UtcNow;
 
         // 1. Text search by #ID, title, or description
@@ -90,7 +90,7 @@ public static class TaskTableFilterService
         // 2. Status filter
         query = statusFilter switch
         {
-            TaskStatusFilter.Suggested => query.Where(t => t.Status is TaskOverallStatus.Suggested or TaskOverallStatus.Draft),
+            TaskStatusFilter.Suggested => query.Where(t => t.Status == TaskOverallStatus.Suggested),
             TaskStatusFilter.Open => query.Where(t => BacklogStatusClassifier.IsOpenBacklog(
                 t,
                 activeTaskId,

@@ -1,0 +1,101 @@
+.nav-quick-note-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.82rem;
+}
+
+.quick-note-modal {
+    max-width: 560px;
+}
+
+.quick-note-modal-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.quick-note-modal-icon {
+    font-size: 1.2rem;
+}
+
+.quick-note-modal-heading {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.quick-note-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.quick-note-workspace-warning {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber-soft);
+    border-radius: var(--radius-md);
+    padding: 0.65rem 0.85rem;
+    font-size: 0.84rem;
+}
+
+.quick-note-workspace-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.45rem 0.7rem;
+}
+
+.quick-note-workspace-banner strong {
+    color: var(--text-indigo);
+}
+
+.quick-note-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.quick-note-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.quick-note-modal-textarea {
+    resize: vertical;
+    min-height: 96px;
+}
+
+.quick-note-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.65rem;
+}
+
+@media (max-width: 479.98px) {
+    .nav-quick-note-btn {
+        display: inline-flex;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .quick-note-modal-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .quick-note-modal-footer .forge-btn {
+        width: 100%;
+        min-height: 44px;
+        justify-content: center;
+    }
+}

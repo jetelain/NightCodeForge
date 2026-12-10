@@ -459,7 +459,7 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
 
         await cut.InvokeAsync(() => cut.Find("button.add-backlog-btn").Click());
 
-        cut.WaitForAssertion(() => Assert.Contains("Added as ForgeTask", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("Saved as Suggestion: ForgeTask", cut.Markup));
         var createdTask = Assert.Single(
             await harness.TaskRepo.GetByWorkspaceIdAsync(harness.Workspace.Id),
             t => t.Title == "Proposal With Linked Drop Spec");

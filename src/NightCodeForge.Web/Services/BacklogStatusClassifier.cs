@@ -24,7 +24,7 @@ public static class BacklogStatusClassifier
     public static bool IsNonBacklog(ForgeTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
-        return task.Status == TaskOverallStatus.Triage;
+        return task.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft;
     }
 
     public static BacklogKanbanColumn GetColumn(
@@ -39,7 +39,7 @@ public static class BacklogStatusClassifier
         if (IsNonBacklog(task))
             return BacklogKanbanColumn.NonBacklog;
 
-        if (task.Status is TaskOverallStatus.Draft or TaskOverallStatus.Suggested)
+        if (task.Status == TaskOverallStatus.Suggested)
             return BacklogKanbanColumn.Suggested;
 
         if (task.Status == TaskOverallStatus.Ready)

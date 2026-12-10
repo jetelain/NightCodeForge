@@ -560,7 +560,7 @@ public class IdeationSessionStateTests
         var session = TestServices.CreateIdeationSessionState();
         var promotedProposal = IdeationProposalViewModel.FromProposal(
             new IdeationProposal("Promoted Task", "Scope", 2, TaskId: 451));
-        promotedProposal.IsAdded = true;
+        promotedProposal.PersistedStatus = TaskOverallStatus.Suggested;
         var dependentDraft = IdeationProposalViewModel.FromProposal(
             new IdeationProposal("Dependent Draft", "Scope", 3, DependsOnTitles: ["Promoted Task"], TaskId: 452, DependsOnIds: [451]));
         session.Proposals.AddRange([promotedProposal, dependentDraft]);
@@ -584,7 +584,7 @@ public class IdeationSessionStateTests
         var session = TestServices.CreateIdeationSessionState();
         var promotedProposal = IdeationProposalViewModel.FromProposal(
             new IdeationProposal("Deleted Promoted", "Scope", 2, TaskId: 461));
-        promotedProposal.IsAdded = true;
+        promotedProposal.PersistedStatus = TaskOverallStatus.Suggested;
         session.Proposals.Add(promotedProposal);
 
         session.SyncProposalsWithWorkspaceTasks(Array.Empty<ForgeTask>(), removeMissing: true);

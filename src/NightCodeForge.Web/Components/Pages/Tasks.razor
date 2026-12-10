@@ -396,6 +396,7 @@
 
         await LoadDataAsync();
         WorkspaceState.OnWorkspaceChanged += HandleWorkspaceChanged;
+        WorkspaceState.OnWorkspaceTasksChanged += HandleWorkspaceTasksChanged;
         WorkerState.OnWorkerStateChanged += HandleWorkerStateChanged;
     }
 
@@ -418,6 +419,32 @@
             if (_disposed) return;
             await LoadDataAsync();
             StateHasChanged();
+        });
+    }
+
+    private void HandleWorkspaceTasksChanged(int workspaceId)
+    {
+        if (_disposed || (!_showAllWorkspaces && WorkspaceState.ActiveWorkspaceId != workspaceId))
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                await LoadDataAsync();
+                StateHasChanged();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogError(ex, "Failed to refresh tasks archive on workspace tasks change for workspace #{WorkspaceId}.", workspaceId);
+            }
         });
     }
 
@@ -448,7 +475,7 @@
             if (!_showAllWorkspaces && activeWs != null)
             {
                 var tasks = await TaskRepository.GetByWorkspaceIdAsync(activeWs.Id);
-                _rawTasks = tasks.Where(t => t.Status != TaskOverallStatus.Triage).ToList();
+                _rawTasks = tasks.Where(t => t.Status is not (TaskOverallStatus.Triage or TaskOverallStatus.Draft)).ToList();
             }
             else
             {
@@ -456,7 +483,7 @@
                 foreach (var ws in workspaces)
                 {
                     var tasks = await TaskRepository.GetByWorkspaceIdAsync(ws.Id);
-                    allTasks.AddRange(tasks.Where(t => t.Status != TaskOverallStatus.Triage));
+                    allTasks.AddRange(tasks.Where(t => t.Status is not (TaskOverallStatus.Triage or TaskOverallStatus.Draft)));
                 }
                 _rawTasks = allTasks;
             }
@@ -543,6 +570,7 @@
     {
         _disposed = true;
         WorkspaceState.OnWorkspaceChanged -= HandleWorkspaceChanged;
+        WorkspaceState.OnWorkspaceTasksChanged -= HandleWorkspaceTasksChanged;
         WorkerState.OnWorkerStateChanged -= HandleWorkerStateChanged;
     }
 }

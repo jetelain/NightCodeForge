@@ -29,6 +29,7 @@ public class TopNavBarTests : BunitContext
         Services.AddSingleton(_operationsControlMock.Object);
         Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(_gatewayServiceMock.Object);
+        Services.AddSingleton(new Mock<IIdeationBacklogService>().Object);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(NullLogger<TopNavBar>.Instance);
         _operationsControlMock.Setup(o => o.GetDeferredTaskCountAsync(It.IsAny<CancellationToken>())).ReturnsAsync(0);

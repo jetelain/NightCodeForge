@@ -3,26 +3,39 @@
 @using NightCodeForge.Web.Services
 @inject IServiceProvider ServiceProvider
 
-<div class="proposal-card ideation-proposal-card @(Proposal.IsAdded ? "proposal-card-added" : "")">
-    <!-- Proposal Header: Title, Priority, and Difficulty -->
+@{
+    var linkedTask = WorkspaceTasks?.FirstOrDefault(t => t.Id == Proposal.CreatedTaskId);
+    var effectiveStatus = linkedTask?.Status ?? Proposal.PersistedStatus;
+    var isApprovedState = Proposal.IsAdded && effectiveStatus != TaskOverallStatus.Suggested;
+    var cardStateClass = Proposal.IsAdded
+        ? (isApprovedState ? "proposal-card-approved" : "proposal-card-added")
+        : string.Empty;
+}
+
+<div class="proposal-card ideation-proposal-card @cardStateClass">
+    <!-- Proposal Header: Badge, Priority, Difficulty, and Merge Mode -->
     <div class="proposal-card-header">
         <div class="proposal-title-wrapper">
             <span class="proposal-badge">Proposal</span>
-            @if (Proposal.IsAdded)
+            @if (Proposal.IsAdded && isApprovedState)
             {
-                <span class="proposal-added-badge">ForgeTask #@Proposal.CreatedTaskId</span>
+                <span class="proposal-approved-badge font-mono">Queued #@Proposal.CreatedTaskId</span>
+            }
+            else if (Proposal.IsAdded)
+            {
+                <span class="proposal-added-badge font-mono">Suggestion #@Proposal.CreatedTaskId</span>
             }
             else if (Proposal.CreatedTaskId.HasValue)
             {
                 <span class="proposal-draft-badge font-mono">Draft #@Proposal.CreatedTaskId</span>
             }
         </div>
-        <div class="proposal-priority-wrapper" style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
+        <div class="proposal-priority-wrapper">
+            <div class="proposal-control-group">
                 <label class="forge-label-sm">Priority:</label>
-                <select class="forge-select proposal-priority-select font-mono" 
-                        @bind="Proposal.Priority" 
-                        disabled="@Proposal.IsAdded"
+                <select class="forge-select proposal-priority-select font-mono"
+                        @bind="Proposal.Priority"
+                        disabled="@IsLocked"
                         aria-label="Task Priority">
                     <option value="@TaskPriority.Critical">1 - Critical / Urgent (Highest)</option>
                     <option value="@TaskPriority.High">2 - High</option>
@@ -31,15 +44,29 @@
                     <option value="@TaskPriority.Trivial">5 - Lowest / Trivial</option>
                 </select>
             </div>
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
+            <div class="proposal-control-group">
                 <label class="forge-label-sm">Difficulty:</label>
                 <select class="forge-select proposal-difficulty-select"
                         @bind="Proposal.Difficulty"
-                        disabled="@Proposal.IsAdded"
+                        disabled="@IsLocked"
                         aria-label="Task Difficulty">
                     @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
                     {
                         <option value="@difficulty">@TaskDifficultyPresentationHelper.GetDisplayLabel(difficulty)</option>
+                    }
+                </select>
+            </div>
+            <div class="proposal-control-group">
+                <label class="forge-label-sm">Merge:</label>
+                <select class="forge-select proposal-mergemode-select"
+                        @bind="Proposal.MergeMode"
+                        disabled="@IsLocked"
+                        aria-label="Merge Mode">
+                    <option value="@MergeMode.ManualReviewRequired">@MergeModeHelper.GetBadgeLabel(MergeMode.ManualReviewRequired)</option>
+                    <option value="@MergeMode.Automatic">@MergeModeHelper.GetBadgeLabel(MergeMode.Automatic)</option>
+                    @if (_isPrDeliveryAvailable || Proposal.MergeMode == MergeMode.ExternalPullRequest)
+                    {
+                        <option value="@MergeMode.ExternalPullRequest">@MergeModeHelper.GetLabel(MergeMode.ExternalPullRequest)</option>
                     }
                 </select>
             </div>
@@ -48,31 +75,31 @@
 
     <!-- Title Input -->
     <div class="proposal-field">
-        <input class="forge-input proposal-title-input" 
-               @bind="Proposal.Title" 
-               placeholder="Task title..." 
-               disabled="@Proposal.IsAdded"
+        <input class="forge-input proposal-title-input"
+               @bind="Proposal.Title"
+               placeholder="Task title..."
+               disabled="@IsLocked"
                aria-label="Proposal Title" />
     </div>
 
     <!-- Description & Scope Editor/Preview Tabs -->
     <div class="proposal-desc-container">
         <div class="proposal-tab-bar">
-            <button type="button" 
-                    class="proposal-tab-btn @(_isPreviewDescription ? "active" : "")" 
+            <button type="button"
+                    class="proposal-tab-btn @(_isPreviewDescription ? "active" : "")"
                     @onclick="() => _isPreviewDescription = true">
                 👁️ Preview
             </button>
-            <button type="button" 
-                    class="proposal-tab-btn @(!_isPreviewDescription ? "active" : "")" 
+            <button type="button"
+                    class="proposal-tab-btn @(!_isPreviewDescription ? "active" : "")"
                     @onclick="() => _isPreviewDescription = false">
                 ✏️ Edit Scope
             </button>
             <div class="proposal-tab-spacer"></div>
             @if (!string.IsNullOrWhiteSpace(Proposal.Description))
             {
-                <button type="button" 
-                        class="proposal-tab-btn proposal-expand-toggle-btn" 
+                <button type="button"
+                        class="proposal-tab-btn proposal-expand-toggle-btn"
                         @onclick="() => _isExpanded = !_isExpanded"
                         title="@(_isExpanded ? "Collapse height" : "Expand to view full content")">
                     @(_isExpanded ? "⤡ Collapse" : "⤢ Expand")
@@ -82,11 +109,11 @@
 
         @if (!_isPreviewDescription)
         {
-            <textarea class="forge-input proposal-desc-textarea @(_isExpanded ? "expanded" : "")" 
-                      rows="14" 
-                      @bind="Proposal.Description" 
-                      placeholder="Technical scope, implementation details, and acceptance criteria..." 
-                      disabled="@Proposal.IsAdded"
+            <textarea class="forge-input proposal-desc-textarea @(_isExpanded ? "expanded" : "")"
+                      rows="14"
+                      @bind="Proposal.Description"
+                      placeholder="Technical scope, implementation details, and acceptance criteria..."
+                      disabled="@IsLocked"
                       aria-label="Proposal Description"></textarea>
         }
         else
@@ -94,7 +121,7 @@
             <div class="proposal-desc-preview @(_isExpanded ? "expanded" : "")">
                 @if (string.IsNullOrWhiteSpace(Proposal.Description))
                 {
-                    <em class="text-muted" style="font-size: 0.85rem;">No description provided.</em>
+                    <em class="text-muted proposal-empty-desc">No description provided.</em>
                 }
                 else
                 {
@@ -131,16 +158,16 @@
 
     <!-- Dependency Multi-Select Accordion -->
     <div class="proposal-dependencies-section">
-        <button type="button" 
-                class="dependency-toggle-btn" 
+        <button type="button"
+                class="dependency-toggle-btn"
                 @onclick="() => _showDependencies = !_showDependencies"
-                disabled="@Proposal.IsAdded">
+                disabled="@IsLocked">
             <span class="dependency-icon">🔗</span>
             <span>Dependencies (@Proposal.SelectedDependencyIds.Count selected)</span>
             <span class="dependency-arrow font-mono">@(_showDependencies ? "▲" : "▼")</span>
         </button>
 
-        @if (_showDependencies && !Proposal.IsAdded)
+        @if (_showDependencies && !IsLocked)
         {
             <div class="dependency-list-panel">
                 @if (Proposal.DependsOnTitles.Count > 0)
@@ -172,8 +199,8 @@
                         {
                             var isSelected = Proposal.SelectedDependencyIds.Contains(task.Id);
                             <label class="dependency-item-checkbox @(isSelected ? "selected" : "")">
-                                <input type="checkbox" 
-                                       checked="@isSelected" 
+                                <input type="checkbox"
+                                       checked="@isSelected"
                                        @onchange="@(e => OnDependencyToggled(task.Id, e.Value))" />
                                 <span class="font-mono task-id-tag">#@task.Id</span>
                                 <span class="task-title-text" title="@task.Title">@task.Title</span>
@@ -186,31 +213,63 @@
         }
     </div>
 
-    <!-- Actions / Added State Banner -->
+    <!-- Tri-State Actions / Confirmed Lifecycle State Banner -->
     <div class="proposal-card-footer">
         @if (Proposal.IsAdded)
         {
-            var linkedTask = WorkspaceTasks?.FirstOrDefault(t => t.Id == Proposal.CreatedTaskId);
-            var linkedStatusLabel = linkedTask?.Status.ToString() ?? nameof(TaskOverallStatus.Suggested);
-            <div class="proposal-success-box">
-                <span class="success-icon">✅</span>
-                <span class="success-text">Added as ForgeTask #@Proposal.CreatedTaskId (@linkedStatusLabel)</span>
-                <a href="backlog" class="forge-btn forge-btn-outline font-mono backlog-link">View in Backlog ➔</a>
-            </div>
+            @if (isApprovedState)
+            {
+                <div class="proposal-success-box proposal-approved-box">
+                    <span class="success-icon">🚀</span>
+                    <span class="success-text">Approved &amp; Queued: ForgeTask #@Proposal.CreatedTaskId (@effectiveStatus)</span>
+                    <div class="proposal-banner-links">
+                        @if (Proposal.CreatedTaskId.HasValue)
+                        {
+                            <a href="@BuildWorkspaceHref($"tasks/{Proposal.CreatedTaskId.Value}")" class="forge-btn forge-btn-outline font-mono task-link">View Task ➔</a>
+                        }
+                        <a href="@BuildWorkspaceHref("backlog")" class="forge-btn forge-btn-outline font-mono backlog-link">View in Backlog ➔</a>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="proposal-success-box proposal-suggestion-box">
+                    <span class="success-icon">💡</span>
+                    <span class="success-text">Saved as Suggestion: ForgeTask #@Proposal.CreatedTaskId (@effectiveStatus)</span>
+                    <div class="proposal-banner-links">
+                        @if (OnViewSuggestions.HasDelegate)
+                        {
+                            <button type="button"
+                                    class="forge-btn forge-btn-outline font-mono view-suggestions-btn"
+                                    @onclick="HandleViewSuggestionsAsync">
+                                Suggestions Tab
+                            </button>
+                        }
+                        <a href="@BuildWorkspaceHref("backlog")" class="forge-btn forge-btn-outline font-mono backlog-link">View in Backlog ➔</a>
+                    </div>
+                </div>
+            }
         }
         else
         {
             <div class="proposal-action-buttons">
-                <button type="button" 
-                        class="forge-btn forge-btn-primary add-backlog-btn" 
-                        @onclick="HandleAddToBacklogAsync" 
-                        disabled="@(string.IsNullOrWhiteSpace(Proposal.Title))">
-                    ➕ Add to Backlog
+                <button type="button"
+                        class="forge-btn forge-btn-primary approve-queue-btn"
+                        @onclick="HandleApproveAndQueueAsync"
+                        disabled="@(IsLocked || string.IsNullOrWhiteSpace(Proposal.Title))">
+                    🚀 Approve &amp; Queue
                 </button>
-                <button type="button" 
-                        class="forge-btn forge-btn-secondary dismiss-btn" 
-                        @onclick="HandleDismissAsync">
-                    🗑️ Dismiss
+                <button type="button"
+                        class="forge-btn forge-btn-secondary keep-suggestion-btn add-backlog-btn"
+                        @onclick="HandleKeepAsSuggestionAsync"
+                        disabled="@(IsLocked || string.IsNullOrWhiteSpace(Proposal.Title))">
+                    💡 Keep as Suggestion
+                </button>
+                <button type="button"
+                        class="forge-btn forge-btn-outline-danger discard-btn dismiss-btn"
+                        @onclick="HandleDiscardAsync"
+                        disabled="@IsLocked">
+                    🗑️ Discard
                 </button>
             </div>
         }
@@ -239,6 +298,18 @@
     public EventCallback<int> OnPreviewAttachment { get; set; }
 
     [Parameter]
+    public EventCallback<IdeationProposalViewModel> OnApproveAndQueue { get; set; }
+
+    [Parameter]
+    public EventCallback<IdeationProposalViewModel> OnKeepAsSuggestion { get; set; }
+
+    [Parameter]
+    public EventCallback<IdeationProposalViewModel> OnDiscard { get; set; }
+
+    [Parameter]
+    public EventCallback OnViewSuggestions { get; set; }
+
+    [Parameter]
     public EventCallback<IdeationProposalViewModel> OnAddToBacklog { get; set; }
 
     [Parameter]
@@ -247,8 +318,13 @@
     private bool _showDependencies;
     private bool _isPreviewDescription = true;
     private bool _isExpanded;
+    private bool _isSubmitting;
     private int? _standalonePreviewAttachmentId;
+    private bool _isPrDeliveryAvailable;
+    private (int WorkspaceId, bool? Enabled, bool? PrEnabled, string? Owner, string? Repo)? _lastPrCheckKey;
     private Dictionary<int, TaskAttachment> _resolvedAttachmentMap = new();
+
+    private bool IsLocked => Proposal.IsAdded || _isSubmitting;
 
     private MarkdownLinkContext ProposalLinkContext
     {
@@ -264,6 +340,7 @@
     protected override async Task OnParametersSetAsync()
     {
         await ResolveLinkedAttachmentsAsync();
+        await ResolvePullRequestAvailabilityAsync();
     }
 
     private async Task ResolveLinkedAttachmentsAsync()
@@ -275,6 +352,41 @@
             WorkspaceAttachments,
             attachmentRepository,
             workspaceState?.ActiveWorkspace?.Id);
+    }
+
+    private async Task ResolvePullRequestAvailabilityAsync()
+    {
+        var workspaceState = ServiceProvider.GetService(typeof(WorkspaceStateService)) as WorkspaceStateService;
+        var activeWorkspace = workspaceState?.ActiveWorkspace;
+        if (activeWorkspace == null)
+        {
+            _isPrDeliveryAvailable = false;
+            _lastPrCheckKey = null;
+            return;
+        }
+
+        var checkKey = (
+            activeWorkspace.Id,
+            activeWorkspace.GitHubSettings?.Enabled,
+            activeWorkspace.GitHubSettings?.PullRequestDeliveryEnabled,
+            activeWorkspace.GitHubSettings?.RepositoryOwner,
+            activeWorkspace.GitHubSettings?.RepositoryName);
+
+        if (_lastPrCheckKey == checkKey)
+        {
+            return;
+        }
+
+        _isPrDeliveryAvailable = await GitHubPullRequestUiHelper.IsPullRequestDeliveryAvailableAsync(
+            ServiceProvider,
+            activeWorkspace);
+        _lastPrCheckKey = checkKey;
+    }
+
+    private string BuildWorkspaceHref(string subPath)
+    {
+        var workspaceState = ServiceProvider.GetService(typeof(WorkspaceStateService)) as WorkspaceStateService;
+        return workspaceState != null ? workspaceState.GetPath(subPath) : subPath;
     }
 
     private async Task HandlePreviewAttachmentAsync(int attachmentId)
@@ -315,19 +427,70 @@
         }
     }
 
-    private async Task HandleAddToBacklogAsync()
+    private async Task HandleApproveAndQueueAsync()
     {
-        if (OnAddToBacklog.HasDelegate)
+        if (_isSubmitting) return;
+        _isSubmitting = true;
+        try
         {
-            await OnAddToBacklog.InvokeAsync(Proposal);
+            if (OnApproveAndQueue.HasDelegate)
+            {
+                await OnApproveAndQueue.InvokeAsync(Proposal);
+            }
+        }
+        finally
+        {
+            _isSubmitting = false;
         }
     }
 
-    private async Task HandleDismissAsync()
+    private async Task HandleKeepAsSuggestionAsync()
     {
-        if (OnDismiss.HasDelegate)
+        if (_isSubmitting) return;
+        _isSubmitting = true;
+        try
         {
-            await OnDismiss.InvokeAsync(Proposal);
+            if (OnKeepAsSuggestion.HasDelegate)
+            {
+                await OnKeepAsSuggestion.InvokeAsync(Proposal);
+            }
+            else if (OnAddToBacklog.HasDelegate)
+            {
+                await OnAddToBacklog.InvokeAsync(Proposal);
+            }
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+
+    private async Task HandleDiscardAsync()
+    {
+        if (_isSubmitting) return;
+        _isSubmitting = true;
+        try
+        {
+            if (OnDiscard.HasDelegate)
+            {
+                await OnDiscard.InvokeAsync(Proposal);
+            }
+            else if (OnDismiss.HasDelegate)
+            {
+                await OnDismiss.InvokeAsync(Proposal);
+            }
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+
+    private async Task HandleViewSuggestionsAsync()
+    {
+        if (OnViewSuggestions.HasDelegate)
+        {
+            await OnViewSuggestions.InvokeAsync();
         }
     }
 }

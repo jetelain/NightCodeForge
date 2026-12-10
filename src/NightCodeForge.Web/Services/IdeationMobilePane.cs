@@ -11,5 +11,6 @@ public enum IdeationMobilePane
 public enum IdeationSideTab
 {
     Proposals,
+    Suggestions,
     Attachments
 }

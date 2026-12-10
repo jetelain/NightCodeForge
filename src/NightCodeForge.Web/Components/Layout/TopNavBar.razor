@@ -5,6 +5,7 @@
 @inject NightCodeForge.Core.Interfaces.IOperationsControlService OperationsControl
 @inject NightCodeForge.Core.Handoff.IInstanceOwnershipStore OwnershipStore
 @inject NightCodeForge.Core.Interfaces.ILlmGatewayService GatewayService
+@inject IIdeationBacklogService BacklogService
 @inject ToastService ToastService
 @inject ILogger<TopNavBar> Logger
 @implements IDisposable
@@ -125,6 +126,17 @@
             </span>
         }
 
+        <!-- Global Quick Note Button -->
+        <button type="button"
+                class="forge-btn forge-btn-secondary forge-btn-sm nav-quick-note-btn"
+                id="nav-btn-quick-note"
+                title="Capture a quick note into the Ideation Backlog"
+                aria-label="Quick Note"
+                @onclick="OpenQuickNoteModal">
+            <span>📝</span>
+            <span>Quick Note</span>
+        </button>
+
         <!-- Global + New Task Button -->
         <NavLink href="@WorkspaceState.GetNavHref("tasks/new")" class="forge-btn forge-btn-primary forge-btn-sm nav-new-task-btn" id="nav-btn-new-task" title="Create a new task">
             <span>➕</span>
@@ -142,6 +154,80 @@
     </div>
 </header>
 
+@if (_showQuickNoteModal)
+{
+    <div class="forge-modal-backdrop quick-note-modal-backdrop" @onclick="CloseQuickNoteModal">
+        <div class="forge-modal card-glass quick-note-modal"
+             id="topbar-quick-note-modal"
+             @onclick:stopPropagation="true"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="topbar-quick-note-title-heading">
+            <div class="modal-header">
+                <div class="quick-note-modal-title-row">
+                    <span class="quick-note-modal-icon">📝</span>
+                    <h3 id="topbar-quick-note-title-heading" class="quick-note-modal-heading">Quick Note to Ideation Backlog</h3>
+                </div>
+                <button type="button" class="forge-btn-icon" @onclick="CloseQuickNoteModal" aria-label="Close quick note dialog">✕</button>
+            </div>
+
+            <div class="modal-body quick-note-modal-body">
+                @if (WorkspaceState.ActiveWorkspace == null)
+                {
+                    <div class="quick-note-workspace-warning" id="topbar-quick-note-no-workspace" role="status">
+                        ⚠️ No active workspace selected. Select or create a workspace before saving a quick note.
+                    </div>
+                }
+                else
+                {
+                    <div class="quick-note-workspace-banner">
+                        <span>Target Workspace:</span>
+                        <strong class="font-mono">@WorkspaceState.ActiveWorkspace.Name</strong>
+                    </div>
+                }
+
+                <div class="quick-note-field">
+                    <label for="topbar-quick-note-title" class="quick-note-label">Title</label>
+                    <input id="topbar-quick-note-title"
+                           type="text"
+                           class="forge-input"
+                           placeholder="Capture an idea, edge case, or follow-up task..."
+                           @bind="_quickNoteTitle"
+                           @bind:event="oninput"
+                           disabled="@(WorkspaceState.ActiveWorkspace == null || _isSavingQuickNote)" />
+                </div>
+
+                <div class="quick-note-field">
+                    <label for="topbar-quick-note-description" class="quick-note-label">Brief Note / Context (Optional)</label>
+                    <textarea id="topbar-quick-note-description"
+                              class="forge-input quick-note-modal-textarea"
+                              rows="4"
+                              placeholder="Optional implementation notes, file paths, or constraints..."
+                              @bind="_quickNoteDescription"
+                              @bind:event="oninput"
+                              disabled="@(WorkspaceState.ActiveWorkspace == null || _isSavingQuickNote)"></textarea>
+                </div>
+            </div>
+
+            <div class="modal-footer quick-note-modal-footer">
+                <button type="button"
+                        class="forge-btn forge-btn-secondary"
+                        @onclick="CloseQuickNoteModal"
+                        disabled="@_isSavingQuickNote">
+                    Cancel
+                </button>
+                <button id="topbar-quick-note-submit"
+                        type="button"
+                        class="forge-btn forge-btn-primary"
+                        @onclick="SubmitQuickNoteAsync"
+                        disabled="@(!CanSubmitQuickNote)">
+                    @(_isSavingQuickNote ? "Saving..." : "Save to Ideation Backlog")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     [Parameter]
     public bool IsMobileNavOpen { get; set; }
@@ -154,6 +240,68 @@
     private bool _disposed;
     private bool _isTogglingPause;
     private int _deferredTaskCount;
+    private bool _showQuickNoteModal;
+    private bool _isSavingQuickNote;
+    private string _quickNoteTitle = string.Empty;
+    private string _quickNoteDescription = string.Empty;
+
+    private bool CanSubmitQuickNote =>
+        WorkspaceState.ActiveWorkspace != null &&
+        !_isSavingQuickNote &&
+        !string.IsNullOrWhiteSpace(_quickNoteTitle);
+
+    private void OpenQuickNoteModal()
+    {
+        _showQuickNoteModal = true;
+    }
+
+    private void CloseQuickNoteModal()
+    {
+        if (_isSavingQuickNote) return;
+        _showQuickNoteModal = false;
+    }
+
+    private async Task SubmitQuickNoteAsync()
+    {
+        var workspace = WorkspaceState.ActiveWorkspace;
+        if (!CanSubmitQuickNote || workspace == null)
+        {
+            return;
+        }
+
+        _isSavingQuickNote = true;
+        try
+        {
+            var result = await BacklogService.CreateQuickNoteAsync(
+                workspace,
+                _quickNoteTitle,
+                _quickNoteDescription);
+
+            _quickNoteTitle = string.Empty;
+            _quickNoteDescription = string.Empty;
+            _showQuickNoteModal = false;
+
+            if (!string.IsNullOrWhiteSpace(result.MarkdownSyncWarning))
+            {
+                ToastService.Show("Markdown Sync Warning", result.MarkdownSyncWarning, ToastLevel.Warning);
+            }
+
+            ToastService.Show("Saved to Ideation Backlog", $"Suggestion #{result.Task.Id} captured.", ToastLevel.Success);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Failed saving quick note from TopNavBar.");
+            ToastService.Show("Quick Note Error", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSavingQuickNote = false;
+            if (!_disposed)
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
 
     private async Task ToggleMobileNavAsync()
     {

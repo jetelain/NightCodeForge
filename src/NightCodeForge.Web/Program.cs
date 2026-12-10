@@ -112,6 +112,7 @@ try
     builder.Services.AddSingleton<WorkerStateService>();
     builder.Services.AddScoped<ToastService>();
     builder.Services.AddScoped<IIdeationProposalService, IdeationProposalService>();
+    builder.Services.AddScoped<IIdeationBacklogService, IdeationBacklogService>();
     builder.Services.AddScoped<IdeationSessionState>();
     builder.Services.AddScoped<IdeationRefinementService>();
     builder.Services.AddScoped<IWorkspaceProvisioningService, WorkspaceProvisioningService>();
@@ -392,6 +393,7 @@ try
             var recurringJobManager = scope.ServiceProvider.GetRequiredService<Hangfire.IRecurringJobManager>();
             await NightCodeForge.Infrastructure.GitHub.GitHubIssueSyncService.SynchronizeAllRecurringJobsAsync(recurringJobManager, workspaces);
             await NightCodeForge.Infrastructure.GitHub.GitHubTaskMirrorService.SynchronizeAllPrMergeRecurringJobsAsync(recurringJobManager, workspaces);
+            IdeationDraftPruningService.RegisterRecurringJob(recurringJobManager);
         }
     }
 

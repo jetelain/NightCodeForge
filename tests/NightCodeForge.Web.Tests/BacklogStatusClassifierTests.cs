@@ -169,4 +169,14 @@ public class BacklogStatusClassifierTests
         Assert.False(BacklogStatusClassifier.IsRunning(task, activeTaskId: 42));
         Assert.False(BacklogStatusClassifier.IsRunning(task, runningTaskIds: new[] { 42 }));
     }
+
+    [Fact]
+    public void GetColumn_And_IsNonBacklog_WhenDraft_ExcludesFromBacklog()
+    {
+        var draftTask = new ForgeTask { Id = 99, Status = TaskOverallStatus.Draft };
+
+        Assert.True(BacklogStatusClassifier.IsNonBacklog(draftTask));
+        Assert.Equal(BacklogKanbanColumn.NonBacklog, BacklogStatusClassifier.GetColumn(draftTask));
+        Assert.False(BacklogStatusClassifier.IsEligibleToRun(draftTask));
+    }
 }

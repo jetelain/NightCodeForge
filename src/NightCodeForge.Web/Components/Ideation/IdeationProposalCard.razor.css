@@ -15,6 +15,11 @@
 }
 
 .proposal-card-added {
+    border-color: var(--accent-amber);
+    background: var(--tint-amber-xs);
+}
+
+.proposal-card-approved {
     border-color: var(--status-success);
     background: var(--tint-emerald-xs);
 }
@@ -44,6 +49,17 @@
 }
 
 .proposal-added-badge {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--accent-amber);
+    color: var(--text-amber-soft);
+    font-size: 0.7rem;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    padding: 0.15rem 0.45rem;
+    border-radius: var(--radius-sm);
+}
+
+.proposal-approved-badge {
     background: var(--tint-emerald-md);
     border: 1px solid var(--status-success);
     color: var(--text-emerald-soft);
@@ -54,17 +70,39 @@
     border-radius: var(--radius-sm);
 }
 
+.proposal-draft-badge {
+    background: var(--tint-slate-sm);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.15rem 0.45rem;
+    border-radius: var(--radius-sm);
+}
+
 .proposal-priority-wrapper {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.6rem;
     flex-wrap: wrap;
 }
 
-.proposal-priority-select {
+.proposal-control-group {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.proposal-priority-select,
+.proposal-difficulty-select,
+.proposal-mergemode-select {
     width: auto;
     padding: 0.2rem 0.45rem;
     font-size: 0.75rem;
+}
+
+.proposal-empty-desc {
+    font-size: 0.85rem;
 }
 
 .proposal-title-input {
@@ -316,14 +354,23 @@
     display: flex;
     gap: 0.5rem;
     width: 100%;
+    flex-wrap: wrap;
 }
 
-.add-backlog-btn {
-    flex: 1;
+.approve-queue-btn {
+    flex: 1 1 150px;
     font-size: 0.82rem;
     padding: 0.4rem 0.85rem;
 }
 
+.keep-suggestion-btn,
+.add-backlog-btn {
+    flex: 1 1 150px;
+    font-size: 0.82rem;
+    padding: 0.4rem 0.85rem;
+}
+
+.discard-btn,
 .dismiss-btn {
     font-size: 0.82rem;
     padding: 0.4rem 0.75rem;
@@ -337,8 +384,30 @@
     background: var(--tint-emerald-sm);
     border: 1px solid var(--status-success);
     border-radius: var(--radius-sm);
-    padding: 0.4rem 0.75rem;
+    padding: 0.45rem 0.75rem;
     gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.proposal-suggestion-box {
+    background: var(--tint-amber-sm);
+    border-color: var(--accent-amber);
+}
+
+.proposal-suggestion-box .success-text {
+    color: var(--text-amber-soft);
+}
+
+.proposal-approved-box {
+    background: var(--tint-emerald-sm);
+    border-color: var(--status-success);
+}
+
+.proposal-banner-links {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
 }
 
 .success-icon {
@@ -350,18 +419,35 @@
     font-weight: 600;
     color: var(--text-emerald-soft);
     flex: 1;
+    min-width: 160px;
 }
 
-.backlog-link {
+.backlog-link,
+.task-link,
+.view-suggestions-btn {
     font-size: 0.75rem;
     padding: 0.25rem 0.6rem;
     border-color: var(--status-success);
     color: var(--text-emerald-soft);
+    text-decoration: none;
 }
 
-.backlog-link:hover {
+.proposal-suggestion-box .backlog-link,
+.proposal-suggestion-box .view-suggestions-btn {
+    border-color: var(--accent-amber);
+    color: var(--text-amber-soft);
+}
+
+.backlog-link:hover,
+.task-link:hover {
     background: var(--status-success);
     color: var(--text-white);
+}
+
+.proposal-suggestion-box .backlog-link:hover,
+.proposal-suggestion-box .view-suggestions-btn:hover {
+    background: var(--accent-amber);
+    color: var(--text-inverse);
 }
 
 @media (max-width: 767.98px) {

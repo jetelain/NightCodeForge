@@ -200,9 +200,13 @@
     }
 
     <!-- Mobile Pane Switcher (visible < 768px) -->
+    @{
+        var suggestionCount = IdeationBacklogFilterHelper.CountSuggestions(Session.WorkspaceTasks);
+    }
     <div class="ideation-mobile-switcher" role="tablist" aria-label="Ideation panes">
         <button type="button" role="tab" id="ideation-tab-chat" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Chat ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Chat ? "true" : "false")" @onclick="() => _mobilePane = IdeationMobilePane.Chat">💬 Chat</button>
         <button type="button" role="tab" id="ideation-tab-proposals" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Proposals ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Proposals ? "true" : "false")" @onclick="() => SelectMobileSideTab(IdeationSideTab.Proposals)">📋 Proposals (@Session.Proposals.Count)</button>
+        <button type="button" role="tab" id="ideation-tab-suggestions" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Suggestions ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Suggestions ? "true" : "false")" @onclick="() => SelectMobileSideTab(IdeationSideTab.Suggestions)">💡 Suggestions (@suggestionCount)</button>
         <button type="button" role="tab" id="ideation-tab-attachments" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Attachments ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Attachments ? "true" : "false")" @onclick="() => SelectMobileSideTab(IdeationSideTab.Attachments)">📎 Attachments (@Session.WorkspaceAttachments.Count)</button>
     </div>
 
@@ -655,7 +659,7 @@
             </div>
         </div>
 
-        <!-- RIGHT PANE: Tabbed Discovered Proposals & Workspace Attachments (~40%) -->
+        <!-- RIGHT PANE: Tabbed Discovered Proposals, Suggestions & Workspace Attachments (~40%) -->
         <div class="proposals-pane">
             <div class="proposals-header">
                 <div class="ideation-side-tabs" role="tablist" aria-label="Workspace Side Panel Tabs">
@@ -667,6 +671,15 @@
                             @onclick="() => _activeSideTab = IdeationSideTab.Proposals">
                         <span>📋 Proposals</span>
                         <span class="forge-badge badge-indigo font-mono">@Session.Proposals.Count</span>
+                    </button>
+                    <button type="button"
+                            role="tab"
+                            id="ideation-side-tab-suggestions"
+                            class="ideation-side-tab-btn @(_activeSideTab == IdeationSideTab.Suggestions ? "active" : "")"
+                            aria-selected="@(_activeSideTab == IdeationSideTab.Suggestions ? "true" : "false")"
+                            @onclick="() => _activeSideTab = IdeationSideTab.Suggestions">
+                        <span>💡 Suggestions</span>
+                        <span class="forge-badge badge-amber font-mono">@suggestionCount</span>
                     </button>
                     <button type="button"
                             role="tab"
@@ -683,16 +696,16 @@
                     <div class="proposals-header-right">
                         @if (Session.Proposals.Any(p => !p.IsAdded))
                         {
-                            <button type="button" 
-                                    class="forge-btn forge-btn-xs forge-btn-primary add-all-btn"
-                                    @onclick="AddAllProposalsToBacklogAsync"
-                                    title="Add all proposals sequentially to backlog">
-                                ➕ Ingest All (@Session.Proposals.Count(p => !p.IsAdded))
+                            <button type="button"
+                                    class="forge-btn forge-btn-xs forge-btn-secondary add-all-btn keep-all-suggestions-btn"
+                                    @onclick="KeepAllProposalsAsSuggestionsAsync"
+                                    title="Save all pending proposals sequentially as Suggested tasks without queuing execution">
+                                💡 Keep All as Suggestions (@Session.Proposals.Count(p => !p.IsAdded))
                             </button>
                         }
                         @if (Session.Proposals.Any(p => p.IsAdded))
                         {
-                            <span class="forge-badge badge-teal font-mono">@Session.Proposals.Count(p => p.IsAdded) Ingested</span>
+                            <span class="forge-badge badge-teal font-mono">@Session.Proposals.Count(p => p.IsAdded) Saved</span>
                         }
                     </div>
                 }
@@ -718,16 +731,24 @@
                     {
                         @foreach (var proposal in Session.Proposals)
                         {
-                            <IdeationProposalCard @key="proposal.ClientId" 
-                                                  Proposal="proposal" 
+                            <IdeationProposalCard @key="proposal.ClientId"
+                                                  Proposal="proposal"
                                                   WorkspaceTasks="Session.WorkspaceTasks"
                                                   WorkspaceAttachments="Session.WorkspaceAttachments"
                                                   OnPreviewAttachment="OpenAttachmentPreview"
-                                                  OnAddToBacklog="AddProposalToBacklogAsync" 
-                                                  OnDismiss="DismissProposalAsync" />
+                                                  OnApproveAndQueue="ApproveAndQueueProposalAsync"
+                                                  OnKeepAsSuggestion="KeepProposalAsSuggestionAsync"
+                                                  OnDiscard="DismissProposalAsync"
+                                                  OnViewSuggestions="() => _activeSideTab = IdeationSideTab.Suggestions" />
                         }
                     }
                 </div>
+            }
+            else if (_activeSideTab == IdeationSideTab.Suggestions)
+            {
+                <IdeationBacklogTab ActiveWorkspace="WorkspaceState.ActiveWorkspace"
+                                    WorkspaceTasks="Session.WorkspaceTasks"
+                                    OnRefineTask="HandleRefineSuggestionAsync" />
             }
             else
             {
@@ -818,6 +839,7 @@
 
 @code {
     private bool _disposed;
+    private bool _suppressSelfWorkspaceTaskRefresh;
 
     private MarkdownLinkContext IdeationLinkContext =>
         MarkdownLinkContext.ForGeneralWorkspace(WorkspaceState.ActiveWorkspace);
@@ -894,6 +916,7 @@
 
         Session.AttachUiDispatcher(InvokeAsync);
         WorkspaceState.OnWorkspaceChanged += HandleWorkspaceChanged;
+        WorkspaceState.OnWorkspaceTasksChanged += HandleWorkspaceTasksChanged;
         Session.OnChange += HandleSessionChanged;
         Session.OnNotification += HandleSessionNotification;
         Session.OnScrollRequested += HandleScrollRequested;
@@ -1122,14 +1145,99 @@
 
     private Task HandleConfigChangedAsync() => Session.ApplyConfigChangeAsync();
 
-    private Task AddProposalToBacklogAsync(IdeationProposalViewModel proposal) =>
-        Session.AddProposalToBacklogAsync(WorkspaceState.ActiveWorkspace, proposal);
+    private async Task ApproveAndQueueProposalAsync(IdeationProposalViewModel proposal)
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (await Session.ApproveAndQueueProposalAsync(ws, proposal) && ws != null)
+        {
+            NotifyWorkspaceTasksChangedWithoutSelfRefresh(ws.Id);
+        }
+    }
 
-    private Task AddAllProposalsToBacklogAsync() =>
-        Session.AddAllProposalsToBacklogAsync(WorkspaceState.ActiveWorkspace);
+    private async Task KeepProposalAsSuggestionAsync(IdeationProposalViewModel proposal)
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (await Session.KeepProposalAsSuggestionAsync(ws, proposal) && ws != null)
+        {
+            NotifyWorkspaceTasksChangedWithoutSelfRefresh(ws.Id);
+        }
+    }
 
-    private Task DismissProposalAsync(IdeationProposalViewModel proposal) =>
-        Session.DismissProposalAsync(WorkspaceState.ActiveWorkspace, proposal);
+    private async Task KeepAllProposalsAsSuggestionsAsync()
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (await Session.KeepAllProposalsAsSuggestionsAsync(ws) > 0 && ws != null)
+        {
+            NotifyWorkspaceTasksChangedWithoutSelfRefresh(ws.Id);
+        }
+    }
+
+    private async Task DismissProposalAsync(IdeationProposalViewModel proposal)
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        var hadCreatedTaskId = proposal.CreatedTaskId.HasValue;
+        if (await Session.DismissProposalAsync(ws, proposal) && ws != null && hadCreatedTaskId)
+        {
+            NotifyWorkspaceTasksChangedWithoutSelfRefresh(ws.Id);
+        }
+    }
+
+    private void NotifyWorkspaceTasksChangedWithoutSelfRefresh(int workspaceId)
+    {
+        _suppressSelfWorkspaceTaskRefresh = true;
+        try
+        {
+            WorkspaceState.NotifyWorkspaceTasksChanged(workspaceId);
+        }
+        finally
+        {
+            _suppressSelfWorkspaceTaskRefresh = false;
+        }
+    }
+
+    private async Task HandleRefineSuggestionAsync(ForgeTask task)
+    {
+        _mobilePane = IdeationMobilePane.Chat;
+        if (Session.IsGenerating)
+        {
+            ToastService.Show("Ideation Busy", "Wait for the current Ideation turn to finish before refining another task.", ToastLevel.Warning);
+            return;
+        }
+
+        _handledRefinementTaskId = task.Id;
+        var (handled, seedPrompt) = await Session.TryInitializeTaskRefinementAsync(task.WorkspaceId, task.Id);
+        if (handled)
+        {
+            _userInput = seedPrompt ?? string.Empty;
+        }
+
+        Navigation.NavigateTo(IdeationRefinementHelper.BuildRefineUrl(task));
+    }
+
+    private void HandleWorkspaceTasksChanged(int workspaceId)
+    {
+        if (_disposed || _suppressSelfWorkspaceTaskRefresh || WorkspaceState.ActiveWorkspaceId != workspaceId)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_disposed || WorkspaceState.ActiveWorkspaceId != workspaceId)
+            {
+                return;
+            }
+
+            try
+            {
+                await Session.RefreshWorkspaceTasksAsync(workspaceId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogWarning(ex, "Failed refreshing ideation workspace tasks for workspace #{WorkspaceId}.", workspaceId);
+            }
+        });
+    }
 
     private async Task HandleIdeationFileDropAsync(InputFileChangeEventArgs e)
     {
@@ -1238,6 +1346,7 @@
         _disposed = true;
         MemoryTracker.OnCountChanged -= HandleMemoryCountChanged;
         WorkspaceState.OnWorkspaceChanged -= HandleWorkspaceChanged;
+        WorkspaceState.OnWorkspaceTasksChanged -= HandleWorkspaceTasksChanged;
         Session.OnChange -= HandleSessionChanged;
         Session.OnNotification -= HandleSessionNotification;
         Session.OnScrollRequested -= HandleScrollRequested;

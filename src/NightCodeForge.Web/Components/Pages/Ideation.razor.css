@@ -648,7 +648,8 @@
     }
 
     .ideation-mobile-switcher {
-        display: flex;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         position: sticky;
         top: calc(-1rem);
         z-index: var(--z-sticky);
@@ -661,7 +662,6 @@
     }
 
     .ideation-switch-btn {
-        flex: 1;
         min-width: 0;
         min-height: 44px;
         padding: 0.35rem 0.4rem;
@@ -669,7 +669,7 @@
         border-radius: var(--radius-md);
         background: transparent;
         color: var(--text-secondary);
-        font-size: 0.8rem;
+        font-size: 0.78rem;
         font-weight: 600;
         white-space: nowrap;
         overflow: hidden;
@@ -707,5 +707,16 @@
 
     .prompt-chip {
         min-height: 44px;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .ideation-mobile-switcher {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ideation-switch-btn {
+        font-size: 0.76rem;
+        padding: 0.35rem 0.5rem;
     }
 }

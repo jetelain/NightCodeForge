@@ -413,6 +413,7 @@ public class WorkspaceUrlRoutingTests : BunitContext
         Services.AddSingleton(new Mock<IWorkspaceTemplateService>().Object);
         Services.AddSingleton(new Mock<IWorkspaceTemplateUiService>().Object);
         Services.AddSingleton(new Mock<IWebNotificationService>().Object);
+        Services.AddSingleton(new Mock<IIdeationBacklogService>().Object);
         Services.AddSingleton(TestHubConnectionHelper.Create());
         Services.AddSingleton<MemoryUpdateTracker>();
         Services.AddSingleton(NullLogger<TopNavBar>.Instance);

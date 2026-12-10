@@ -1,0 +1,363 @@
+@namespace NightCodeForge.Web.Components.Ideation
+@using NightCodeForge.Core.Domain
+@using NightCodeForge.Web.Components.Backlog
+@using NightCodeForge.Web.Services
+@inject IIdeationBacklogService BacklogService
+@inject ToastService ToastService
+@inject ILogger<IdeationBacklogTab> Logger
+
+<div class="ideation-backlog-tab">
+    <!-- Inline Quick Notes Intake ("Think Now, Chat Later") -->
+    <section class="quick-note-card" aria-label="Quick Note Capture">
+        <div class="quick-note-header">
+            <span class="quick-note-title">📝 Quick Note Intake</span>
+            <span class="quick-note-subtitle">Save directly to Ideation Backlog without starting AI chat</span>
+        </div>
+
+        @if (ActiveWorkspace == null)
+        {
+            <div class="quick-note-no-workspace" role="status">
+                ⚠️ Select or create an active workspace from the top bar to save quick notes.
+            </div>
+        }
+
+        <div class="quick-note-form">
+            <input id="ideation-quick-note-title"
+                   type="text"
+                   class="forge-input quick-note-title-input"
+                   placeholder="Capture an idea, bug, or refactor note..."
+                   @bind="_quickNoteTitle"
+                   @bind:event="oninput"
+                   disabled="@(ActiveWorkspace == null || _isSavingQuickNote)"
+                   aria-label="Quick Note Title" />
+
+            <textarea id="ideation-quick-note-description"
+                      class="forge-input quick-note-desc-input"
+                      rows="2"
+                      placeholder="Optional context, affected files, or acceptance notes..."
+                      @bind="_quickNoteDescription"
+                      @bind:event="oninput"
+                      disabled="@(ActiveWorkspace == null || _isSavingQuickNote)"
+                      aria-label="Quick Note Context"></textarea>
+
+            <div class="quick-note-actions">
+                <button id="ideation-quick-note-submit"
+                        type="button"
+                        class="forge-btn forge-btn-primary forge-btn-sm quick-note-submit-btn"
+                        @onclick="SaveQuickNoteAsync"
+                        disabled="@(!CanSubmitQuickNote)">
+                    @(_isSavingQuickNote ? "Saving..." : "📝 Save to Ideation Backlog")
+                </button>
+            </div>
+        </div>
+    </section>
+
+    <!-- Suggestions Search & Priority Filter Bar -->
+    <div class="suggestions-toolbar">
+        <input id="ideation-suggestions-search"
+               type="text"
+               class="forge-input suggestions-search-input"
+               placeholder="Filter suggestions by #id, title, or description..."
+               @bind="_searchQuery"
+               @bind:event="oninput"
+               aria-label="Filter suggestions" />
+
+        <select id="ideation-suggestions-priority-filter"
+                class="forge-select suggestions-priority-select font-mono"
+                value="@(_priorityFilter?.ToString() ?? "0")"
+                @onchange="HandlePriorityFilterChanged"
+                aria-label="Filter suggestions by priority">
+            <option value="0">All Priorities</option>
+            @foreach (var priority in TaskPriority.All)
+            {
+                <option value="@priority">@TaskPriority.GetShortLabel(priority) — @TaskPriority.GetLabel(priority)</option>
+            }
+        </select>
+    </div>
+
+    @{
+        var filteredSuggestions = IdeationBacklogFilterHelper.FilterSuggestions(
+            WorkspaceTasks,
+            _searchQuery,
+            _priorityFilter);
+        var totalSuggested = IdeationBacklogFilterHelper.CountSuggestions(WorkspaceTasks);
+    }
+
+    @if (filteredSuggestions.Count == 0)
+    {
+        <div class="suggestions-empty-state">
+            <div class="suggestions-empty-icon">💡</div>
+            <div class="suggestions-empty-title">
+                @(totalSuggested == 0 ? "No Confirmed Suggestions Yet" : "No Suggestions Match Filter")
+            </div>
+            <p class="suggestions-empty-desc">
+                @(totalSuggested == 0
+                    ? "Capture a quick note above or choose \"Keep as Suggestion\" on an Architect Agent proposal card."
+                    : "Adjust your search query or priority filter to view other suggestions.")
+            </p>
+        </div>
+    }
+    else
+    {
+        <div class="suggestions-list">
+            @foreach (var task in filteredSuggestions)
+            {
+                var isConfirmingDelete = _confirmDeleteTaskId == task.Id;
+                <article class="suggestion-card" @key="task.Id" data-suggestion-id="@task.Id">
+                    <div class="suggestion-card-header">
+                        <div class="suggestion-badges">
+                            <span class="forge-badge badge-indigo font-mono">#@task.Id</span>
+                            <span class="forge-badge @IdeationBacklogFilterHelper.GetPriorityBadgeClass(task.Priority) font-mono">
+                                @TaskPriority.GetShortLabel(task.Priority)
+                            </span>
+                            <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(task.Difficulty)">
+                                @TaskDifficultyPresentationHelper.GetLabel(task.Difficulty)
+                            </span>
+                            <span class="forge-badge badge-teal">
+                                @IdeationBacklogFilterHelper.GetOriginIcon(task.Origin) @IdeationBacklogFilterHelper.GetOriginLabel(task.Origin)
+                            </span>
+                        </div>
+                        <span class="suggestion-timestamp font-mono">
+                            @task.CreatedAt.ToLocalTime().ToString("MMM d, HH:mm")
+                        </span>
+                    </div>
+
+                    <h4 class="suggestion-title">@task.Title</h4>
+                    <p class="suggestion-preview">
+                        @IdeationBacklogFilterHelper.BuildDescriptionPreview(task.Description)
+                    </p>
+
+                    <div class="suggestion-actions">
+                        <button type="button"
+                                class="forge-btn forge-btn-primary forge-btn-xs suggestion-approve-btn"
+                                @onclick="() => OpenPromoteModal(task)"
+                                disabled="@(ActiveWorkspace == null || _deletingTaskId == task.Id)">
+                            🚀 Approve &amp; Queue
+                        </button>
+                        <button type="button"
+                                class="forge-btn forge-btn-secondary forge-btn-xs suggestion-refine-btn"
+                                @onclick="() => HandleRefineAsync(task)"
+                                disabled="@(ActiveWorkspace == null || _deletingTaskId == task.Id)">
+                            💡 Refine in Ideation
+                        </button>
+                        <button type="button"
+                                class="forge-btn forge-btn-outline-danger forge-btn-xs suggestion-delete-btn"
+                                @onclick="() => RequestDeleteConfirmation(task.Id)"
+                                disabled="@(ActiveWorkspace == null || task.HasExecutionRun || _deletingTaskId == task.Id)"
+                                title="@(task.HasExecutionRun ? "Tasks that have already executed cannot be deleted" : "Delete suggestion")">
+                            🗑️ Delete
+                        </button>
+                    </div>
+
+                    @if (isConfirmingDelete)
+                    {
+                        <div class="suggestion-delete-confirm" role="alert">
+                            <span class="suggestion-delete-confirm-text">
+                                Permanently delete Suggestion #@task.Id?
+                            </span>
+                            <div class="suggestion-delete-confirm-actions">
+                                <button id="btn-cancel-delete-suggestion"
+                                        type="button"
+                                        class="forge-btn forge-btn-secondary forge-btn-xs"
+                                        @onclick="CancelDeleteConfirmation"
+                                        disabled="@(_deletingTaskId == task.Id)">
+                                    Cancel
+                                </button>
+                                <button id="btn-confirm-delete-suggestion"
+                                        type="button"
+                                        class="forge-btn forge-btn-danger forge-btn-xs"
+                                        @onclick="() => ConfirmDeleteSuggestionAsync(task.Id)"
+                                        disabled="@(_deletingTaskId == task.Id)">
+                                    @(_deletingTaskId == task.Id ? "Deleting..." : "Confirm Delete")
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </article>
+            }
+        </div>
+    }
+</div>
+
+<MaintainerPromotionModal IsOpen="_showPromoteModal"
+                          TargetTask="_promoteTargetTask"
+                          OnClosed="ClosePromoteModal"
+                          OnPromoted="HandleSuggestionPromotedAsync" />
+
+@code {
+    [Parameter]
+    public Workspace? ActiveWorkspace { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<ForgeTask> WorkspaceTasks { get; set; } = Array.Empty<ForgeTask>();
+
+    [Parameter]
+    public EventCallback<ForgeTask> OnRefineTask { get; set; }
+
+    [Parameter]
+    public EventCallback OnTasksChanged { get; set; }
+
+    private string _quickNoteTitle = string.Empty;
+    private string _quickNoteDescription = string.Empty;
+    private string _searchQuery = string.Empty;
+    private int? _priorityFilter;
+    private bool _isSavingQuickNote;
+    private int? _confirmDeleteTaskId;
+    private int? _deletingTaskId;
+    private bool _showPromoteModal;
+    private ForgeTask? _promoteTargetTask;
+    private int? _lastWorkspaceId;
+
+    protected override void OnParametersSet()
+    {
+        var currentWorkspaceId = ActiveWorkspace?.Id;
+        if (_lastWorkspaceId != currentWorkspaceId)
+        {
+            _confirmDeleteTaskId = null;
+            _showPromoteModal = false;
+            _promoteTargetTask = null;
+            _lastWorkspaceId = currentWorkspaceId;
+        }
+
+        if (_confirmDeleteTaskId.HasValue &&
+            (WorkspaceTasks == null || !WorkspaceTasks.Any(t => t.Id == _confirmDeleteTaskId.Value && t.Status == TaskOverallStatus.Suggested)))
+        {
+            _confirmDeleteTaskId = null;
+        }
+    }
+
+    private bool CanSubmitQuickNote =>
+        ActiveWorkspace != null &&
+        !_isSavingQuickNote &&
+        !string.IsNullOrWhiteSpace(_quickNoteTitle);
+
+    private async Task SaveQuickNoteAsync()
+    {
+        if (!CanSubmitQuickNote || ActiveWorkspace == null)
+        {
+            return;
+        }
+
+        _isSavingQuickNote = true;
+        try
+        {
+            var result = await BacklogService.CreateQuickNoteAsync(
+                ActiveWorkspace,
+                _quickNoteTitle,
+                _quickNoteDescription);
+
+            _quickNoteTitle = string.Empty;
+            _quickNoteDescription = string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(result.MarkdownSyncWarning))
+            {
+                ToastService.Show("Markdown Sync Warning", result.MarkdownSyncWarning, ToastLevel.Warning);
+            }
+
+            ToastService.Show("Saved to Ideation Backlog", $"Suggestion #{result.Task.Id} captured.", ToastLevel.Success);
+            if (OnTasksChanged.HasDelegate)
+            {
+                await OnTasksChanged.InvokeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Failed saving quick note in IdeationBacklogTab.");
+            ToastService.Show("Quick Note Error", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSavingQuickNote = false;
+        }
+    }
+
+    private void HandlePriorityFilterChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var parsed) && parsed >= TaskPriority.Critical && parsed <= TaskPriority.Trivial)
+        {
+            _priorityFilter = parsed;
+        }
+        else
+        {
+            _priorityFilter = null;
+        }
+    }
+
+    private void OpenPromoteModal(ForgeTask task)
+    {
+        _promoteTargetTask = task;
+        _showPromoteModal = true;
+    }
+
+    private void ClosePromoteModal()
+    {
+        _showPromoteModal = false;
+        _promoteTargetTask = null;
+    }
+
+    private async Task HandleSuggestionPromotedAsync()
+    {
+        if (ActiveWorkspace != null)
+        {
+            BacklogService.NotifySuggestionPromoted(ActiveWorkspace.Id);
+        }
+
+        if (OnTasksChanged.HasDelegate)
+        {
+            await OnTasksChanged.InvokeAsync();
+        }
+    }
+
+    private async Task HandleRefineAsync(ForgeTask task)
+    {
+        if (OnRefineTask.HasDelegate)
+        {
+            await OnRefineTask.InvokeAsync(task);
+        }
+    }
+
+    private void RequestDeleteConfirmation(int taskId)
+    {
+        _confirmDeleteTaskId = taskId;
+    }
+
+    private void CancelDeleteConfirmation()
+    {
+        _confirmDeleteTaskId = null;
+    }
+
+    private async Task ConfirmDeleteSuggestionAsync(int taskId)
+    {
+        if (ActiveWorkspace == null || _deletingTaskId.HasValue)
+        {
+            return;
+        }
+
+        _deletingTaskId = taskId;
+        try
+        {
+            var result = await BacklogService.DeleteSuggestionAsync(ActiveWorkspace, taskId);
+            _confirmDeleteTaskId = null;
+
+            if (!string.IsNullOrWhiteSpace(result.MarkdownCleanupWarning))
+            {
+                ToastService.Show("Markdown Cleanup Warning", result.MarkdownCleanupWarning, ToastLevel.Warning);
+            }
+
+            ToastService.Show("Suggestion Deleted", $"Suggestion #{result.DeletedTaskId} removed from backlog.", ToastLevel.Info);
+            if (OnTasksChanged.HasDelegate)
+            {
+                await OnTasksChanged.InvokeAsync();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Failed deleting suggestion #{TaskId}.", taskId);
+            ToastService.Show("Cannot Delete Suggestion", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _deletingTaskId = null;
+        }
+    }
+}

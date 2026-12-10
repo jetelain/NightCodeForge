@@ -317,7 +317,7 @@ public class GitHubPullRequestDeliveryUiTests : BunitContext
     }
 
     [Fact]
-    public async Task IdeationProposalCard_DoesNotRenderMergeModeSelector_AndPromotionDefaultsToManualReviewRequired()
+    public async Task IdeationProposalCard_RendersMergeModeSelector_AndGatesExternalPullRequestOnAvailability()
     {
         var ws = await _workspaceRepository.CreateAsync(new Workspace
         {
@@ -332,19 +332,29 @@ public class GitHubPullRequestDeliveryUiTests : BunitContext
         });
         _workspaceState.SetKnownWorkspaces(new[] { ws });
         _workspaceState.SetActiveWorkspace(ws);
-        _prDeliveryMock.Setup(s => s.IsPullRequestDeliveryAvailableAsync(It.IsAny<Workspace?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
 
         var proposalVm = IdeationProposalViewModel.FromProposal(
             new IdeationProposal("Add PR Mode Support", "Scope details", TaskPriority.High));
 
-        var cut = Render<IdeationProposalCard>(p => p.Add(c => c.Proposal, proposalVm));
-        Assert.Empty(cut.FindAll(".proposal-mergemode-select"));
-        Assert.Empty(cut.FindAll("select[aria-label='Merge Mode']"));
-        Assert.DoesNotContain("Merge:", cut.Markup);
+        // 1. PR delivery unavailable -> ManualReviewRequired + Automatic only
+        _prDeliveryMock.Setup(s => s.IsPullRequestDeliveryAvailableAsync(It.IsAny<Workspace?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var disabledCut = Render<IdeationProposalCard>(p => p.Add(c => c.Proposal, proposalVm));
+        var disabledSelect = disabledCut.Find("select.proposal-mergemode-select");
+        Assert.Equal(MergeMode.ManualReviewRequired.ToString(), disabledSelect.GetAttribute("value"));
+        Assert.DoesNotContain(MergeMode.ExternalPullRequest.ToString(), disabledSelect.InnerHtml);
+
+        // 2. PR delivery available -> ExternalPullRequest option shown
+        _prDeliveryMock.Setup(s => s.IsPullRequestDeliveryAvailableAsync(It.IsAny<Workspace?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var enabledCut = Render<IdeationProposalCard>(p => p.Add(c => c.Proposal, proposalVm));
+        var enabledSelect = enabledCut.Find("select.proposal-mergemode-select");
+        Assert.Contains(MergeMode.ExternalPullRequest.ToString(), enabledSelect.InnerHtml);
         _prDeliveryMock.Verify(
-            s => s.IsPullRequestDeliveryAvailableAsync(It.IsAny<Workspace?>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+            s => s.IsPullRequestDeliveryAvailableAsync(It.Is<Workspace?>(w => w != null && w.Id == ws.Id), It.IsAny<CancellationToken>()),
+            Times.AtLeastOnce);
 
         var workflowRepo = Services.GetRequiredService<IWorkflowRepository>();
         var createdTask = await IdeationPresentationHelper.PromoteOrCreateProposalTaskAsync(

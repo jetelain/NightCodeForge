@@ -103,5 +103,23 @@ public class TaskTableFilterServiceTests
         var byUpdatedDesc = TaskTableFilterService.FilterAndSort(tasks, null, TaskStatusFilter.All, null, TaskRecencyFilter.AllTime, TaskSortColumn.UpdatedAt, false, _baseTime);
         Assert.Equal(new[] { 3, 2, 1 }, byUpdatedDesc.Select(t => t.Id).ToArray());
     }
+
+    [Fact]
+    public void FilterAndSort_StrictlySeparatesDraftFromSuggestedAndAll()
+    {
+        var tasks = new List<ForgeTask>
+        {
+            new() { Id = 1, Title = "Triage Item", Status = TaskOverallStatus.Triage },
+            new() { Id = 2, Title = "Unconfirmed Draft", Status = TaskOverallStatus.Draft },
+            new() { Id = 3, Title = "Confirmed Suggestion", Status = TaskOverallStatus.Suggested },
+            new() { Id = 4, Title = "Approved Open", Status = TaskOverallStatus.Open }
+        };
+
+        var allFiltered = TaskTableFilterService.FilterAndSort(tasks, null, TaskStatusFilter.All, null, TaskRecencyFilter.AllTime, TaskSortColumn.Id, true, _baseTime);
+        Assert.Equal([3, 4], allFiltered.Select(t => t.Id).ToArray());
+
+        var suggestedOnly = TaskTableFilterService.FilterAndSort(tasks, null, TaskStatusFilter.Suggested, null, TaskRecencyFilter.AllTime, TaskSortColumn.Id, true, _baseTime);
+        Assert.Equal([3], suggestedOnly.Select(t => t.Id).ToArray());
+    }
 }
 
