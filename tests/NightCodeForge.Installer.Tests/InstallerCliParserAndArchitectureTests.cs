@@ -139,6 +139,7 @@ public sealed class InstallerArchitectureTests
         Assert.DoesNotContain("NightCodeForge.Core", referencedNames);
         Assert.DoesNotContain("Newtonsoft.Json", referencedNames);
         Assert.DoesNotContain("Microsoft.EntityFrameworkCore", referencedNames);
+        Assert.DoesNotContain("Microsoft.Data.Sqlite", referencedNames);
         Assert.DoesNotContain("Hangfire.Core", referencedNames);
 
         using var container = InstallerServiceContainer.CreateDefault();

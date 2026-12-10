@@ -105,13 +105,18 @@ public static class HostConfigurationSources
     /// Optional deferred logger accessor used during hot-reload callbacks when an application logger
     /// becomes available after host startup.
     /// </param>
+    /// <param name="reloadOnChange">
+    /// Whether to watch the user configuration file for hot-reload changes (default <c>true</c> for Web hosts;
+    /// pass <c>false</c> in short-lived CLI commands to avoid allocating a <see cref="FileSystemWatcher"/>).
+    /// </param>
     /// <returns>The <see cref="UserConfigLoadStatus" /> of the user configuration file.</returns>
     public static UserConfigLoadStatus AddUserConfiguration(
         IConfigurationBuilder configuration,
         string contentRootPath,
         string? environment,
         ILogger? logger,
-        Func<ILogger?>? loggerAccessor = null)
+        Func<ILogger?>? loggerAccessor = null,
+        bool reloadOnChange = true)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentException.ThrowIfNullOrEmpty(contentRootPath);
@@ -147,7 +152,7 @@ public static class HostConfigurationSources
         {
             Path = UserConfigRelativePath,
             Optional = false,
-            ReloadOnChange = true,
+            ReloadOnChange = reloadOnChange,
             // An invalid hot edit must not crash the process, and must keep the previous valid
             // settings in memory while logging the error prominently.
             OnReloadFailed = ex => ReportFailure(ReloadFailedMessageTemplate, fullPath, logger, loggerAccessor, ex),

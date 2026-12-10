@@ -78,10 +78,18 @@ public sealed class ReleaseManagerTests : IDisposable
         Directory.CreateDirectory(Path.Combine(installDir, "data"));
         Directory.CreateDirectory(Path.Combine(installDir, "logs"));
         Directory.CreateDirectory(Path.Combine(installDir, "wks"));
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "taildrop-incoming"));
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName));
         File.WriteAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows), "old-web");
         File.WriteAllText(Path.Combine(installDir, "nightcodeforge-web.cmd"), "legacy cmd");
         File.WriteAllText(Path.Combine(installDir, "config", "config.json"), """{"UserKey":"keep-me"}""");
         File.WriteAllText(Path.Combine(installDir, "config", "default-key.dat"), "secret-key");
+        const string machineBindingsJson = """{"schemaVersion":1,"defaultRepositoryRoot":null,"routingTargetOverride":"None","workspaces":{"11111111-1111-1111-1111-111111111111":{"repositoryPath":"C:\\Repos\\App","useWslForContainers":false,"wslDistribution":null}}}""";
+        const string handoffStateJson = """{"state":"Standby","targetPeerLabel":"laptop-node"}""";
+        File.WriteAllText(Path.Combine(installDir, "config", InstallerConstants.MachineBindingsFileName), machineBindingsJson);
+        File.WriteAllText(Path.Combine(installDir, "config", InstallerConstants.HandoffStateFileName), handoffStateJson);
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "taildrop-incoming", "received.ncf-handoff"), "taildrop-bundle");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName, "backup.ncf-handoff"), "exported-bundle");
         File.WriteAllText(Path.Combine(installDir, "data", "nightcodeforge.db"), "sqlite-bytes");
         File.WriteAllText(Path.Combine(installDir, "launcher.conf"), "logs_dir=logs\n");
         File.WriteAllText(Path.Combine(installDir, "appsettings.Production.json"), """{"Urls":"http://localhost:6100"}""");
@@ -124,6 +132,10 @@ public sealed class ReleaseManagerTests : IDisposable
         // User data strictly preserved
         Assert.Equal("""{"UserKey":"keep-me"}""", File.ReadAllText(Path.Combine(installDir, "config", "config.json")));
         Assert.Equal("secret-key", File.ReadAllText(Path.Combine(installDir, "config", "default-key.dat")));
+        Assert.Equal(machineBindingsJson, File.ReadAllText(Path.Combine(installDir, "config", InstallerConstants.MachineBindingsFileName)));
+        Assert.Equal(handoffStateJson, File.ReadAllText(Path.Combine(installDir, "config", InstallerConstants.HandoffStateFileName)));
+        Assert.Equal("taildrop-bundle", File.ReadAllText(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "taildrop-incoming", "received.ncf-handoff")));
+        Assert.Equal("exported-bundle", File.ReadAllText(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName, "backup.ncf-handoff")));
         Assert.Equal("sqlite-bytes", File.ReadAllText(Path.Combine(installDir, "data", "nightcodeforge.db")));
         Assert.True(Directory.Exists(Path.Combine(installDir, "wks")));
         Assert.True(File.Exists(Path.Combine(installDir, "launcher.conf")));
@@ -335,6 +347,13 @@ public sealed class ReleaseManagerTests : IDisposable
         var installDir = _workspace.CreateSubdirectory("existing-ncf");
         File.WriteAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows), "original-working-binary");
         File.WriteAllText(Path.Combine(installDir, InstallerConstants.VersionFileName), "1.0.0");
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName));
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName));
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName));
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName, InstallerConstants.MachineBindingsFileName), """{"schemaVersion":1,"workspaces":{}}""");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName, InstallerConstants.HandoffStateFileName), """{"state":"Standby"}""");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "handoff-pending-apply.json"), "{}");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName, "keep.ncf-handoff"), "archive");
 
         var bundleDir = _workspace.CreateSubdirectory("rollback-bundle");
         var archivePath = Path.Combine(bundleDir, "NightCodeForge-Web-win-x64.zip");
@@ -355,6 +374,10 @@ public sealed class ReleaseManagerTests : IDisposable
         // Previous installation restored cleanly from .backup
         Assert.Equal("original-working-binary", File.ReadAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows)));
         Assert.Equal("1.0.0", File.ReadAllText(Path.Combine(installDir, InstallerConstants.VersionFileName)));
+        Assert.True(File.Exists(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName, InstallerConstants.MachineBindingsFileName)));
+        Assert.True(File.Exists(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName, InstallerConstants.HandoffStateFileName)));
+        Assert.True(File.Exists(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "handoff-pending-apply.json")));
+        Assert.True(File.Exists(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName, "keep.ncf-handoff")));
         Assert.Empty(Directory.GetDirectories(installDir, ".backup-*"));
     }
 

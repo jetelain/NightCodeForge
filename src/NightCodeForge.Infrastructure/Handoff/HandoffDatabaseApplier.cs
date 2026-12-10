@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Infrastructure.Data;
@@ -14,6 +15,8 @@ namespace NightCodeForge.Infrastructure.Handoff;
 /// </summary>
 public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
 {
+    private static readonly string[] SqliteSidecarSuffixes = ["-wal", "-shm", "-journal"];
+
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly ILogger<HandoffDatabaseApplier> _logger;
@@ -28,12 +31,26 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<string?> ApplyDatabaseFileSwapAsync(
+    public Task<string?> ApplyDatabaseFileSwapAsync(
         string stagedSnapshotPath,
         string targetDbConnectionString,
         string? hangfireDbConnectionString,
+        CancellationToken cancellationToken = default) =>
+        ApplyDatabaseFileSwapCoreAsync(
+            stagedSnapshotPath,
+            targetDbConnectionString,
+            hangfireDbConnectionString,
+            _logger,
+            cancellationToken);
+
+    public static async Task<string?> ApplyDatabaseFileSwapCoreAsync(
+        string stagedSnapshotPath,
+        string targetDbConnectionString,
+        string? hangfireDbConnectionString,
+        ILogger logger,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(logger);
         cancellationToken.ThrowIfCancellationRequested();
 
         if (string.IsNullOrWhiteSpace(stagedSnapshotPath))
@@ -59,7 +76,7 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
         string? backupPath = null;
         if (File.Exists(targetDbPath))
         {
-            await TryCheckpointWalAsync(targetDbPath, cancellationToken).ConfigureAwait(false);
+            await TryCheckpointWalAsync(targetDbPath, logger, cancellationToken).ConfigureAwait(false);
             var stamp = DateTime.UtcNow.ToString(HandoffConstants.PreHandoffBackupTimestampFormat);
             backupPath = $"{targetDbPath}{string.Format(HandoffConstants.PreHandoffBackupSuffixFormat, stamp)}";
             File.Copy(targetDbPath, backupPath, overwrite: true);
@@ -83,7 +100,7 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
                 }
                 catch (IOException ex)
                 {
-                    _logger.LogDebug(ex, "Best-effort cleanup failed for temporary swap file '{TempSwapPath}'.", tempSwapPath);
+                    logger.LogDebug(ex, "Best-effort cleanup failed for temporary swap file '{TempSwapPath}'.", tempSwapPath);
                 }
             }
         }
@@ -95,11 +112,11 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
         }
 
         SqliteConnection.ClearAllPools();
-        _logger.LogInformation("Applied handoff SQLite database swap to '{TargetDbPath}' (Backup: '{BackupPath}').", targetDbPath, backupPath ?? "none");
+        logger.LogInformation("Applied handoff SQLite database swap to '{TargetDbPath}' (Backup: '{BackupPath}').", targetDbPath, backupPath ?? "none");
         return backupPath;
     }
 
-    private async Task TryCheckpointWalAsync(string targetDbPath, CancellationToken cancellationToken)
+    private static async Task TryCheckpointWalAsync(string targetDbPath, ILogger logger, CancellationToken cancellationToken)
     {
         var builder = new SqliteConnectionStringBuilder
         {
@@ -118,7 +135,7 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
         }
         catch (SqliteException ex)
         {
-            _logger.LogWarning(ex, "Could not checkpoint WAL on '{TargetDbPath}' before pre-handoff backup; continuing with file copy.", targetDbPath);
+            logger.LogWarning(ex, "Could not checkpoint WAL on '{TargetDbPath}' before pre-handoff backup; continuing with file copy.", targetDbPath);
         }
         finally
         {
@@ -152,65 +169,8 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
         try
         {
             await using var db = new AppDbContext(options);
-            await db.EnsureDatabaseCreatedAndWalAsync(cancellationToken).ConfigureAwait(false);
-
-            var workspaces = await db.Workspaces.ToListAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var ws in workspaces)
-            {
-                if (!bindings.TryGetValue(ws.Uid, out var binding))
-                {
-                    continue;
-                }
-
-                ws.RepositoryPath = Path.GetFullPath(binding.RepositoryPath);
-                ws.UseWslForContainers = binding.UseWslForContainers;
-                ws.WslDistribution = string.IsNullOrWhiteSpace(binding.WslDistribution)
-                    ? null
-                    : binding.WslDistribution.Trim();
-
-                ws.Ext4MirrorPath = ws.ExecutionMode == ExecutionMode.ContainerSandbox || ws.UseWslForContainers
-                    ? _pathResolver.GetAgentWorkingClonePath(ws.Id)
-                    : null;
-            }
-
-            var tasksWithStaleJobIds = await db.Tasks
-                .Where(t => t.LastHangfireJobId != null)
-                .ToListAsync(cancellationToken)
+            await ApplyFinalizationMutationsAsync(db, bindings, _pathResolver, keepPaused, cancellationToken)
                 .ConfigureAwait(false);
-            foreach (var task in tasksWithStaleJobIds)
-            {
-                task.LastHangfireJobId = null;
-            }
-
-            var symlinkAttachments = await db.TaskAttachments
-                .Where(a => a.IsSymlink)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-            foreach (var attachment in symlinkAttachments)
-            {
-                attachment.IsSymlink = false;
-            }
-
-            var pausedSetting = await db.SystemSettings
-                .FirstOrDefaultAsync(s => s.Key == HandoffConstants.OperationsIsPausedSettingKey, cancellationToken)
-                .ConfigureAwait(false);
-            var pausedValue = keepPaused.ToString();
-            if (pausedSetting != null)
-            {
-                pausedSetting.Value = pausedValue;
-                pausedSetting.UpdatedAt = DateTimeOffset.UtcNow;
-            }
-            else
-            {
-                db.SystemSettings.Add(new SystemSetting
-                {
-                    Key = HandoffConstants.OperationsIsPausedSettingKey,
-                    Value = pausedValue,
-                    UpdatedAt = DateTimeOffset.UtcNow
-                });
-            }
-
-            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -219,6 +179,87 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
 
         _ownershipStore.ReclaimOwnership();
         _logger.LogInformation("Finalized imported handoff database '{TargetDbPath}' (KeepPaused={KeepPaused}).", targetDbPath, keepPaused);
+    }
+
+    internal static async Task ApplyFinalizationMutationsAsync(
+        AppDbContext dbContext,
+        IReadOnlyDictionary<Guid, WorkspaceMachineBinding> bindings,
+        IWorkspacePathResolver pathResolver,
+        bool keepPaused,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(dbContext);
+        ArgumentNullException.ThrowIfNull(bindings);
+        ArgumentNullException.ThrowIfNull(pathResolver);
+
+        await dbContext.EnsureDatabaseCreatedAndWalAsync(cancellationToken).ConfigureAwait(false);
+
+        var workspaces = await dbContext.Workspaces.ToListAsync(cancellationToken).ConfigureAwait(false);
+        var missingBindingUids = new List<Guid>();
+        foreach (var ws in workspaces)
+        {
+            if (!bindings.TryGetValue(ws.Uid, out var binding) || string.IsNullOrWhiteSpace(binding.RepositoryPath))
+            {
+                missingBindingUids.Add(ws.Uid);
+                continue;
+            }
+
+            ws.RepositoryPath = Path.GetFullPath(binding.RepositoryPath);
+            ws.UseWslForContainers = binding.UseWslForContainers;
+            ws.WslDistribution = string.IsNullOrWhiteSpace(binding.WslDistribution)
+                ? null
+                : binding.WslDistribution.Trim();
+
+            ws.Ext4MirrorPath = ws.ExecutionMode == ExecutionMode.ContainerSandbox || ws.UseWslForContainers
+                ? pathResolver.GetAgentWorkingClonePath(ws.Id)
+                : null;
+        }
+
+        if (missingBindingUids.Count > 0)
+        {
+            throw new HandoffBindingException(
+                $"Imported database contains {missingBindingUids.Count} workspace(s) without valid local machine bindings: {string.Join(", ", missingBindingUids)}.",
+                missingBindingUids);
+        }
+
+        var tasksWithStaleJobIds = await dbContext.Tasks
+            .Where(t => t.LastHangfireJobId != null)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var task in tasksWithStaleJobIds)
+        {
+            task.LastHangfireJobId = null;
+        }
+
+        var symlinkAttachments = await dbContext.TaskAttachments
+            .Where(a => a.IsSymlink)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var attachment in symlinkAttachments)
+        {
+            attachment.IsSymlink = false;
+        }
+
+        var pausedSetting = await dbContext.SystemSettings
+            .FirstOrDefaultAsync(s => s.Key == HandoffConstants.OperationsIsPausedSettingKey, cancellationToken)
+            .ConfigureAwait(false);
+        var pausedValue = keepPaused.ToString();
+        if (pausedSetting != null)
+        {
+            pausedSetting.Value = pausedValue;
+            pausedSetting.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        else
+        {
+            dbContext.SystemSettings.Add(new SystemSetting
+            {
+                Key = HandoffConstants.OperationsIsPausedSettingKey,
+                Value = pausedValue,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static string ExtractSqliteDataSourcePath(string connectionString)
@@ -239,7 +280,7 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
 
     private static void DeleteSqliteSidecars(string dbPath)
     {
-        foreach (var suffix in new[] { "-wal", "-shm" })
+        foreach (var suffix in SqliteSidecarSuffixes)
         {
             var sidecar = dbPath + suffix;
             if (File.Exists(sidecar))

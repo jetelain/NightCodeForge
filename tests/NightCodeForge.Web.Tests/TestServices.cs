@@ -8,6 +8,7 @@ using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -173,6 +174,9 @@ public static class TestServices
             sp.GetRequiredService<ITaskOrchestrator>(),
             sp.GetRequiredService<ITaskMarkdownSyncService>(),
             NullLogger<TaskReviewService>.Instance));
+        services.TryAddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        services.TryAddSingleton<IHandoffWebService>(_ => new Mock<IHandoffWebService>().Object);
+        services.TryAddSingleton<IHandoffReadinessChecklistService>(_ => new Mock<IHandoffReadinessChecklistService>().Object);
         services.TryAddSingleton<ITaskCreationUiService>(sp => new TaskCreationUiService(
             sp.GetRequiredService<ITaskRepository>(),
             sp.GetRequiredService<IWorkspaceRepository>(),

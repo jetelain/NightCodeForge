@@ -14,6 +14,7 @@ public static class WorkspaceUrlHelper
         "Error",
         "not-found",
         "hangfire",
+        "handoff",
         "_blazor",
         "_framework",
         "hubs",
@@ -112,7 +113,8 @@ public static class WorkspaceUrlHelper
             return false;
         }
 
-        var firstSegment = remainingPath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        var pathPart = ExtractPathAndQuery(remainingPath.Trim(), out _);
+        var firstSegment = pathPart.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         return !string.IsNullOrEmpty(firstSegment) && NonWorkspaceRootSegments.Contains(firstSegment);
     }
 
@@ -233,6 +235,7 @@ public static class WorkspaceUrlHelper
             "transcripts" => "Transcripts & AI",
             "diagnostics" => "Container Shell",
             "triage" => "Untrusted Intake",
+            "handoff" => "Handoff Mode",
             "tasks" => "Tasks",
             _ => char.ToUpperInvariant(primarySegment[0]) + primarySegment[1..]
         };

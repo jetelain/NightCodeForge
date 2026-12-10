@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Web.Components.Layout;
@@ -26,6 +27,7 @@ public class TopNavBarTests : BunitContext
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(WorkerStateTestHelper.Create(_telemetryMock.Object));
         Services.AddSingleton(_operationsControlMock.Object);
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(_gatewayServiceMock.Object);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(NullLogger<TopNavBar>.Instance);

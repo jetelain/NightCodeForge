@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Exceptions;
@@ -209,25 +210,31 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
     private async Task<IReadOnlyList<(string FullPath, IReadOnlySet<string> RootCommits)>> LoadDiscoveredRepositoriesWithRootCommitsAsync(
         CancellationToken cancellationToken)
     {
-        var discovered = await _discoveryService.GetDiscoveredRepositoriesAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
-        var list = new List<(string FullPath, IReadOnlySet<string> RootCommits)>(discovered.Count);
+        var discovered = await _discoveryService.GetDiscoveredRepositoriesAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        var list = new ConcurrentBag<(string FullPath, IReadOnlySet<string> RootCommits)>();
 
-        foreach (var repo in discovered)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(repo.FullPath) || !Directory.Exists(repo.FullPath))
+        await Parallel.ForEachAsync(
+            discovered,
+            new ParallelOptions
             {
-                continue;
-            }
-
-            var roots = await GetRootCommitsSafeAsync(repo.FullPath, cancellationToken).ConfigureAwait(false);
-            if (roots.Count > 0)
+                MaxDegreeOfParallelism = 4,
+                CancellationToken = cancellationToken
+            },
+            async (repo, ct) =>
             {
-                list.Add((repo.FullPath, roots));
-            }
-        }
+                if (string.IsNullOrWhiteSpace(repo.FullPath) || !Directory.Exists(repo.FullPath))
+                {
+                    return;
+                }
 
-        return list;
+                var roots = await GetRootCommitsSafeAsync(repo.FullPath, ct).ConfigureAwait(false);
+                if (roots.Count > 0)
+                {
+                    list.Add((repo.FullPath, roots));
+                }
+            }).ConfigureAwait(false);
+
+        return list.OrderBy(item => item.FullPath, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private async Task<IReadOnlySet<string>> GetRootCommitsSafeAsync(string repoPath, CancellationToken cancellationToken)

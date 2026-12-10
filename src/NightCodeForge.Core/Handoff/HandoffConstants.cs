@@ -44,4 +44,15 @@ public static class HandoffConstants
 
     public const string HostOriginRemoteName = "host-origin";
     public const string OriginRemoteName = "origin";
+
+    public const int ExitCodeRestartRequested = 75;
+    public const string SupervisedByLauncherEnvironmentVariable = "NCF_SUPERVISED_BY_LAUNCHER";
+    public const string SupervisedByLauncherValue = "1";
+
+    public const string StagingDirectoryName = ".handoff-staging";
+    public const string PendingApplyMarkerFileName = "handoff-pending-apply.json";
+    public const string PostImportBannerFileName = "handoff-post-import.json";
+    public const string TaildropIncomingDirectoryName = "taildrop-incoming";
+    public const string UploadsDirectoryName = "uploads";
+    public const string ExportsDirectoryName = "exports";
 }

@@ -1,0 +1,279 @@
+@using NightCodeForge.Core.Handoff
+@using NightCodeForge.Core.Interfaces
+@using NightCodeForge.Web.Services
+@inject IHandoffReadinessChecklistService ChecklistService
+@inject IInstanceOwnershipStore OwnershipStore
+@inject IOperationsControlService OperationsControl
+@inject ToastService ToastService
+@inject ILogger<PostImportReadinessPanel> Logger
+@implements IDisposable
+
+@if (_report is not null && !OwnershipStore.IsStandby && !_dismissed)
+{
+    <section class="readiness-banner" id="post-import-readiness-panel" aria-label="Post-import machine readiness checklist">
+        <div class="readiness-banner-header">
+            <div class="readiness-title-group">
+                <span class="readiness-pill">✅ HANDOFF TAKEOVER COMPLETE</span>
+                <div class="readiness-title-text">
+                    <strong>Imported from <span class="font-mono">@_report.BannerState.SourceMachineName</span></strong>
+                    <span>(@_report.BannerState.WorkspaceCount workspace(s)). Review machine readiness before resuming operations:</span>
+                </div>
+            </div>
+            <div class="readiness-actions">
+                <button type="button"
+                        class="forge-btn forge-btn-secondary forge-btn-sm"
+                        id="readiness-refresh-btn"
+                        disabled="@_isRefreshing"
+                        @onclick="RefreshAsync">
+                    @(_isRefreshing ? "Checking..." : "🔄 Re-check")
+                </button>
+                @if (OperationsControl.IsPaused)
+                {
+                    <button type="button"
+                            class="forge-btn forge-btn-primary forge-btn-sm"
+                            id="readiness-resume-btn"
+                            disabled="@_isResuming"
+                            @onclick="ResumeOperationsAsync">
+                        @(_isResuming ? "Resuming..." : "▶️ Resume Operations")
+                    </button>
+                }
+                <button type="button"
+                        class="forge-btn forge-btn-ghost forge-btn-sm"
+                        id="readiness-dismiss-btn"
+                        @onclick="Dismiss">
+                    Dismiss
+                </button>
+            </div>
+        </div>
+
+        <div class="readiness-grid">
+            @foreach (var item in _report.Checks)
+            {
+                <div class="readiness-check-item @GetSeverityClass(item.Severity)">
+                    <div class="readiness-check-head">
+                        <span class="readiness-check-icon">@GetSeverityIcon(item.Severity)</span>
+                        <strong>@item.Title</strong>
+                    </div>
+                    <div class="readiness-check-summary">@item.Summary</div>
+                    @if (!string.IsNullOrWhiteSpace(item.Detail))
+                    {
+                        <div class="readiness-check-detail">@item.Detail</div>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+}
+else if (_activeBanner is not null && !OwnershipStore.IsStandby && !_dismissed)
+{
+    <section class="readiness-banner" id="post-import-readiness-panel" aria-label="Post-import machine readiness checklist">
+        <div class="readiness-banner-header">
+            <div class="readiness-title-group">
+                <span class="readiness-pill">✅ HANDOFF TAKEOVER COMPLETE</span>
+                <div class="readiness-title-text">
+                    <strong>Imported from <span class="font-mono">@_activeBanner.SourceMachineName</span></strong>
+                    <span>@(_isRefreshing ? "Evaluating machine readiness checks..." : "Readiness check failed. You can re-check or dismiss.")</span>
+                </div>
+            </div>
+            <div class="readiness-actions">
+                <button type="button"
+                        class="forge-btn forge-btn-secondary forge-btn-sm"
+                        id="readiness-refresh-btn"
+                        disabled="@_isRefreshing"
+                        @onclick="RefreshAsync">
+                    @(_isRefreshing ? "Checking..." : "🔄 Re-check")
+                </button>
+                <button type="button"
+                        class="forge-btn forge-btn-ghost forge-btn-sm"
+                        id="readiness-dismiss-btn"
+                        @onclick="Dismiss">
+                    Dismiss
+                </button>
+            </div>
+        </div>
+    </section>
+}
+
+@code {
+    private readonly CancellationTokenSource _cts = new();
+    private HandoffPostImportBannerState? _activeBanner;
+    private HandoffReadinessReport? _report;
+    private bool _isRefreshing;
+    private bool _isResuming;
+    private bool _dismissed;
+    private bool _disposed;
+    private int _loadVersion;
+
+    protected override void OnInitialized()
+    {
+        OperationsControl.OnOperationsStateChanged += HandleStateChanged;
+        OwnershipStore.OwnershipChanged += HandleOwnershipChanged;
+        _activeBanner = OwnershipStore.IsStandby ? null : ChecklistService.GetActiveBannerState();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _activeBanner is not null && !_dismissed)
+        {
+            await LoadChecklistAsync();
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task LoadChecklistAsync()
+    {
+        var banner = OwnershipStore.IsStandby ? null : ChecklistService.GetActiveBannerState();
+        _activeBanner = banner;
+        if (banner is null || _dismissed)
+        {
+            _report = null;
+            return;
+        }
+
+        var version = ++_loadVersion;
+        _isRefreshing = true;
+        try
+        {
+            var report = await ChecklistService.EvaluateChecklistAsync(_cts.Token);
+            if (_disposed || _dismissed || version != _loadVersion)
+            {
+                return;
+            }
+
+            _report = report;
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed while evaluating readiness checks.
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_dismissed && version == _loadVersion)
+            {
+                Logger.LogWarning(ex, "Failed to evaluate post-import readiness checklist.");
+                ToastService.Show("Readiness Check Error", ex.Message, ToastLevel.Warning);
+            }
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _isRefreshing = false;
+            }
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _dismissed = false;
+        await LoadChecklistAsync();
+    }
+
+    private async Task ResumeOperationsAsync()
+    {
+        if (_isResuming)
+        {
+            return;
+        }
+
+        _isResuming = true;
+        try
+        {
+            await OperationsControl.ResumeOperationsAsync();
+            Dismiss();
+            ToastService.Show("Operations Resumed", "Takeover verified and background operations are now active.", ToastLevel.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to resume operations from post-import readiness panel.");
+            ToastService.Show("Resume Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isResuming = false;
+        }
+    }
+
+    private void Dismiss()
+    {
+        _dismissed = true;
+        _loadVersion++;
+        _activeBanner = null;
+        _report = null;
+        try
+        {
+            ChecklistService.DismissBanner();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to dismiss post-import readiness banner on disk.");
+        }
+    }
+
+    private void HandleStateChanged(bool isPaused)
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            });
+        }
+    }
+
+    private void HandleOwnershipChanged(InstanceOwnershipRecord record)
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (record.State == InstanceOwnershipState.Active)
+                {
+                    _dismissed = false;
+                }
+
+                await LoadChecklistAsync();
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            });
+        }
+    }
+
+    private static string GetSeverityClass(ReadinessCheckSeverity severity) => severity switch
+    {
+        ReadinessCheckSeverity.Pass => "check-pass",
+        ReadinessCheckSeverity.Warning => "check-warn",
+        ReadinessCheckSeverity.Fail => "check-fail",
+        _ => "check-warn"
+    };
+
+    private static string GetSeverityIcon(ReadinessCheckSeverity severity) => severity switch
+    {
+        ReadinessCheckSeverity.Pass => "🟢",
+        ReadinessCheckSeverity.Warning => "🟡",
+        ReadinessCheckSeverity.Fail => "🔴",
+        _ => "🟡"
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        OperationsControl.OnOperationsStateChanged -= HandleStateChanged;
+        OwnershipStore.OwnershipChanged -= HandleOwnershipChanged;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

@@ -452,3 +452,15 @@ config/default-key.dat
 **/config/default-key.dat
 config/api-keys.json
 **/config/api-keys.json
+config/machine-bindings.json
+**/config/machine-bindings.json
+config/handoff-state.json
+**/config/handoff-state.json
+config/handoff-post-import.json
+**/config/handoff-post-import.json
+config/handoff-pending-apply.json
+**/config/handoff-pending-apply.json
+.handoff-staging/
+**/.handoff-staging/
+src/NightCodeForge.Web/exports/
+*.ncf-handoff

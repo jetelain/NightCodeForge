@@ -1,0 +1,239 @@
+.handoff-tab-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+}
+
+.handoff-card {
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.handoff-loading-card {
+    padding: 1.5rem;
+    color: var(--text-secondary);
+}
+
+.handoff-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.handoff-card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.handoff-card-subtitle {
+    margin: 0.25rem 0 0 0;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+.handoff-gate-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.gate-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 0.6rem;
+}
+
+.gate-pill {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.82rem;
+    font-weight: 600;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+}
+
+.gate-pill.gate-ok {
+    border-color: var(--border-emerald);
+    color: var(--text-emerald);
+}
+
+.gate-pill.gate-blocked {
+    border-color: var(--border-crimson);
+    color: var(--text-crimson);
+}
+
+.handoff-blocker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.handoff-blocker-item {
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-crimson-xs);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-pale);
+    font-size: 0.84rem;
+}
+
+.handoff-empty-note {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+}
+
+.handoff-table-wrap {
+    overflow-x: auto;
+}
+
+.handoff-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+}
+
+.handoff-table th,
+.handoff-table td {
+    text-align: left;
+    padding: 0.65rem 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: middle;
+}
+
+.handoff-table th {
+    color: var(--text-secondary);
+    font-weight: 600;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.ws-name-cell {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.ws-path-cell {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    word-break: break-all;
+}
+
+.handoff-policy-select {
+    min-width: 200px;
+}
+
+.delivery-mode-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.8rem;
+}
+
+.delivery-option-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.85rem;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+}
+
+.delivery-option-card.selected {
+    border-color: var(--border-indigo-strong);
+    background: var(--tint-indigo-xs);
+}
+
+.delivery-option-card p {
+    margin: 0.25rem 0 0 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.taildrop-picker-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.handoff-warning-box {
+    padding: 0.7rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber-pale);
+    font-size: 0.84rem;
+}
+
+.handoff-error-box {
+    padding: 0.7rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-pale);
+    font-size: 0.84rem;
+}
+
+.backup-only-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.export-submit-row {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.handoff-success-card {
+    border-color: var(--border-emerald);
+}
+
+.export-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.6rem;
+    font-size: 0.85rem;
+}
+
+.export-sha-row {
+    grid-column: 1 / -1;
+    word-break: break-all;
+}
+
+.meta-label {
+    color: var(--text-secondary);
+    margin-right: 0.35rem;
+}
+
+.handoff-standby-confirm {
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-emerald-xs);
+    border: 1px solid var(--border-emerald);
+    color: var(--text-emerald-pale);
+    font-size: 0.85rem;
+}
+
+.export-download-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.export-download-actions ::deep .forge-btn {
+    text-decoration: none;
+}

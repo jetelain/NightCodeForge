@@ -49,14 +49,39 @@
                 BorderBrush="{DynamicResource SemiColorBorder}"
                 BorderThickness="1">
           <StackPanel Spacing="10">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
               <TextBlock Grid.Column="0" Text="Application Status" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1"
+              <Border Grid.Column="1"
+                      IsVisible="{Binding IsInstanceInStandby}"
+                      Padding="8,2"
+                      CornerRadius="12"
+                      Background="{DynamicResource SemiColorWarningLight}"
+                      BorderBrush="{DynamicResource SemiColorWarning}"
+                      BorderThickness="1"
+                      VerticalAlignment="Center">
+                <TextBlock Text="{Binding HandoffStatusBadgeText}"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource NightCodeAccentAmber}" />
+              </Border>
+              <TextBlock Grid.Column="2"
                          Text="{Binding ServerStatusText}"
                          FontWeight="SemiBold"
                          Foreground="{Binding IsWebServerRunning, Converter={x:Static conv:BoolToStatusBrushConverter.Instance}}"
                          VerticalAlignment="Center" />
             </Grid>
+
+            <Border IsVisible="{Binding IsInstanceInStandby}"
+                    Padding="10,6"
+                    CornerRadius="6"
+                    Background="{DynamicResource SemiColorWarningLight}"
+                    BorderBrush="{DynamicResource SemiColorWarning}"
+                    BorderThickness="1">
+              <TextBlock Text="{Binding HandoffStandbyDetailsText}"
+                         FontSize="12"
+                         Foreground="{DynamicResource NightCodeAccentAmber}"
+                         TextWrapping="Wrap" />
+            </Border>
 
             <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4" ColumnSpacing="10">
               <TextBlock Grid.Row="0" Grid.Column="0" Text="Install Directory:" Foreground="{DynamicResource SemiColorText2}" />
@@ -79,12 +104,13 @@
               <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding WebUrl}" />
             </Grid>
 
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
               <Button Content="Start Server" Classes="Primary" Command="{Binding StartServerCommand}" IsEnabled="{Binding !IsBusy}" />
               <Button Content="Stop Server" Command="{Binding StopServerCommand}" IsEnabled="{Binding !IsBusy}" />
               <Button Content="Open Web UI in Browser" Command="{Binding OpenWebUiCommand}" IsEnabled="{Binding !IsBusy}" />
+              <Button Content="Open Handoff" Command="{Binding OpenHandoffCommand}" IsEnabled="{Binding !IsBusy}" />
               <Button Content="Open CLI Terminal" Command="{Binding OpenCliTerminalCommand}" IsEnabled="{Binding !IsBusy}" />
-            </StackPanel>
+            </WrapPanel>
           </StackPanel>
         </Border>
 

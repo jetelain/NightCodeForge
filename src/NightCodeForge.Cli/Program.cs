@@ -3,7 +3,9 @@ namespace NightCodeForge.Cli;
 using System.Text;
 using NightCodeForge.Cli.Commands;
 using NightCodeForge.Cli.Common;
+using NightCodeForge.Cli.Handoff;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Services;
 
 public static class Program
@@ -130,6 +132,30 @@ public static class Program
 
                 var skillsCommand = new SkillsCommand();
                 return await skillsCommand.ExecuteAsync(options, Console.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("handoff", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintUsage();
+                    return 0;
+                }
+
+                var options = ParseHandoffOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintUsage();
+                    return 2;
+                }
+
+                var handoffCommand = new HandoffCommand();
+                return await handoffCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
             Console.Error.WriteLine($"[ncf] Unknown command: '{firstArg}'\n");
@@ -426,6 +452,218 @@ public static class Program
         return options;
     }
 
+    public static HandoffOptions? ParseHandoffOptions(string[] args, out string? error)
+    {
+        error = null;
+        if (args.Length == 0)
+        {
+            error = "Missing handoff subcommand (expected: status, export, import, bindings, or reclaim).";
+            return null;
+        }
+
+        var subcommandRaw = args[0].Trim();
+        HandoffSubcommand subcommand;
+        if (subcommandRaw.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = HandoffSubcommand.Status;
+        }
+        else if (subcommandRaw.Equals("export", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = HandoffSubcommand.Export;
+        }
+        else if (subcommandRaw.Equals("import", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = HandoffSubcommand.Import;
+        }
+        else if (subcommandRaw.Equals("bindings", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = HandoffSubcommand.Bindings;
+        }
+        else if (subcommandRaw.Equals("reclaim", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = HandoffSubcommand.Reclaim;
+        }
+        else
+        {
+            error = $"Unknown handoff subcommand '{subcommandRaw}'. Expected: status, export, import, bindings, or reclaim.";
+            return null;
+        }
+
+        var options = new HandoffOptions { Subcommand = subcommand };
+        for (var i = 1; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            if (string.IsNullOrWhiteSpace(arg))
+            {
+                error = $"Unexpected empty argument for 'handoff {subcommandRaw}'.";
+                return null;
+            }
+
+            if (TryReadValueOption(args, ref i, "--install-dir", out var installDirVal, out var readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.InstallDir = installDirVal;
+            }
+            else if (subcommand == HandoffSubcommand.Export &&
+                     TryReadValueOption(args, ref i, "--output", out var outputVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.OutputPath = outputVal;
+            }
+            else if (subcommand == HandoffSubcommand.Export &&
+                     TryReadValueOption(args, ref i, "--send-to", out var sendToVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.SendToPeer = sendToVal;
+            }
+            else if (subcommand == HandoffSubcommand.Export &&
+                     TryReadValueOption(args, ref i, "--dirty-policy", out var policyVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                if (!TryParseDirtyPolicy(policyVal!, out var policy))
+                {
+                    error = $"Invalid --dirty-policy '{policyVal}'. Expected: include, skip, or abort.";
+                    return null;
+                }
+                options.DirtyPolicy = policy;
+            }
+            else if (subcommand == HandoffSubcommand.Export &&
+                     arg.Equals("--backup-only", StringComparison.OrdinalIgnoreCase))
+            {
+                options.BackupOnly = true;
+            }
+            else if (subcommand == HandoffSubcommand.Import &&
+                     arg.Equals("--from-taildrop", StringComparison.OrdinalIgnoreCase))
+            {
+                options.FromTaildrop = true;
+            }
+            else if (subcommand == HandoffSubcommand.Import &&
+                     arg.Equals("--auto-bind", StringComparison.OrdinalIgnoreCase))
+            {
+                options.AutoBind = true;
+            }
+            else if (subcommand == HandoffSubcommand.Import &&
+                     TryReadValueOption(args, ref i, "--default-repo-root", out var rootVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.DefaultRepoRoot = rootVal;
+            }
+            else if (subcommand == HandoffSubcommand.Import &&
+                     arg.Equals("--force-overwrite-active", StringComparison.OrdinalIgnoreCase))
+            {
+                options.ForceOverwriteActive = true;
+            }
+            else if (subcommand == HandoffSubcommand.Import &&
+                     arg.Equals("--resume", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Resume = true;
+            }
+            else if (subcommand == HandoffSubcommand.Import &&
+                     arg.Equals("--stage", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Stage = true;
+            }
+            else if (subcommand == HandoffSubcommand.Reclaim &&
+                     arg.Equals("--force", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Force = true;
+            }
+            else if (arg.StartsWith('-'))
+            {
+                error = $"Unrecognized option '{arg}' for 'handoff {subcommandRaw}'.";
+                return null;
+            }
+            else if (subcommand == HandoffSubcommand.Import && string.IsNullOrWhiteSpace(options.BundlePath))
+            {
+                options.BundlePath = arg;
+            }
+            else
+            {
+                error = $"Unexpected extra argument '{arg}' for 'handoff {subcommandRaw}'.";
+                return null;
+            }
+        }
+
+        if (subcommand == HandoffSubcommand.Import)
+        {
+            if (options.FromTaildrop && !string.IsNullOrWhiteSpace(options.BundlePath))
+            {
+                error = "Cannot combine a bundle path argument with '--from-taildrop'.";
+                return null;
+            }
+
+            if (!options.FromTaildrop && string.IsNullOrWhiteSpace(options.BundlePath))
+            {
+                error = "Missing bundle path for 'handoff import'. Provide <bundlePath> or '--from-taildrop'.";
+                return null;
+            }
+        }
+
+        return options;
+    }
+
+    private static bool TryReadValueOption(
+        string[] args,
+        ref int index,
+        string flagName,
+        out string? value,
+        out string? error)
+    {
+        value = null;
+        error = null;
+        var arg = args[index].Trim();
+        var prefix = flagName + "=";
+
+        if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var inline = arg[prefix.Length..].Trim();
+            if (string.IsNullOrWhiteSpace(inline))
+            {
+                error = $"Missing value for '{flagName}' option.";
+                return true;
+            }
+
+            value = inline;
+            return true;
+        }
+
+        if (!arg.Equals(flagName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (index + 1 >= args.Length || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].Trim().StartsWith('-'))
+        {
+            error = $"Missing value for '{flagName}' option.";
+            return true;
+        }
+
+        value = args[++index].Trim();
+        return true;
+    }
+
+    private static bool TryParseDirtyPolicy(string raw, out HandoffDirtyTreePolicy policy)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "include":
+            case "includeaspatch":
+                policy = HandoffDirtyTreePolicy.IncludeAsPatch;
+                return true;
+            case "skip":
+            case "committedonly":
+                policy = HandoffDirtyTreePolicy.CommittedOnly;
+                return true;
+            case "abort":
+            case "abortondirty":
+                policy = HandoffDirtyTreePolicy.AbortOnDirty;
+                return true;
+            default:
+                policy = HandoffDirtyTreePolicy.IncludeAsPatch;
+                return false;
+        }
+    }
+
     private static void PrintUsage()
     {
         Console.WriteLine(@"NightCodeForge CLI (ncf) — Deterministic repository preparation & readiness audit
@@ -437,6 +675,7 @@ USAGE:
   ncf skills list                  List embedded NightCodeForge agent skills
   ncf skills show [name]           Display embedded SKILL.md content to standard output
   ncf transcript [path] [options]  Standard analysis of execution transcript(s) for friction, metrics & recommendations
+  ncf handoff <subcommand> [opts]  Sovereign Desktop <-> Laptop handoff (status, export, import, bindings, reclaim)
   ncf --version                    Display version information
   ncf --help                       Display this help message
 
@@ -457,6 +696,13 @@ TRANSCRIPT OPTIONS:
   --verbose, -v                    Display detailed breakdowns including top read files and turn details
   --json                           Output analysis in machine-readable JSON format
   --limit <N>                      Analyze at most the N most recent transcripts (default: 50; 0 for all)
+
+HANDOFF SUBCOMMANDS & OPTIONS:
+  ncf handoff status [--install-dir <path>]
+  ncf handoff bindings [--install-dir <path>]
+  ncf handoff export [--install-dir <path>] [--output <path>] [--send-to <peer>] [--dirty-policy <include|skip|abort>] [--backup-only]
+  ncf handoff import [<bundlePath> | --from-taildrop] [--install-dir <path>] [--auto-bind] [--default-repo-root <path>] [--force-overwrite-active] [--resume] [--stage]
+  ncf handoff reclaim [--install-dir <path>] [--force]
 
 AUDIT EXIT CODES:
   0                                🟢 Healthy — all 5 pillars passed verification

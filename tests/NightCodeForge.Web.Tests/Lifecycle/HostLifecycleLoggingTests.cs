@@ -9,7 +9,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
+using NightCodeForge.Core.Lifecycle;
 using NightCodeForge.Infrastructure.Configuration;
+using NightCodeForge.Infrastructure.Lifecycle;
 using NightCodeForge.Web.Lifecycle;
 using Serilog;
 using Serilog.Core;
@@ -867,6 +869,38 @@ public class HostLifecycleLoggingTests : IDisposable
         HostLifecycleMonitor.ConfigureConsoleWindow(
             () => { },
             () => throw new IOException("Invalid console handle"));
+    }
+
+    [Fact]
+    public void Monitor_RequestPlannedExit_PersistsStoppedCleanlyWithRestartExitCodeAndPreventsFalseCrash()
+    {
+        var store = CreateStateStore(new FakeProcessLivenessChecker(_ => false));
+        var hostInfo = CreateHostInfo();
+        var logger = new CapturingLogger<HostLifecycleMonitor>();
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
+        using var lifetime = new FakeHostApplicationLifetime();
+
+        using var monitor = new HostLifecycleMonitor(
+            store,
+            hostInfo,
+            logger,
+            timeProvider,
+            () => { },
+            _ => { });
+
+        monitor.BeginStartup();
+        monitor.AttachHostLifetime(lifetime, CreateServerMock("http://127.0.0.1:5270"));
+        monitor.RequestPlannedExit(75, HostLifecycleMonitor.TriggerHandoffRestart);
+
+        timeProvider.Advance(TimeSpan.FromSeconds(5));
+        lifetime.TriggerStopping();
+        lifetime.TriggerStopped();
+
+        var assessment = store.InspectPreviousRun(currentProcessId: 99999);
+        Assert.Equal(PreviousInstanceAssessmentKind.StoppedCleanly, assessment.Kind);
+        Assert.NotNull(assessment.PreviousState);
+        Assert.Equal(75, assessment.PreviousState!.ExitCode);
+        Assert.Equal(HostLifecycleMonitor.TriggerHandoffRestart, assessment.PreviousState.ShutdownReason);
     }
 
     private InstanceLifecycleStateStore CreateStateStore(IProcessLivenessChecker livenessChecker)

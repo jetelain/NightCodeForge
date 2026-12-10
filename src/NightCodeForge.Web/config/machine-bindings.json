@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "defaultRepositoryRoot": null,
+  "routingTargetOverride": "None",
+  "workspaces": {
+    "0ac40842-e802-41e1-b931-9b488b17036e": {
+      "repositoryPath": "C:\\Users\\Julien\\AppData\\Local\\Temp\\visual_identity_repo_5efd5279b2bc40a38e0fbc092a9aa8b9",
+      "useWslForContainers": false,
+      "wslDistribution": null,
+      "lastBoundAtUtc": "2026-12-10T16:22:56.0706712+00:00"
+    },
+    "d8e51d3f-20f5-4d67-8131-8c88d858f0f0": {
+      "repositoryPath": "C:\\Users\\Julien\\AppData\\Local\\Temp\\synthetic_settings_7de2914508f74ea6a8229b73a643d8df",
+      "useWslForContainers": false,
+      "wslDistribution": null,
+      "lastBoundAtUtc": "2026-12-10T16:23:46.0664068+00:00"
+    },
+    "2bc3dbcc-ddd8-4485-a4b7-ad6bfd763393": {
+      "repositoryPath": "C:\\Users\\Julien\\AppData\\Local\\Temp\\ncf-e2e-bb0d9806",
+      "useWslForContainers": true,
+      "wslDistribution": "Ubuntu",
+      "lastBoundAtUtc": "2026-12-10T16:23:57.8576327+00:00"
+    }
+  }
+}

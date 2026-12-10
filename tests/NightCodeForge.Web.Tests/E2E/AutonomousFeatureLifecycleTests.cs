@@ -29,6 +29,7 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
         ?? NightCodeForge.Infrastructure.Data.AppDbContext.DefaultE2EWorkspaceIdSeed.ToString();
     private readonly string _tempDbPath = Path.Combine(Path.GetTempPath(), $"nightcodeforge_e2e_{Guid.NewGuid():N}.db");
     private readonly string _tempHangfireDbPath = Path.Combine(Path.GetTempPath(), $"nightcodeforge_e2e_hangfire_{Guid.NewGuid():N}.db");
+    private readonly string _tempContentRoot = Path.Combine(Path.GetTempPath(), $"ncf-e2e-content-{Guid.NewGuid():N}");
 
     public AutonomousFeatureLifecycleTests(ITestOutputHelper output)
     {
@@ -422,9 +423,14 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
         }
 
         var webProj = FindWebProjectPath();
+        var webProjDir = Path.GetDirectoryName(webProj)!;
+        var webRootPath = Path.Combine(webProjDir, "wwwroot");
+        Directory.CreateDirectory(_tempContentRoot);
+        PlaywrightWebHostFixture.CopyAppSettingsToContentRoot(webProjDir, _tempContentRoot);
 
-        var psi = new ProcessStartInfo("dotnet", $"run --project \"{webProj}\" --no-build --urls {_baseUrl}")
+        var psi = new ProcessStartInfo("dotnet", $"run --project \"{webProj}\" --no-build --urls {_baseUrl} --contentRoot \"{_tempContentRoot}\" --webroot \"{webRootPath}\"")
         {
+            WorkingDirectory = _tempContentRoot,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -555,6 +561,10 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
             foreach (var f in Directory.GetFiles(Path.GetTempPath(), $"{hgPrefix}*"))
             {
                 File.Delete(f);
+            }
+            if (Directory.Exists(_tempContentRoot))
+            {
+                Directory.Delete(_tempContentRoot, recursive: true);
             }
         }
         catch { }

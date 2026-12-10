@@ -135,6 +135,13 @@ public sealed class LauncherSupervisor : IDisposable
                 return exitCode;
             }
 
+            if (exitCode == ExitCodeClassifier.ExitCodeRestartRequested)
+            {
+                consecutiveRapidCrashes = 0;
+                _logger.Info($"Server (PID {childPid}) exited with restart-requested code {formattedExit}; restarting immediately with zero backoff.");
+                continue;
+            }
+
             var uptimeText = FormatDuration(uptime);
             if (!config.AutoRestartEnabled)
             {

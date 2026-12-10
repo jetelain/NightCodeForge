@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Launcher;
 using Xunit;
 
@@ -674,6 +675,98 @@ public class LauncherSupervisorTests : IDisposable
         using var brokenStderr = new ThrowingTextWriter(new ObjectDisposedException("stderr"));
         var fullyBrokenLogger = new ConsoleAndFileLauncherLogger(blockedPath, brokenStdout, brokenStderr, timeProvider);
         fullyBrokenLogger.Error("Still safe");
+    }
+
+    [Fact]
+    public void ExitCodeClassifier_AndSystemChildProcessStarter_ExposeRestartCodeAndSupervisionEnv()
+    {
+        Assert.NotEqual(ExitCodeClassifier.ExitCodeSuccess, ExitCodeClassifier.ExitCodeRestartRequested);
+        Assert.NotEqual(ExitCodeClassifier.ExitCodeConfigurationError, ExitCodeClassifier.ExitCodeRestartRequested);
+        Assert.NotEqual(ExitCodeClassifier.ExitCodeLaunchFailure, ExitCodeClassifier.ExitCodeRestartRequested);
+        Assert.False(ExitCodeClassifier.IsIntentionalShutdownExitCode(ExitCodeClassifier.ExitCodeRestartRequested, isWindows: true));
+        Assert.False(ExitCodeClassifier.IsIntentionalShutdownExitCode(ExitCodeClassifier.ExitCodeRestartRequested, isWindows: false));
+
+        var startInfo = SystemChildProcessStarter.CreateStartInfo(
+            Path.Combine(_tempDir, "NightCodeForge.Web.exe"),
+            _tempDir,
+            ["--urls", "http://127.0.0.1:5270"]);
+
+        Assert.Equal(
+            ExitCodeClassifier.SupervisedByLauncherValue,
+            startInfo.Environment[ExitCodeClassifier.SupervisedByLauncherEnvironmentVariable]);
+        Assert.Equal(HandoffConstants.ExitCodeRestartRequested, ExitCodeClassifier.ExitCodeRestartRequested);
+        Assert.Equal(HandoffConstants.SupervisedByLauncherEnvironmentVariable, ExitCodeClassifier.SupervisedByLauncherEnvironmentVariable);
+        Assert.Equal(HandoffConstants.SupervisedByLauncherValue, ExitCodeClassifier.SupervisedByLauncherValue);
+    }
+
+    [Fact]
+    public async Task Supervisor_RestartsImmediatelyWithZeroBackoff_OnRestartRequestedExitCode()
+    {
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var logger = new CapturingLauncherLogger();
+        var starter = new FakeChildProcessStarter(run =>
+            run switch
+            {
+                <= 3 => FakeChildProcessHandle.Completed(1000 + run, ExitCodeClassifier.ExitCodeRestartRequested),
+                _ => FakeChildProcessHandle.Completed(1004, ExitCodeClassifier.ExitCodeSuccess)
+            });
+
+        // Even with AutoRestartEnabled=false, MaxRapidCrashes=1, and a huge RestartDelay,
+        // ExitCodeRestartRequested must restart immediately with zero backoff and without exhausting rapid crashes.
+        var config = CreateConfig(
+            autoRestartEnabled: false,
+            restartDelay: TimeSpan.FromMinutes(10),
+            maxRapidCrashes: 1);
+
+        using var supervisor = new LauncherSupervisor(starter, logger, timeProvider, isWindows: true);
+        var exitCode = await supervisor.RunAsync(config, CancellationToken.None);
+
+        Assert.Equal(ExitCodeClassifier.ExitCodeSuccess, exitCode);
+        Assert.Equal(4, starter.StartCount);
+        Assert.Contains(logger.Entries, e => e.Level == "INF" && e.Message.Contains("restarting immediately with zero backoff", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Supervisor_RestartRequested_ResetsRapidCrashCounter()
+    {
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var logger = new CapturingLauncherLogger();
+        var starter = new FakeChildProcessStarter(run =>
+            run switch
+            {
+                1 => FakeChildProcessHandle.Completed(1101, 1),
+                2 => FakeChildProcessHandle.Completed(1102, ExitCodeClassifier.ExitCodeRestartRequested),
+                3 => FakeChildProcessHandle.Completed(1103, 1),
+                _ => FakeChildProcessHandle.Completed(1104, ExitCodeClassifier.ExitCodeSuccess)
+            });
+
+        var config = CreateConfig(restartDelay: TimeSpan.Zero, maxRapidCrashes: 2);
+        using var supervisor = new LauncherSupervisor(starter, logger, timeProvider, isWindows: true);
+        var exitCode = await supervisor.RunAsync(config, CancellationToken.None);
+
+        Assert.Equal(ExitCodeClassifier.ExitCodeSuccess, exitCode);
+        Assert.Equal(4, starter.StartCount);
+        Assert.DoesNotContain(logger.Entries, e => e.Level == "ERR");
+    }
+
+    [Fact]
+    public async Task Supervisor_RestartRequestedAfterShutdownRequested_DoesNotRestart()
+    {
+        var activeHandle = FakeChildProcessHandle.Pending(pid: 1201);
+        var starter = new FakeChildProcessStarter(_ => activeHandle);
+        var logger = new CapturingLauncherLogger();
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.UtcNow);
+
+        using var supervisor = new LauncherSupervisor(starter, logger, timeProvider, isWindows: true);
+        var runTask = supervisor.RunAsync(CreateConfig(), CancellationToken.None);
+
+        await activeHandle.WaitForAwaiterAsync();
+        supervisor.RequestShutdown("SIGTERM", PosixSignal.SIGTERM);
+        activeHandle.CompleteWithExitCode(ExitCodeClassifier.ExitCodeRestartRequested);
+
+        var exitCode = await runTask;
+        Assert.Equal(ExitCodeClassifier.ExitCodeRestartRequested, exitCode);
+        Assert.Equal(1, starter.StartCount);
     }
 
     private LauncherConfiguration CreateConfig(

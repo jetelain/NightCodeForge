@@ -28,6 +28,15 @@ public static class InstallerConstants
     public const string UninstallManifestFileName = "uninstall-manifest.json";
     public const string UserConfigFileName = "config.json";
     public const string InstallerSubDirectoryName = "installer";
+    public const string HandoffStateFileName = "handoff-state.json";
+    public const string MachineBindingsFileName = "machine-bindings.json";
+    public const string HandoffStagingDirectoryName = ".handoff-staging";
+    public const string ExportsDirectoryName = "exports";
+    public const string HandoffWebPath = "/handoff";
+    public const string HandoffImportWebPath = "/handoff?tab=import";
+    public const string HandoffStateStandby = "Standby";
+    public const string HandoffStateActive = "Active";
+    public const string UiStatusHandoffStandby = "🧳 Standby";
 
     public const string DefaultOllamaRouterEndpoint = "http://localhost:11434";
     public const string OllamaRouterInfoApiPath = "/api/router/info";
@@ -276,7 +285,9 @@ public static class InstallerConstants
             LogsDirectoryName,
             WorkspacesDirectoryName,
             LauncherConfigFileName,
-            InstallerSubDirectoryName);
+            InstallerSubDirectoryName,
+            HandoffStagingDirectoryName,
+            ExportsDirectoryName);
 
     public static readonly IReadOnlyList<string> NightCodeForgeKeepDataItems =
         ImmutableArray.Create(
@@ -284,7 +295,9 @@ public static class InstallerConstants
             DataDirectoryName,
             LogsDirectoryName,
             WorkspacesDirectoryName,
-            LauncherConfigFileName);
+            LauncherConfigFileName,
+            HandoffStagingDirectoryName,
+            ExportsDirectoryName);
 
     public static readonly IReadOnlyList<string> OllamaRouterPreservedItems =
         ImmutableArray.Create(

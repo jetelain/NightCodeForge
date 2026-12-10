@@ -75,6 +75,13 @@
     font-family: var(--font-mono);
 }
 
+.empty-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.85rem;
+}
+
 .hero-launch-btn {
     font-size: 1rem;
     padding: 0.75rem 1.75rem;
@@ -86,4 +93,11 @@
 .hero-launch-btn:hover {
     box-shadow: var(--shadow-glow-indigo-xl);
     transform: translateY(-2px);
+}
+
+.hero-handoff-btn {
+    font-size: 0.95rem;
+    padding: 0.75rem 1.35rem;
+    font-weight: 600;
+    text-decoration: none;
 }

@@ -11,6 +11,7 @@ using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
+using NightCodeForge.Core.Tailscale;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.BackgroundJobs;
 using NightCodeForge.Infrastructure.Data;
@@ -18,6 +19,7 @@ using NightCodeForge.Infrastructure.Data.Repositories;
 using NightCodeForge.Infrastructure.Git;
 using NightCodeForge.Infrastructure.Handoff;
 using NightCodeForge.Infrastructure.Resilience;
+using NightCodeForge.Infrastructure.Tailscale;
 using Pmad.Markitdown;
 
 namespace NightCodeForge.Infrastructure;
@@ -179,6 +181,8 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IHandoffDatabaseApplier, HandoffDatabaseApplier>();
         services.TryAddScoped<HandoffBundleStorageDependencies>();
         services.TryAddScoped<IHandoffBundleEngine, HandoffBundleEngine>();
+        services.TryAddSingleton<ITailscaleCliRunner, TailscaleCliRunner>();
+        services.TryAddScoped<ITaildropTransferService, TaildropTransferService>();
 
         return services;
     }

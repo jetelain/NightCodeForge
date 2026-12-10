@@ -24,9 +24,15 @@ public sealed class UninstallServiceTests : IDisposable
         Directory.CreateDirectory(Path.Combine(installDir, "data"));
         Directory.CreateDirectory(Path.Combine(installDir, "logs"));
         Directory.CreateDirectory(Path.Combine(installDir, "bin"));
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName));
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName));
         Directory.CreateDirectory(installerSubDir);
         File.WriteAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows), "web");
         File.WriteAllText(Path.Combine(installDir, "config", "config.json"), "{}");
+        File.WriteAllText(Path.Combine(installDir, "config", InstallerConstants.MachineBindingsFileName), """{"schemaVersion":1,"workspaces":{}}""");
+        File.WriteAllText(Path.Combine(installDir, "config", InstallerConstants.HandoffStateFileName), """{"state":"Standby"}""");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "handoff-pending-apply.json"), "{}");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName, "backup.ncf-handoff"), "bundle");
         File.WriteAllText(Path.Combine(installDir, "data", "nightcodeforge.db"), "db");
         File.WriteAllText(Path.Combine(installDir, "logs", "app.log"), "log");
         var selfExePath = Path.Combine(installerSubDir, InstallerConstants.InstallerExeWindows);
@@ -64,6 +70,10 @@ public sealed class UninstallServiceTests : IDisposable
         Assert.True(File.Exists(selfExePath));
         Assert.True(File.Exists(nativeDllPath));
         Assert.True(File.Exists(Path.Combine(installDir, "config", "config.json")));
+        Assert.True(File.Exists(Path.Combine(installDir, "config", InstallerConstants.MachineBindingsFileName)));
+        Assert.True(File.Exists(Path.Combine(installDir, "config", InstallerConstants.HandoffStateFileName)));
+        Assert.True(File.Exists(Path.Combine(installDir, InstallerConstants.HandoffStagingDirectoryName, "handoff-pending-apply.json")));
+        Assert.True(File.Exists(Path.Combine(installDir, InstallerConstants.ExportsDirectoryName, "backup.ncf-handoff")));
         Assert.True(File.Exists(Path.Combine(installDir, "data", "nightcodeforge.db")));
         Assert.True(File.Exists(Path.Combine(installDir, "logs", "app.log")));
 

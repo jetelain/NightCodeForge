@@ -35,6 +35,13 @@ public sealed record RouterNodeRoleProfileDto(
     [property: JsonPropertyName("tokensPerSecond")] double TokensPerSecond,
     [property: JsonPropertyName("vramMB")] int? VramMb);
 
+public sealed record HandoffStateDto(
+    [property: JsonPropertyName("state")] string? State,
+    [property: JsonPropertyName("handedOffAtUtc")] DateTimeOffset? HandedOffAtUtc,
+    [property: JsonPropertyName("bundleId")] Guid? BundleId,
+    [property: JsonPropertyName("targetPeerLabel")] string? TargetPeerLabel,
+    [property: JsonPropertyName("sourceMachineName")] string? SourceMachineName);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
@@ -45,6 +52,7 @@ public sealed record RouterNodeRoleProfileDto(
 [JsonSerializable(typeof(UninstallManifest))]
 [JsonSerializable(typeof(RouterInfoProbeDto))]
 [JsonSerializable(typeof(RouterRecommendationsDto))]
+[JsonSerializable(typeof(HandoffStateDto))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(JsonArray))]
 [JsonSerializable(typeof(JsonNode))]

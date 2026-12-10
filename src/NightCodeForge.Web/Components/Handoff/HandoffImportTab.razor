@@ -1,0 +1,756 @@
+@using Microsoft.AspNetCore.Components.Forms
+@using NightCodeForge.Core.Handoff
+@using NightCodeForge.Core.Tailscale
+@using NightCodeForge.Web.Endpoints
+@using NightCodeForge.Web.Services
+@inject IHandoffWebService HandoffWeb
+@inject ToastService ToastService
+@inject IJSRuntime JS
+@implements IDisposable
+
+<div class="handoff-tab-stack" id="handoff-import-tab">
+    @if (_isRestarting)
+    {
+        <div class="handoff-restart-overlay" id="handoff-restarting-overlay" role="status" aria-live="polite">
+            <div class="handoff-restart-card">
+                <div class="handoff-spinner" aria-hidden="true"></div>
+                <h3>Restarting NightCodeForge to Apply Handoff State...</h3>
+                <p>NightCodeForge.Launcher is swapping <code class="font-mono">nightcodeforge.db</code> atomically and bringing this host back online in Active mode.</p>
+            </div>
+        </div>
+    }
+
+    <!-- 1. Bundle Source -->
+    <section class="forge-card handoff-card" id="import-source-card">
+        <div class="handoff-card-header">
+            <div>
+                <h2 class="handoff-card-title">1. Select `.ncf-handoff` Bundle Source</h2>
+                <p class="handoff-card-subtitle">Upload a bundle file, enter a local file path, or pull pending bundles from Taildrop.</p>
+            </div>
+            <button type="button"
+                    class="forge-btn forge-btn-secondary forge-btn-sm"
+                    id="import-scan-taildrop-btn"
+                    disabled="@_isBusy"
+                    @onclick="ScanTaildropAsync">
+                @(_isScanningTaildrop ? "Scanning Taildrop..." : "📡 Scan Taildrop Incoming")
+            </button>
+        </div>
+
+        <div class="import-source-grid">
+            <div class="form-group">
+                <label class="form-label" for="import-bundle-path-input">Local Bundle Path</label>
+                <div class="path-inspect-row">
+                    <input type="text"
+                           id="import-bundle-path-input"
+                           class="forge-input"
+                           placeholder="/path/to/handoff-bundle.ncf-handoff"
+                           @bind="_bundlePathInput"
+                           @bind:event="oninput" />
+                    <button type="button"
+                            class="forge-btn forge-btn-primary forge-btn-sm"
+                            id="import-inspect-path-btn"
+                            disabled="@(_isBusy || string.IsNullOrWhiteSpace(_bundlePathInput))"
+                            @onclick="InspectInputPathAsync">
+                        Inspect Bundle
+                    </button>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="import-file-upload">Or Upload `.ncf-handoff` Archive</label>
+                <InputFile id="import-file-upload"
+                           class="forge-input"
+                           accept=".ncf-handoff,.zip"
+                           OnChange="HandleFileUploadAsync" />
+            </div>
+        </div>
+
+        @if (_taildropError is not null)
+        {
+            <div class="handoff-warning-box" id="import-taildrop-warning">@_taildropError</div>
+        }
+
+        @if (_taildropBundles.Count > 0)
+        {
+            <div class="taildrop-incoming-list" id="import-taildrop-results">
+                @foreach (var item in _taildropBundles)
+                {
+                    <div class="taildrop-incoming-item">
+                        <div>
+                            <strong class="font-mono">@item.FileName</strong>
+                            @if (item.Manifest is not null)
+                            {
+                                <span class="taildrop-meta">
+                                    from @item.Manifest.SourceMachineName (@item.Manifest.Workspaces.Count workspace(s), @item.Manifest.CreatedAtUtc.LocalDateTime.ToString("g"))
+                                </span>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(item.InspectionError))
+                            {
+                                <span class="taildrop-error-meta">Invalid: @item.InspectionError</span>
+                            }
+                        </div>
+                        <button type="button"
+                                class="forge-btn forge-btn-secondary forge-btn-sm"
+                                disabled="@(_isBusy || item.Manifest is null)"
+                                @onclick="() => SelectAndInspectBundleAsync(item.FilePath)">
+                            Select
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_errorMessage))
+        {
+            <div class="handoff-error-box" id="import-error-banner">@_errorMessage</div>
+        }
+    </section>
+
+    @if (_planSnapshot is not null)
+    {
+        var manifest = _planSnapshot.Plan.Manifest;
+        var classification = _planSnapshot.Plan.DatabaseClassification;
+
+        <!-- 2. Target DB Classification & Manifest Preview -->
+        <section class="forge-card handoff-card" id="import-preview-card">
+            <div class="handoff-card-header">
+                <div>
+                    <h2 class="handoff-card-title">2. Manifest Preview &amp; Target Database Classification</h2>
+                    <p class="handoff-card-subtitle">Verify source provenance, EF Core schema parity, and target instance state.</p>
+                </div>
+                @if (_planSnapshot.Plan.IsSchemaCompatible)
+                {
+                    <span class="forge-badge badge-emerald" id="import-schema-badge">Schema Compatible</span>
+                }
+                else
+                {
+                    <span class="forge-badge badge-crimson" id="import-schema-badge">Schema Upgrade Required</span>
+                }
+            </div>
+
+            <div class="manifest-meta-grid">
+                <div><span class="meta-label">Source Machine:</span> <strong>@manifest.SourceMachineName</strong></div>
+                <div><span class="meta-label">Exported At:</span> <span>@manifest.CreatedAtUtc.LocalDateTime.ToString("g")</span></div>
+                <div><span class="meta-label">NCF Version:</span> <span class="font-mono">@manifest.ApplicationVersion</span></div>
+                <div><span class="meta-label">Workspaces:</span> <span class="font-mono">@manifest.Workspaces.Count</span></div>
+                <div><span class="meta-label">Dirty Patches:</span> <span>@(manifest.Workspaces.Any(w => w.HasDirtyPatch) ? "Included" : "None")</span></div>
+                <div><span class="meta-label">Migration ID:</span> <code class="font-mono">@manifest.LatestEfMigrationId</code></div>
+            </div>
+
+            @if (!_planSnapshot.Plan.IsSchemaCompatible)
+            {
+                <div class="handoff-error-box" id="import-schema-mismatch-guidance">
+                    <strong>Version Parity Required:</strong> @_planSnapshot.Plan.SchemaCompatibilityError
+                    <div class="schema-upgrade-hint">
+                        Open the <strong>NightCodeForge Installer Maintenance Hub</strong> and click
+                        <strong>"⬆️ Upgrade All Components"</strong> so Desktop and Laptop run matching releases before importing.
+                    </div>
+                </div>
+            }
+
+            @if (classification.State is TargetDatabaseState.NoDatabase or TargetDatabaseState.FreshEmptyDatabase)
+            {
+                <div class="classification-banner banner-fresh" id="import-classification-banner">
+                    <strong>✨ Fresh / Empty Instance — Ready for Initial Handoff</strong>
+                    <span>Zero existing workspaces or tasks will be overwritten.</span>
+                </div>
+            }
+            else if (classification.OwnershipState == InstanceOwnershipState.Standby)
+            {
+                <div class="classification-banner banner-standby" id="import-classification-banner">
+                    <strong>🧳 Standby Return Handoff</strong>
+                    <span>Returning ownership to this Standby machine (@classification.WorkspaceCount existing workspace(s), @classification.TaskCount task(s)).</span>
+                </div>
+            }
+            else
+            {
+                <div class="classification-banner banner-active-warning" id="import-classification-banner">
+                    <div>
+                        <strong>⚠️ Active Non-Empty Instance Warning</strong>
+                        <span>
+                            This Active instance already contains @classification.WorkspaceCount workspace(s) and @classification.TaskCount task(s).
+                            Importing will replace <code class="font-mono">nightcodeforge.db</code> (a <code class="font-mono">.pre-handoff-*.bak</code> backup is created automatically).
+                        </span>
+                    </div>
+                    <label class="overwrite-confirm-check">
+                        <input type="checkbox" id="import-confirm-overwrite-checkbox" @bind="_confirmOverwriteActive" />
+                        <span>I confirm overwriting this Active non-empty database (@classification.WorkspaceCount workspace(s), @classification.TaskCount task(s)).</span>
+                    </label>
+                </div>
+            }
+        </section>
+
+        <!-- 3. Workspace Binding Mapper & Bulk Auto-Bind -->
+        <section class="forge-card handoff-card" id="import-bindings-card">
+            <div class="handoff-card-header">
+                <div>
+                    <h2 class="handoff-card-title">3. Machine-Local Workspace Bindings</h2>
+                    <p class="handoff-card-subtitle">Map every workspace UID to a local repository path and WSL2 distribution on this machine.</p>
+                </div>
+            </div>
+
+            <div class="autobind-toolbar">
+                <div class="form-group autobind-root-group">
+                    <label class="form-label" for="import-default-repo-root">Default Repositories Root (for new/missing repos)</label>
+                    <input type="text"
+                           id="import-default-repo-root"
+                           class="forge-input"
+                           placeholder="C:\Users\...\source\repos or /home/.../repos"
+                           @bind="_defaultRepoRoot" />
+                </div>
+                <button type="button"
+                        class="forge-btn forge-btn-secondary"
+                        id="import-autobind-all-btn"
+                        disabled="@_isBusy"
+                        @onclick="AutoBindAllAsync">
+                    🪄 Auto-Bind All
+                </button>
+                <button type="button"
+                        class="forge-btn forge-btn-outline"
+                        id="import-revalidate-bindings-btn"
+                        disabled="@(_isBusy || _editableBindings.Count == 0)"
+                        @onclick="RevalidateBindingsAsync">
+                    🔍 Re-validate
+                </button>
+            </div>
+
+            @if (_editableBindings.Count == 0)
+            {
+                <p class="handoff-empty-note">This bundle contains 0 workspaces.</p>
+            }
+            else
+            {
+                <div class="binding-rows">
+                    @foreach (var row in _editableBindings)
+                    {
+                        var repoInputId = $"import-repo-path-{row.WorkspaceUid:N}";
+                        var wslInputId = $"import-wsl-distro-{row.WorkspaceUid:N}";
+                        <div class="binding-row-card" data-workspace-uid="@row.WorkspaceUid">
+                            <div class="binding-row-head">
+                                <div>
+                                    <strong>@row.WorkspaceName</strong>
+                                    <span class="font-mono binding-uid">(@row.WorkspaceUid)</span>
+                                </div>
+                                <div class="binding-badges">
+                                    <span class="forge-badge @GetBindingBadgeClass(row.ResolutionKind)">
+                                        @FormatResolutionKind(row.ResolutionKind)
+                                    </span>
+                                    @if (row.TargetHasDirtyChanges)
+                                    {
+                                        <span class="forge-badge badge-amber">Target Repo Dirty (@row.TargetUncommittedCount)</span>
+                                    }
+                                </div>
+                            </div>
+
+                            <div class="binding-fields-grid">
+                                <div class="form-group">
+                                    <label class="form-label" for="@repoInputId">Local Repository Path</label>
+                                    <input type="text"
+                                           id="@repoInputId"
+                                           class="forge-input"
+                                           value="@row.RepositoryPath"
+                                           @oninput="e => OnRepositoryPathInput(row, e.Value?.ToString())"
+                                           @onblur="() => OnRepositoryPathBlurAsync(row)" />
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label" for="@wslInputId">WSL2 Distribution</label>
+                                    <input type="text"
+                                           id="@wslInputId"
+                                           class="forge-input"
+                                           placeholder="Ubuntu (optional)"
+                                           disabled="@(!row.UseWslForContainers)"
+                                           value="@row.WslDistribution"
+                                           @oninput="e => OnWslDistributionInput(row, e.Value?.ToString())" />
+                                </div>
+                                <label class="wsl-toggle-check">
+                                    <input type="checkbox"
+                                           checked="@row.UseWslForContainers"
+                                           @onchange="e => OnUseWslChanged(row, e.Value is bool b && b)" />
+                                    <span>Use WSL2 for containers</span>
+                                </label>
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(row.ErrorMessage))
+                            {
+                                <div class="binding-row-error">@row.ErrorMessage</div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (manifest.HasLocalRoutingProfiles)
+            {
+                <div class="routing-override-box" id="import-routing-override-notice">
+                    <div>
+                        <strong>🎛️ Local Inference Routing Notice</strong>
+                        <p>
+                            This bundle contains agent profiles configured for <code class="font-mono">Local</code> routing.
+                            You can map <code class="font-mono">Local</code> profiles to <code class="font-mono">Remote</code> on this machine via
+                            <code class="font-mono">config/machine-bindings.json</code> without editing the database.
+                        </p>
+                    </div>
+                    <select id="import-routing-override-select" class="forge-select" @bind="_selectedRoutingOverride">
+                        <option value="@MachineRoutingTargetOverride.None">Keep bundle routing (None)</option>
+                        <option value="@MachineRoutingTargetOverride.RemapLocalToRemote">Map Local profiles to Remote on this machine</option>
+                        <option value="@MachineRoutingTargetOverride.ForceRemote">Force all profiles to Remote on this machine</option>
+                        <option value="@MachineRoutingTargetOverride.ForceAuto">Force all profiles to Auto on this machine</option>
+                    </select>
+                </div>
+            }
+        </section>
+
+        <!-- 4. Import Options & Execute -->
+        <section class="forge-card handoff-card" id="import-execute-card">
+            <div class="handoff-card-header">
+                <div>
+                    <h2 class="handoff-card-title">4. Takeover Options &amp; Swap</h2>
+                    <p class="handoff-card-subtitle">
+                        @(HandoffWeb.IsSupervisedByLauncher
+                            ? "Running under NightCodeForge.Launcher: database swap and restart happen automatically."
+                            : "Running unsupervised: staging completes now and swaps automatically on next restart.")
+                    </p>
+                </div>
+            </div>
+
+            <div class="import-options-list">
+                <label class="import-option-check">
+                    <input type="checkbox" id="import-keep-paused-checkbox" @bind="_keepPausedAfterImport" />
+                    <span>Keep operations paused after takeover (recommended so you can verify readiness checks first)</span>
+                </label>
+
+                @if (_editableBindings.Any(b => b.TargetHasDirtyChanges))
+                {
+                    <label class="import-option-check">
+                        <input type="checkbox" id="import-allow-dirty-target-checkbox" @bind="_allowDirtyTargetOverwrite" />
+                        <span>Allow restoring over target repositories with uncommitted local changes</span>
+                    </label>
+                }
+            </div>
+
+            @if (_manualRestartPrompt is not null)
+            {
+                <div class="handoff-warning-box" id="import-manual-restart-banner">
+                    <strong>Manual Restart Required:</strong> @_manualRestartPrompt
+                </div>
+            }
+
+            <div class="export-submit-row">
+                <button type="button"
+                        class="forge-btn forge-btn-primary"
+                        id="import-execute-btn"
+                        disabled="@(!CanExecuteImport)"
+                        @onclick="ExecuteImportAsync">
+                    @(_isExecuting ? "Staging & Restoring Workspaces..." : (HandoffWeb.IsSupervisedByLauncher ? "🚀 Import & Restart NightCodeForge" : "📦 Stage Import for Next Boot"))
+                </button>
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    private const long MaxUploadSizeBytes = 1024L * 1024L * 1024L;
+    private const string WaitForRestartJsFunction = "NightCodeForge.waitForRestartAndReload";
+    private const string HealthEndpointUrl = $"{HandoffEndpoints.RoutePrefix}/health";
+    private const string RestartTargetUrl = "/";
+
+    private readonly CancellationTokenSource _cts = new();
+    private string _bundlePathInput = string.Empty;
+    private string _defaultRepoRoot = string.Empty;
+    private bool _confirmOverwriteActive;
+    private bool _keepPausedAfterImport = true;
+    private bool _allowDirtyTargetOverwrite;
+    private MachineRoutingTargetOverride _selectedRoutingOverride = MachineRoutingTargetOverride.None;
+
+    private HandoffImportPlanSnapshot? _planSnapshot;
+    private readonly List<EditableWorkspaceBindingRow> _editableBindings = [];
+    private IReadOnlyList<TaildropReceivedBundle> _taildropBundles = [];
+    private string? _taildropError;
+    private string? _errorMessage;
+    private string? _manualRestartPrompt;
+
+    private bool _isInspecting;
+    private bool _isScanningTaildrop;
+    private bool _isExecuting;
+    private bool _isRestarting;
+    private bool _disposed;
+
+    private bool _isBusy => _isInspecting || _isScanningTaildrop || _isExecuting || _isRestarting;
+
+    private bool CanExecuteImport =>
+        !_isBusy &&
+        _planSnapshot is not null &&
+        _planSnapshot.Plan.IsSchemaCompatible &&
+        (!_planSnapshot.Plan.DatabaseClassification.RequiresOverwriteConfirmation || _confirmOverwriteActive) &&
+        _editableBindings.All(b => !string.IsNullOrWhiteSpace(b.RepositoryPath));
+
+    private async Task InspectInputPathAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_bundlePathInput))
+        {
+            return;
+        }
+
+        await SelectAndInspectBundleAsync(_bundlePathInput.Trim());
+    }
+
+    private async Task HandleFileUploadAsync(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        _isInspecting = true;
+        try
+        {
+            var file = e.File;
+            await using var stream = file.OpenReadStream(MaxUploadSizeBytes, _cts.Token);
+            var savedPath = await HandoffWeb.SaveUploadedBundleAsync(stream, file.Name, _cts.Token);
+            _bundlePathInput = savedPath;
+            await LoadPlanCoreAsync(savedPath, autoBind: false);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed during upload.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+            _planSnapshot = null;
+            _editableBindings.Clear();
+            ToastService.Show("Upload Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isInspecting = false;
+        }
+    }
+
+    private async Task ScanTaildropAsync()
+    {
+        _isScanningTaildrop = true;
+        _taildropError = null;
+        try
+        {
+            _taildropBundles = await HandoffWeb.ScanTaildropIncomingAsync(_cts.Token);
+            if (_taildropBundles.Count == 0)
+            {
+                _taildropError = "No pending .ncf-handoff bundles were received from Taildrop.";
+            }
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed during Taildrop scan.
+        }
+        catch (Exception ex)
+        {
+            _taildropError = ex.Message;
+        }
+        finally
+        {
+            _isScanningTaildrop = false;
+        }
+    }
+
+    private async Task SelectAndInspectBundleAsync(string bundlePath)
+    {
+        _bundlePathInput = bundlePath;
+        _isInspecting = true;
+        _errorMessage = null;
+        try
+        {
+            await LoadPlanCoreAsync(bundlePath, autoBind: false);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed during inspection.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+            _planSnapshot = null;
+            _editableBindings.Clear();
+        }
+        finally
+        {
+            _isInspecting = false;
+        }
+    }
+
+    private async Task AutoBindAllAsync()
+    {
+        if (_planSnapshot is null)
+        {
+            return;
+        }
+
+        _isInspecting = true;
+        _errorMessage = null;
+        try
+        {
+            var manualOverrides = BuildExplicitBindingsDictionary(onlyManuallyEdited: true);
+            await LoadPlanCoreAsync(
+                _planSnapshot.BundlePath,
+                autoBind: true,
+                explicitBindings: manualOverrides.Count > 0 ? manualOverrides : null,
+                preserveRoutingOverride: true,
+                resetDirtyConsent: false);
+            ToastService.Show("Auto-Bind Complete", "Resolved workspace bindings using local discovery and default root.", ToastLevel.Info);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed during auto-bind.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isInspecting = false;
+        }
+    }
+
+    private async Task RevalidateBindingsAsync()
+    {
+        if (_planSnapshot is null)
+        {
+            return;
+        }
+
+        _isInspecting = true;
+        _errorMessage = null;
+        try
+        {
+            var explicitBindings = BuildExplicitBindingsDictionary(onlyManuallyEdited: false);
+            await LoadPlanCoreAsync(
+                _planSnapshot.BundlePath,
+                autoBind: false,
+                explicitBindings: explicitBindings.Count > 0 ? explicitBindings : null,
+                preserveRoutingOverride: true,
+                resetDirtyConsent: false);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed during re-validation.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isInspecting = false;
+        }
+    }
+
+    private async Task LoadPlanCoreAsync(
+        string bundlePath,
+        bool autoBind,
+        IReadOnlyDictionary<Guid, WorkspaceMachineBinding>? explicitBindings = null,
+        bool preserveRoutingOverride = false,
+        bool resetDirtyConsent = true)
+    {
+        _manualRestartPrompt = null;
+        _confirmOverwriteActive = false;
+        if (resetDirtyConsent)
+        {
+            _allowDirtyTargetOverwrite = false;
+        }
+
+        var snapshot = await HandoffWeb.PlanImportAsync(
+            bundlePath,
+            string.IsNullOrWhiteSpace(_defaultRepoRoot) ? null : _defaultRepoRoot.Trim(),
+            autoBind,
+            explicitBindings,
+            _cts.Token);
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        var previouslyEditedUids = _editableBindings
+            .Where(b => b.IsManuallyEdited)
+            .Select(b => b.WorkspaceUid)
+            .ToHashSet();
+
+        _planSnapshot = snapshot;
+        if (string.IsNullOrWhiteSpace(_defaultRepoRoot) && !string.IsNullOrWhiteSpace(snapshot.CurrentBindings.DefaultRepositoryRoot))
+        {
+            _defaultRepoRoot = snapshot.CurrentBindings.DefaultRepositoryRoot;
+        }
+
+        if (!preserveRoutingOverride)
+        {
+            _selectedRoutingOverride = snapshot.CurrentBindings.RoutingTargetOverride;
+        }
+
+        _editableBindings.Clear();
+        foreach (var row in snapshot.WorkspaceRows)
+        {
+            _editableBindings.Add(new EditableWorkspaceBindingRow
+            {
+                WorkspaceUid = row.ManifestWorkspace.Uid,
+                WorkspaceName = row.ManifestWorkspace.Name,
+                ResolutionKind = row.BindingPlan.ResolutionKind,
+                RepositoryPath = row.RepositoryPathInput,
+                UseWslForContainers = row.UseWslForContainers,
+                WslDistribution = row.WslDistribution ?? string.Empty,
+                TargetHasDirtyChanges = row.TargetHasDirtyChanges,
+                TargetUncommittedCount = row.TargetUncommittedCount,
+                ErrorMessage = row.BindingPlan.ErrorMessage,
+                IsManuallyEdited = previouslyEditedUids.Contains(row.ManifestWorkspace.Uid) &&
+                                   row.BindingPlan.ResolutionKind == HandoffWorkspaceBindingResolutionKind.ManualOverride
+            });
+        }
+    }
+
+    private async Task ExecuteImportAsync()
+    {
+        if (!CanExecuteImport || _planSnapshot is null)
+        {
+            return;
+        }
+
+        _isExecuting = true;
+        _errorMessage = null;
+        _manualRestartPrompt = null;
+        try
+        {
+            var bindingMap = BuildExplicitBindingsDictionary(onlyManuallyEdited: false);
+
+            var result = await HandoffWeb.ExecuteImportAsync(
+                new HandoffWebImportRequest(
+                    BundlePath: _planSnapshot.BundlePath,
+                    DefaultRepositoryRoot: string.IsNullOrWhiteSpace(_defaultRepoRoot) ? null : _defaultRepoRoot.Trim(),
+                    AutoBindUsingDiscovery: true,
+                    WorkspaceBindings: bindingMap,
+                    AllowOverwriteActiveNonEmpty: _confirmOverwriteActive,
+                    AllowDirtyTargetOverwrite: _allowDirtyTargetOverwrite,
+                    KeepPausedAfterImport: _keepPausedAfterImport,
+                    RequestedRoutingTargetOverride: _planSnapshot.Plan.Manifest.HasLocalRoutingProfiles
+                        ? _selectedRoutingOverride
+                        : null),
+                _cts.Token);
+
+            if (result.RestartOutcome == HandoffImportRestartOutcome.SupervisedAutoRestart)
+            {
+                _isRestarting = true;
+                StateHasChanged();
+                try
+                {
+                    await JS.InvokeVoidAsync(
+                        WaitForRestartJsFunction,
+                        HealthEndpointUrl,
+                        RestartTargetUrl,
+                        result.CurrentBootId);
+                }
+                catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException)
+                {
+                    // Expected when NightCodeForge.Web terminates the SignalR circuit during supervised restart-swap.
+                }
+                catch (Exception)
+                {
+                    _isRestarting = false;
+                    throw;
+                }
+            }
+            else
+            {
+                _manualRestartPrompt =
+                    $"Staging completed (marker: {result.StagedMarkerPath}). Restart NightCodeForge now to apply the imported database automatically.";
+                ToastService.Show("Import Staged", "Restart NightCodeForge to complete the database swap.", ToastLevel.Success);
+            }
+        }
+        catch (OperationCanceledException) when (_disposed && !_isRestarting)
+        {
+            // Component disposed before import completed.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+            ToastService.Show("Import Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isExecuting = false;
+        }
+    }
+
+    private Dictionary<Guid, WorkspaceMachineBinding> BuildExplicitBindingsDictionary(bool onlyManuallyEdited)
+    {
+        return _editableBindings
+            .Where(b => (!onlyManuallyEdited || b.IsManuallyEdited) && !string.IsNullOrWhiteSpace(b.RepositoryPath))
+            .ToDictionary(
+                b => b.WorkspaceUid,
+                b => new WorkspaceMachineBinding
+                {
+                    RepositoryPath = b.RepositoryPath.Trim(),
+                    UseWslForContainers = b.UseWslForContainers,
+                    WslDistribution = string.IsNullOrWhiteSpace(b.WslDistribution) ? null : b.WslDistribution.Trim()
+                });
+    }
+
+    private static void OnRepositoryPathInput(EditableWorkspaceBindingRow row, string? value)
+    {
+        row.RepositoryPath = value ?? string.Empty;
+        row.IsManuallyEdited = true;
+    }
+
+    private async Task OnRepositoryPathBlurAsync(EditableWorkspaceBindingRow row)
+    {
+        if (row.IsManuallyEdited && _planSnapshot is not null && !string.IsNullOrWhiteSpace(row.RepositoryPath) && !_isBusy)
+        {
+            await RevalidateBindingsAsync();
+        }
+    }
+
+    private static void OnWslDistributionInput(EditableWorkspaceBindingRow row, string? value)
+    {
+        row.WslDistribution = value ?? string.Empty;
+        row.IsManuallyEdited = true;
+    }
+
+    private static void OnUseWslChanged(EditableWorkspaceBindingRow row, bool enabled)
+    {
+        row.UseWslForContainers = enabled;
+        row.IsManuallyEdited = true;
+    }
+
+    private static string GetBindingBadgeClass(HandoffWorkspaceBindingResolutionKind kind) => kind switch
+    {
+        HandoffWorkspaceBindingResolutionKind.ExistingBinding => "badge-emerald",
+        HandoffWorkspaceBindingResolutionKind.AutoMatchedLocalRepository => "badge-emerald",
+        HandoffWorkspaceBindingResolutionKind.CreateAndCloneFromBundle => "badge-indigo",
+        HandoffWorkspaceBindingResolutionKind.ManualOverride => "badge-indigo",
+        _ => "badge-crimson"
+    };
+
+    private static string FormatResolutionKind(HandoffWorkspaceBindingResolutionKind kind) => kind switch
+    {
+        HandoffWorkspaceBindingResolutionKind.ExistingBinding => "Ready (Saved Binding)",
+        HandoffWorkspaceBindingResolutionKind.AutoMatchedLocalRepository => "Ready (Auto-Matched)",
+        HandoffWorkspaceBindingResolutionKind.CreateAndCloneFromBundle => "Create & Clone from Bundle",
+        HandoffWorkspaceBindingResolutionKind.ManualOverride => "Manual Override",
+        _ => "Unresolved"
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+
+    private sealed class EditableWorkspaceBindingRow
+    {
+        public Guid WorkspaceUid { get; init; }
+        public string WorkspaceName { get; init; } = string.Empty;
+        public HandoffWorkspaceBindingResolutionKind ResolutionKind { get; init; }
+        public string RepositoryPath { get; set; } = string.Empty;
+        public bool UseWslForContainers { get; set; }
+        public string WslDistribution { get; set; } = string.Empty;
+        public bool TargetHasDirtyChanges { get; init; }
+        public int TargetUncommittedCount { get; init; }
+        public string? ErrorMessage { get; init; }
+        public bool IsManuallyEdited { get; set; }
+    }
+}

@@ -62,10 +62,13 @@
               BorderThickness="1">
         <StackPanel Spacing="10">
           <TextBlock Text="Launch Applications" FontSize="14" FontWeight="SemiBold" />
-          <StackPanel Orientation="Horizontal" Spacing="10">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="8">
             <Button Content="Launch NightCodeForge Web"
                     Classes="Primary"
                     Command="{Binding LaunchNightCodeForgeWebCommand}"
+                    IsEnabled="{Binding !IsBusy}" />
+            <Button Content="🧳 Launch &amp; Import Handoff Bundle"
+                    Command="{Binding LaunchNightCodeForgeWebAndImportHandoffCommand}"
                     IsEnabled="{Binding !IsBusy}" />
             <Button Content="Launch NightCode Assay"
                     Command="{Binding LaunchNightCodeAssayCommand}"
@@ -73,7 +76,7 @@
             <Button Content="Open Maintenance Hub"
                     Command="{Binding OpenMaintenanceHubCommand}"
                     IsEnabled="{Binding !IsBusy}" />
-          </StackPanel>
+          </WrapPanel>
         </StackPanel>
       </Border>
 

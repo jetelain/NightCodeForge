@@ -8,6 +8,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Tailscale;
+using NightCodeForge.Infrastructure.Tailscale;
 using NightCodeForge.Web.Tailscale;
 
 namespace NightCodeForge.Web.Tests;
@@ -42,7 +45,8 @@ public class TailscaleServeTests
         string[] addresses,
         string? urlsConfig = null,
         Action<Action<TailscaleOptions, string?>>? registerOnChange = null,
-        Func<TailscaleOptions>? currentValueProvider = null)
+        Func<TailscaleOptions>? currentValueProvider = null,
+        IInstanceOwnershipStore? ownershipStore = null)
     {
         var features = new FeatureCollection();
         var feature = new Mock<IServerAddressesFeature>();
@@ -69,6 +73,7 @@ public class TailscaleServeTests
 
         return new TailscaleServeHostedService(
             monitor.Object, server.Object, config, lifetime.Object, cli,
+            ownershipStore ?? StaticActiveInstanceOwnershipStore.Instance,
             NullLogger<TailscaleServeHostedService>.Instance);
     }
 
@@ -522,6 +527,135 @@ public class TailscaleServeTests
         Assert.Contains("<svg", svg, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("</svg>", svg, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("viewBox", svg, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StandbyOwnership_TearsDownActiveRoute_SuppressesStartupAndReload_AndReappliesOnReturnToActive()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ncf_ts_standby_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var ownershipStore = new NightCodeForge.Infrastructure.Handoff.FileInstanceOwnershipStore(tempDir);
+            var cli = new FakeCli();
+            Action<TailscaleOptions, string?>? changeCallback = null;
+            var options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443, Advertise = true };
+
+            var features = new FeatureCollection();
+            var feature = new Mock<IServerAddressesFeature>();
+            feature.SetupGet(f => f.Addresses).Returns(["http://127.0.0.1:5270"]);
+            features.Set(feature.Object);
+            var server = new Mock<IServer>();
+            server.SetupGet(s => s.Features).Returns(features);
+
+            var monitor = new Mock<IOptionsMonitor<TailscaleOptions>>();
+            monitor.SetupGet(m => m.CurrentValue).Returns(() => options);
+            monitor.Setup(m => m.OnChange(It.IsAny<Action<TailscaleOptions, string?>>()))
+                .Callback<Action<TailscaleOptions, string?>>(cb => changeCallback = cb)
+                .Returns(Mock.Of<IDisposable>());
+
+            var config = new ConfigurationBuilder().Build();
+            using var startedCts = new CancellationTokenSource();
+            using var stoppingCts = new CancellationTokenSource();
+            var lifetime = new Mock<IHostApplicationLifetime>();
+            lifetime.SetupGet(l => l.ApplicationStarted).Returns(startedCts.Token);
+            lifetime.SetupGet(l => l.ApplicationStopping).Returns(stoppingCts.Token);
+
+            using var svc = new TailscaleServeHostedService(
+                monitor.Object,
+                server.Object,
+                config,
+                lifetime.Object,
+                cli,
+                ownershipStore,
+                NullLogger<TailscaleServeHostedService>.Instance);
+
+            await svc.StartAsync(CancellationToken.None);
+            startedCts.Cancel();
+            await WaitUntilAsync(() => cli.Calls.Contains("serve advertise svc:ncf"), TimeSpan.FromSeconds(5));
+            Assert.True(options.AutoServe);
+
+            // Transition to Standby -> must drain/clear/reset without mutating TailscaleOptions.AutoServe
+            cli.Calls.Clear();
+            var standbyRecord = ownershipStore.TransitionToStandby(Guid.NewGuid(), DateTimeOffset.UtcNow, "laptop", "desktop");
+            await svc.HandleOwnershipChangedAsync(standbyRecord);
+            Assert.Contains("serve drain svc:ncf", cli.Calls);
+            Assert.Contains("serve clear svc:ncf", cli.Calls);
+            Assert.Contains("serve reset", cli.Calls);
+            Assert.True(options.AutoServe);
+
+            // Reload while in Standby -> suppressed
+            cli.Calls.Clear();
+            changeCallback?.Invoke(options, Options.DefaultName);
+            await svc.ApplyConfigurationAsync(CancellationToken.None);
+            Assert.Empty(cli.Calls);
+
+            // Return to Active -> re-applies configured route
+            var activeRecord = ownershipStore.ReclaimOwnership();
+            await svc.HandleOwnershipChangedAsync(activeRecord);
+            Assert.Contains("serve --service=svc:ncf --https=443 127.0.0.1:5270", cli.Calls);
+            Assert.Contains("serve advertise svc:ncf", cli.Calls);
+
+            // Subsequent Active notification while route is already active -> must NOT tear down and re-apply
+            cli.Calls.Clear();
+            await svc.HandleOwnershipChangedAsync(activeRecord);
+            Assert.Empty(cli.Calls);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenShutdownTokenIsAlreadyCanceled_CompletesWithoutThrowing()
+    {
+        var cli = new FakeCli();
+        var options = new TailscaleOptions { AutoServe = false };
+        var monitor = new Mock<IOptionsMonitor<TailscaleOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(options);
+        monitor.Setup(m => m.OnChange(It.IsAny<Action<TailscaleOptions, string?>>()))
+            .Returns(Mock.Of<IDisposable>());
+
+        var server = new Mock<IServer>();
+        server.SetupGet(s => s.Features).Returns(new FeatureCollection());
+        using var startedCts = new CancellationTokenSource();
+        using var stoppingCts = new CancellationTokenSource();
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        lifetime.SetupGet(l => l.ApplicationStarted).Returns(startedCts.Token);
+        lifetime.SetupGet(l => l.ApplicationStopping).Returns(stoppingCts.Token);
+
+        using var svc = new TailscaleServeHostedService(
+            monitor.Object,
+            server.Object,
+            new ConfigurationBuilder().Build(),
+            lifetime.Object,
+            cli,
+            NightCodeForge.Core.Handoff.StaticActiveInstanceOwnershipStore.Instance,
+            NullLogger<TailscaleServeHostedService>.Instance);
+
+        await svc.StartAsync(CancellationToken.None);
+
+        using var alreadyCanceled = new CancellationTokenSource();
+        alreadyCanceled.Cancel();
+
+        await svc.StopAsync(alreadyCanceled.Token);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            if (condition())
+            {
+                return;
+            }
+            await Task.Delay(25);
+        }
     }
 }
 

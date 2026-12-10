@@ -281,6 +281,13 @@ public sealed class HandoffGitWorkspaceEngine
     {
         var agentWorkspaceRoot = _pathResolver.GetAgentWorkspaceRootPath(workspaceId);
         var hostWorkspaceRoot = TryToHostPath(agentWorkspaceRoot, binding.WslDistribution);
+        if (!wsManifest.HasCloneGitBundle &&
+            !binding.UseWslForContainers &&
+            (string.IsNullOrWhiteSpace(hostWorkspaceRoot) || !Directory.Exists(hostWorkspaceRoot)))
+        {
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(hostWorkspaceRoot))
         {
             throw new HandoffBindingException($"Could not resolve host workspace root for '{agentWorkspaceRoot}'.");

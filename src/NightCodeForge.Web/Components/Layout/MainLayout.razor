@@ -27,6 +27,8 @@
     </div>
 
     <main class="forge-main-content">
+        <NightCodeForge.Web.Components.Handoff.StandbyModeBanner />
+        <NightCodeForge.Web.Components.Handoff.PostImportReadinessPanel />
         <ErrorBoundary @ref="_errorBoundary">
             <ChildContent>
                 @if (_isWorkspaceReady)

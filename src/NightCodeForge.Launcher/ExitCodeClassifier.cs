@@ -8,11 +8,14 @@ public static class ExitCodeClassifier
     public const int ExitCodeSuccess = 0;
     public const int ExitCodeConfigurationError = 2;
     public const int ExitCodeLaunchFailure = 3;
+    public const int ExitCodeRestartRequested = 75;
     public const int MaxPosixExitCode = 255;
     public const int ExitCodeControlCWindows = unchecked((int)0xC000013A);
     public const int ExitCodeSigIntUnix = 130;
     public const int ExitCodeSigQuitUnix = 131;
     public const int ExitCodeSigTermUnix = 143;
+    public const string SupervisedByLauncherEnvironmentVariable = "NCF_SUPERVISED_BY_LAUNCHER";
+    public const string SupervisedByLauncherValue = "1";
 
     public static bool IsIntentionalShutdownExitCode(int exitCode, bool isWindows)
     {

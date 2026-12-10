@@ -31,6 +31,19 @@ public sealed class SystemChildProcessStarter : IChildProcessStarter
 {
     public IChildProcessHandle Start(string executablePath, string workingDirectory, IReadOnlyList<string> arguments)
     {
+        var startInfo = CreateStartInfo(executablePath, workingDirectory, arguments);
+
+        var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException($"Process.Start returned null for '{executablePath}'.");
+
+        return new SystemChildProcessHandle(process);
+    }
+
+    internal static ProcessStartInfo CreateStartInfo(
+        string executablePath,
+        string workingDirectory,
+        IReadOnlyList<string> arguments)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentNullException.ThrowIfNull(arguments);
@@ -45,15 +58,15 @@ public sealed class SystemChildProcessStarter : IChildProcessStarter
             RedirectStandardError = false
         };
 
+        startInfo.Environment[ExitCodeClassifier.SupervisedByLauncherEnvironmentVariable] =
+            ExitCodeClassifier.SupervisedByLauncherValue;
+
         foreach (var arg in arguments)
         {
             startInfo.ArgumentList.Add(arg);
         }
 
-        var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Process.Start returned null for '{executablePath}'.");
-
-        return new SystemChildProcessHandle(process);
+        return startInfo;
     }
 
     private sealed class SystemChildProcessHandle(Process process) : IChildProcessHandle

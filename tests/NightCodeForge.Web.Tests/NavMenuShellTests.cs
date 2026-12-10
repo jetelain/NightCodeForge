@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Web.Components.Layout;
 using NightCodeForge.Web.Services;
@@ -77,6 +78,9 @@ public class NavMenuShellTests : BunitContext
         Services.AddSingleton<NightCodeForge.Core.Repositories.IWorkspaceRepository>(new NightCodeForge.Core.Repositories.InMemoryWorkspaceRepository());
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(TestServices.CreateOperationsControlService());
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        Services.AddSingleton(new Moq.Mock<IHandoffWebService>().Object);
+        Services.AddSingleton(new Moq.Mock<IHandoffReadinessChecklistService>().Object);
         var mockGateway = new Moq.Mock<NightCodeForge.Core.Interfaces.ILlmGatewayService>();
         mockGateway.Setup(g => g.ProviderType).Returns(NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter);
         Services.AddSingleton<NightCodeForge.Core.Interfaces.ILlmGatewayService>(mockGateway.Object);
@@ -85,6 +89,8 @@ public class NavMenuShellTests : BunitContext
         Services.AddSingleton(new Moq.Mock<IWorkspaceTemplateUiService>().Object);
         Services.AddSingleton(new Moq.Mock<NightCodeForge.Web.Services.IWebNotificationService>().Object);
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<TopNavBar>.Instance);
+        Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Web.Components.Handoff.PostImportReadinessPanel>.Instance);
+        Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Web.Components.Handoff.StandbyModeBanner>.Instance);
         JSInterop.SetupVoid(MainLayoutForegroundRegisterFunction, _ => true);
         JSInterop.SetupVoid(MainLayoutForegroundUnregisterFunction);
     }

@@ -1,17 +1,10 @@
-namespace NightCodeForge.Web.Lifecycle;
+namespace NightCodeForge.Infrastructure.Lifecycle;
 
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-
-/// <summary>
-/// Probes whether a previously recorded PID still represents the same live OS process.
-/// </summary>
-public interface IProcessLivenessChecker
-{
-    bool IsProcessRunning(int processId, DateTimeOffset expectedStartTimeUtc);
-}
+using NightCodeForge.Core.Lifecycle;
 
 /// <summary>
 /// OS-backed liveness checker comparing process ID and start time to avoid PID reuse false positives.
@@ -63,7 +56,8 @@ public sealed class SystemProcessLivenessChecker : IProcessLivenessChecker
 
 /// <summary>
 /// Atomically persists and inspects the host's <c>instance-lifecycle.json</c> marker file
-/// so hard crashes (such as native fast-fail / SIGKILL / power loss) are detected on next startup.
+/// so hard crashes (such as native fast-fail / SIGKILL / power loss) are detected on next startup
+/// and CLI commands can safely detect live Web host instances.
 /// </summary>
 public sealed class InstanceLifecycleStateStore
 {
@@ -87,6 +81,23 @@ public sealed class InstanceLifecycleStateStore
     }
 
     public string StateFilePath => _stateFilePath;
+
+    /// <summary>
+    /// Returns <c>true</c> when a live NightCodeForge host process recorded in <c>instance-lifecycle.json</c>
+    /// is currently running (excluding <paramref name="currentProcessId"/>).
+    /// </summary>
+    public bool IsLiveInstanceRunning(int currentProcessId, out InstanceLifecycleState? liveState)
+    {
+        var assessment = InspectPreviousRun(currentProcessId);
+        if (assessment.Kind == PreviousInstanceAssessmentKind.AnotherInstanceStillRunning && assessment.PreviousState is not null)
+        {
+            liveState = assessment.PreviousState;
+            return true;
+        }
+
+        liveState = null;
+        return false;
+    }
 
     /// <summary>
     /// Reads and classifies the previous instance's lifecycle marker, failing open if corrupt or unreadable.

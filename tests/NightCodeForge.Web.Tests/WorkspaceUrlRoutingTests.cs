@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -402,6 +403,9 @@ public class WorkspaceUrlRoutingTests : BunitContext
         Services.AddSingleton(workspaceState);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(TestServices.CreateOperationsControlService());
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        Services.AddSingleton(new Mock<IHandoffWebService>().Object);
+        Services.AddSingleton(new Mock<IHandoffReadinessChecklistService>().Object);
         var mockGateway = new Mock<ILlmGatewayService>();
         mockGateway.Setup(g => g.ProviderType).Returns(LlmProviderType.OllamaRouter);
         Services.AddSingleton(mockGateway.Object);
@@ -412,5 +416,7 @@ public class WorkspaceUrlRoutingTests : BunitContext
         Services.AddSingleton(TestHubConnectionHelper.Create());
         Services.AddSingleton<MemoryUpdateTracker>();
         Services.AddSingleton(NullLogger<TopNavBar>.Instance);
+        Services.AddSingleton(NullLogger<NightCodeForge.Web.Components.Handoff.PostImportReadinessPanel>.Instance);
+        Services.AddSingleton(NullLogger<NightCodeForge.Web.Components.Handoff.StandbyModeBanner>.Instance);
     }
 }

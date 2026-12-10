@@ -1,0 +1,152 @@
+@using NightCodeForge.Core.Handoff
+@using NightCodeForge.Web.Services
+@inject IInstanceOwnershipStore OwnershipStore
+@inject IHandoffWebService HandoffWeb
+@inject ToastService ToastService
+@inject ILogger<StandbyModeBanner> Logger
+@implements IDisposable
+
+@{
+    var ownership = OwnershipStore.GetCurrent();
+}
+
+@if (ownership.State == InstanceOwnershipState.Standby)
+{
+    <div class="standby-banner" id="global-standby-banner" role="alert">
+        <div class="standby-banner-content">
+            <span class="standby-badge">🧳 STANDBY MODE</span>
+            <div class="standby-banner-text">
+                <strong>This NightCodeForge instance is in Standby.</strong>
+                <span>
+                    Handed off to
+                    <span class="font-mono">@(string.IsNullOrWhiteSpace(ownership.TargetPeerLabel) ? "another machine" : ownership.TargetPeerLabel)</span>
+                    @if (ownership.HandedOffAtUtc.HasValue)
+                    {
+                        <span> on @ownership.HandedOffAtUtc.Value.LocalDateTime.ToString("g")</span>
+                    }
+                    . Execution and Tailscale serve routes are locked to prevent split-brain divergence.
+                </span>
+            </div>
+        </div>
+        <div class="standby-banner-actions">
+            <a href="/handoff?tab=import" class="forge-btn forge-btn-primary forge-btn-sm" id="standby-import-return-link">
+                📥 Import Return Bundle
+            </a>
+            <button type="button"
+                    class="forge-btn forge-btn-warning forge-btn-sm"
+                    id="standby-reclaim-open-btn"
+                    @onclick="OpenReclaimModal">
+                🔓 Reclaim Ownership Here
+            </button>
+        </div>
+    </div>
+}
+
+@if (_showReclaimModal)
+{
+    <div class="standby-modal-backdrop" id="standby-reclaim-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reclaim-modal-title">
+        <div class="standby-modal-card">
+            <div class="standby-modal-header">
+                <h3 id="reclaim-modal-title">⚠️ Reclaim Ownership Here?</h3>
+            </div>
+            <div class="standby-modal-body">
+                <p>
+                    This machine handed off ownership to
+                    <strong class="font-mono">@(string.IsNullOrWhiteSpace(ownership.TargetPeerLabel) ? "another machine" : ownership.TargetPeerLabel)</strong>.
+                </p>
+                <div class="standby-modal-warning">
+                    <strong>Split-Brain Warning:</strong> If the other machine created or modified tasks, branches, or memories since handoff,
+                    reclaiming ownership without importing its return bundle will leave those changes behind and may cause divergence.
+                </div>
+                <label class="standby-confirm-check">
+                    <input type="checkbox" id="standby-reclaim-confirm-checkbox" @bind="_confirmSplitBrainRisk" />
+                    <span>I understand the split-brain risk and want to unlock this instance as Active.</span>
+                </label>
+            </div>
+            <div class="standby-modal-footer">
+                <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm" id="standby-reclaim-cancel-btn" @onclick="CloseReclaimModal">
+                    Cancel
+                </button>
+                <button type="button"
+                        class="forge-btn forge-btn-danger forge-btn-sm"
+                        id="standby-reclaim-confirm-btn"
+                        disabled="@(!_confirmSplitBrainRisk)"
+                        @onclick="ConfirmReclaim">
+                    Confirm Reclaim Ownership
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _disposed;
+    private bool _showReclaimModal;
+    private bool _confirmSplitBrainRisk;
+
+    protected override void OnInitialized()
+    {
+        OwnershipStore.OwnershipChanged += HandleOwnershipChanged;
+    }
+
+    private void HandleOwnershipChanged(InstanceOwnershipRecord record)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (record.State != InstanceOwnershipState.Standby)
+        {
+            _showReclaimModal = false;
+            _confirmSplitBrainRisk = false;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        });
+    }
+
+    private void OpenReclaimModal()
+    {
+        _confirmSplitBrainRisk = false;
+        _showReclaimModal = true;
+    }
+
+    private void CloseReclaimModal()
+    {
+        _showReclaimModal = false;
+        _confirmSplitBrainRisk = false;
+    }
+
+    private void ConfirmReclaim()
+    {
+        if (!_confirmSplitBrainRisk)
+        {
+            return;
+        }
+
+        try
+        {
+            HandoffWeb.ReclaimOwnership();
+            _showReclaimModal = false;
+            _confirmSplitBrainRisk = false;
+            ToastService.Show("Ownership Reclaimed", "This instance is now Active. Operations remain paused until you resume.", ToastLevel.Warning);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to reclaim instance ownership from Standby banner.");
+            ToastService.Show("Reclaim Failed", ex.Message, ToastLevel.Error);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        OwnershipStore.OwnershipChanged -= HandleOwnershipChanged;
+    }
+}

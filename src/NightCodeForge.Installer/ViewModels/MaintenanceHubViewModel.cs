@@ -7,6 +7,7 @@ using NightCodeForge.Installer.Cli;
 using NightCodeForge.Installer.Core.Constants;
 using NightCodeForge.Installer.Core.Exceptions;
 using NightCodeForge.Installer.Core.Models;
+using NightCodeForge.Installer.Core.Services;
 
 /// <summary>
 /// Row ViewModel representing a single companion NuGet global tool in the Maintenance Hub.
@@ -112,6 +113,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         StatusMessage = "Loading installation status...";
         DetectedBundleSummary = string.Empty;
         UpgradeSummaryText = "Checks NightCodeForge Web, OllamaRouter, and companion NuGet global tools.";
+        RefreshHandoffStatus();
         UpdateSourceState();
     }
 
@@ -156,6 +158,15 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string ServerStatusText { get; set; } = InstallerConstants.UiStatusWebStopped;
+
+    [ObservableProperty]
+    public partial bool IsInstanceInStandby { get; set; }
+
+    [ObservableProperty]
+    public partial string HandoffStatusBadgeText { get; set; } = InstallerConstants.HandoffStateActive;
+
+    [ObservableProperty]
+    public partial string HandoffStandbyDetailsText { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string WebUrl { get; set; }
@@ -300,6 +311,8 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
         ResetStaleUpdateAvailability();
         UpdateSourceState();
+        WebUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory);
+        RefreshHandoffStatus();
     }
 
     [RelayCommand]
@@ -483,6 +496,39 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         catch (Exception ex)
         {
             _dispatcher.Post(() => StatusMessage = $"Failed to open Web UI: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    public async Task OpenHandoffAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        try
+        {
+            var baseUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory).Trim().TrimEnd('/');
+            var handoffUrl = $"{baseUrl}{InstallerConstants.HandoffWebPath}";
+            var opened = await _services.HostAppControl.OpenWebUiInBrowserAsync(handoffUrl, _lifetimeToken)
+                .ConfigureAwait(false);
+
+            _dispatcher.Post(() =>
+            {
+                WebUrl = baseUrl;
+                StatusMessage = opened
+                    ? $"Opened Handoff page ({handoffUrl}) in browser."
+                    : $"Failed to open browser for {handoffUrl}.";
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            _dispatcher.Post(() => StatusMessage = "Open Handoff cancelled.");
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.Post(() => StatusMessage = $"Failed to open Handoff page: {ex.Message}");
         }
     }
 
@@ -979,6 +1025,25 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         ServerStatusText = running
             ? InstallerConstants.UiStatusWebRunning
             : InstallerConstants.UiStatusWebStopped;
+        RefreshHandoffStatus();
+    }
+
+    private void RefreshHandoffStatus()
+    {
+        var state = InstalledHandoffStateReader.Read(InstallDirectory);
+        IsInstanceInStandby = state.IsStandby;
+        HandoffStatusBadgeText = state.IsStandby ? InstallerConstants.UiStatusHandoffStandby : InstallerConstants.HandoffStateActive;
+        if (!state.IsStandby)
+        {
+            HandoffStandbyDetailsText = string.Empty;
+            return;
+        }
+
+        var peerText = string.IsNullOrWhiteSpace(state.TargetPeerLabel) ? "another machine" : state.TargetPeerLabel;
+        var timeText = state.HandedOffAtUtc.HasValue
+            ? $" on {state.HandedOffAtUtc.Value.LocalDateTime:g}"
+            : string.Empty;
+        HandoffStandbyDetailsText = $"Instance handed off to {peerText}{timeText}.";
     }
 
     private void ResetStaleUpdateAvailability()

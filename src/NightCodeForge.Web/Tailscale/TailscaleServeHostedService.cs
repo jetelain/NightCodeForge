@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
+using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Tailscale;
+using NightCodeForge.Infrastructure.Tailscale;
 
 namespace NightCodeForge.Web.Tailscale;
 
@@ -38,6 +41,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     private readonly IConfiguration _configuration;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly ITailscaleCliRunner _cli;
+    private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly ILogger<TailscaleServeHostedService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -58,6 +62,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         IConfiguration configuration,
         IHostApplicationLifetime lifetime,
         ITailscaleCliRunner cli,
+        IInstanceOwnershipStore ownershipStore,
         ILogger<TailscaleServeHostedService> logger)
     {
         _options = options;
@@ -65,6 +70,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         _configuration = configuration;
         _lifetime = lifetime;
         _cli = cli;
+        _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         _logger = logger;
     }
 
@@ -75,22 +81,38 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         // Kestrel addresses are only known once the server is listening.
         _startedRegistration = _lifetime.ApplicationStarted.Register(() => _ = OnServerStartedAsync());
         _optionsSubscription = _options.OnChange(changed => { _ = OnOptionsChangedAsync(); });
+        _ownershipStore.OwnershipChanged += OnOwnershipChanged;
         return Task.CompletedTask;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
         _optionsSubscription?.Dispose();
         _startedRegistration.Dispose();
 
-        await _gate.WaitAsync(cancellationToken);
+        if (!_routeActive && cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var acquired = false;
         try
         {
-            await TeardownAsync(cancellationToken);
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+            await TeardownAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Tailscale serve teardown was canceled or timed out during host shutdown.");
         }
         finally
         {
-            _gate.Release();
+            if (acquired)
+            {
+                _gate.Release();
+            }
         }
     }
 
@@ -212,9 +234,60 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
 
     public void Dispose()
     {
+        _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
         _optionsSubscription?.Dispose();
         _startedRegistration.Dispose();
         _gate.Dispose();
+    }
+
+    private void OnOwnershipChanged(InstanceOwnershipRecord record)
+    {
+        _ = HandleOwnershipChangedAsync(record);
+    }
+
+    internal async Task HandleOwnershipChangedAsync(InstanceOwnershipRecord record)
+    {
+        try
+        {
+            await _gate.WaitAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+            try
+            {
+                if (record.State == InstanceOwnershipState.Standby)
+                {
+                    if (_routeActive)
+                    {
+                        _logger.LogInformation("Instance entered Standby; tearing down active Tailscale serve route without mutating TailscaleOptions.AutoServe.");
+                        await TeardownAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                    }
+
+                    _currentState = TailscaleDaemonState.Inactive;
+                    return;
+                }
+
+                if (record.State == InstanceOwnershipState.Active && _serverStarted)
+                {
+                    if (_routeActive && GetCurrentOptions().AutoServe)
+                    {
+                        return;
+                    }
+
+                    _logger.LogInformation("Instance returned to Active ownership; re-applying Tailscale serve configuration.");
+                    await ApplyUnderGateAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogDebug("Tailscale serve ownership transition cancelled (application stopping).");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Tailscale serve transition failed on ownership change to {State}.", record.State);
+        }
     }
 
     private async Task OnServerStartedAsync()
@@ -236,6 +309,17 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
             try
             {
                 var monitorOptions = _options.CurrentValue;
+                if (_ownershipStore.IsStandby)
+                {
+                    _optionsOverride = null;
+                    if (_routeActive)
+                    {
+                        await TeardownAsync(_lifetime.ApplicationStopping);
+                    }
+                    _currentState = TailscaleDaemonState.Inactive;
+                    return;
+                }
+
                 if (_lastAppliedOptions is not null
                     && _lastAppliedOptions.ConfigurationEquals(monitorOptions)
                     && _routeActive == monitorOptions.AutoServe)
@@ -285,6 +369,14 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         if (_routeActive)
         {
             await TeardownAsync(ct);
+        }
+
+        if (_ownershipStore.IsStandby)
+        {
+            _logger.LogInformation("Instance ownership is Standby; suppressing Tailscale serve activation without mutating TailscaleOptions.AutoServe.");
+            _lastAppliedOptions = options.Clone();
+            _currentState = TailscaleDaemonState.Inactive;
+            return;
         }
 
         if (!options.AutoServe)

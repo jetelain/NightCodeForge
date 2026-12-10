@@ -147,7 +147,14 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task LaunchNightCodeForgeWebAsync()
+    public Task LaunchNightCodeForgeWebAsync() =>
+        LaunchNightCodeForgeWebCoreAsync(relativeUrlPath: null);
+
+    [RelayCommand]
+    public Task LaunchNightCodeForgeWebAndImportHandoffAsync() =>
+        LaunchNightCodeForgeWebCoreAsync(InstallerConstants.HandoffImportWebPath);
+
+    private async Task LaunchNightCodeForgeWebCoreAsync(string? relativeUrlPath)
     {
         if (IsBusy)
         {
@@ -189,14 +196,17 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
                 }
             }
 
-            var webUrl = _hostAppControl.GetConfiguredWebUrl(installDir);
-            var opened = await _hostAppControl.OpenWebUiInBrowserAsync(webUrl, cancellationToken)
+            var baseUrl = _hostAppControl.GetConfiguredWebUrl(installDir).Trim().TrimEnd('/');
+            var targetUrl = string.IsNullOrWhiteSpace(relativeUrlPath)
+                ? baseUrl
+                : $"{baseUrl}{relativeUrlPath}";
+            var opened = await _hostAppControl.OpenWebUiInBrowserAsync(targetUrl, cancellationToken)
                 .ConfigureAwait(false);
 
             _dispatcher.Post(() =>
                 StatusMessage = opened
-                    ? $"Opened NightCodeForge Web UI at {webUrl}."
-                    : $"Server started; open {webUrl} in your browser.");
+                    ? $"Opened NightCodeForge Web UI at {targetUrl}."
+                    : $"Server started; open {targetUrl} in your browser.");
         }
         catch (OperationCanceledException)
         {

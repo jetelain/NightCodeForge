@@ -10,7 +10,9 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Lifecycle;
 using NightCodeForge.Infrastructure.Configuration;
+using NightCodeForge.Infrastructure.Lifecycle;
 
 /// <summary>
 /// Monitors and logs host startup, listening readiness, shutdown signals, unhandled exceptions,
@@ -27,6 +29,7 @@ public sealed class HostLifecycleMonitor : IDisposable
     public const string TriggerSigHupWindows = "OS signal SIGHUP (console window closed / CTRL_CLOSE_EVENT)";
     public const string TriggerSigHupUnix = "OS signal SIGHUP (terminal hangup)";
     public const string TriggerHostStopApplication = "IHostApplicationLifetime.StopApplication()";
+    public const string TriggerHandoffRestart = "Handoff restart-swap requested";
     public const string TriggerHostAborted = "HostAbortedException (design-time tooling)";
     public const string TriggerProcessExit = "AppDomain.ProcessExit";
     public const string TriggerStartupOrHostExceptionPrefix = "Unhandled startup/host exception";
@@ -61,6 +64,7 @@ public sealed class HostLifecycleMonitor : IDisposable
     private long _startupTimestampTicks;
     private long _stoppingTimestampTicks = long.MinValue;
     private string? _shutdownTrigger;
+    private int _plannedExitCode;
     private bool _terminalStateRecorded;
     private int _processEventsAttached;
     private int _disposed;
@@ -602,6 +606,35 @@ public sealed class HostLifecycleMonitor : IDisposable
             FormatUptime());
     }
 
+    public int PlannedExitCode
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _plannedExitCode;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records an intentional planned exit code and reason (such as a handoff restart-swap)
+    /// so <see cref="InstanceLifecycleStatus.StoppedCleanly"/> preserves the exact exit code.
+    /// </summary>
+    public void RequestPlannedExit(int exitCode, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+
+        lock (_stateLock)
+        {
+            _plannedExitCode = exitCode;
+            if (_shutdownTrigger is null || string.Equals(_shutdownTrigger, TriggerHostStopApplication, StringComparison.Ordinal))
+            {
+                _shutdownTrigger = reason;
+            }
+        }
+    }
+
     /// <summary>
     /// Safety net invoked after <c>app.Run()</c> returns to ensure clean-stop logging and state persistence completed.
     /// </summary>
@@ -717,6 +750,7 @@ public sealed class HostLifecycleMonitor : IDisposable
         DateTimeOffset now = default;
         DateTimeOffset stoppingAt = default;
         var trigger = UnknownTrigger;
+        var exitCode = 0;
         Exception? writeError = null;
 
         lock (_stateLock)
@@ -728,6 +762,7 @@ public sealed class HostLifecycleMonitor : IDisposable
                 now = _timeProvider.GetUtcNow();
                 stoppingAt = TryGetStoppingTimestampUnderLock() ?? now;
                 trigger = _shutdownTrigger ?? UnknownTrigger;
+                exitCode = _plannedExitCode;
 
                 TryPersistStateUnderLock(
                     CreateState(
@@ -735,7 +770,7 @@ public sealed class HostLifecycleMonitor : IDisposable
                         stoppingAtUtc: stoppingAt,
                         stoppedAtUtc: now,
                         shutdownReason: trigger,
-                        exitCode: 0),
+                        exitCode: exitCode),
                     out writeError);
             }
         }
@@ -749,9 +784,10 @@ public sealed class HostLifecycleMonitor : IDisposable
         var shutdownDurationMs = Math.Max(0L, (long)Math.Round((now - stoppingAt).TotalMilliseconds));
 
         _logger.LogInformation(
-            "NightCodeForge stopped cleanly (PID: {ProcessId}, SessionId: {SessionId}, Trigger: {Trigger}, Uptime: {Uptime}, ShutdownDurationMs: {ShutdownDurationMs}).",
+            "NightCodeForge stopped cleanly (PID: {ProcessId}, SessionId: {SessionId}, ExitCode: {ExitCode}, Trigger: {Trigger}, Uptime: {Uptime}, ShutdownDurationMs: {ShutdownDurationMs}).",
             _hostInfo.ProcessId,
             _hostInfo.SessionId,
+            exitCode,
             trigger,
             FormatUptime(),
             shutdownDurationMs);

@@ -105,12 +105,6 @@ public record TailscaleTarget(string Scheme, int Port)
             : $"{LoopbackAddress}:{Port}";
 }
 
-/// <summary>Result of a Tailscale CLI invocation.</summary>
-public record TailscaleCliResult(int ExitCode, string StandardOutput, string StandardError)
-{
-    public bool Succeeded => ExitCode == 0;
-}
-
 /// <summary>Raised when the Tailscale serve configuration cannot be resolved or applied.</summary>
 public class TailscaleServeException : Exception
 {

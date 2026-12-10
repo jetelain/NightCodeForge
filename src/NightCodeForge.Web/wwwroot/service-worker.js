@@ -1,5 +1,5 @@
 // NightCodeForge PWA & Notification Service Worker
-const CACHE_NAME = 'ncf-cache-v2';
+const CACHE_NAME = 'ncf-cache-v3';
 const PRECACHE_URLS = [
     '/',
     '/css/fonts.css',
@@ -43,7 +43,8 @@ self.addEventListener('fetch', (event) => {
     if (url.origin !== self.location.origin ||
         url.pathname.startsWith('/_blazor') ||
         url.pathname.startsWith('/hubs/') ||
-        url.pathname.startsWith('/hangfire')) {
+        url.pathname.startsWith('/hangfire') ||
+        url.pathname.startsWith('/api/')) {
         return;
     }
     event.respondWith(

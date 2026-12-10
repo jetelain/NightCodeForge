@@ -1,0 +1,362 @@
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.Options;
+using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Showcase;
+using NightCodeForge.Infrastructure.Handoff;
+using NightCodeForge.Web.Tailscale;
+
+namespace NightCodeForge.Web.Services;
+
+/// <summary>
+/// Cohesive probe dependencies for <see cref="HandoffReadinessChecklistService"/>.
+/// </summary>
+public sealed class HandoffReadinessProbeContext
+{
+    public HandoffReadinessProbeContext(
+        IHostEnvironment hostEnvironment,
+        IShowcaseOverlayProvider showcaseOverlay,
+        IWorkspaceRepository workspaceRepository,
+        IHandoffWslPreflightVerifier wslPreflightVerifier,
+        ILlmGatewayService llmGatewayService,
+        IOptionsMonitor<LlmProviderOptions> llmOptionsMonitor,
+        IWebSearchSettingsService webSearchSettings,
+        IGitHubTokenStore gitHubTokenStore,
+        IApiKeySecretStore apiKeySecretStore)
+    {
+        HostEnvironment = hostEnvironment ?? throw new ArgumentNullException(nameof(hostEnvironment));
+        ShowcaseOverlay = showcaseOverlay ?? throw new ArgumentNullException(nameof(showcaseOverlay));
+        WorkspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
+        WslPreflightVerifier = wslPreflightVerifier ?? throw new ArgumentNullException(nameof(wslPreflightVerifier));
+        LlmGatewayService = llmGatewayService ?? throw new ArgumentNullException(nameof(llmGatewayService));
+        LlmOptionsMonitor = llmOptionsMonitor ?? throw new ArgumentNullException(nameof(llmOptionsMonitor));
+        WebSearchSettings = webSearchSettings ?? throw new ArgumentNullException(nameof(webSearchSettings));
+        GitHubTokenStore = gitHubTokenStore ?? throw new ArgumentNullException(nameof(gitHubTokenStore));
+        ApiKeySecretStore = apiKeySecretStore ?? throw new ArgumentNullException(nameof(apiKeySecretStore));
+    }
+
+    public IHostEnvironment HostEnvironment { get; }
+    public IShowcaseOverlayProvider ShowcaseOverlay { get; }
+    public IWorkspaceRepository WorkspaceRepository { get; }
+    public IHandoffWslPreflightVerifier WslPreflightVerifier { get; }
+    public ILlmGatewayService LlmGatewayService { get; }
+    public IOptionsMonitor<LlmProviderOptions> LlmOptionsMonitor { get; }
+    public IWebSearchSettingsService WebSearchSettings { get; }
+    public IGitHubTokenStore GitHubTokenStore { get; }
+    public IApiKeySecretStore ApiKeySecretStore { get; }
+}
+
+public interface IHandoffReadinessChecklistService
+{
+    HandoffPostImportBannerState? GetActiveBannerState();
+
+    Task<HandoffReadinessReport?> EvaluateChecklistAsync(CancellationToken cancellationToken = default);
+
+    void DismissBanner();
+}
+
+/// <summary>
+/// Evaluates the 5 post-import machine readiness checks shown after a handoff takeover while operations are paused.
+/// Bypassed completely in Frozen Showcase Mode.
+/// </summary>
+public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklistService
+{
+    private const int DockerProbeTimeoutSeconds = 5;
+
+    private readonly HandoffReadinessProbeContext _context;
+    private readonly ITailscaleServeService _tailscaleServeService;
+    private readonly IProcessRunner _processRunner;
+    private readonly IOperationsControlService _operationsControl;
+    private readonly ILogger<HandoffReadinessChecklistService> _logger;
+
+    public HandoffReadinessChecklistService(
+        HandoffReadinessProbeContext context,
+        ITailscaleServeService tailscaleServeService,
+        IProcessRunner processRunner,
+        IOperationsControlService operationsControl,
+        ILogger<HandoffReadinessChecklistService> logger)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
+        _tailscaleServeService = tailscaleServeService ?? throw new ArgumentNullException(nameof(tailscaleServeService));
+        _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        _operationsControl = operationsControl ?? throw new ArgumentNullException(nameof(operationsControl));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public HandoffPostImportBannerState? GetActiveBannerState()
+    {
+        if (_context.ShowcaseOverlay.IsShowcaseEnabled)
+        {
+            return null;
+        }
+
+        return HandoffStartupCoordinator.TryReadPostImportBanner(_context.HostEnvironment.ContentRootPath, _logger);
+    }
+
+    public void DismissBanner()
+    {
+        if (_context.ShowcaseOverlay.IsShowcaseEnabled)
+        {
+            return;
+        }
+
+        HandoffStartupCoordinator.DismissPostImportBanner(_context.HostEnvironment.ContentRootPath, _logger);
+    }
+
+    public async Task<HandoffReadinessReport?> EvaluateChecklistAsync(CancellationToken cancellationToken = default)
+    {
+        var banner = GetActiveBannerState();
+        if (banner == null)
+        {
+            return null;
+        }
+
+        var workspaces = await _context.WorkspaceRepository.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        var checks = await Task.WhenAll(
+            CheckWorkspacesAndWslAsync(workspaces, cancellationToken),
+            CheckLlmEndpointAsync(cancellationToken),
+            CheckSandboxRuntimeAsync(workspaces, cancellationToken),
+            CheckMachineCredentialsAsync(workspaces, cancellationToken),
+            CheckTailscaleStatusAsync(cancellationToken)).ConfigureAwait(false);
+
+        return new HandoffReadinessReport(
+            BannerState: banner,
+            Checks: checks,
+            IsOperationsPaused: _operationsControl.IsPaused);
+    }
+
+    private async Task<HandoffReadinessCheckItem> CheckWorkspacesAndWslAsync(
+        IReadOnlyList<Workspace> workspaces,
+        CancellationToken cancellationToken)
+    {
+        if (workspaces.Count == 0)
+        {
+            return new HandoffReadinessCheckItem(
+                "Workspaces & WSL2 Mirrors",
+                ReadinessCheckSeverity.Pass,
+                "No workspaces in imported database.");
+        }
+
+        var missingPaths = workspaces
+            .Where(w => string.IsNullOrWhiteSpace(w.RepositoryPath) || !Directory.Exists(w.RepositoryPath))
+            .Select(w => $"{w.Name} ({w.RepositoryPath})")
+            .ToList();
+
+        if (missingPaths.Count > 0)
+        {
+            return new HandoffReadinessCheckItem(
+                "Workspaces & WSL2 Mirrors",
+                ReadinessCheckSeverity.Fail,
+                $"{missingPaths.Count} workspace path(s) missing on disk.",
+                string.Join("; ", missingPaths));
+        }
+
+        var wslDistros = workspaces
+            .Where(w => w.UseWslForContainers || !string.IsNullOrWhiteSpace(w.WslDistribution))
+            .Select(w => w.WslDistribution)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (wslDistros.Count > 0)
+        {
+            try
+            {
+                foreach (var distro in wslDistros)
+                {
+                    await _context.WslPreflightVerifier.VerifyWslDistributionAsync(distro, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (HandoffWslUnavailableException ex)
+            {
+                return new HandoffReadinessCheckItem(
+                    "Workspaces & WSL2 Mirrors",
+                    ReadinessCheckSeverity.Fail,
+                    $"WSL2 pre-flight check failed for '{ex.DistributionName}'.",
+                    ex.Message);
+            }
+        }
+
+        return new HandoffReadinessCheckItem(
+            "Workspaces & WSL2 Mirrors",
+            ReadinessCheckSeverity.Pass,
+            $"All {workspaces.Count} workspace repository path(s) and WSL2 targets verified.");
+    }
+
+    private async Task<HandoffReadinessCheckItem> CheckLlmEndpointAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var status = await _context.LlmGatewayService.GetGatewayStatusAsync(cancellationToken).ConfigureAwait(false);
+            if (status.IsConnected)
+            {
+                return new HandoffReadinessCheckItem(
+                    "LLM Provider Reachability",
+                    ReadinessCheckSeverity.Pass,
+                    $"Connected to {status.ProviderType} at {status.BaseUrl}.");
+            }
+
+            return new HandoffReadinessCheckItem(
+                "LLM Provider Reachability",
+                ReadinessCheckSeverity.Warning,
+                $"LLM provider {status.ProviderType} at {status.BaseUrl} did not report connected.",
+                "Verify OllamaRouter / OpenAI endpoint settings before resuming.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "LLM readiness probe failed.");
+            var endpoint = _context.LlmOptionsMonitor.CurrentValue.EffectiveEndpoint;
+            return new HandoffReadinessCheckItem(
+                "LLM Provider Reachability",
+                ReadinessCheckSeverity.Warning,
+                $"Could not reach LLM endpoint '{endpoint}'.",
+                ex.Message);
+        }
+    }
+
+    private async Task<HandoffReadinessCheckItem> CheckSandboxRuntimeAsync(
+        IReadOnlyList<Workspace> workspaces,
+        CancellationToken cancellationToken)
+    {
+        var needsContainer = workspaces.Any(w => w.ExecutionMode == ExecutionMode.ContainerSandbox);
+        var usesWsl = workspaces.Any(w => w.UseWslForContainers);
+        var wslDistro = workspaces
+            .Where(w => w.UseWslForContainers && !string.IsNullOrWhiteSpace(w.WslDistribution))
+            .Select(w => w.WslDistribution)
+            .FirstOrDefault();
+
+        try
+        {
+            ProcessExecutionResult result;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (usesWsl || !string.IsNullOrWhiteSpace(wslDistro)))
+            {
+                var wslArgs = string.IsNullOrWhiteSpace(wslDistro)
+                    ? new[] { "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1 || command -v podman >/dev/null" }
+                    : new[] { "-d", wslDistro, "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1 || command -v podman >/dev/null" };
+
+                result = await _processRunner.RunAsync(
+                    new ProcessStartSpec
+                    {
+                        FileName = "wsl.exe",
+                        ArgumentList = wslArgs,
+                        TimeoutSeconds = DockerProbeTimeoutSeconds
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                result = await _processRunner.RunAsync(
+                    new ProcessStartSpec
+                    {
+                        FileName = "docker",
+                        ArgumentList = ["info", "--format", "{{.ServerVersion}}"],
+                        TimeoutSeconds = DockerProbeTimeoutSeconds
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (result.ExitCode == 0)
+            {
+                return new HandoffReadinessCheckItem(
+                    "Container & Sandbox Runtime",
+                    ReadinessCheckSeverity.Pass,
+                    "Docker/Podman daemon is reachable.");
+            }
+
+            return new HandoffReadinessCheckItem(
+                "Container & Sandbox Runtime",
+                needsContainer ? ReadinessCheckSeverity.Warning : ReadinessCheckSeverity.Pass,
+                needsContainer ? "Docker/Podman daemon is not currently reachable." : "No ContainerSandbox workspaces configured (Docker not active).",
+                string.IsNullOrWhiteSpace(result.StandardError) ? null : result.StandardError.Trim());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Container runtime readiness probe failed.");
+            return new HandoffReadinessCheckItem(
+                "Container & Sandbox Runtime",
+                needsContainer ? ReadinessCheckSeverity.Warning : ReadinessCheckSeverity.Pass,
+                needsContainer ? "Could not probe Docker/Podman runtime." : "No ContainerSandbox workspaces configured.",
+                ex.Message);
+        }
+    }
+
+    private async Task<HandoffReadinessCheckItem> CheckMachineCredentialsAsync(
+        IReadOnlyList<Workspace> workspaces,
+        CancellationToken cancellationToken)
+    {
+        var warnings = new List<string>();
+
+        if (workspaces.Any(w => w.GitHubSettings?.Enabled == true))
+        {
+            var hasGitHubToken = await _context.GitHubTokenStore.HasTokenAsync(cancellationToken).ConfigureAwait(false);
+            if (!hasGitHubToken)
+            {
+                warnings.Add("GitHub integration is enabled on imported workspace(s), but no GitHub OAuth token is stored in this machine's OS keyring.");
+            }
+        }
+
+        var llmOptions = _context.LlmOptionsMonitor.CurrentValue;
+        if (llmOptions.ProviderType == LlmProviderType.OpenAiCompatible &&
+            Uri.TryCreate(llmOptions.EffectiveEndpoint, UriKind.Absolute, out var llmUri) &&
+            !llmUri.IsLoopback &&
+            string.IsNullOrWhiteSpace(_context.ApiKeySecretStore.ResolveEffectiveOpenAiApiKey(llmOptions.EffectiveEndpoint)))
+        {
+            warnings.Add($"Remote OpenAI-compatible endpoint '{llmOptions.EffectiveEndpoint}' has no API key configured in Pmad.KeySharp or OPENAI_API_KEY.");
+        }
+
+        var searchSettings = _context.WebSearchSettings.GetSettings();
+        if (string.Equals(searchSettings.Provider, WebSearchSettings.DefaultProvider, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(_context.ApiKeySecretStore.ResolveEffectiveOllamaWebSearchApiKey()))
+        {
+            warnings.Add("Ollama Web Search is selected, but no Ollama Cloud API key is configured in Pmad.KeySharp or OLLAMA_API_KEY.");
+        }
+
+        if (warnings.Count > 0)
+        {
+            return new HandoffReadinessCheckItem(
+                "Machine-Local Credentials (Pmad.KeySharp)",
+                ReadinessCheckSeverity.Warning,
+                $"{warnings.Count} missing machine-local credential(s) detected.",
+                string.Join(" ", warnings));
+        }
+
+        return new HandoffReadinessCheckItem(
+            "Machine-Local Credentials (Pmad.KeySharp)",
+            ReadinessCheckSeverity.Pass,
+            "All required machine-local credentials are configured (or none required).");
+    }
+
+    private async Task<HandoffReadinessCheckItem> CheckTailscaleStatusAsync(CancellationToken cancellationToken)
+    {
+        var snapshot = await _tailscaleServeService.GetStatusSnapshotAsync(cancellationToken).ConfigureAwait(false);
+        var options = _tailscaleServeService.GetCurrentOptions();
+
+        if (!options.AutoServe)
+        {
+            return new HandoffReadinessCheckItem(
+                "Tailscale Remote Access",
+                ReadinessCheckSeverity.Pass,
+                "Tailscale AutoServe is disabled (local-only mode).");
+        }
+
+        return snapshot.State switch
+        {
+            TailscaleDaemonState.Active => new HandoffReadinessCheckItem(
+                "Tailscale Remote Access",
+                ReadinessCheckSeverity.Pass,
+                $"Route active ({options.GetNormalizedServiceName() ?? "Device Mode"}) at {snapshot.MagicDnsUrl ?? snapshot.NodeDnsName ?? "tailnet"}.") ,
+            TailscaleDaemonState.Applying => new HandoffReadinessCheckItem(
+                "Tailscale Remote Access",
+                ReadinessCheckSeverity.Pass,
+                "Tailscale serve route is currently applying."),
+            _ => new HandoffReadinessCheckItem(
+                "Tailscale Remote Access",
+                ReadinessCheckSeverity.Warning,
+                $"Tailscale AutoServe is enabled but state is {snapshot.State}.",
+                snapshot.LastErrorMessage)
+        };
+    }
+}

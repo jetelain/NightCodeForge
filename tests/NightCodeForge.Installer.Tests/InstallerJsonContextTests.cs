@@ -111,4 +111,37 @@ public sealed class InstallerJsonContextTests
 
         Assert.Equal(manifest, roundTripped);
     }
+
+    [Fact]
+    public void HandoffStateDto_RoundTripsWithCamelCaseAndForwardCompatibleExtraFields()
+    {
+        const string standbyJson = """
+        {
+          "state": "Standby",
+          "handedOffAtUtc": "2026-12-10T16:00:00+00:00",
+          "bundleId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          "targetPeerLabel": "laptop-pro",
+          "sourceMachineName": "desktop-rig",
+          "futurePeerStreamingVersion": 3
+        }
+        """;
+
+        var dto = JsonSerializer.Deserialize(standbyJson, InstallerJsonContext.Default.HandoffStateDto);
+        Assert.NotNull(dto);
+        Assert.Equal("Standby", dto.State);
+        Assert.Equal("laptop-pro", dto.TargetPeerLabel);
+        Assert.Equal("desktop-rig", dto.SourceMachineName);
+        Assert.NotNull(dto.HandedOffAtUtc);
+
+        var serialized = JsonSerializer.Serialize(dto, InstallerJsonContext.Default.HandoffStateDto);
+        Assert.Contains("\"targetPeerLabel\"", serialized, StringComparison.Ordinal);
+        Assert.Contains("\"handedOffAtUtc\"", serialized, StringComparison.Ordinal);
+
+        const string activeJson = """{"state":"Active","handedOffAtUtc":null,"bundleId":null,"targetPeerLabel":null,"sourceMachineName":null}""";
+        var activeDto = JsonSerializer.Deserialize(activeJson, InstallerJsonContext.Default.HandoffStateDto);
+        Assert.NotNull(activeDto);
+        Assert.Equal("Active", activeDto.State);
+        Assert.Null(activeDto.TargetPeerLabel);
+        Assert.Null(activeDto.HandedOffAtUtc);
+    }
 }

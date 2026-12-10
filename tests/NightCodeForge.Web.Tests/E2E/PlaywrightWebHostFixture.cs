@@ -34,6 +34,7 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
 
     private readonly string _tempDbPath = Path.Combine(Path.GetTempPath(), $"nightcodeforge_uie2e_{Guid.NewGuid():N}.db");
     private readonly string _tempHangfireDbPath = Path.Combine(Path.GetTempPath(), $"nightcodeforge_uie2e_hangfire_{Guid.NewGuid():N}.db");
+    private readonly string _tempContentRoot = Path.Combine(Path.GetTempPath(), $"ncf-e2e-content-{Guid.NewGuid():N}");
     private readonly ConcurrentBag<string> _tempDirectories = new();
 
     private Process? _webServerProcess;
@@ -223,17 +224,26 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
                 TryDeleteFileWithRetry(f);
             }
 
-            foreach (var dir in _tempDirectories)
+            foreach (var dir in _tempDirectories.Append(_tempContentRoot))
             {
                 if (Directory.Exists(dir))
                 {
-                    try
+                    for (int attempt = 0; attempt < 5; attempt++)
                     {
-                        Directory.Delete(dir, recursive: true);
-                    }
-                    catch (Exception)
-                    {
-                        // Best-effort temporary workspace directory cleanup
+                        try
+                        {
+                            Directory.Delete(dir, recursive: true);
+                            break;
+                        }
+                        catch (IOException) when (attempt < 4)
+                        {
+                            Thread.Sleep(100);
+                        }
+                        catch (Exception)
+                        {
+                            // Best-effort temporary workspace directory cleanup
+                            break;
+                        }
                     }
                 }
             }
@@ -278,9 +288,13 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
             throw new FileNotFoundException($"Could not locate compiled NightCodeForge.Web.dll at {webDllPath}");
         }
 
-        var psi = new ProcessStartInfo("dotnet", $"\"{webDllPath}\" --urls {BaseUrl} --contentRoot \"{webProjDir}\"")
+        Directory.CreateDirectory(_tempContentRoot);
+        CopyAppSettingsToContentRoot(webProjDir, _tempContentRoot);
+        var webRootPath = Path.Combine(webProjDir, "wwwroot");
+
+        var psi = new ProcessStartInfo("dotnet", $"\"{webDllPath}\" --urls {BaseUrl} --contentRoot \"{_tempContentRoot}\" --webroot \"{webRootPath}\"")
         {
-            WorkingDirectory = webProjDir,
+            WorkingDirectory = _tempContentRoot,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -381,6 +395,18 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
         var dynamicPort = ((IPEndPoint)fallback.LocalEndpoint).Port;
         fallback.Stop();
         return dynamicPort;
+    }
+
+    internal static void CopyAppSettingsToContentRoot(string webProjDir, string contentRoot)
+    {
+        foreach (var appSettingsFile in new[] { "appsettings.json", "appsettings.Development.json" })
+        {
+            var sourceSettingsPath = Path.Combine(webProjDir, appSettingsFile);
+            if (File.Exists(sourceSettingsPath))
+            {
+                File.Copy(sourceSettingsPath, Path.Combine(contentRoot, appSettingsFile), overwrite: true);
+            }
+        }
     }
 
     private static string FindRepoRoot()

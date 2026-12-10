@@ -1,15 +1,7 @@
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Tailscale;
 
-namespace NightCodeForge.Web.Tailscale;
-
-/// <summary>Executes the <c>tailscale</c> CLI.</summary>
-public interface ITailscaleCliRunner
-{
-    Task<TailscaleCliResult> RunAsync(
-        IReadOnlyList<string> arguments,
-        int timeoutSeconds,
-        CancellationToken cancellationToken);
-}
+namespace NightCodeForge.Infrastructure.Tailscale;
 
 /// <summary><see cref="ITailscaleCliRunner"/> backed by <see cref="IProcessRunner"/> (no shell, argument list).</summary>
 public class TailscaleCliRunner : ITailscaleCliRunner
@@ -20,7 +12,7 @@ public class TailscaleCliRunner : ITailscaleCliRunner
 
     public TailscaleCliRunner(IProcessRunner processRunner)
     {
-        _processRunner = processRunner;
+        _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
     }
 
     public async Task<TailscaleCliResult> RunAsync(
@@ -35,9 +27,8 @@ public class TailscaleCliRunner : ITailscaleCliRunner
                 ArgumentList = arguments,
                 TimeoutSeconds = timeoutSeconds
             },
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
 
         return new TailscaleCliResult(result.ExitCode, result.StandardOutput, result.StandardError);
     }
 }
-

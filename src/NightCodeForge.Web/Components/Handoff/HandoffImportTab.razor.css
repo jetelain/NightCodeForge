@@ -1,0 +1,307 @@
+.handoff-tab-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+}
+
+.handoff-card {
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.handoff-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.handoff-card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.handoff-card-subtitle {
+    margin: 0.25rem 0 0 0;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+.import-source-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 0.9rem;
+}
+
+.path-inspect-row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.taildrop-incoming-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.taildrop-incoming-item {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+}
+
+.taildrop-meta {
+    margin-left: 0.5rem;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.taildrop-error-meta {
+    margin-left: 0.5rem;
+    font-size: 0.82rem;
+    color: var(--text-crimson);
+}
+
+.manifest-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.55rem 1rem;
+    font-size: 0.85rem;
+}
+
+.meta-label {
+    color: var(--text-secondary);
+    margin-right: 0.35rem;
+}
+
+.schema-upgrade-hint {
+    margin-top: 0.45rem;
+    color: var(--text-amber-pale);
+}
+
+.classification-banner {
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+}
+
+.classification-banner.banner-fresh {
+    background: var(--tint-emerald-xs);
+    border: 1px solid var(--border-emerald);
+    color: var(--text-emerald-pale);
+}
+
+.classification-banner.banner-standby {
+    background: var(--tint-indigo-xs);
+    border: 1px solid var(--border-indigo);
+    color: var(--text-indigo-soft);
+}
+
+.classification-banner.banner-active-warning {
+    background: var(--tint-crimson-xs);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-pale);
+}
+
+.overwrite-confirm-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.autobind-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+}
+
+.autobind-root-group {
+    flex: 1 1 320px;
+    margin-bottom: 0;
+}
+
+.binding-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+.binding-row-card {
+    padding: 0.9rem;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.binding-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.binding-uid {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    margin-left: 0.35rem;
+}
+
+.binding-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.binding-fields-grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr auto;
+    gap: 0.75rem;
+    align-items: end;
+}
+
+.wsl-toggle-check {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    padding-bottom: 0.45rem;
+    cursor: pointer;
+}
+
+.binding-row-error {
+    font-size: 0.8rem;
+    color: var(--text-crimson);
+}
+
+.routing-override-box {
+    padding: 0.9rem;
+    border-radius: var(--radius-md);
+    background: var(--tint-indigo-xs);
+    border: 1px solid var(--border-indigo);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.routing-override-box p {
+    margin: 0.25rem 0 0 0;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+.import-options-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.import-option-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.handoff-warning-box {
+    padding: 0.75rem 0.95rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber-pale);
+    font-size: 0.85rem;
+}
+
+.handoff-error-box {
+    padding: 0.75rem 0.95rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-pale);
+    font-size: 0.85rem;
+}
+
+.handoff-empty-note {
+    margin: 0;
+    color: var(--text-secondary);
+}
+
+.export-submit-row {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.handoff-restart-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--bg-scrim);
+    backdrop-filter: var(--glass-backdrop-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    z-index: var(--z-modal-top);
+}
+
+.handoff-restart-card {
+    max-width: 460px;
+    padding: 1.75rem;
+    border-radius: var(--radius-lg);
+    background: var(--bg-card);
+    border: 1px solid var(--border-indigo-strong);
+    box-shadow: var(--shadow-xl);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.85rem;
+}
+
+.handoff-restart-card h3 {
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.handoff-restart-card p {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--text-secondary);
+}
+
+.handoff-spinner {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-full);
+    border: 3px solid var(--border-subtle);
+    border-top-color: var(--accent-indigo);
+    animation: forge-spin 0.9s linear infinite;
+}
+
+@media (max-width: 767.98px) {
+    .binding-fields-grid {
+        grid-template-columns: 1fr;
+    }
+}

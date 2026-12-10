@@ -4,11 +4,14 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NightCodeForge.Agents;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.BackgroundJobs;
 using NightCodeForge.Infrastructure.Configuration;
+using NightCodeForge.Infrastructure.Handoff;
+using NightCodeForge.Infrastructure.Lifecycle;
 using NightCodeForge.Infrastructure.Showcase;
 using NightCodeForge.Web.Components;
 using NightCodeForge.Web.Endpoints;
@@ -27,7 +30,7 @@ var hostArgs = TailscaleCommandLine.StripArguments(ShowcaseCommandLine.StripArgu
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = hostArgs,
-    ContentRootPath = AppContext.BaseDirectory
+    ContentRootPath = HasExplicitContentRootOverride(hostArgs) ? null : AppContext.BaseDirectory
 });
 
 Microsoft.Extensions.Logging.ILogger? appLogger = null;
@@ -135,13 +138,21 @@ try
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<GitHubSettingsUiService>();
     builder.Services.AddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
+    builder.Services.AddSingleton<HandoffDownloadRegistry>();
+    builder.Services.AddSingleton<IHandoffHostRestartService, HandoffHostRestartService>();
+    builder.Services.AddScoped<HandoffReadinessProbeContext>();
+    builder.Services.AddScoped<IHandoffReadinessChecklistService, HandoffReadinessChecklistService>();
+    builder.Services.AddScoped<HandoffWebCollaborators>();
+    builder.Services.AddScoped<IHandoffWebService, HandoffWebService>();
 
     // Register NightCodeForge domain and infrastructure services
     var defaultConnStr = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=nightcodeforge.db;";
     var hangfireConnStr = builder.Configuration.GetConnectionString("HangfireConnection") ?? "Data Source=nightcodeforge_hangfire.db;";
 
-    var baseDbDir = AppContext.BaseDirectory;
-    if (builder.Environment.IsDevelopment())
+    var baseDbDir = HasExplicitContentRootOverride(hostArgs)
+        ? builder.Environment.ContentRootPath
+        : AppContext.BaseDirectory;
+    if (!HasExplicitContentRootOverride(hostArgs) && builder.Environment.IsDevelopment())
     {
         var projectDir = FindWebProjectDirectory(AppContext.BaseDirectory);
         if (!string.IsNullOrWhiteSpace(projectDir))
@@ -152,6 +163,7 @@ try
 
     var dbConnection = NormalizeSqliteConnectionString(defaultConnStr, baseDbDir);
     var hangfireConnection = NormalizeSqliteConnectionString(hangfireConnStr, baseDbDir);
+    builder.Services.AddSingleton(new HandoffDatabaseConnections(dbConnection, hangfireConnection));
 
     if (showcaseOverlayProvider.IsShowcaseEnabled)
     {
@@ -172,6 +184,15 @@ try
     EnsureSqliteDirectoryExists(dbConnection);
     EnsureSqliteDirectoryExists(hangfireConnection);
 
+    // Pre-Build Handoff Swap: apply any staged nightcodeforge.db snapshot before EF/Hangfire open SQLite.
+    // Bypassed automatically when Showcase Mode is active.
+    var pendingHandoffMarker = await HandoffStartupCoordinator.ApplyPendingFileSwapIfPresentAsync(
+        builder.Environment.ContentRootPath,
+        dbConnection,
+        hangfireConnection,
+        showcaseOverlayProvider.IsShowcaseEnabled,
+        bootstrapLoggerFactory.CreateLogger("NightCodeForge.Handoff.Startup"));
+
     // The LLM provider is fixed at startup (changing it requires a restart): each provider has dedicated implementations.
     var llmProviderSection = builder.Configuration.GetSection(NightCodeForge.Agents.Inference.LlmProviderOptions.SectionName);
     var startupLlmOptions = llmProviderSection.Get<NightCodeForge.Agents.Inference.LlmProviderOptions>()
@@ -182,6 +203,7 @@ try
     builder.Services.Configure<SecurityOptions>(securitySection);
     var operationsControlSection = builder.Configuration.GetSection(NightCodeForge.Core.Services.OperationsControlOptions.SectionName);
     builder.Services.Configure<NightCodeForge.Core.Services.OperationsControlOptions>(operationsControlSection);
+    builder.Services.AddSingleton<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>(showcaseOverlayProvider);
     builder.Services.AddNightCodeForgeCoreAndInfrastructure(dbConnection);
     builder.Services.Configure<NightCodeForge.Agents.Inference.LlmProviderOptions>(llmProviderSection);
     builder.Services.Configure<NightCodeForge.Infrastructure.Inference.LlmEndpointOptions>(llmProviderSection);
@@ -203,7 +225,6 @@ try
 
     // Tailscale: private remote access via `tailscale serve`, plus forwarded headers for requests coming through the local proxy.
     builder.Services.Configure<TailscaleOptions>(builder.Configuration.GetSection(TailscaleOptions.SectionName));
-    builder.Services.AddSingleton<ITailscaleCliRunner, TailscaleCliRunner>();
     if (showcaseOverlayProvider.IsShowcaseEnabled)
     {
         builder.Services.AddSingleton<ITailscaleConfigurationWriter, ShowcaseTailscaleConfigurationWriter>();
@@ -260,7 +281,21 @@ try
     using (var scope = app.Services.CreateScope())
     {
         var dbContext = scope.ServiceProvider.GetRequiredService<NightCodeForge.Infrastructure.Data.AppDbContext>();
-        await dbContext.EnsureDatabaseCreatedAndWalAsync();
+        if (!showcaseOverlayProvider.IsShowcaseEnabled && pendingHandoffMarker != null)
+        {
+            await HandoffStartupCoordinator.FinalizePendingImportAfterBuildAsync(
+                builder.Environment.ContentRootPath,
+                pendingHandoffMarker,
+                dbContext,
+                scope.ServiceProvider.GetRequiredService<IMachineBindingsStore>(),
+                scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IWorkspacePathResolver>(),
+                scope.ServiceProvider.GetRequiredService<IInstanceOwnershipStore>(),
+                app.Logger);
+        }
+        else
+        {
+            await dbContext.EnsureDatabaseCreatedAndWalAsync();
+        }
 
         var globalOptSettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IGlobalOptimizationSettingsService>();
         await globalOptSettings.LoadFlagsAsync();
@@ -280,6 +315,11 @@ try
 
             var hydrator = scope.ServiceProvider.GetRequiredService<IShowcaseTelemetryHydrator>();
             await hydrator.HydrateAsync();
+        }
+        else if (scope.ServiceProvider.GetRequiredService<IInstanceOwnershipStore>().IsStandby)
+        {
+            app.Logger.LogInformation(
+                "Instance ownership is Standby; skipping startup recovery, inference queue reordering, disk sync, and GitHub recurring jobs.");
         }
         else
         {
@@ -373,6 +413,7 @@ try
     app.MapStaticAssets();
     app.MapHub<NightCodeForge.Infrastructure.Hubs.OrchestratorHub>("/hubs/orchestrator");
     app.MapCompanionEndpoints();
+    app.MapHandoffEndpoints();
 
     // Configure Hangfire Dashboard with local requests allowed
     app.UseHangfireDashboard("/hangfire", new DashboardOptions
@@ -392,7 +433,13 @@ try
     appLifetime.ApplicationStopping.Register(() => cancellationManager.NotifyHostShuttingDown());
 
     app.Run();
+    var exitCode = lifecycleMonitor.PlannedExitCode;
+    if (exitCode != 0)
+    {
+        Environment.ExitCode = exitCode;
+    }
     lifecycleMonitor.MarkRunCompleted();
+    return exitCode;
 }
 catch (HostAbortedException)
 {
@@ -476,6 +523,33 @@ static string? FindWebProjectDirectory(string baseDirectory)
         current = current.Parent;
     }
     return null;
+}
+
+static bool HasExplicitContentRootOverride(string[] cliArgs)
+{
+    if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_CONTENTROOT")) ||
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DOTNET_CONTENTROOT")))
+    {
+        return true;
+    }
+
+    foreach (var arg in cliArgs)
+    {
+        if (string.IsNullOrWhiteSpace(arg))
+        {
+            continue;
+        }
+
+        if (arg.Equals("--contentRoot", StringComparison.OrdinalIgnoreCase) ||
+            arg.Equals("/contentRoot", StringComparison.OrdinalIgnoreCase) ||
+            arg.StartsWith("--contentRoot=", StringComparison.OrdinalIgnoreCase) ||
+            arg.StartsWith("/contentRoot=", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 

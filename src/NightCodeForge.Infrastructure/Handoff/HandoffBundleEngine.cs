@@ -316,10 +316,15 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
         }
 
         HandoffManifest? manifest;
-        await using (var manifestStream = await manifestEntry.OpenAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
+            await using var manifestStream = await manifestEntry.OpenAsync(cancellationToken).ConfigureAwait(false);
             manifest = await JsonSerializer.DeserializeAsync<HandoffManifest>(manifestStream, ManifestJsonOptions, cancellationToken)
                 .ConfigureAwait(false);
+        }
+        catch (JsonException ex)
+        {
+            throw new HandoffIntegrityException($"Invalid '{HandoffConstants.ManifestEntryName}' in handoff bundle '{fullPath}': {ex.Message}", ex);
         }
 
         if (manifest == null)

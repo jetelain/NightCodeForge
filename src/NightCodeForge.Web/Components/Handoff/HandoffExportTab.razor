@@ -1,0 +1,490 @@
+@using NightCodeForge.Core.Handoff
+@using NightCodeForge.Core.Interfaces
+@using NightCodeForge.Core.Tailscale
+@using NightCodeForge.Web.Services
+@inject IHandoffWebService HandoffWeb
+@inject IOperationsControlService OperationsControl
+@inject WorkerStateService WorkerState
+@inject IInstanceOwnershipStore OwnershipStore
+@inject ToastService ToastService
+@implements IDisposable
+
+<div class="handoff-tab-stack" id="handoff-export-tab">
+    @if (_isLoading && _snapshot is null)
+    {
+        <div class="forge-card handoff-loading-card">Loading export pre-flight status...</div>
+    }
+    else if (_snapshot is not null)
+    {
+        <!-- 1. Readiness Gate Card -->
+        <section class="forge-card handoff-card" id="export-readiness-gate-card">
+            <div class="handoff-card-header">
+                <div>
+                    <h2 class="handoff-card-title">1. Effective Paused State &amp; Readiness Gate</h2>
+                    <p class="handoff-card-subtitle">All execution, Hangfire inference jobs, Ideation turns, and ephemeral worktrees must be idle before handoff.</p>
+                </div>
+                <div class="handoff-gate-actions">
+                    @if (!_snapshot.Preflight.IsPaused)
+                    {
+                        <button type="button"
+                                class="forge-btn forge-btn-warning forge-btn-sm"
+                                id="export-pause-drain-btn"
+                                disabled="@_isPausing"
+                                @onclick="PauseAndDrainAsync">
+                            @(_isPausing ? "Pausing & Draining..." : "⏸️ Pause & Drain Now")
+                        </button>
+                    }
+                    <button type="button"
+                            class="forge-btn forge-btn-secondary forge-btn-sm"
+                            id="export-refresh-preflight-btn"
+                            disabled="@_isBusy"
+                            @onclick="ReloadSnapshotAsync">
+                        🔄 Refresh Checks
+                    </button>
+                </div>
+            </div>
+
+            <div class="gate-grid">
+                <div class="gate-pill @(_snapshot.Preflight.IsPaused ? "gate-ok" : "gate-blocked")">
+                    <span>@(_snapshot.Preflight.IsPaused ? "🟢" : "🔴")</span>
+                    <span>Operations Paused: @(_snapshot.Preflight.IsPaused ? "Yes" : "No")</span>
+                </div>
+                <div class="gate-pill @(_snapshot.Preflight.ActiveWorkerTaskIds.Count == 0 ? "gate-ok" : "gate-blocked")">
+                    <span>@(_snapshot.Preflight.ActiveWorkerTaskIds.Count == 0 ? "🟢" : "🔴")</span>
+                    <span>Active Workers: @_snapshot.Preflight.ActiveWorkerTaskIds.Count</span>
+                </div>
+                <div class="gate-pill @(_snapshot.Preflight.ProcessingInferenceJobIds.Count == 0 ? "gate-ok" : "gate-blocked")">
+                    <span>@(_snapshot.Preflight.ProcessingInferenceJobIds.Count == 0 ? "🟢" : "🔴")</span>
+                    <span>Inference Jobs: @_snapshot.Preflight.ProcessingInferenceJobIds.Count</span>
+                </div>
+                <div class="gate-pill @(!_snapshot.Preflight.HasActiveIdeationTurn ? "gate-ok" : "gate-blocked")">
+                    <span>@(!_snapshot.Preflight.HasActiveIdeationTurn ? "🟢" : "🔴")</span>
+                    <span>Ideation Turn: @(_snapshot.Preflight.HasActiveIdeationTurn ? "Streaming" : "Idle")</span>
+                </div>
+                <div class="gate-pill @(_snapshot.Preflight.DirtyTaskWorktrees.Count == 0 ? "gate-ok" : "gate-blocked")">
+                    <span>@(_snapshot.Preflight.DirtyTaskWorktrees.Count == 0 ? "🟢" : "🔴")</span>
+                    <span>Dirty Task Worktrees: @_snapshot.Preflight.DirtyTaskWorktrees.Count</span>
+                </div>
+            </div>
+
+            @if (_snapshot.Preflight.Blockers.Count > 0)
+            {
+                <div class="handoff-blocker-list" id="export-blockers-list">
+                    @foreach (var blocker in _snapshot.Preflight.Blockers)
+                    {
+                        <div class="handoff-blocker-item">
+                            <strong>[@blocker.Code]</strong> @blocker.Message
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+
+        <!-- 2. Workspace Pre-Flight Table -->
+        <section class="forge-card handoff-card" id="export-workspaces-card">
+            <div class="handoff-card-header">
+                <div>
+                    <h2 class="handoff-card-title">2. Workspace Pre-Flight &amp; Dirty-Tree Policy</h2>
+                    <p class="handoff-card-subtitle">Choose how uncommitted host repository changes are handled for each workspace.</p>
+                </div>
+            </div>
+
+            @if (_snapshot.Workspaces.Count == 0)
+            {
+                <p class="handoff-empty-note">No workspaces registered yet. An empty database backup bundle can still be exported.</p>
+            }
+            else
+            {
+                <div class="handoff-table-wrap">
+                    <table class="handoff-table">
+                        <thead>
+                            <tr>
+                                <th>Workspace</th>
+                                <th>Git Status</th>
+                                <th>Attachments</th>
+                                <th>Dirty-Tree Policy</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var ws in _snapshot.Workspaces)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="ws-name-cell">@ws.Name</div>
+                                        <div class="ws-path-cell font-mono">@ws.RepositoryPath</div>
+                                    </td>
+                                    <td>
+                                        @if (ws.GitHealth == HandoffWorkspaceGitHealth.Clean)
+                                        {
+                                            <span class="forge-badge badge-emerald">Clean</span>
+                                        }
+                                        else if (ws.GitHealth == HandoffWorkspaceGitHealth.Dirty)
+                                        {
+                                            <span class="forge-badge badge-amber">Dirty (@ws.UncommittedFileCount file(s))</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="forge-badge badge-crimson" title="@ws.DiagnosticError">Unavailable</span>
+                                        }
+                                    </td>
+                                    <td class="font-mono">@ws.AttachmentCount</td>
+                                    <td>
+                                        <select class="forge-select handoff-policy-select"
+                                                value="@GetWorkspacePolicy(ws.WorkspaceUid)"
+                                                @onchange="e => SetWorkspacePolicy(ws.WorkspaceUid, e.Value?.ToString())">
+                                            <option value="@HandoffDirtyTreePolicy.IncludeAsPatch">Include uncommitted patch</option>
+                                            <option value="@HandoffDirtyTreePolicy.CommittedOnly">Committed only</option>
+                                            <option value="@HandoffDirtyTreePolicy.AbortOnDirty">Abort if dirty</option>
+                                        </select>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <!-- 3. Delivery Mode & Export Action -->
+        <section class="forge-card handoff-card" id="export-delivery-card">
+            <div class="handoff-card-header">
+                <div>
+                    <h2 class="handoff-card-title">3. Delivery Mode &amp; Ownership Transition</h2>
+                    <p class="handoff-card-subtitle">Save an air-gapped `.ncf-handoff` bundle locally or push directly to another machine via Taildrop.</p>
+                </div>
+            </div>
+
+            <div class="delivery-mode-options">
+                <label class="delivery-option-card @(_deliveryMode == HandoffExportDeliveryMode.LocalDownload ? "selected" : "")">
+                    <input type="radio"
+                           name="exportDeliveryMode"
+                           id="delivery-mode-local"
+                           checked="@(_deliveryMode == HandoffExportDeliveryMode.LocalDownload)"
+                           @onchange="() => _deliveryMode = HandoffExportDeliveryMode.LocalDownload" />
+                    <div>
+                        <strong>💾 Save / Download `.ncf-handoff` File</strong>
+                        <p>100% offline &amp; air-gapped capable. Download via browser or copy via USB/LAN.</p>
+                    </div>
+                </label>
+
+                <label class="delivery-option-card @(_deliveryMode == HandoffExportDeliveryMode.TaildropPeer ? "selected" : "")">
+                    <input type="radio"
+                           name="exportDeliveryMode"
+                           id="delivery-mode-taildrop"
+                           checked="@(_deliveryMode == HandoffExportDeliveryMode.TaildropPeer)"
+                           @onchange="() => _deliveryMode = HandoffExportDeliveryMode.TaildropPeer" />
+                    <div>
+                        <strong>📡 Send Directly via Taildrop</strong>
+                        <p>Push bundle over your private tailnet using <code class="font-mono">tailscale file cp</code>.</p>
+                    </div>
+                </label>
+            </div>
+
+            @if (_deliveryMode == HandoffExportDeliveryMode.TaildropPeer)
+            {
+                <div class="taildrop-picker-panel" id="export-taildrop-picker">
+                    @if (!_snapshot.Taildrop.IsAvailable)
+                    {
+                        <div class="handoff-warning-box">
+                            <strong>Taildrop Unavailable:</strong> @_snapshot.Taildrop.ErrorMessage
+                        </div>
+                    }
+                    else if (_snapshot.Taildrop.Peers.Count == 0)
+                    {
+                        <div class="handoff-warning-box">
+                            No tailnet peers were found in <code class="font-mono">tailscale status --json</code>. Use local file download instead.
+                        </div>
+                    }
+                    else
+                    {
+                        <label class="form-label" for="taildrop-peer-select">Target Tailscale Peer</label>
+                        <select id="taildrop-peer-select" class="forge-select" @bind="_selectedPeerTarget">
+                            <option value="">-- Select a peer --</option>
+                            @foreach (var peer in _snapshot.Taildrop.Peers)
+                            {
+                                <option value="@peer.TargetName">
+                                    @(peer.Online ? "🟢" : "⚪") @peer.HostName (@peer.Os) — @peer.TargetName
+                                </option>
+                            }
+                        </select>
+                    }
+                </div>
+            }
+
+            <label class="backup-only-check">
+                <input type="checkbox" id="export-backup-only-checkbox" @bind="_isBackupOnly" />
+                <span>Backup-only export (keep this instance Active instead of entering Standby)</span>
+            </label>
+
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <div class="handoff-error-box" id="export-error-banner">@_errorMessage</div>
+            }
+
+            <div class="export-submit-row">
+                <button type="button"
+                        class="forge-btn forge-btn-primary"
+                        id="export-execute-btn"
+                        disabled="@(!CanExport)"
+                        @onclick="ExecuteExportAsync">
+                    @(_isExporting ? "Packaging Bundle..." : (_isBackupOnly ? "🧳 Export Backup Bundle" : "🧳 Export & Hand Off to Standby"))
+                </button>
+            </div>
+        </section>
+
+        @if (_exportResult is not null)
+        {
+            <section class="forge-card handoff-card handoff-success-card" id="export-confirmation-card">
+                <h2 class="handoff-card-title">✅ Handoff Bundle Ready</h2>
+                <div class="export-summary-grid">
+                    <div><span class="meta-label">Bundle ID:</span> <span class="font-mono">@_exportResult.ExportResult.BundleId</span></div>
+                    <div><span class="meta-label">Size:</span> <span class="font-mono">@FormatBytes(_exportResult.ExportResult.BundleSizeBytes)</span></div>
+                    <div class="export-sha-row"><span class="meta-label">SHA-256:</span> <code class="font-mono">@_exportResult.ExportResult.BundleSha256</code></div>
+                    <div><span class="meta-label">Saved On Disk:</span> <code class="font-mono">@_exportResult.ExportResult.BundlePath</code></div>
+                </div>
+
+                @if (_exportResult.ExportResult.EnteredStandby)
+                {
+                    <div class="handoff-standby-confirm">
+                        Instance transitioned to <strong>Standby</strong>@(_exportResult.TailscaleRouteReleased ? " and released Tailscale svc:ncf route" : string.Empty).
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(_exportResult.TaildropTargetPeer))
+                {
+                    <div class="handoff-standby-confirm">
+                        Sent via Taildrop to <strong class="font-mono">@_exportResult.TaildropTargetPeer</strong>.
+                    </div>
+                }
+
+                <div class="export-download-actions">
+                    <a href="@_exportResult.DownloadUrl"
+                       download
+                       class="forge-btn forge-btn-primary forge-btn-sm"
+                       id="export-download-link">
+                        ⬇️ Download .ncf-handoff
+                    </a>
+                </div>
+            </section>
+        }
+    }
+    else
+    {
+        <section class="forge-card handoff-card" id="export-load-error-card">
+            <div class="handoff-error-box" id="export-error-banner">
+                @(_errorMessage ?? "Unable to load export pre-flight status.")
+            </div>
+            <div class="export-submit-row">
+                <button type="button"
+                        class="forge-btn forge-btn-secondary forge-btn-sm"
+                        id="export-retry-load-btn"
+                        disabled="@_isBusy"
+                        @onclick="ReloadSnapshotAsync">
+                    🔄 Retry
+                </button>
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    private readonly Dictionary<Guid, HandoffDirtyTreePolicy> _perWorkspacePolicies = new();
+    private readonly CancellationTokenSource _cts = new();
+    private HandoffExportPageSnapshot? _snapshot;
+    private HandoffWebExportResult? _exportResult;
+    private HandoffExportDeliveryMode _deliveryMode = HandoffExportDeliveryMode.LocalDownload;
+    private string _selectedPeerTarget = string.Empty;
+    private bool _isBackupOnly;
+    private bool _isLoading = true;
+    private bool _isRefreshing;
+    private bool _isPausing;
+    private bool _isExporting;
+    private bool _disposed;
+    private string? _errorMessage;
+
+    private bool _isBusy => _isLoading || _isRefreshing || _isPausing || _isExporting;
+
+    private bool CanExport =>
+        !_isBusy &&
+        _snapshot is not null &&
+        _snapshot.Preflight.IsReady &&
+        (_deliveryMode != HandoffExportDeliveryMode.TaildropPeer ||
+         (_snapshot.Taildrop.IsAvailable && !string.IsNullOrWhiteSpace(_selectedPeerTarget)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        OperationsControl.OnOperationsStateChanged += HandleOperationsChanged;
+        WorkerState.OnWorkerStateChanged += HandleWorkerStateChanged;
+        OwnershipStore.OwnershipChanged += HandleOwnershipChanged;
+        await ReloadSnapshotAsync();
+    }
+
+    private async Task ReloadSnapshotAsync()
+    {
+        if (_snapshot is null)
+        {
+            _isLoading = true;
+        }
+        else
+        {
+            _isRefreshing = true;
+        }
+
+        _errorMessage = null;
+        try
+        {
+            var snapshot = await HandoffWeb.GetExportPageSnapshotAsync(_cts.Token);
+            if (_disposed)
+            {
+                return;
+            }
+
+            _snapshot = snapshot;
+            foreach (var ws in _snapshot.Workspaces)
+            {
+                _perWorkspacePolicies.TryAdd(ws.WorkspaceUid, HandoffDirtyTreePolicy.IncludeAsPatch);
+            }
+
+            if (string.IsNullOrWhiteSpace(_selectedPeerTarget) && _snapshot.Taildrop.Peers.Count > 0)
+            {
+                var firstOnline = _snapshot.Taildrop.Peers.FirstOrDefault(p => p.Online);
+                if (firstOnline is not null)
+                {
+                    _selectedPeerTarget = firstOnline.TargetName;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed while loading snapshot.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+            _isRefreshing = false;
+        }
+    }
+
+    private async Task PauseAndDrainAsync()
+    {
+        _isPausing = true;
+        _errorMessage = null;
+        try
+        {
+            await HandoffWeb.PauseAndDrainAsync(_cts.Token);
+            await ReloadSnapshotAsync();
+            ToastService.Show("Operations Paused", "Background execution paused and drained for handoff.", ToastLevel.Info);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed while pausing operations.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isPausing = false;
+        }
+    }
+
+    private async Task ExecuteExportAsync()
+    {
+        if (!CanExport)
+        {
+            return;
+        }
+
+        _isExporting = true;
+        _errorMessage = null;
+        try
+        {
+            _exportResult = await HandoffWeb.ExportAsync(
+                new HandoffWebExportRequest(
+                    DeliveryMode: _deliveryMode,
+                    TaildropPeerTarget: _deliveryMode == HandoffExportDeliveryMode.TaildropPeer ? _selectedPeerTarget : null,
+                    DefaultDirtyTreePolicy: HandoffDirtyTreePolicy.IncludeAsPatch,
+                    PerWorkspacePolicies: new Dictionary<Guid, HandoffDirtyTreePolicy>(_perWorkspacePolicies),
+                    IsBackupOnly: _isBackupOnly),
+                _cts.Token);
+
+            await ReloadSnapshotAsync();
+            ToastService.Show("Bundle Exported", "Handoff archive created and verified.", ToastLevel.Success);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed during export.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+            ToastService.Show("Export Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isExporting = false;
+        }
+    }
+
+    private void HandleOperationsChanged(bool _) => TriggerBackgroundRefresh();
+
+    private void HandleWorkerStateChanged() => TriggerBackgroundRefresh();
+
+    private void HandleOwnershipChanged(InstanceOwnershipRecord _) => TriggerBackgroundRefresh();
+
+    private void TriggerBackgroundRefresh()
+    {
+        if (_disposed || _isExporting || _isPausing)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_disposed || _isBusy)
+            {
+                return;
+            }
+
+            await ReloadSnapshotAsync();
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        });
+    }
+
+    private HandoffDirtyTreePolicy GetWorkspacePolicy(Guid uid) =>
+        _perWorkspacePolicies.TryGetValue(uid, out var policy) ? policy : HandoffDirtyTreePolicy.IncludeAsPatch;
+
+    private void SetWorkspacePolicy(Guid uid, string? rawValue)
+    {
+        if (Enum.TryParse<HandoffDirtyTreePolicy>(rawValue, out var policy))
+        {
+            _perWorkspacePolicies[uid] = policy;
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        if (bytes < 1024L * 1024L * 1024L) return $"{bytes / (1024.0 * 1024.0):F2} MB";
+        return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        OperationsControl.OnOperationsStateChanged -= HandleOperationsChanged;
+        WorkerState.OnWorkerStateChanged -= HandleWorkerStateChanged;
+        OwnershipStore.OwnershipChanged -= HandleOwnershipChanged;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

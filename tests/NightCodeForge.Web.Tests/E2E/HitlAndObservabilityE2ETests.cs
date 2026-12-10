@@ -392,10 +392,10 @@ public class HitlAndObservabilityE2ETests : IAsyncLifetime
             Assert.Contains("Review: 1", await wsBadge.InnerTextAsync());
             Assert.True(int.Parse((await _page.Locator("#home-review-count-badge").InnerTextAsync()).Trim()) >= 1);
 
-            Assert.Equal(1, await _page.Locator($"#home-pending-review-{readyRunTask.Id}").CountAsync());
-            Assert.Equal(0, await _page.Locator($"#home-pending-review-{readyNoRunTask.Id}").CountAsync());
-            Assert.Equal(0, await _page.Locator($"#home-pending-review-{openTask.Id}").CountAsync());
-            Assert.Equal(0, await _page.Locator($"#home-pending-review-{closedTask.Id}").CountAsync());
+            await Assertions.Expect(_page.Locator($"#home-pending-review-{readyRunTask.Id}")).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = 15000 });
+            await Assertions.Expect(_page.Locator($"#home-pending-review-{readyNoRunTask.Id}")).ToHaveCountAsync(0);
+            await Assertions.Expect(_page.Locator($"#home-pending-review-{openTask.Id}")).ToHaveCountAsync(0);
+            await Assertions.Expect(_page.Locator($"#home-pending-review-{closedTask.Id}")).ToHaveCountAsync(0);
 
             await _page.Locator($"#home-review-task-btn-{readyRunTask.Id}").ClickAsync();
             await Assertions.Expect(_page).ToHaveURLAsync(new Regex($@"/w/{ws.Id}/review/{readyRunTask.Id}"), new PageAssertionsToHaveURLOptions { Timeout = 15000 });

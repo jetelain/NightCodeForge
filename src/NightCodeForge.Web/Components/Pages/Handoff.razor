@@ -1,0 +1,70 @@
+@page "/handoff"
+@using NightCodeForge.Web.Components.Handoff
+@inject NavigationManager Navigation
+
+<PageTitle>Handoff Mode - NightCodeForge</PageTitle>
+
+<div class="handoff-page" id="handoff-page">
+    <header class="page-header handoff-header">
+        <div class="handoff-title-group">
+            <span class="handoff-header-icon">🔄</span>
+            <div>
+                <h1 class="handoff-title">Sovereign Handoff Mode</h1>
+                <p class="handoff-subtitle">
+                    Transition workspaces, Git history, uncommitted patches, attachments, and database state cleanly between Desktop and Laptop.
+                </p>
+            </div>
+        </div>
+
+        <div class="handoff-tabs" role="tablist" aria-label="Handoff operations">
+            <button type="button"
+                    role="tab"
+                    id="handoff-tab-export-btn"
+                    aria-selected="@(_activeTab == ExportTab ? "true" : "false")"
+                    class="forge-btn @(_activeTab == ExportTab ? "forge-btn-primary" : "forge-btn-outline")"
+                    @onclick="() => SelectTab(ExportTab)">
+                🧳 Export / Hand Off
+            </button>
+            <button type="button"
+                    role="tab"
+                    id="handoff-tab-import-btn"
+                    aria-selected="@(_activeTab == ImportTab ? "true" : "false")"
+                    class="forge-btn @(_activeTab == ImportTab ? "forge-btn-primary" : "forge-btn-outline")"
+                    @onclick="() => SelectTab(ImportTab)">
+                📥 Import / Take Over
+            </button>
+        </div>
+    </header>
+
+    @if (_activeTab == ImportTab)
+    {
+        <HandoffImportTab />
+    }
+    else
+    {
+        <HandoffExportTab />
+    }
+</div>
+
+@code {
+    public const string ExportTab = "export";
+    public const string ImportTab = "import";
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+
+    private string _activeTab = ExportTab;
+
+    protected override void OnParametersSet()
+    {
+        _activeTab = string.Equals(Tab, ImportTab, StringComparison.OrdinalIgnoreCase)
+            ? ImportTab
+            : ExportTab;
+    }
+
+    private void SelectTab(string tab)
+    {
+        _activeTab = tab;
+        Navigation.NavigateTo($"/handoff?tab={tab}", replace: true);
+    }
+}

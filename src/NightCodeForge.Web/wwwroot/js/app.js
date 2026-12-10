@@ -538,5 +538,58 @@ window.NightCodeForge = window.NightCodeForge || {};
     };
 
     window.NightCodeForge.registerServiceWorker();
+
+    /**
+     * Polls the host health endpoint after a supervised restart-swap and navigates once back online in Active mode.
+     * Returns immediately so Blazor does not await across SignalR circuit shutdown.
+     * @param {string} healthUrl
+     * @param {string} targetUrl
+     * @param {string=} previousBootId
+     */
+    window.NightCodeForge.waitForRestartAndReload = function (healthUrl, targetUrl, previousBootId) {
+        (async function () {
+            const deadline = Date.now() + 90000;
+            let effectiveBootId = previousBootId || null;
+            let sawDowntime = false;
+
+            if (!effectiveBootId) {
+                try {
+                    const initialResp = await fetch(healthUrl, { cache: 'no-store' });
+                    if (initialResp.ok) {
+                        const initialPayload = await initialResp.json().catch(() => null);
+                        effectiveBootId = initialPayload && initialPayload.bootId ? initialPayload.bootId : null;
+                    } else {
+                        sawDowntime = true;
+                    }
+                } catch (_) {
+                    sawDowntime = true;
+                }
+            }
+
+            await new Promise(resolve => setTimeout(resolve, 400));
+
+            while (Date.now() < deadline) {
+                try {
+                    const response = await fetch(healthUrl, { cache: 'no-store' });
+                    if (response.ok) {
+                        const payload = await response.json().catch(() => null);
+                        const newBootId = payload && payload.bootId ? payload.bootId : null;
+                        const isReadyActive = payload && payload.ready === true && payload.ownershipState === 'Active';
+                        if (isReadyActive && (sawDowntime || (effectiveBootId && newBootId && newBootId !== effectiveBootId))) {
+                            window.location.assign(targetUrl || '/');
+                            return;
+                        }
+                    } else {
+                        sawDowntime = true;
+                    }
+                } catch (_) {
+                    sawDowntime = true;
+                }
+                await new Promise(resolve => setTimeout(resolve, 400));
+            }
+
+            window.location.assign(targetUrl || '/');
+        })();
+    };
 })();
 
