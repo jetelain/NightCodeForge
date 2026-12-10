@@ -3,7 +3,7 @@
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
 > **Target Branch:** `main` (`v0.1.0`)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** Proposed  
+> **Status:** Completed  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Core.Tests`  
 > **Dependencies:** `SyntheticPrimingExecution`, `TaskOrchestrator`, `TaskMergeAndCascadeCoordinator`, `TaskWorkspacePreparer`, `TaskLifecycleMutationCoordinator`, `DefaultBootstrapPromptBuilder`  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
@@ -70,7 +70,7 @@ Root-cause tracing across the orchestration and priming lifecycle shows a stale 
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] Suppress `PendingSyntheticPriming` emission (and clear preexisting entries) when a deterministic stage passes with no resolvable downstream `Agentic` stage and no explicit target stage override in `TaskOrchestrator`, returning before target-profile resolution or output formatting.
-- [ ] Clear `PipelineDataBagKeys.PendingSyntheticPriming` unconditionally at entry in `TaskMergeAndCascadeCoordinator.InitiateConflictResolutionAsync`, on both `HasConflict == true` and `HasConflict == false` sync outcomes in `TaskWorkspacePreparer.MaterializeConflictMarkersForImplementationAsync`, and in `TaskLifecycleMutationCoordinator.RequestChangesAsync`.
-- [ ] Extend `SyntheticPrimingExecution` with `TargetStageId` (populated by `SetSyntheticPrimingFromDeterministicStageAsync`) and enforce strict active-conflict and target-stage consumption guards in `TaskOrchestrator` (before prompt rendering/harness launch while preserving valid priming across mid-harness pauses) and side-effect-free in `DefaultBootstrapPromptBuilder`.
-- [ ] Update existing `NightCodeForge.Core.Tests` priming fixtures with `TargetStageId`, add unit tests covering all new guards and clearing paths, verify `dotnet test --filter "Category!=Acceptance&Category!=E2E"` passes, and verify full `dotnet test` passes.
+- [x] Suppress `PendingSyntheticPriming` emission (and clear preexisting entries) when a deterministic stage passes with no resolvable downstream `Agentic` stage and no explicit target stage override in `TaskOrchestrator`, returning before target-profile resolution or output formatting.
+- [x] Clear `PipelineDataBagKeys.PendingSyntheticPriming` unconditionally at entry in `TaskMergeAndCascadeCoordinator.InitiateConflictResolutionAsync`, on both `HasConflict == true` and `HasConflict == false` sync outcomes in `TaskWorkspacePreparer.MaterializeConflictMarkersForImplementationAsync`, and in `TaskLifecycleMutationCoordinator.RequestChangesAsync`.
+- [x] Extend `SyntheticPrimingExecution` with `TargetStageId` (populated by `SetSyntheticPrimingFromDeterministicStageAsync`) and enforce strict active-conflict and target-stage consumption guards in `TaskOrchestrator` (before prompt rendering/harness launch while preserving valid priming across mid-harness pauses) and side-effect-free in `DefaultBootstrapPromptBuilder`.
+- [x] Update existing `NightCodeForge.Core.Tests` priming fixtures with `TargetStageId`, add unit tests covering all new guards and clearing paths, verify `dotnet test --filter "Category!=Acceptance&Category!=E2E"` passes, and verify full `dotnet test` passes.

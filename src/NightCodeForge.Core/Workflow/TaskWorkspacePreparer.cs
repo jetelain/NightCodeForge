@@ -535,6 +535,7 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         if (conflictFiles is { Count: > 0 })
         {
             _logger.LogInformation("Materializing conflict markers before Implementation Agent runs for task #{TaskId}", task.Id);
+            pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
             var conflictSync = await _gitWorkspaceManager.SyncFromBaseBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
             if (conflictSync.HasConflict)
             {

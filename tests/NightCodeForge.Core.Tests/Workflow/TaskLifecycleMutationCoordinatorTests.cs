@@ -450,4 +450,37 @@ public class TaskLifecycleMutationCoordinatorTests
         Assert.NotNull(reloadedHardReset);
         Assert.Equal(QuestionStatus.Skipped, Assert.Single(reloadedHardReset.Questions, q => q.Id == 203).Status);
     }
+
+    [Fact]
+    public async Task RequestChangesAsync_ClearsPendingSyntheticPriming()
+    {
+        var sut = CreateSut();
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostReviewVerification,
+            Command: "dotnet test",
+            Output: "Exit Code: 0\nPassed",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            Id = 53,
+            WorkspaceId = 1,
+            Title = "Review Task With Stale Priming",
+            Status = TaskOverallStatus.Ready,
+            CurrentStageId = StandardStageIds.CodeReviewAndFix,
+            IsWaitingForHuman = true,
+            Priority = TaskPriority.High,
+            PipelineDataJson = initialBag.ToJson()
+        }, null, AuditActors.User, "init");
+
+        await sut.RequestChangesAsync(53, "Please handle edge cases");
+
+        var updatedTask = await _taskRepo.GetByIdAsync(53);
+        Assert.NotNull(updatedTask);
+        var bag = PipelineDataBag.FromJson(updatedTask.PipelineDataJson);
+        Assert.Equal("Please handle edge cases", bag.Get<string>(PipelineDataBagKeys.ReviewerFeedback));
+        Assert.Null(bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
 }

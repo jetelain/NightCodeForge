@@ -536,4 +536,75 @@ public class TaskWorkspacePreparerTests : IDisposable
             m => m.SyncMergedPullRequestsAsync(It.IsAny<Workspace>(), It.IsAny<Func<int, CancellationToken, Task>>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+
+    [Fact]
+    public async Task MaterializeConflictMarkersForImplementationAsync_ClearsPendingSyntheticPriming_OnSyncAndPreservesWhenNoConflictFiles()
+    {
+        var sut = CreateSut();
+        var workspace = new Workspace { Id = 1, RepositoryPath = _tempDir };
+        var task = new ForgeTask { Id = 25, WorkspaceId = 1, BaseBranch = "main" };
+
+        // Case 0: No ConflictFiles -> preserves PendingSyntheticPriming without calling git sync
+        var noConflictContext = new PipelineContext(task, workspace);
+        var validPriming = new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet test",
+            Output: "Exit Code: 0\nAll passed",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation);
+        noConflictContext.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, validPriming);
+
+        await sut.MaterializeConflictMarkersForImplementationAsync(workspace, task, noConflictContext);
+        Assert.NotNull(noConflictContext.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+
+        // Case 1: HasConflict == true -> clears PendingSyntheticPriming
+        var conflictContext = new PipelineContext(task, workspace);
+        conflictContext.DataBag.Set(PipelineDataBagKeys.ConflictFiles, new List<string> { "a.cs" });
+        conflictContext.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, validPriming);
+        _gitManagerMock.Setup(g => g.SyncFromBaseBranchAsync(workspace, 25, "main", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeSyncResult(Success: false, HasConflict: true, ConflictedFiles: ["a.cs"], MergeCommitSha: null));
+
+        await sut.MaterializeConflictMarkersForImplementationAsync(workspace, task, conflictContext);
+        Assert.Null(conflictContext.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+        Assert.Equal(["a.cs"], conflictContext.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles));
+
+        // Case 2: HasConflict == false (cleanly resolved during sync) -> clears PendingSyntheticPriming and conflict keys
+        var resolvedContext = new PipelineContext(task, workspace);
+        resolvedContext.DataBag.Set(PipelineDataBagKeys.ConflictFiles, new List<string> { "a.cs" });
+        resolvedContext.DataBag.Set(PipelineDataBagKeys.ConflictBaseBranch, "main");
+        resolvedContext.DataBag.Set(PipelineDataBagKeys.ConflictDetectedAt, DateTime.UtcNow);
+        resolvedContext.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, validPriming);
+        _gitManagerMock.Setup(g => g.SyncFromBaseBranchAsync(workspace, 25, "main", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeSyncResult(Success: true, HasConflict: false, ConflictedFiles: [], MergeCommitSha: "sha-clean"));
+
+        await sut.MaterializeConflictMarkersForImplementationAsync(workspace, task, resolvedContext);
+        Assert.Null(resolvedContext.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+        Assert.False(resolvedContext.DataBag.ContainsKey(PipelineDataBagKeys.ConflictFiles));
+    }
+
+    [Fact]
+    public async Task MaterializeConflictMarkersForImplementationAsync_ClearsPendingSyntheticPriming_EvenWhenSyncThrows()
+    {
+        var sut = CreateSut();
+        var workspace = new Workspace { Id = 1, RepositoryPath = _tempDir };
+        var task = new ForgeTask { Id = 26, WorkspaceId = 1, BaseBranch = "main" };
+
+        var context = new PipelineContext(task, workspace);
+        context.DataBag.Set(PipelineDataBagKeys.ConflictFiles, new List<string> { "a.cs" });
+        context.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet test",
+            Output: "Exit Code: 0\nAll passed",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation));
+
+        _gitManagerMock.Setup(g => g.SyncFromBaseBranchAsync(workspace, 26, "main", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException("Sync interrupted"));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            sut.MaterializeConflictMarkersForImplementationAsync(workspace, task, context));
+
+        Assert.Null(context.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+        Assert.Equal(["a.cs"], context.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles));
+    }
 }

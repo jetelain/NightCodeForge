@@ -537,7 +537,8 @@ public class TaskOrchestratorPauseTests
             Command: "dotnet build",
             Output: "Build succeeded",
             IsSuccess: true,
-            DurationMs: 50));
+            DurationMs: 50,
+            TargetStageId: StandardStageIds.Implementation));
 
         var task = new ForgeTask
         {
@@ -629,5 +630,394 @@ public class TaskOrchestratorPauseTests
         var finalBag = PipelineDataBag.FromJson(completedTask!.PipelineDataJson);
         Assert.Null(finalBag.Get<string>(PipelineDataBagKeys.LastHumanAnswer));
         Assert.Null(finalBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public async Task ProcessTaskAsync_WhenHarnessReturnsCancelledOnPause_PreservesLastHumanAnswerAndEligiblePrimingForNextResume()
+    {
+        var ws = new Workspace
+        {
+            Id = 1,
+            Name = "Test Ws",
+            RepositoryPath = "C:/test",
+            DefaultBaseBranch = "main",
+            AgentProfiles = new List<AgentProfile>
+            {
+                new()
+                {
+                    Id = StandardStageIds.Implementation,
+                    Name = "Impl Profile",
+                    HarnessId = "crucible",
+                    ModelName = "qwen3",
+                    Mode = AgentMode.Full,
+                    OptimizationFlags = new LocalOptimizationFlags { SyntheticConversationPriming = true }
+                }
+            }
+        };
+        await _workspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.LastHumanAnswer, "Confirmed architecture");
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet build",
+            Output: "Build succeeded",
+            IsSuccess: true,
+            DurationMs: 50,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = new ForgeTask
+        {
+            Id = 91,
+            WorkspaceId = 1,
+            Title = "Task Cancelled Result On Pause",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            InterruptedStageId = StandardStageIds.Implementation,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await _taskRepository.CreateAsync(task);
+        _dependencyStore.AddTask(task.Id, 1, TaskOverallStatus.Open);
+
+        var waitingConv = await _taskRepository.StartConversationAsync(task.Id, StandardStageIds.Implementation, WorkflowStageKind.Agentic, 1);
+        await _taskRepository.CompleteConversationAsync(waitingConv.Id, StageExecutionStatus.WaitingForHuman, summary: "Waiting for answer");
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.SetupGet(h => h.HarnessId).Returns("crucible");
+        int runCount = 0;
+        AgentSessionContext? secondRunContext = null;
+
+        harnessMock
+            .Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (ctx, _) =>
+            {
+                runCount++;
+                await Task.Yield();
+                if (runCount == 1)
+                {
+                    _cancellationManager.RequestPause(task.Id);
+                    return AgentRunResult.Cancelled("Paused mid-run", new AgentRunMetrics(2, 1, 1, 2));
+                }
+
+                secondRunContext = ctx;
+                await _taskRepository.CompleteConversationAsync(waitingConv.Id, StageExecutionStatus.Completed, summary: "Done");
+                return AgentRunResult.Completed(new AgentRunMetrics(10, 5, 5, 10), summary: "Completed on resume");
+            });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        IAgentHarness? outHarness = harnessMock.Object;
+        registryMock.Setup(r => r.TryGetHarness("crucible", out outHarness)).Returns(true);
+
+        var implStage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+        {
+            QueueTier = StageQueueTier.Implementation,
+            RequiredMode = AgentMode.Full
+        };
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = _taskRepository,
+            WorkspaceRepository = _workspaceRepository,
+            DependencyStore = _dependencyStore,
+            CancellationManager = _cancellationManager,
+            OperationsControlService = _operationsControlMock.Object,
+            HarnessRegistry = registryMock.Object,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline(new IWorkflowStage[] { implStage }))
+        }.Build();
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var pausedTask = await _taskRepository.GetByIdAsync(task.Id);
+        Assert.NotNull(pausedTask);
+        Assert.True(pausedTask.IsDeferredByPause);
+        Assert.Equal(StandardStageIds.Implementation, pausedTask.InterruptedStageId);
+
+        var pausedBag = PipelineDataBag.FromJson(pausedTask.PipelineDataJson);
+        Assert.Equal("Confirmed architecture", pausedBag.Get<string>(PipelineDataBagKeys.LastHumanAnswer));
+        Assert.NotNull(pausedBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+
+        _cancellationManager.ClearPause(task.Id);
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.NotNull(secondRunContext);
+        Assert.Equal("Confirmed architecture", secondRunContext!.PendingHumanAnswer);
+        Assert.NotNull(secondRunContext.SyntheticPriming);
+
+        var completedTask = await _taskRepository.GetByIdAsync(task.Id);
+        var finalBag = PipelineDataBag.FromJson(completedTask!.PipelineDataJson);
+        Assert.Null(finalBag.Get<string>(PipelineDataBagKeys.LastHumanAnswer));
+        Assert.Null(finalBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public async Task ProcessTaskAsync_WhenPausedDuringHarnessExecution_DoesNotPreserveIneligiblePriming()
+    {
+        var ws = new Workspace
+        {
+            Id = 1,
+            Name = "Test Ws",
+            RepositoryPath = "C:/test",
+            DefaultBaseBranch = "main",
+            AgentProfiles = new List<AgentProfile>
+            {
+                new()
+                {
+                    Id = StandardStageIds.Implementation,
+                    Name = "Impl Profile",
+                    HarnessId = "crucible",
+                    ModelName = "qwen3",
+                    Mode = AgentMode.Full,
+                    OptimizationFlags = new LocalOptimizationFlags { SyntheticConversationPriming = true }
+                }
+            }
+        };
+        await _workspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostImplementationGates,
+            Command: "dotnet test",
+            Output: "Exit Code: 1\nWrong target stage",
+            IsSuccess: false,
+            DurationMs: 50,
+            TargetStageId: StandardStageIds.CodeReviewAndFix));
+
+        var task = new ForgeTask
+        {
+            Id = 92,
+            WorkspaceId = 1,
+            Title = "Task Paused With Ineligible Priming",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await _taskRepository.CreateAsync(task);
+        _dependencyStore.AddTask(task.Id, 1, TaskOverallStatus.Open);
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.SetupGet(h => h.HarnessId).Returns("crucible");
+        AgentSessionContext? capturedContext = null;
+
+        harnessMock
+            .Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>((ctx, ct) =>
+            {
+                capturedContext = ctx;
+                _cancellationManager.RequestPause(task.Id);
+                throw new OperationCanceledException(ct);
+            });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        IAgentHarness? outHarness = harnessMock.Object;
+        registryMock.Setup(r => r.TryGetHarness("crucible", out outHarness)).Returns(true);
+
+        var implStage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+        {
+            QueueTier = StageQueueTier.Implementation,
+            RequiredMode = AgentMode.Full
+        };
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = _taskRepository,
+            WorkspaceRepository = _workspaceRepository,
+            DependencyStore = _dependencyStore,
+            CancellationManager = _cancellationManager,
+            OperationsControlService = _operationsControlMock.Object,
+            HarnessRegistry = registryMock.Object,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline(new IWorkflowStage[] { implStage }))
+        }.Build();
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.NotNull(capturedContext);
+        Assert.Null(capturedContext!.SyntheticPriming);
+
+        var pausedTask = await _taskRepository.GetByIdAsync(task.Id);
+        Assert.NotNull(pausedTask);
+        Assert.True(pausedTask.IsDeferredByPause);
+        var pausedBag = PipelineDataBag.FromJson(pausedTask.PipelineDataJson);
+        Assert.Null(pausedBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public async Task ProcessTaskAsync_WhenPauseRequestedDuringHarnessAndHarnessCompletes_PersistsConsumedPrimingRemoval()
+    {
+        var ws = new Workspace
+        {
+            Id = 1,
+            Name = "Test Ws",
+            RepositoryPath = "C:/test",
+            DefaultBaseBranch = "main",
+            AgentProfiles = new List<AgentProfile>
+            {
+                new()
+                {
+                    Id = StandardStageIds.Implementation,
+                    Name = "Impl Profile",
+                    HarnessId = "crucible",
+                    ModelName = "qwen3",
+                    Mode = AgentMode.Full,
+                    OptimizationFlags = new LocalOptimizationFlags { SyntheticConversationPriming = true }
+                }
+            }
+        };
+        await _workspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet build",
+            Output: "Build succeeded",
+            IsSuccess: true,
+            DurationMs: 50,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = new ForgeTask
+        {
+            Id = 93,
+            WorkspaceId = 1,
+            Title = "Task Paused After Harness Completion",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await _taskRepository.CreateAsync(task);
+        _dependencyStore.AddTask(task.Id, 1, TaskOverallStatus.Open);
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.SetupGet(h => h.HarnessId).Returns("crucible");
+
+        harnessMock
+            .Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (_, _) =>
+            {
+                await Task.Yield();
+                _cancellationManager.RequestPause(task.Id);
+                return AgentRunResult.Completed(new AgentRunMetrics(10, 5, 5, 10), summary: "Completed right as pause arrived");
+            });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        IAgentHarness? outHarness = harnessMock.Object;
+        registryMock.Setup(r => r.TryGetHarness("crucible", out outHarness)).Returns(true);
+
+        var implStage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+        {
+            QueueTier = StageQueueTier.Implementation,
+            RequiredMode = AgentMode.Full
+        };
+        var gatesStage = new TestWorkflowStage(StandardStageIds.PostImplementationGates, WorkflowStageKind.Deterministic)
+        {
+            QueueTier = StageQueueTier.Implementation
+        };
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = _taskRepository,
+            WorkspaceRepository = _workspaceRepository,
+            DependencyStore = _dependencyStore,
+            CancellationManager = _cancellationManager,
+            OperationsControlService = _operationsControlMock.Object,
+            HarnessRegistry = registryMock.Object,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline(new IWorkflowStage[] { implStage, gatesStage }))
+        }.Build();
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var pausedTask = await _taskRepository.GetByIdAsync(task.Id);
+        Assert.NotNull(pausedTask);
+        Assert.True(pausedTask.IsDeferredByPause);
+        Assert.Equal(StandardStageIds.PostImplementationGates, pausedTask.InterruptedStageId);
+
+        var pausedBag = PipelineDataBag.FromJson(pausedTask.PipelineDataJson);
+        Assert.Null(pausedBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public async Task ProcessTaskAsync_WhenCancelRequestedDuringHarnessAndHarnessCompletes_PersistsConsumedPrimingRemoval()
+    {
+        var ws = new Workspace
+        {
+            Id = 1,
+            Name = "Test Ws",
+            RepositoryPath = "C:/test",
+            DefaultBaseBranch = "main",
+            AgentProfiles = new List<AgentProfile>
+            {
+                new()
+                {
+                    Id = StandardStageIds.Implementation,
+                    Name = "Impl Profile",
+                    HarnessId = "crucible",
+                    ModelName = "qwen3",
+                    Mode = AgentMode.Full,
+                    OptimizationFlags = new LocalOptimizationFlags { SyntheticConversationPriming = true }
+                }
+            }
+        };
+        await _workspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet build",
+            Output: "Build succeeded",
+            IsSuccess: true,
+            DurationMs: 50,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = new ForgeTask
+        {
+            Id = 94,
+            WorkspaceId = 1,
+            Title = "Task Cancelled After Harness Completion",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await _taskRepository.CreateAsync(task);
+        _dependencyStore.AddTask(task.Id, 1, TaskOverallStatus.Open);
+
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.SetupGet(h => h.HarnessId).Returns("crucible");
+
+        harnessMock
+            .Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .Returns<AgentSessionContext, CancellationToken>(async (_, _) =>
+            {
+                await Task.Yield();
+                _cancellationManager.Cancel(task.Id);
+                return AgentRunResult.Completed(new AgentRunMetrics(10, 5, 5, 10), summary: "Completed right as cancel arrived");
+            });
+
+        var registryMock = new Mock<IHarnessRegistry>();
+        IAgentHarness? outHarness = harnessMock.Object;
+        registryMock.Setup(r => r.TryGetHarness("crucible", out outHarness)).Returns(true);
+
+        var implStage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+        {
+            QueueTier = StageQueueTier.Implementation,
+            RequiredMode = AgentMode.Full
+        };
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = _taskRepository,
+            WorkspaceRepository = _workspaceRepository,
+            DependencyStore = _dependencyStore,
+            CancellationManager = _cancellationManager,
+            OperationsControlService = _operationsControlMock.Object,
+            HarnessRegistry = registryMock.Object,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline(new IWorkflowStage[] { implStage }))
+        }.Build();
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var cancelledTask = await _taskRepository.GetByIdAsync(task.Id);
+        Assert.NotNull(cancelledTask);
+        Assert.Equal(TaskOverallStatus.Cancelled, cancelledTask.Status);
+
+        var cancelledBag = PipelineDataBag.FromJson(cancelledTask.PipelineDataJson);
+        Assert.Null(cancelledBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
     }
 }

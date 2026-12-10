@@ -58,7 +58,8 @@ public class TaskOrchestratorSyntheticPrimingTests
             SourceStageId: StandardStageIds.PostImplementationGates,
             Command: "dotnet test",
             Output: "Exit Code: 1\n[Failed Tests]: UnitTest1.TestMethod1",
-            IsSuccess: false
+            IsSuccess: false,
+            TargetStageId: StandardStageIds.Implementation
         ));
 
         var stage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
@@ -94,7 +95,8 @@ public class TaskOrchestratorSyntheticPrimingTests
             SourceStageId: StandardStageIds.PostImplementationGates,
             Command: "dotnet test",
             Output: "Exit Code: 1\nErrors",
-            IsSuccess: false
+            IsSuccess: false,
+            TargetStageId: StandardStageIds.Implementation
         ));
 
         var stage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
@@ -139,7 +141,8 @@ public class TaskOrchestratorSyntheticPrimingTests
             SourceStageId: StandardStageIds.PostImplementationGates,
             Command: "dotnet test",
             Output: "Exit Code: 1\nErrors",
-            IsSuccess: false
+            IsSuccess: false,
+            TargetStageId: StandardStageIds.Implementation
         ));
 
         var stage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
@@ -216,6 +219,7 @@ public class TaskOrchestratorSyntheticPrimingTests
         var priming = bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
         Assert.NotNull(priming);
         Assert.Equal(StandardStageIds.PostImplementationGates, priming.SourceStageId);
+        Assert.Equal(StandardStageIds.Implementation, priming.TargetStageId);
         Assert.Equal("dotnet format --verify-no-changes && dotnet build --no-incremental && dotnet test --no-build", priming.Command);
         Assert.False(priming.IsSuccess);
         Assert.True(priming.IsPreFiltered);
@@ -289,6 +293,7 @@ public class TaskOrchestratorSyntheticPrimingTests
         var priming = bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
         Assert.NotNull(priming);
         Assert.Equal(StandardStageIds.PreImplementationBaseline, priming.SourceStageId);
+        Assert.Equal(StandardStageIds.Implementation, priming.TargetStageId);
         Assert.Equal("dotnet format --verify-no-changes && dotnet build --no-incremental && dotnet test --no-build && sast-scan", priming.Command);
         Assert.Contains("=== [build] dotnet build --no-incremental ===", priming.Output);
         Assert.Contains("Build succeeded.", priming.Output);
@@ -345,7 +350,8 @@ public class TaskOrchestratorSyntheticPrimingTests
             Command: "dotnet test",
             Output: "Exit Code: 0\nAll tests passed",
             IsSuccess: true,
-            DurationMs: 250
+            DurationMs: 250,
+            TargetStageId: StandardStageIds.Implementation
         ));
 
         var task = new ForgeTask
@@ -372,6 +378,7 @@ public class TaskOrchestratorSyntheticPrimingTests
 
         Assert.NotNull(capturedContext);
         Assert.NotNull(capturedContext.SyntheticPriming);
+        Assert.Equal(StandardStageIds.Implementation, capturedContext.SyntheticPriming.TargetStageId);
         Assert.Equal("dotnet test", capturedContext.SyntheticPriming.Command);
         Assert.True(capturedContext.SyntheticPriming.IsSuccess);
         Assert.Equal(250, capturedContext.SyntheticPriming.DurationMs);
@@ -424,7 +431,8 @@ public class TaskOrchestratorSyntheticPrimingTests
             SourceStageId: StandardStageIds.PreImplementationBaseline,
             Command: "dotnet test",
             Output: "Exit Code: 0\nAll tests passed",
-            IsSuccess: true
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation
         ));
 
         var task = new ForgeTask
@@ -968,6 +976,7 @@ public class TaskOrchestratorSyntheticPrimingTests
         var priming = bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
         Assert.NotNull(priming);
 
+        Assert.Equal(StandardStageIds.CodeReviewAndFix, priming.TargetStageId);
         Assert.False(priming.IsPreFiltered);
         Assert.Contains("Passed Suite.Test_1", priming.Output);
         Assert.DoesNotContain(NightCodeForge.Core.Workflow.Filtering.CliOutputFilterConstants.SimplifiedOutputHeader, priming.Output);
@@ -1074,7 +1083,7 @@ public class TaskOrchestratorSyntheticPrimingTests
         await builder.WorkspaceRepository.CreateAsync(ws);
 
         var initialBag = new PipelineDataBag();
-        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution("stale-stage", Command: "stale", Output: "stale"));
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution("stale-stage", Command: "stale", Output: "stale", TargetStageId: StandardStageIds.CodeReviewAndFix));
 
         var task = new ForgeTask
         {
@@ -1158,5 +1167,630 @@ public class TaskOrchestratorSyntheticPrimingTests
         Assert.StartsWith(expectedPrefix, priming.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("Exit Code: 0", priming.Output);
         Assert.Contains(errorMessage, priming.Output);
+    }
+
+    [Fact]
+    public async Task PassingTerminalDeterministicStage_SuppressesPrimingAndClearsPreexistingEntryBeforeProfileResolution()
+    {
+        var repo = new InMemoryTaskRepository();
+        var builder = new TestOrchestratorBuilder { TaskRepository = repo };
+
+        var subExecutions = new List<StageCommandExecution>
+        {
+            new("dotnet build --no-incremental", "Build succeeded.", DeterministicStageConstants.BuildSubStage, true, 150),
+            new("dotnet test --no-build", "Passed! - Failed: 0, Passed: 10, Total: 10", DeterministicStageConstants.TestSubStage, true, 250)
+        };
+
+        var terminalDetStage = new Mock<IWorkflowStage>();
+        terminalDetStage.Setup(s => s.StageId).Returns(StandardStageIds.PostReviewVerification);
+        terminalDetStage.Setup(s => s.Kind).Returns(WorkflowStageKind.Deterministic);
+        terminalDetStage.Setup(s => s.QueueTier).Returns(StageQueueTier.CodeReview);
+        terminalDetStage.Setup(s => s.LoopBackStageId).Returns(StandardStageIds.Implementation);
+        terminalDetStage.Setup(s => s.ExecuteAsync(It.IsAny<PipelineContext>(), It.IsAny<CancellationToken>()))
+            .Callback<PipelineContext, CancellationToken>((ctx, _) =>
+            {
+                ctx.DataBag.Set(PipelineDataBagKeys.StageCommands(StandardStageIds.PostReviewVerification), subExecutions);
+            })
+            .ReturnsAsync(StageExecutionResult.Success());
+
+        builder.PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([terminalDetStage.Object]));
+
+        var innerPreparer = builder.BuildWorkspacePreparer();
+        var proxy = System.Reflection.DispatchProxy.Create<ITaskWorkspacePreparer, InterceptingWorkspacePreparerProxy>();
+        var interceptingProxy = (InterceptingWorkspacePreparerProxy)(object)proxy;
+        interceptingProxy.Inner = innerPreparer;
+        builder.WorkspacePreparer = proxy;
+
+        var orchestrator = builder.Build();
+
+        var ws = new Workspace { Id = 20, Name = "Terminal Stage WS", RepositoryPath = "C:\\test" };
+        await builder.WorkspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet build",
+            Output: "Exit Code: 0\nstale",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = new ForgeTask
+        {
+            Id = 320,
+            WorkspaceId = 20,
+            Title = "Passing terminal stage",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.PostReviewVerification,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await repo.CreateAsync(task);
+        ((InMemoryTaskDependencyStore)builder.DependencyStore).AddTask(task.Id, 20, task.Status);
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var reloaded = await repo.GetByIdAsync(task.Id);
+        Assert.NotNull(reloaded);
+        var bag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        Assert.Null(bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+        Assert.Equal([StandardStageIds.PostReviewVerification], interceptingProxy.ResolvedProfileStageIds);
+    }
+
+    [Fact]
+    public async Task PassingDeterministicStage_FollowedOnlyByDeterministicStages_SuppressesPrimingAndClearsPreexistingEntry()
+    {
+        var repo = new InMemoryTaskRepository();
+        var builder = new TestOrchestratorBuilder { TaskRepository = repo };
+
+        var subExecutions = new List<StageCommandExecution>
+        {
+            new("dotnet test --no-build", "Passed! - Failed: 0, Passed: 5, Total: 5", DeterministicStageConstants.TestSubStage, true, 120)
+        };
+
+        var detStage1 = new Mock<IWorkflowStage>();
+        detStage1.Setup(s => s.StageId).Returns(StandardStageIds.PostImplementationGates);
+        detStage1.Setup(s => s.Kind).Returns(WorkflowStageKind.Deterministic);
+        detStage1.Setup(s => s.QueueTier).Returns(StageQueueTier.Implementation);
+        detStage1.Setup(s => s.ExecuteAsync(It.IsAny<PipelineContext>(), It.IsAny<CancellationToken>()))
+            .Callback<PipelineContext, CancellationToken>((ctx, _) =>
+            {
+                ctx.DataBag.Set(PipelineDataBagKeys.StageCommands(StandardStageIds.PostImplementationGates), subExecutions);
+            })
+            .ReturnsAsync(StageExecutionResult.Success());
+
+        var detStage2 = new Mock<IWorkflowStage>();
+        detStage2.Setup(s => s.StageId).Returns(StandardStageIds.PostReviewVerification);
+        detStage2.Setup(s => s.Kind).Returns(WorkflowStageKind.Deterministic);
+        detStage2.Setup(s => s.QueueTier).Returns(StageQueueTier.CodeReview);
+
+        builder.PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([detStage1.Object, detStage2.Object]));
+        var orchestrator = builder.Build();
+
+        var ws = new Workspace { Id = 21, Name = "Det Only WS", RepositoryPath = "C:\\test" };
+        await builder.WorkspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet build",
+            Output: "Exit Code: 0\nstale",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = new ForgeTask
+        {
+            Id = 321,
+            WorkspaceId = 21,
+            Title = "Only deterministic downstream",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.PostImplementationGates,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await repo.CreateAsync(task);
+        ((InMemoryTaskDependencyStore)builder.DependencyStore).AddTask(task.Id, 21, task.Status);
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var reloaded = await repo.GetByIdAsync(task.Id);
+        Assert.NotNull(reloaded);
+        var bag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        Assert.Null(bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public async Task FailingTerminalDeterministicStage_LoopingBackToImplementation_EmitsFailingPrimingBoundToImplementation()
+    {
+        var repo = new InMemoryTaskRepository();
+        var builder = new TestOrchestratorBuilder { TaskRepository = repo };
+
+        var subExecutions = new List<StageCommandExecution>
+        {
+            new("dotnet build --no-incremental", "Foo.cs(1,1): error CS1002: ; expected", DeterministicStageConstants.BuildSubStage, false, 180)
+        };
+
+        var implStage = new Mock<IWorkflowStage>();
+        implStage.Setup(s => s.StageId).Returns(StandardStageIds.Implementation);
+        implStage.Setup(s => s.Kind).Returns(WorkflowStageKind.Agentic);
+        implStage.Setup(s => s.QueueTier).Returns(StageQueueTier.Implementation);
+
+        var terminalDetStage = new Mock<IWorkflowStage>();
+        terminalDetStage.Setup(s => s.StageId).Returns(StandardStageIds.PostReviewVerification);
+        terminalDetStage.Setup(s => s.Kind).Returns(WorkflowStageKind.Deterministic);
+        terminalDetStage.Setup(s => s.QueueTier).Returns(StageQueueTier.CodeReview);
+        terminalDetStage.Setup(s => s.LoopBackStageId).Returns(StandardStageIds.Implementation);
+        terminalDetStage.Setup(s => s.ExecuteAsync(It.IsAny<PipelineContext>(), It.IsAny<CancellationToken>()))
+            .Callback<PipelineContext, CancellationToken>((ctx, _) =>
+            {
+                ctx.DataBag.Set(PipelineDataBagKeys.CompilerErrors, new List<string> { "error CS1002: ; expected" });
+                ctx.DataBag.Set(PipelineDataBagKeys.StageCommands(StandardStageIds.PostReviewVerification), subExecutions);
+            })
+            .ReturnsAsync(StageExecutionResult.Failure("Build failed in PostReviewVerification", StandardStageIds.Implementation));
+
+        builder.PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([implStage.Object, terminalDetStage.Object]));
+        var orchestrator = builder.Build();
+
+        var ws = new Workspace { Id = 22, Name = "Terminal Failure WS", RepositoryPath = "C:\\test" };
+        await builder.WorkspaceRepository.CreateAsync(ws);
+
+        var task = new ForgeTask
+        {
+            Id = 322,
+            WorkspaceId = 22,
+            Title = "Failing terminal stage",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.PostReviewVerification
+        };
+        await repo.CreateAsync(task);
+        ((InMemoryTaskDependencyStore)builder.DependencyStore).AddTask(task.Id, 22, task.Status);
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var reloaded = await repo.GetByIdAsync(task.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal(StandardStageIds.Implementation, reloaded.CurrentStageId);
+        var bag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        var priming = bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
+        Assert.NotNull(priming);
+        Assert.False(priming.IsSuccess);
+        Assert.Equal(StandardStageIds.PostReviewVerification, priming.SourceStageId);
+        Assert.Equal(StandardStageIds.Implementation, priming.TargetStageId);
+        Assert.Contains("CS1002", priming.Output);
+    }
+
+    [Fact]
+    public async Task Gate2BaseBranchReverificationFailure_LoopingBackToImplementation_EmitsFailingPrimingBoundToImplementation()
+    {
+        var repo = new InMemoryTaskRepository();
+        var gitMock = new Mock<IGitWorkspaceManager>();
+        gitMock.Setup(m => m.CheckMergeableAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeabilityCheckResult(IsMergeable: true, ConflictedFiles: Array.Empty<string>(), BaseBranchSha: "base-sha-2", FeatureBranchSha: "feat-sha-1"));
+        gitMock.Setup(m => m.SyncFromBaseBranchAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeSyncResult(Success: true, HasConflict: false, ConflictedFiles: Array.Empty<string>(), MergeCommitSha: "merged-sha-2"));
+        gitMock.Setup(m => m.GetBranchShaAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("base-sha-2");
+
+        var builder = new TestOrchestratorBuilder
+        {
+            TaskRepository = repo,
+            GitWorkspaceManager = gitMock.Object
+        };
+
+        var implStage = new Mock<IWorkflowStage>();
+        implStage.Setup(s => s.StageId).Returns(StandardStageIds.Implementation);
+        implStage.Setup(s => s.Kind).Returns(WorkflowStageKind.Agentic);
+        implStage.Setup(s => s.QueueTier).Returns(StageQueueTier.Implementation);
+
+        int executeCount = 0;
+        var terminalDetStage = new Mock<IWorkflowStage>();
+        terminalDetStage.Setup(s => s.StageId).Returns(StandardStageIds.PostReviewVerification);
+        terminalDetStage.Setup(s => s.Kind).Returns(WorkflowStageKind.Deterministic);
+        terminalDetStage.Setup(s => s.QueueTier).Returns(StageQueueTier.CodeReview);
+        terminalDetStage.Setup(s => s.LoopBackStageId).Returns(StandardStageIds.Implementation);
+        terminalDetStage.Setup(s => s.ExecuteAsync(It.IsAny<PipelineContext>(), It.IsAny<CancellationToken>()))
+            .Returns<PipelineContext, CancellationToken>((ctx, _) =>
+            {
+                executeCount++;
+                if (executeCount == 1)
+                {
+                    ctx.DataBag.Set(PipelineDataBagKeys.StageCommands(StandardStageIds.PostReviewVerification), new List<StageCommandExecution>
+                    {
+                        new("dotnet test --no-build", "Passed! - Failed: 0, Passed: 10, Total: 10", DeterministicStageConstants.TestSubStage, true, 200)
+                    });
+                    return Task.FromResult(StageExecutionResult.Success());
+                }
+
+                ctx.DataBag.Set(PipelineDataBagKeys.FailedTests, new List<string> { "Gate2RegressionTest failed" });
+                ctx.DataBag.Set(PipelineDataBagKeys.StageCommands(StandardStageIds.PostReviewVerification), new List<StageCommandExecution>
+                {
+                    new("dotnet test --no-build", "Failed! - Failed: 1, Passed: 9, Total: 10", DeterministicStageConstants.TestSubStage, false, 220)
+                });
+                return Task.FromResult(StageExecutionResult.Failure("Gate 2 re-verification failed", StandardStageIds.Implementation));
+            });
+
+        builder.PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([implStage.Object, terminalDetStage.Object]));
+        var orchestrator = builder.Build();
+
+        var ws = new Workspace { Id = 23, Name = "Gate2 Reverify WS", RepositoryPath = "C:\\test", DefaultBaseBranch = "main" };
+        await builder.WorkspaceRepository.CreateAsync(ws);
+
+        var task = new ForgeTask
+        {
+            Id = 323,
+            WorkspaceId = 23,
+            Title = "Gate 2 reverify failure",
+            Status = TaskOverallStatus.Open,
+            BaseBranch = "main",
+            CurrentStageId = StandardStageIds.PostReviewVerification
+        };
+        await repo.CreateAsync(task);
+        ((InMemoryTaskDependencyStore)builder.DependencyStore).AddTask(task.Id, 23, task.Status);
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.Equal(2, executeCount);
+        var reloaded = await repo.GetByIdAsync(task.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal(StandardStageIds.Implementation, reloaded.CurrentStageId);
+
+        var bag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        var priming = bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
+        Assert.NotNull(priming);
+        Assert.False(priming.IsSuccess);
+        Assert.Equal(StandardStageIds.PostReviewVerification, priming.SourceStageId);
+        Assert.Equal(StandardStageIds.Implementation, priming.TargetStageId);
+        Assert.Contains("Gate2RegressionTest failed", priming.Output);
+    }
+
+    [Fact]
+    public async Task AgentStageExecution_WhenActiveConflictExists_ClearsPendingPrimingBeforePromptBuildAndHarnessRun()
+    {
+        var repo = new InMemoryTaskRepository();
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.HarnessId).Returns(StandardHarnessIds.Crucible);
+
+        var verifierMock = new Mock<IConflictResolutionVerifier>();
+        verifierMock.Setup(v => v.VerifyResolutionAsync(
+                It.IsAny<Workspace>(),
+                324,
+                It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<PipelineDataBag?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ConflictResolutionVerificationResult(IsSuccess: true));
+
+        var builder = new TestOrchestratorBuilder
+        {
+            TaskRepository = repo,
+            ConflictResolutionVerifier = verifierMock.Object,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([
+                new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+                {
+                    QueueTier = StageQueueTier.Implementation,
+                    PromptTemplate = "Prompt\n{{- if context.compiler_errors }}\n[Compiler Errors]:\n{{ context.compiler_errors }}\n{{- end }}\n{{- if context.failed_tests }}\n[Failed Tests]:\n{{ context.failed_tests }}\n{{- end }}"
+                }
+            ]))
+        };
+        builder.HarnessRegistry.RegisterHarness(harnessMock.Object);
+
+        // Skip MaterializeConflictMarkersForImplementationAsync so TaskOrchestrator's own consumption guard is exercised directly.
+        var innerPreparer = builder.BuildWorkspacePreparer();
+        var proxy = System.Reflection.DispatchProxy.Create<ITaskWorkspacePreparer, InterceptingWorkspacePreparerProxy>();
+        var interceptingProxy = (InterceptingWorkspacePreparerProxy)(object)proxy;
+        interceptingProxy.Inner = innerPreparer;
+        interceptingProxy.SkipMaterializeConflictMarkers = true;
+        builder.WorkspacePreparer = proxy;
+
+        var orchestrator = builder.Build();
+
+        var ws = new Workspace
+        {
+            Id = 24,
+            Name = "Conflict Guard WS",
+            RepositoryPath = "C:\\test",
+            AgentProfiles =
+            [
+                new AgentProfile
+                {
+                    Id = StandardStageIds.Implementation,
+                    HarnessId = StandardHarnessIds.Crucible,
+                    Mode = AgentMode.Full
+                }
+            ]
+        };
+        await builder.WorkspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.ConflictFiles, new List<string> { "Conflicted.cs" });
+        initialBag.Set(PipelineDataBagKeys.ConflictBaseBranch, "main");
+        initialBag.Set(PipelineDataBagKeys.CompilerErrors, new List<string> { "CS0103: conflict compile error" });
+        initialBag.Set(PipelineDataBagKeys.FailedTests, new List<string> { "ConflictSuite.Test1 failed" });
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostReviewVerification,
+            Command: "dotnet test",
+            Output: "Exit Code: 1\nstale",
+            IsSuccess: false,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var task = new ForgeTask
+        {
+            Id = 324,
+            WorkspaceId = 24,
+            Title = "Active conflict task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await repo.CreateAsync(task);
+        ((InMemoryTaskDependencyStore)builder.DependencyStore).AddTask(task.Id, 24, task.Status);
+
+        AgentSessionContext? capturedContext = null;
+        bool primingRemovedBeforeHarness = false;
+        harnessMock.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AgentSessionContext ctx, CancellationToken _) =>
+            {
+                capturedContext = ctx;
+                primingRemovedBeforeHarness = !ctx.PipelineContext!.DataBag.ContainsKey(PipelineDataBagKeys.PendingSyntheticPriming);
+                return AgentRunResult.Completed(new AgentRunMetrics(), summary: "Resolved conflicts");
+            });
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.NotNull(capturedContext);
+        Assert.Null(capturedContext.SyntheticPriming);
+        Assert.True(primingRemovedBeforeHarness);
+        Assert.Contains("PREVIOUS COMPILER DIAGNOSTICS", capturedContext.BootstrapPrompt);
+        Assert.Contains("CS0103: conflict compile error", capturedContext.BootstrapPrompt);
+        Assert.Contains("ConflictSuite.Test1 failed", capturedContext.BootstrapPrompt);
+
+        var reloaded = await repo.GetByIdAsync(task.Id);
+        Assert.NotNull(reloaded);
+        var bagAfter = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        Assert.Null(bagAfter.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Theory]
+    [InlineData(325, null)]
+    [InlineData(326, "")]
+    [InlineData(327, "   ")]
+    [InlineData(328, StandardStageIds.CodeReviewAndFix)]
+    public async Task AgentStageExecution_WithMissingOrMismatchedTargetStageId_ClearsPendingPrimingBeforePromptAndHarnessRun(
+        int taskId,
+        string? targetStageId)
+    {
+        var repo = new InMemoryTaskRepository();
+        var harnessMock = new Mock<IAgentHarness>();
+        harnessMock.Setup(h => h.HarnessId).Returns(StandardHarnessIds.Crucible);
+
+        var builder = new TestOrchestratorBuilder
+        {
+            TaskRepository = repo,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([
+                new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+                {
+                    QueueTier = StageQueueTier.Implementation,
+                    PromptTemplate = "Prompt\n{{- if context.compiler_errors }}\n[Compiler Errors]:\n{{ context.compiler_errors }}\n{{- end }}"
+                }
+            ]))
+        };
+        builder.HarnessRegistry.RegisterHarness(harnessMock.Object);
+
+        var orchestrator = builder.Build();
+
+        var ws = new Workspace
+        {
+            Id = taskId,
+            Name = "Target Guard WS",
+            RepositoryPath = "C:\\test",
+            AgentProfiles =
+            [
+                new AgentProfile
+                {
+                    Id = StandardStageIds.Implementation,
+                    HarnessId = StandardHarnessIds.Crucible,
+                    Mode = AgentMode.Full
+                }
+            ]
+        };
+        await builder.WorkspaceRepository.CreateAsync(ws);
+
+        var initialBag = new PipelineDataBag();
+        initialBag.Set(PipelineDataBagKeys.CompilerErrors, new List<string> { "CS1002: ; expected" });
+        initialBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostImplementationGates,
+            Command: "dotnet build",
+            Output: "Exit Code: 1\nBuild failed",
+            IsSuccess: false,
+            TargetStageId: targetStageId));
+
+        var task = new ForgeTask
+        {
+            Id = taskId,
+            WorkspaceId = taskId,
+            Title = "Mismatched priming task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            PipelineDataJson = initialBag.ToJson()
+        };
+        await repo.CreateAsync(task);
+        ((InMemoryTaskDependencyStore)builder.DependencyStore).AddTask(task.Id, taskId, task.Status);
+
+        AgentSessionContext? capturedContext = null;
+        bool primingRemovedBeforeHarness = false;
+        harnessMock.Setup(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AgentSessionContext ctx, CancellationToken _) =>
+            {
+                capturedContext = ctx;
+                primingRemovedBeforeHarness = !ctx.PipelineContext!.DataBag.ContainsKey(PipelineDataBagKeys.PendingSyntheticPriming);
+                return AgentRunResult.Completed(new AgentRunMetrics(), summary: "Done");
+            });
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        Assert.NotNull(capturedContext);
+        Assert.Null(capturedContext.SyntheticPriming);
+        Assert.True(primingRemovedBeforeHarness);
+        Assert.Contains("[Compiler Errors]:", capturedContext.BootstrapPrompt);
+        Assert.Contains("CS1002: ; expected", capturedContext.BootstrapPrompt);
+
+        var reloaded = await repo.GetByIdAsync(task.Id);
+        Assert.NotNull(reloaded);
+        var bagAfter = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        Assert.Null(bagAfter.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public void DefaultBootstrapPromptBuilder_WhenActiveConflictExists_PreservesDiagnosticsWithoutMutatingDataBag()
+    {
+        var task = new ForgeTask
+        {
+            Id = 329,
+            Title = "Conflict Prompt Guard",
+            Description = "Resolve conflicts",
+            BaseBranch = "main"
+        };
+        var context = new PipelineContext(task, new Workspace { Id = 1, Name = "Test", RepositoryPath = "C:\\test" });
+        context.DataBag.Set(PipelineDataBagKeys.ConflictFiles, new List<string> { "Conflict.cs" });
+        context.DataBag.Set(PipelineDataBagKeys.ConflictBaseBranch, "main");
+        context.DataBag.Set(PipelineDataBagKeys.CompilerErrors, new List<string> { "CS0103: The name 'foo' does not exist" });
+        context.DataBag.Set(PipelineDataBagKeys.FailedTests, new List<string> { "UnitTest1.TestMethod1 failed" });
+        context.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostImplementationGates,
+            Command: "dotnet test",
+            Output: "Exit Code: 1\nErrors",
+            IsSuccess: false,
+            TargetStageId: StandardStageIds.Implementation));
+
+        var stage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+        {
+            PromptTemplate = "Prompt: {{ task.title }}\n{{- if context.compiler_errors }}\n[Compiler Errors]:\n{{ context.compiler_errors }}\n{{- end }}\n{{- if context.failed_tests }}\n[Failed Tests]:\n{{ context.failed_tests }}\n{{- end }}"
+        };
+
+        var prompt = DefaultBootstrapPromptBuilder.Build(stage, task, context);
+
+        Assert.Contains("PREVIOUS COMPILER DIAGNOSTICS", prompt);
+        Assert.Contains("[Compiler Errors]:", prompt);
+        Assert.Contains("CS0103", prompt);
+        Assert.Contains("[Failed Tests]:", prompt);
+        Assert.Contains("UnitTest1.TestMethod1", prompt);
+        Assert.NotNull(context.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(StandardStageIds.CodeReviewAndFix)]
+    public void DefaultBootstrapPromptBuilder_WhenTargetStageIdMissingOrMismatched_PreservesDiagnosticsWithoutMutatingDataBag(string? targetStageId)
+    {
+        var task = new ForgeTask
+        {
+            Id = 330,
+            Title = "Target Stage Prompt Guard",
+            Description = "Fix errors"
+        };
+        var context = new PipelineContext(task, new Workspace { Id = 1, Name = "Test", RepositoryPath = "C:\\test" });
+        context.DataBag.Set(PipelineDataBagKeys.CompilerErrors, new List<string> { "CS0103: The name 'foo' does not exist" });
+        context.DataBag.Set(PipelineDataBagKeys.FailedTests, new List<string> { "UnitTest1.TestMethod1 failed" });
+        context.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostImplementationGates,
+            Command: "dotnet test",
+            Output: "Exit Code: 1\nErrors",
+            IsSuccess: false,
+            TargetStageId: targetStageId));
+
+        var stage = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+        {
+            PromptTemplate = "Prompt: {{ task.title }}\n{{- if context.compiler_errors }}\n[Compiler Errors]:\n{{ context.compiler_errors }}\n{{- end }}\n{{- if context.failed_tests }}\n[Failed Tests]:\n{{ context.failed_tests }}\n{{- end }}"
+        };
+
+        var prompt = DefaultBootstrapPromptBuilder.Build(stage, task, context);
+
+        Assert.Contains("[Compiler Errors]:", prompt);
+        Assert.Contains("CS0103", prompt);
+        Assert.Contains("[Failed Tests]:", prompt);
+        Assert.Contains("UnitTest1.TestMethod1", prompt);
+        Assert.NotNull(context.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Theory]
+    [InlineData(StandardStageIds.Implementation, StandardStageIds.Implementation, false, true)]
+    [InlineData("IMPLEMENTATION", StandardStageIds.Implementation, false, true)]
+    [InlineData(StandardStageIds.Implementation, "IMPLEMENTATION", false, true)]
+    [InlineData(StandardStageIds.CodeReviewAndFix, StandardStageIds.Implementation, false, false)]
+    [InlineData(null, StandardStageIds.Implementation, false, false)]
+    [InlineData("", StandardStageIds.Implementation, false, false)]
+    [InlineData("   ", StandardStageIds.Implementation, false, false)]
+    [InlineData(StandardStageIds.Implementation, "", false, false)]
+    [InlineData(StandardStageIds.Implementation, "   ", false, false)]
+    [InlineData(StandardStageIds.Implementation, StandardStageIds.Implementation, true, false)]
+    public void SyntheticPrimingExecution_IsEligibleForStage_EnforcesTargetStageAndConflictRules(
+        string? targetStageId,
+        string executingStageId,
+        bool hasActiveConflict,
+        bool expected)
+    {
+        var priming = new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PreImplementationBaseline,
+            Command: "dotnet test",
+            Output: "Exit Code: 0\nPassed",
+            IsSuccess: true,
+            TargetStageId: targetStageId);
+
+        Assert.Equal(expected, priming.IsEligibleForStage(executingStageId, hasActiveConflict));
+    }
+
+    [Fact]
+    public void LegacyPendingSyntheticPrimingJsonWithoutTargetStageId_DeserializesWithNullTargetAndIsRejected()
+    {
+        string legacyJson = $$"""
+            {
+              "{{PipelineDataBagKeys.PendingSyntheticPriming}}": {
+                "SourceStageId": "deterministic-pre-impl",
+                "ToolName": "bash",
+                "Command": "dotnet test",
+                "Output": "Exit Code: 0\nAll passed",
+                "IsSuccess": true,
+                "DurationMs": 100,
+                "IsPreFiltered": false
+              }
+            }
+            """;
+
+        var bag = PipelineDataBag.FromJson(legacyJson);
+        var priming = bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
+
+        Assert.NotNull(priming);
+        Assert.Null(priming.TargetStageId);
+        Assert.False(priming.IsEligibleForStage(StandardStageIds.Implementation, hasActiveConflict: false));
+    }
+
+    private class InterceptingWorkspacePreparerProxy : System.Reflection.DispatchProxy
+    {
+        public ITaskWorkspacePreparer Inner { get; set; } = null!;
+        public List<string> ResolvedProfileStageIds { get; } = new();
+        public bool SkipMaterializeConflictMarkers { get; set; }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(ITaskWorkspacePreparer.ResolveAgentProfileAsync) &&
+                args is [_, _, string stageId, ..])
+            {
+                ResolvedProfileStageIds.Add(stageId);
+            }
+            else if (SkipMaterializeConflictMarkers &&
+                     targetMethod?.Name == nameof(ITaskWorkspacePreparer.MaterializeConflictMarkersForImplementationAsync))
+            {
+                return Task.CompletedTask;
+            }
+
+            try
+            {
+                return targetMethod!.Invoke(Inner, args);
+            }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
     }
 }

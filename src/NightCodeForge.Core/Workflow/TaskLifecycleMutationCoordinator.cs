@@ -486,6 +486,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         var bag = PipelineDataBag.FromJson(task.PipelineDataJson);
         bag.Set(PipelineDataBagKeys.ReviewerFeedback, revisionNotes);
+        bag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
         task.PipelineDataJson = bag.ToJson();
 
         await _taskRepository.UpdateWithHistoryAsync(

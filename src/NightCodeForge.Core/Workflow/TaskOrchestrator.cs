@@ -680,10 +680,21 @@ public class TaskOrchestrator : ITaskOrchestrator
                                         reviewDiffStat = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.ReviewDiffStat);
                                     }
 
-                                    var bootstrapPrompt = stage.BuildBootstrapPrompt(task, pipelineContext, stageDirective);
-
                                     SyntheticPrimingExecution? syntheticPriming = null;
                                     var pendingPriming = pipelineContext.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
+                                    if (pendingPriming != null)
+                                    {
+                                        var conflictFiles = pipelineContext.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles);
+                                        var hasActiveConflict = conflictFiles is { Count: > 0 };
+                                        if (!pendingPriming.IsEligibleForStage(stage.StageId, hasActiveConflict))
+                                        {
+                                            pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+                                            pendingPriming = null;
+                                        }
+                                    }
+
+                                    var bootstrapPrompt = stage.BuildBootstrapPrompt(task, pipelineContext, stageDirective);
+
                                     var effectiveOptimizationFlags = pipelineContext.DataBag.Get<LocalOptimizationFlags>(PipelineDataBagKeys.OptimizationFlags)
                                         ?? profile.OptimizationFlags ?? new LocalOptimizationFlags();
 
@@ -723,14 +734,17 @@ public class TaskOrchestrator : ITaskOrchestrator
                                     var runResult = await harness.RunStageAsync(agentContext, cancellationToken);
 
                                     // Consume once after non-cancelled execution: a failed/completed run must not replay stale recovered history, answers, or priming later.
-                                    pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveredSerializedMemory);
-                                    pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
-                                    if (isInterruptedStage)
+                                    if (runResult.Status != AgentRunStatus.Cancelled)
                                     {
-                                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswer);
-                                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
-                                        activeInterruptedStageId = null;
-                                        task.InterruptedStageId = null;
+                                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveredSerializedMemory);
+                                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+                                        if (isInterruptedStage)
+                                        {
+                                            pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswer);
+                                            pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
+                                            activeInterruptedStageId = null;
+                                            task.InterruptedStageId = null;
+                                        }
                                     }
 
                                     if (!string.IsNullOrEmpty(runResult.UpdatedState))
@@ -1755,6 +1769,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                                     q.Status = QuestionStatus.Skipped;
                                 }
                             }
+                            pipelineContext.SyncDataBagToTask();
                             await _taskRepository.UpdateWithHistoryAsync(
                                 task,
                                 dependsOn: null,
@@ -1789,6 +1804,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                             }
                             task.IsWaitingForHuman = false;
                             task.IsDeferredByPause = true;
+                            pipelineContext.SyncDataBagToTask();
                             await _taskRepository.UpdateWithHistoryAsync(
                                 task,
                                 dependsOn: null,
@@ -3336,6 +3352,48 @@ public class TaskOrchestrator : ITaskOrchestrator
         string? explicitTargetStageId,
         CancellationToken cancellationToken)
     {
+        string targetAgentStageId;
+        if (!string.IsNullOrWhiteSpace(explicitTargetStageId))
+        {
+            targetAgentStageId = explicitTargetStageId;
+        }
+        else if (result.IsSuccess)
+        {
+            if (pipelineContext.Pipeline != null)
+            {
+                var next = !string.IsNullOrWhiteSpace(result.TargetRoutingStageId)
+                    ? pipelineContext.Pipeline.GetStage(result.TargetRoutingStageId)
+                    : pipelineContext.Pipeline.GetNextStage(stage.StageId);
+                while (next != null && next.Kind != WorkflowStageKind.Agentic)
+                {
+                    next = pipelineContext.Pipeline.GetNextStage(next.StageId);
+                }
+
+                if (next == null)
+                {
+                    pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+                    return;
+                }
+
+                targetAgentStageId = next.StageId;
+            }
+            else if (!string.IsNullOrWhiteSpace(result.TargetRoutingStageId))
+            {
+                targetAgentStageId = result.TargetRoutingStageId;
+            }
+            else
+            {
+                pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+                return;
+            }
+        }
+        else
+        {
+            targetAgentStageId = !string.IsNullOrWhiteSpace(result.TargetRoutingStageId)
+                ? result.TargetRoutingStageId
+                : (!string.IsNullOrWhiteSpace(stage.LoopBackStageId) ? stage.LoopBackStageId : StandardStageIds.Implementation);
+        }
+
         var commandExecutions = pipelineContext.DataBag.Get<List<StageCommandExecution>>(PipelineDataBagKeys.StageCommands(stage.StageId))
             ?? new List<StageCommandExecution>();
 
@@ -3367,29 +3425,6 @@ public class TaskOrchestrator : ITaskOrchestrator
                     ?? pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.BuildCommand)
                     ?? CodeStackPresets.ResolveConfig(workspace.RepositoryPath, pipelineContext.DataBag).TestCommand
                     ?? DeterministicStageConstants.DefaultTestCommand);
-
-        string targetAgentStageId;
-        if (!string.IsNullOrWhiteSpace(explicitTargetStageId))
-        {
-            targetAgentStageId = explicitTargetStageId;
-        }
-        else if (result.IsSuccess && pipelineContext.Pipeline != null)
-        {
-            var next = !string.IsNullOrWhiteSpace(result.TargetRoutingStageId)
-                ? pipelineContext.Pipeline.GetStage(result.TargetRoutingStageId)
-                : pipelineContext.Pipeline.GetNextStage(stage.StageId);
-            while (next != null && next.Kind != WorkflowStageKind.Agentic)
-            {
-                next = pipelineContext.Pipeline.GetNextStage(next.StageId);
-            }
-            targetAgentStageId = next?.StageId ?? StandardStageIds.Implementation;
-        }
-        else
-        {
-            targetAgentStageId = !string.IsNullOrWhiteSpace(result.TargetRoutingStageId)
-                ? result.TargetRoutingStageId
-                : (!string.IsNullOrWhiteSpace(stage.LoopBackStageId) ? stage.LoopBackStageId : StandardStageIds.Implementation);
-        }
 
         var savedInterruptedProfileId = task.InterruptedAgentProfileId;
         AgentProfile? targetProfile;
@@ -3515,7 +3550,8 @@ public class TaskOrchestrator : ITaskOrchestrator
             Output: formattedOutput,
             IsSuccess: result.IsSuccess,
             DurationMs: duration,
-            IsPreFiltered: isPreFiltered));
+            IsPreFiltered: isPreFiltered,
+            TargetStageId: targetAgentStageId));
     }
 
     private static (string ExitCodePrefix, string BodyWithoutPrefix) ExtractAndNormalizeExitPrefix(

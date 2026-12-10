@@ -556,4 +556,68 @@ public class TaskMergeAndCascadeCoordinatorTests
             p => p.VerifyAndSyncExternallyMergedPullRequestAsync(It.IsAny<ForgeTask>(), It.IsAny<Workspace>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+
+    [Fact]
+    public async Task InitiateConflictResolutionAsync_ClearsPendingSyntheticPriming_OnNormalConflictDispatch()
+    {
+        var sut = CreateSut();
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 44,
+            WorkspaceId = 1,
+            Status = TaskOverallStatus.Ready,
+            BaseBranch = "main",
+            CurrentStageId = StandardStageIds.PostReviewVerification
+        });
+        _depStore.AddTask(44, 1, TaskOverallStatus.Ready);
+
+        var pipelineContext = new PipelineContext(task, _workspace);
+        pipelineContext.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostReviewVerification,
+            Command: "dotnet test",
+            Output: "Exit Code: 0\nPassed",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation));
+
+        await sut.InitiateConflictResolutionAsync(task, _workspace, pipelineContext, ["File.cs"]);
+
+        Assert.False(pipelineContext.DataBag.ContainsKey(PipelineDataBagKeys.PendingSyntheticPriming));
+        var reloaded = await _taskRepo.GetByIdAsync(44);
+        Assert.NotNull(reloaded);
+        var persistedBag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        Assert.Null(persistedBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+        Assert.Equal(["File.cs"], persistedBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles));
+    }
+
+    [Fact]
+    public async Task InitiateConflictResolutionAsync_ClearsPendingSyntheticPriming_OnLifetimeBudgetEscalation()
+    {
+        var sut = CreateSut();
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 45,
+            WorkspaceId = 1,
+            Status = TaskOverallStatus.Open,
+            BaseBranch = "main"
+        });
+        _depStore.AddTask(45, 1, TaskOverallStatus.Open);
+
+        var pipelineContext = new PipelineContext(task, _workspace);
+        pipelineContext.DataBag.Set(PipelineDataBagKeys.LifetimeConflictDetections, ConflictResolutionConstants.MaxLifetimeConflictDetections - 1);
+        pipelineContext.DataBag.Set(PipelineDataBagKeys.PendingSyntheticPriming, new SyntheticPrimingExecution(
+            SourceStageId: StandardStageIds.PostReviewVerification,
+            Command: "dotnet test",
+            Output: "Exit Code: 0\nPassed",
+            IsSuccess: true,
+            TargetStageId: StandardStageIds.Implementation));
+
+        await sut.InitiateConflictResolutionAsync(task, _workspace, pipelineContext, ["File.cs"]);
+
+        Assert.True(task.IsWaitingForHuman);
+        Assert.False(pipelineContext.DataBag.ContainsKey(PipelineDataBagKeys.PendingSyntheticPriming));
+        var reloaded = await _taskRepo.GetByIdAsync(45);
+        Assert.NotNull(reloaded);
+        var persistedBag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
+        Assert.Null(persistedBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
 }

@@ -58,11 +58,14 @@ public static class DefaultBootstrapPromptBuilder
         var implSummary = context.DataBag.Get<string>(PipelineDataBagKeys.StageSummary(StandardStageIds.Implementation));
         var compilerErrors = context.DataBag.Get<List<string>>(PipelineDataBagKeys.CompilerErrors);
         var failedTests = context.DataBag.Get<List<string>>(PipelineDataBagKeys.FailedTests);
+        var conflictFiles = context.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles);
         var pendingPriming = context.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming);
         var optimizationFlags = context.DataBag.Get<LocalOptimizationFlags>(PipelineDataBagKeys.OptimizationFlags)
             ?? context.CurrentProfile?.OptimizationFlags;
         bool isPrimingActive = optimizationFlags == null || optimizationFlags.SyntheticConversationPriming;
-        bool omitDuplicateDiagnostics = isPrimingActive && pendingPriming is { IsSuccess: false };
+        bool hasEligibleFailurePriming = pendingPriming is { IsSuccess: false } &&
+            pendingPriming.IsEligibleForStage(stage.StageId, hasActiveConflict: conflictFiles is { Count: > 0 });
+        bool omitDuplicateDiagnostics = isPrimingActive && hasEligibleFailurePriming;
 
         var buildFailure = context.DataBag.Get<string>(PipelineDataBagKeys.BuildFailureReason);
         var testFailure = context.DataBag.Get<string>(PipelineDataBagKeys.TestFailureReason);
@@ -146,7 +149,6 @@ public static class DefaultBootstrapPromptBuilder
             rendered = $"{rendered}\n\n[Stage Directive]:\n{effectiveDirective}".Trim();
         }
 
-        var conflictFiles = context.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles);
         if (conflictFiles is { Count: > 0 } && !rendered.Contains(ConflictResolutionConstants.ConflictDirectiveHeader))
         {
             var conflictBaseBranch = context.DataBag.Get<string>(PipelineDataBagKeys.ConflictBaseBranch) ?? baseBranch;

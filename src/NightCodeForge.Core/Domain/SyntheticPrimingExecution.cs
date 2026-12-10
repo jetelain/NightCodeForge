@@ -11,4 +11,12 @@ public sealed record SyntheticPrimingExecution(
     string Output = "",
     bool IsSuccess = true,
     long? DurationMs = null,
-    bool IsPreFiltered = false);
+    bool IsPreFiltered = false,
+    string? TargetStageId = null)
+{
+    public bool IsEligibleForStage(string stageId, bool hasActiveConflict) =>
+        !hasActiveConflict &&
+        !string.IsNullOrWhiteSpace(stageId) &&
+        !string.IsNullOrWhiteSpace(TargetStageId) &&
+        string.Equals(TargetStageId, stageId, StringComparison.OrdinalIgnoreCase);
+}

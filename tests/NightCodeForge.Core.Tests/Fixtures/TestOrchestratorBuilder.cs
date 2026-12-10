@@ -36,6 +36,7 @@ public class TestOrchestratorBuilder
     }
     public IWorkspaceLockProvider LockProvider { get; set; } = new WorkspaceLockProvider();
     public IGitWorkspaceManager GitWorkspaceManager { get; set; } = CreateDefaultGitWorkspaceManager();
+    public ITaskWorkspacePreparer? WorkspacePreparer { get; set; }
     public Mock<IExecutionEnvironmentProvider> EnvironmentProviderMock { get; } = new();
     public IExecutionEnvironmentProvider? EnvironmentProvider { get; set; }
     public IWorkflowPipelineProvider PipelineProvider { get; set; } = CreateDefaultPipelineProvider();
@@ -179,7 +180,7 @@ public class TestOrchestratorBuilder
 
     public TaskOrchestrator Build()
     {
-        var workspacePreparer = BuildWorkspacePreparer();
+        var workspacePreparer = WorkspacePreparer ?? BuildWorkspacePreparer();
         var mergeAndCascadeCoordinator = BuildMergeAndCascadeCoordinator(workspacePreparer);
         var lifecycleMutationCoordinator = BuildLifecycleMutationCoordinator(workspacePreparer, mergeAndCascadeCoordinator);
         return new TaskOrchestrator(

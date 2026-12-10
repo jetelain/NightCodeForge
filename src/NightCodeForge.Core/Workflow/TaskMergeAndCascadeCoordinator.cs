@@ -753,6 +753,8 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         CancellationToken cancellationToken = default,
         bool discardApproval = false)
     {
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+
         var lifetimeDetections = (pipelineContext.DataBag.Get<int?>(PipelineDataBagKeys.LifetimeConflictDetections) ?? 0) + 1;
         pipelineContext.DataBag.Set(PipelineDataBagKeys.LifetimeConflictDetections, lifetimeDetections);
         pipelineContext.DataBag.Set(PipelineDataBagKeys.ConflictResolutionAttempts, 0);
