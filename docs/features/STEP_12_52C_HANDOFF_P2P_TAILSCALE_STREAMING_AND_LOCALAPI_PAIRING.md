@@ -2,7 +2,7 @@
 
 > **Feature Implementation Step — Zero-Step Peer-to-Peer Handoff Over Tailscale**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
-> *Related Steps:* [Step 12.52A: Handoff Mode Core & `.ncf-handoff` Bundle Engine](STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md) | [Step 12.52B: Handoff Web UI, `ncf handoff` CLI, Taildrop & Atomic Launcher Restart-Swap](STEP_12_52B_HANDOFF_WEB_UI_CLI_TAILDROP_AND_LAUNCHER_SWAP.md) | [Step 12.37: Companion API Key Store & Endpoints](../archive/phase-12/STEP_12_37_COMPANION_API_KEY_STORE_AND_ASSAY_HANDOFF_ENDPOINTS.md) | [Step 12.43: Secure Web UI Access & Authentication](STEP_12_43_SECURE_WEB_UI_ACCESS_AUTHENTICATION.md) | [Step 12.16A: Tailscale Serve Service](../archive/phase-12/STEP_12_16A_TAILSCALE_SERVE_SERVICE_AND_FORWARDED_HEADERS.md)  
+> *Related Steps:* [Step 12.52A: Handoff Mode Core & `.ncf-handoff` Bundle Engine](../archive/phase-12/STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md) | [Step 12.52B: Handoff Web UI, `ncf handoff` CLI, Taildrop & Atomic Launcher Restart-Swap](../archive/phase-12/STEP_12_52B_HANDOFF_WEB_UI_CLI_TAILDROP_AND_LAUNCHER_SWAP.md) | [Step 12.37: Companion API Key Store & Endpoints](../archive/phase-12/STEP_12_37_COMPANION_API_KEY_STORE_AND_ASSAY_HANDOFF_ENDPOINTS.md) | [Step 12.43: Secure Web UI Access & Authentication](STEP_12_43_SECURE_WEB_UI_ACCESS_AUTHENTICATION.md) | [Step 12.16A: Tailscale Serve Service](../archive/phase-12/STEP_12_16A_TAILSCALE_SERVE_SERVICE_AND_FORWARDED_HEADERS.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md)  
 > *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.Web`, `src/NightCodeForge.Cli`, `tests/NightCodeForge.Infrastructure.Tests`, `tests/NightCodeForge.Web.Tests`  
 > *Status:* Deferred (`v0.3+`) | *Target Framework:* .NET 10 (C# 13)
@@ -13,7 +13,7 @@
 
 ## 1. Executive Objective
 
-[Step 12.52A](STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md) and [Step 12.52B](STEP_12_52B_HANDOFF_WEB_UI_CLI_TAILDROP_AND_LAUNCHER_SWAP.md) provide complete Desktop $\leftrightarrow$ Laptop state handoff via portable `.ncf-handoff` bundles and Taildrop. While 100% air-gapped capable, bundles are full snapshots and require exporting on the source machine and importing on the target machine.
+[Step 12.52A](../archive/phase-12/STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md) and [Step 12.52B](../archive/phase-12/STEP_12_52B_HANDOFF_WEB_UI_CLI_TAILDROP_AND_LAUNCHER_SWAP.md) provide complete Desktop $\leftrightarrow$ Laptop state handoff via portable `.ncf-handoff` bundles and Taildrop. While 100% air-gapped capable, bundles are full snapshots and require exporting on the source machine and importing on the target machine.
 
 Once `Pmad.LocalApi` (`Pmad.LocalApi.Security`, `Pmad.LocalApi.AspNetCore`, `Pmad.LocalApi.Client`) is released, this step layers **one-click, incremental, two-phase-commit peer-to-peer (P2P) handoff** directly over the user's Tailscale network—reusing `12.52A`'s packager, applier, machine bindings, Effective Paused State gate, Standby lock, and `12.52B`'s Launcher restart-swap without breaking bundle-based workflows.
 

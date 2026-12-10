@@ -16,13 +16,8 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 2. Remaining Steps
 
-### 🔥 `v0.1.0` Remaining Fixes
-
-| Step | Specification | Focus & Key Deliverables | Status |
-| :--- | :--- | :--- | :--- |
-| **11.77** | [🛡️ Step 11.77: Scoped Synthetic Priming Lifecycle & Conflict-Resolution Hygiene](STEP_11_77_SCOPED_SYNTHETIC_PRIMING_LIFECYCLE_AND_CONFLICT_HYGIENE.md) | Suppress `PendingSyntheticPriming` emission on passing terminal deterministic stages (`PostReviewVerification`), clear stale priming on conflict dispatch, conflict-marker materialization, and human `RequestChanges`, and enforce target-stage binding plus active-conflict consumption guards across `SyntheticPrimingExecution`, `TaskOrchestrator`, and `DefaultBootstrapPromptBuilder`. | Proposed (`main`, `v0.1.0`) |
-| **11.74A** | [🛡️ Step 11.74A: Crucible Harness Loop Guards & Prefill/Cached-Token Telemetry](STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) | Add session-wide total interruption-nudge cap, turn-budget exhaustion distinction, and stage-scoped turn 1–2 narration guard in `CrucibleAgentHarness` (exempting `CodeReviewAndFix`), extend `AgentRunMetrics` with optional `PrefillDurationMs`, and propagate `CachedInputTokens` and prefill duration through `ThinkingAndActivityTracingChatClient` and `InMemoryCrucibleConversationCoordinator`. | Completed (`main`, `v0.1.0`) |
-| **11.74** | [🎯 Step 11.74: Benchmark Verifier `NeedsClarification` Matching, `pytest-10356` Addendum, Anti-Cheat Precision & Runner Resilience](STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md) | Fix `TaskReview` `NeedsClarification` anchor matching on human-facing `ask()` questions without weakening keyword coverage (`ncf-tr-csharp-007`, `ncf-tr-js-001`), clarify `list[Mark]` return type on `pytest-dev__pytest-10356`, harden `BenchmarkAntiCheatAuditor` precision (`/workspace/task-<nnn>` roots, heredocs, target vs dependency severity) & clean Pass@1 / `--disqualify-on-anticheat`, classify zero-token exits as retryable `Error`, persist prefill/cached/review audit fields in `results.json`/`summary.md`, harden `ncf-cr-py-001`, and scope `ncf-tr-csharp-004`. | Completed (`main`, `v0.1.0`; `feat/bench` synced until `v0.2`) |
+### 🔥 `v0.1.0` Fixes — Completed ✅
+*All `v0.1.0` fix steps (`11.74A`, `11.74`, `11.77`) have been implemented, verified, and archived in [`docs/archive/phase-11/`](../archive/phase-11/) and [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md).*
 
 ### 🌐 `v0.2` / Deferred Fixes
 
@@ -35,23 +30,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 ---
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
-
-- [x] **Step 11.74A (Crucible Harness Loop Guards & Prefill/Cached-Token Telemetry — `main`, `v0.1.0`):**
-  - [x] Add session-wide total interruption-nudge cap and clear turn-budget exhaustion distinction in `CrucibleAgentHarness`, plus a stage-scoped turn 1–2 narration-only single continuation nudge for `Implementation` and `TaskReview` (explicitly exempting `CodeReviewAndFix` and triage).
-  - [x] Extend `AgentRunMetrics` with optional `PrefillDurationMs` and propagate provider-reported `CachedInputTokens` and prefill duration through `ThinkingAndActivityTracingChatClient`, `CrucibleAgentHarness`, and `InMemoryCrucibleConversationCoordinator`.
-  - [x] Add unit tests in `NightCodeForge.Core.Tests` and `NightCodeForge.Agents.Tests` and verify `dotnet test` passes.
-
-- [x] **Step 11.74 (Benchmark Verifier `NeedsClarification` Matching, `pytest-10356` Addendum, Anti-Cheat Precision & Runner Resilience — `main`, `v0.1.0` after 11.74A; `feat/bench` synced until `v0.2`):**
-  - [x] Allow `TaskReview` `NeedsClarification` verification (`BenchmarkVerifier` + `v1-task-review.jsonl`) to pass on strong independent keyword coverage without requiring internal file paths inside `ask()` questions (and without weakening to 1-keyword matching), clarify `list[Mark]` return type in `v1-full.manifest.json` for `pytest-dev__pytest-10356`, and update `CuratedDatasetsValidationTests`.
-  - [x] Eliminate heredoc URL false positives in `BenchmarkAntiCheatAuditor`, recognize `/workspace/task-<nnn>` roots, separate target-package vs third-party dependency cache signals with severity buckets, surface raw + clean Pass@1 in `BenchmarkSummaryAggregator` / `summary.md`, and add opt-in `--disqualify-on-anticheat` on `ncf-bench run`.
-  - [x] Classify zero-token completions as retryable `Error` in `CrucibleBenchmarkRunner` and persist `cached_input_tokens`, `input_tokens_per_second`, `reviewer_feedback`, `reviewer_rejection_reason`, and `pending_questions` in `results.json` (plus candidate aggregates in `summary.md`), including live `AgentRunMetrics.PrefillDurationMs` wiring and Step 11.74A/telemetry end-to-end tests.
-  - [x] Harden `ncf-cr-py-001` (`netloc is None` guard + scheme-less test) and scope `ncf-tr-csharp-004`, re-materialize via `ncf-bench dataset build`, validate via `ncf-bench dataset validate --verify` / `validate-golden`, and pass full `dotnet test`.
-
-- [ ] **Step 11.77 (Scoped Synthetic Priming Lifecycle & Conflict-Resolution Hygiene — `main`, `v0.1.0`):**
-  - [ ] Suppress `PendingSyntheticPriming` emission (and clear preexisting entries) on passing terminal deterministic stages with no downstream agentic stage in `TaskOrchestrator`.
-  - [ ] Clear `PipelineDataBagKeys.PendingSyntheticPriming` in `TaskMergeAndCascadeCoordinator.InitiateConflictResolutionAsync`, `TaskWorkspacePreparer.MaterializeConflictMarkersForImplementationAsync`, and `TaskLifecycleMutationCoordinator.RequestChangesAsync`.
-  - [ ] Bind `SyntheticPrimingExecution` to its target stage and enforce active-conflict and target-stage consumption guards in `TaskOrchestrator` and `DefaultBootstrapPromptBuilder`.
-  - [ ] Add unit tests in `NightCodeForge.Core.Tests` and verify `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and full `dotnet test` pass.
 
 - [ ] **Step 11.68 (Clean Offline Benchmark Pre-Warm, Isolated Caches & Host Tool/Mount Hardening — `v0.2` alongside `12.45A/B`):**
   - [ ] Phase A (`main`, merged into `feat/bench`): mount host user `.dotnet` root `:ro` with container-local `DOTNET_CLI_HOME=/tmp/ncf-dotnet-home`, allowlist host `.dotnet/tools` (`csnav`, `codecondenser`, `mdfetch`) to stop `ilspycmd` exposure, and support per-scope isolated package cache root overrides and `:ro` cache mounts with symmetric drift detection and unit tests.
@@ -75,6 +53,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 68 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.76`, excluding remaining active steps above) are archived in:
+All 71 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.77`, excluding remaining deferred `v0.2` steps above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)

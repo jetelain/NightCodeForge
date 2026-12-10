@@ -44,15 +44,8 @@ To accelerate delivery of **`v0.1.0`**, remaining work is organized into four st
 
 ---
 
-#### 4. `v0.1.0` Features Stream (Final Release Sprint)
-*High-value user-facing features targeted for `v0.1.0` (recommended execution sequence alongside remaining fixes: [Step 11.74A](../fixes/STEP_11_74A_CRUCIBLE_HARNESS_LOOP_GUARDS_AND_PREFILL_TELEMETRY.md) $\rightarrow$ [Step 11.74](../fixes/STEP_11_74_BENCHMARK_VERIFIER_NEEDSCLARIFICATION_PYTEST10356_AND_HARNESS_RESILIENCE.md) $\rightarrow$ **12.47** $\rightarrow$ **12.4** $\rightarrow$ **12.52A** $\rightarrow$ **12.52B**).*
-
-| Step | Specification | Focus & Key Deliverables | Status |
-| :--- | :--- | :--- | :--- |
-| **12.47** | [💰 Step 12.47: OpenAI-Compatible Call Pricing & Cached Input Token Tracking](STEP_12_47_OPENAI_COMPATIBLE_CALL_PRICING_AND_CACHE_READ.md) | Parses `pricing.input_cache_read` from `/v1/models`, extracts `CachedInputTokens` (`prompt_tokens_details.cached_tokens`) and `usage.cost` per call in `TelemetryChatClient` via `IOpenAiCallCostCalculator`, and exposes `IOpenAiSessionUsageStore` through `OpenAiCompatibleGatewayService.GetSessionUsageAsync` so `SessionUsageDelta` / `Conversation` / `StageExecutionRecord` billing stays provider-agnostic. | Completed (`v0.1.0`) |
-| **12.4** | [💡 Step 12.4: Ideation Quick Notes, Tri-State Proposal Cards & 24h Draft Pruning](STEP_12_4_IDEATION_QUICK_NOTES_SUGGESTIONS_AND_DRAFT_PRUNING.md) | Quick notes intake bar saving directly to `Suggested` state, proposal card tri-state actions (`Approve` $\rightarrow$ `Open`, `Keep as Suggestion` $\rightarrow$ `Suggested`, `Discard` $\rightarrow$ Delete), `IdeationBacklogTab.razor`, and 24-hour `IdeationDraftPruningService`. | Completed (`v0.1.0`) |
-| **12.52A** | [🧳 Step 12.52A: Handoff Mode Core — State Separation, Machine Bindings & `.ncf-handoff` Bundle Engine](STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md) | Adds `Workspace.Uid`, `config/machine-bindings.json` (with local `RoutingTargetOverride`), Effective Paused State gate, Standby ownership locking (`svc:ncf` teardown, watcher/sync suppression), SQLite `VACUUM INTO` snapshotter, and zero-secret `.ncf-handoff` archive packager/applier (100% local / air-gapped). | Planned (`v0.1.0`) |
-| **12.52B** | [🔄 Step 12.52B: Handoff Web UI, `ncf handoff` CLI, Taildrop & Atomic Launcher Restart-Swap](STEP_12_52B_HANDOFF_WEB_UI_CLI_TAILDROP_AND_LAUNCHER_SWAP.md) | Adds `ExitCodeRestartRequested` Launcher swap + pre-EF Core `Program.cs` apply hook, optional `tailscale file cp`/`get` Taildrop transport, `ncf handoff` CLI, global Standby banner + Reclaim modal, and `/handoff` Export/Import & Workspace Binding Mapper UI. | Planned (`v0.1.0`) |
+#### 4. `v0.1.0` Features Stream (Final Release Sprint) — Completed ✅
+*All `v0.1.0` Features stream steps (`12.47`, `12.4`, `12.52A`, `12.52B`, alongside `12.7A/B/C`, `12.22A/B`, `12.32A/B`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A/B`, `12.48`, `12.50`, `12.51A/B`) have been implemented, verified, and archived (`docs/archive/phase-12/`).*
 
 ---
 
@@ -92,6 +85,7 @@ The following specifications are deferred to **`v0.3+`**:
 ---
 
 ### ✅ Recently Completed (Phase 12)
+* **12.4:** Ideation Quick Notes, Tri-State Proposal Cards & 24h Draft Pruning.
 * **12.7A, 12.7B & 12.7C:** Unified Security Findings Foundation, Diff-Scoped DevSkim SAST Backend, DiffGuard Post-Review Guardrail Backend, Unified Security Review UI & Security Settings.
 * **12.18A, 12.18B & 12.18C:** Native AOT Desktop Installer, Companion NuGet Tool Provisioning, OllamaRouter Setup Wizard Handoff & Role Sync, Avalonia OOBE/Maintenance Hub & GitHub Actions CI/Release.
 * **12.22A & 12.22B:** Container Diagnostic Shell Service, `SIGINT` Partial-Output Recovery & Interactive `/diagnostics/shell` Web Console.
@@ -102,14 +96,16 @@ The following specifications are deferred to **`v0.3+`**:
 * **12.42:** Non-Incremental Deterministic Build (`--no-incremental`) & Combined `build && test` Synthetic Conversation Seed.
 * **12.44:** CSS Architecture Rationalization, Blazor Scoped Styles & Design Token Consolidation.
 * **12.46A & 12.46B:** Git Branch Repository File Viewer (`/files`), Context-Aware Markdown Link Builder & `/tasks/by-file` Resolver.
+* **12.47:** OpenAI-Compatible Call Pricing & Cached Input Token Tracking.
 * **12.48:** OpenRouter Model Grouping ("Free" & Company) and Capability Filtering.
 * **12.50:** Agent Profile Settings UI Redesign & Per-Role Difficulty Escalation.
 * **12.51A & 12.51B:** Frozen Showcase Host Mode, Live Telemetry Hydration, Snapshot Curator & Playwright Screenshot Pipeline.
+* **12.52A & 12.52B:** Handoff Mode Core, Machine Bindings, `.ncf-handoff` Bundle Engine, Handoff Web UI, `ncf handoff` CLI, Taildrop & Atomic Launcher Restart-Swap.
 
 ---
 
 ## 3. Completed Features Archive
 
-Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A`, `12.46B`, `12.48`, `12.50`, `12.51A`, `12.51B`) are archived in:
+Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`) are archived in:
 - **Summary & DoD Record:** [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-12/`](../archive/phase-12/)
