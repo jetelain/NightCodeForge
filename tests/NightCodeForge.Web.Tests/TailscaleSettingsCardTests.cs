@@ -304,4 +304,17 @@ public class TailscaleSettingsCardTests : BunitContext
         JSInterop.VerifyInvoke("navigator.clipboard.writeText", 1);
         Assert.Contains(_toastService.Toasts, t => t.Title.Contains("Copied to Clipboard"));
     }
+
+    [Fact]
+    public void RendersV01SecurityBoundaryNotice_DocumentingTrustedLanTailnetAndHangfireLoopback()
+    {
+        var cut = Render<TailscaleSettingsCard>();
+
+        var boundaryNotice = cut.Find("[data-testid='tailscale-security-boundary-notice']");
+        Assert.Contains("v0.1", boundaryNotice.TextContent);
+        Assert.Contains("trusted LAN or private Tailscale tailnet", boundaryNotice.TextContent);
+        Assert.Contains("v0.2", boundaryNotice.TextContent);
+        Assert.Contains("12.43", boundaryNotice.TextContent);
+        Assert.Contains("/hangfire", boundaryNotice.TextContent);
+    }
 }

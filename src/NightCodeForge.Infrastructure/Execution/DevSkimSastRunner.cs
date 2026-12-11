@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
@@ -14,7 +15,7 @@ namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
 /// Executes diff-scoped Microsoft DevSkim CLI static analysis against the task's on-disk worktree
-/// (via WSL2 on Windows or directly on Linux/macOS), using a host-accessible temporary SARIF file outside the worktree.
+/// (natively on Windows <c>BareHost</c> or Linux/macOS, or via WSL2 on Windows sandbox modes), using a host-accessible temporary SARIF file outside the worktree.
 /// </summary>
 public class DevSkimSastRunner : IDevSkimSastRunner
 {
@@ -28,8 +29,10 @@ public class DevSkimSastRunner : IDevSkimSastRunner
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly ICompanionToolInstaller _companionToolInstaller;
     private readonly IOptions<SecurityOptions> _securityOptions;
+    private readonly bool? _isWindowsOverride;
     private readonly ILogger<DevSkimSastRunner> _logger;
 
+    [ActivatorUtilitiesConstructor]
     public DevSkimSastRunner(
         IProcessRunner processRunner,
         IGitCliRunner gitCliRunner,
@@ -38,6 +41,27 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         ICompanionToolInstaller companionToolInstaller,
         IOptions<SecurityOptions> securityOptions,
         ILogger<DevSkimSastRunner> logger)
+        : this(
+            processRunner,
+            gitCliRunner,
+            gitWorkspaceManager,
+            pathResolver,
+            companionToolInstaller,
+            securityOptions,
+            isWindowsOverride: null,
+            logger)
+    {
+    }
+
+    public DevSkimSastRunner(
+        IProcessRunner processRunner,
+        IGitCliRunner gitCliRunner,
+        IGitWorkspaceManager gitWorkspaceManager,
+        IWorkspacePathResolver pathResolver,
+        ICompanionToolInstaller companionToolInstaller,
+        IOptions<SecurityOptions> securityOptions,
+        bool? isWindowsOverride,
+        ILogger<DevSkimSastRunner> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _gitCliRunner = gitCliRunner ?? throw new ArgumentNullException(nameof(gitCliRunner));
@@ -45,6 +69,7 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _companionToolInstaller = companionToolInstaller ?? throw new ArgumentNullException(nameof(companionToolInstaller));
         _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
+        _isWindowsOverride = isWindowsOverride;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -58,14 +83,15 @@ public class DevSkimSastRunner : IDevSkimSastRunner
 
         var sw = Stopwatch.StartNew();
 
-        var useWsl = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isWindowsHost = _isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var useWsl = isWindowsHost && request.Workspace.ExecutionMode != ExecutionMode.BareHost;
         var wslDistro = ResolveWslDistribution(request.Workspace, useWsl);
         var hostWorkingDirectory = ResolveHostWorkingDirectory(request.WorkingDirectory, useWsl, wslDistro);
         var gitWorkingDirectory = ResolveGitWorkingDirectory(request.WorkingDirectory, hostWorkingDirectory, useWsl);
         var isCaseInsensitiveFs = IsCaseInsensitiveWorkingDirectory(
             request.WorkingDirectory,
             hostWorkingDirectory,
-            OperatingSystem.IsWindows());
+            isWindowsHost);
 
         var effectiveBaseBranch = await ResolveEffectiveBaseBranchAsync(request, gitWorkingDirectory, cancellationToken).ConfigureAwait(false);
 
@@ -129,7 +155,9 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         Directory.CreateDirectory(hostTempDir);
         var hostSarifPath = Path.Combine(hostTempDir, $"devskim-{request.Task.Id}-{Guid.NewGuid():N}.sarif");
 
-        var cliSourcePath = useWsl ? WslPathConverter.ToWslPath(request.WorkingDirectory) : request.WorkingDirectory;
+        var cliSourcePath = useWsl
+            ? WslPathConverter.ToWslPath(request.WorkingDirectory)
+            : (isWindowsHost ? hostWorkingDirectory : request.WorkingDirectory);
         var cliSarifPath = useWsl ? WslPathConverter.ToWslPath(hostSarifPath) : hostSarifPath;
 
         var ignoreRules = (request.Options.IgnoreRules ?? Enumerable.Empty<string>())
@@ -140,7 +168,13 @@ public class DevSkimSastRunner : IDevSkimSastRunner
 
         var devSkimArgs = BuildDevSkimArgs(cliSourcePath, cliSarifPath, ignoreGlobs, ignoreRules);
         var displayCommand = $"{SecurityConstants.DevSkimToolCommand} {string.Join(' ', devSkimArgs)}";
-        var spec = BuildProcessStartSpec(devSkimArgs, useWsl, wslDistro, request.Options.TimeoutSeconds);
+        var spec = BuildProcessStartSpec(
+            devSkimArgs,
+            useWsl,
+            wslDistro,
+            request.Options.TimeoutSeconds,
+            isWindowsHost,
+            hostWorkingDirectory);
 
         try
         {
@@ -319,10 +353,24 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         !WslPathConverter.IsWslUncPath(hostWorkingDirectory) &&
         !(WslPathConverter.IsWslPath(workingDirectory) && !WslPathConverter.IsWslMountPath(workingDirectory));
 
-    internal static string ResolveGitWorkingDirectory(string workingDirectory, string hostWorkingDirectory, bool useWsl) =>
-        useWsl && WslPathConverter.IsWslUncPath(hostWorkingDirectory)
-            ? hostWorkingDirectory
-            : workingDirectory;
+    internal static string ResolveGitWorkingDirectory(string workingDirectory, string hostWorkingDirectory, bool useWsl)
+    {
+        if (useWsl && WslPathConverter.IsWslUncPath(hostWorkingDirectory))
+        {
+            return hostWorkingDirectory;
+        }
+
+        if (!useWsl &&
+            (workingDirectory == "~" ||
+             workingDirectory.StartsWith("~/", StringComparison.Ordinal) ||
+             workingDirectory.StartsWith("~\\", StringComparison.Ordinal)) &&
+            !string.IsNullOrWhiteSpace(hostWorkingDirectory))
+        {
+            return hostWorkingDirectory;
+        }
+
+        return workingDirectory;
+    }
 
     internal string ResolveHostWorkingDirectory(string workingDirectory, bool useWsl, string? wslDistro)
     {
@@ -343,14 +391,15 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             }
         }
 
-        if (!useWsl && (workingDirectory == "~" || workingDirectory.StartsWith("~/", StringComparison.Ordinal)))
+        if (!useWsl &&
+            (workingDirectory == "~" ||
+             workingDirectory.StartsWith("~/", StringComparison.Ordinal) ||
+             workingDirectory.StartsWith("~\\", StringComparison.Ordinal)))
         {
-            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!string.IsNullOrWhiteSpace(userProfile))
+            var expanded = WindowsDotnetToolLauncher.ExpandTildePath(workingDirectory);
+            if (!string.IsNullOrWhiteSpace(expanded))
             {
-                return workingDirectory.Length == 1
-                    ? userProfile
-                    : Path.Combine(userProfile, workingDirectory[2..].Replace('/', Path.DirectorySeparatorChar));
+                return expanded;
             }
         }
 
@@ -469,11 +518,16 @@ public class DevSkimSastRunner : IDevSkimSastRunner
         return args;
     }
 
-    private static ProcessStartSpec BuildProcessStartSpec(
+    internal static ProcessStartSpec BuildProcessStartSpec(
         IReadOnlyList<string> devSkimArgs,
         bool useWsl,
         string? wslDistro,
-        int timeoutSeconds)
+        int timeoutSeconds,
+        bool isWindowsHost = false,
+        string? hostWorkingDirectory = null,
+        string? userProfileOverride = null,
+        string? existingPathOverride = null,
+        Func<string, bool>? fileExists = null)
     {
         if (useWsl)
         {
@@ -496,6 +550,23 @@ public class DevSkimSastRunner : IDevSkimSastRunner
                 FileName = "wsl.exe",
                 ArgumentList = argsList,
                 TimeoutSeconds = timeoutSeconds
+            };
+        }
+
+        if (isWindowsHost)
+        {
+            return new ProcessStartSpec
+            {
+                FileName = WindowsDotnetToolLauncher.ResolveToolExecutable(
+                    SecurityConstants.DevSkimToolCommand,
+                    userProfileOverride,
+                    fileExists),
+                ArgumentList = devSkimArgs.ToList(),
+                WorkingDirectory = WindowsDotnetToolLauncher.ExpandTildePath(hostWorkingDirectory, userProfileOverride),
+                TimeoutSeconds = timeoutSeconds,
+                EnvironmentVariables = WindowsDotnetToolLauncher.BuildWindowsEnvironmentVariables(
+                    userProfileOverride,
+                    existingPathOverride)
             };
         }
 

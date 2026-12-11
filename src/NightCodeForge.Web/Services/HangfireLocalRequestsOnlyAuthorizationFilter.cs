@@ -1,34 +1,37 @@
 using System.Net;
 using Hangfire.Dashboard;
+using Microsoft.AspNetCore.Http;
 
 namespace NightCodeForge.Web.Services;
 
 /// <summary>
-/// Hangfire dashboard authorization filter restricting access to local requests (localhost / loopback).
+/// Hangfire dashboard authorization filter restricting access strictly to local loopback requests.
 /// </summary>
 public class HangfireLocalRequestsOnlyAuthorizationFilter : IDashboardAuthorizationFilter
 {
     public bool Authorize(DashboardContext context)
     {
-        var httpContext = context.GetHttpContext();
-        if (httpContext == null)
+        if (context is not AspNetCoreDashboardContext aspNetContext)
         {
-            return true;
+            return false;
         }
 
-        var ip = httpContext.Connection.RemoteIpAddress;
-        if (ip == null)
+        return Authorize(aspNetContext.HttpContext);
+    }
+
+    internal static bool Authorize(HttpContext? httpContext)
+    {
+        var remoteIp = httpContext?.Connection.RemoteIpAddress;
+        if (remoteIp == null)
         {
-            return true;
+            return false;
         }
 
-        if (IPAddress.IsLoopback(ip))
+        if (remoteIp.IsIPv4MappedToIPv6)
         {
-            return true;
+            remoteIp = remoteIp.MapToIPv4();
         }
 
-        var host = httpContext.Request.Host.Host;
-        return string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase);
+        return IPAddress.IsLoopback(remoteIp);
     }
 }

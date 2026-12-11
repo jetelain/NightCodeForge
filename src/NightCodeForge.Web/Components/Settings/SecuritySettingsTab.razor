@@ -215,14 +215,21 @@
 
             @{
                 var explicitJudgeAvailability = SecurityPresentationHelper.EvaluateJudgeModelAvailability(_settings.Guardrail.ExplicitJudgeModelId, _availableModels);
-                var flintAvailability = SecurityPresentationHelper.EvaluateJudgeModelAvailability(SecurityPresentationHelper.PresetFlintModelId, _availableModels);
-                var gemmaAvailability = SecurityPresentationHelper.EvaluateJudgeModelAvailability(SecurityPresentationHelper.PresetGemma4ModelId, _availableModels);
+                var judgeSuggestions = SecurityPresentationHelper.BuildJudgeModelSuggestions(_availableModels);
+                var llmJudgeWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(_settings.Guardrail, _availableModels);
+            }
+
+            @if (!string.IsNullOrWhiteSpace(llmJudgeWarning))
+            {
+                <div class="secset-warning-banner" id="security-llm-judge-warning" role="alert">
+                    <span>⚠️ @llmJudgeWarning</span>
+                </div>
             }
 
             <div class="secset-fields-grid">
                 <div class="form-group secset-field-span-2">
                     <div class="secset-label-with-badge">
-                        <label class="form-label" for="input-guardrail-judge-model">Judge Model ID (Explicit Override or Auto)</label>
+                        <label class="form-label" for="input-guardrail-judge-model">Judge Model ID (Required When LLM Judge Is Enabled)</label>
                         <span id="judge-model-availability-badge" class="forge-badge @explicitJudgeAvailability.BadgeCssClass">
                             @explicitJudgeAvailability.BadgeLabel
                         </span>
@@ -233,37 +240,54 @@
                            class="forge-input font-mono"
                            @bind="_settings.Guardrail.ExplicitJudgeModelId"
                            @bind:event="oninput"
-                           placeholder="Leave empty for automatic preferred judge model selection" />
+                           placeholder="Select or enter a judge model ID from your LLM provider catalog" />
                     <datalist id="judge-model-catalog-options">
-                        @foreach (var modelId in SecurityPresentationHelper.BuildJudgeModelSuggestions(_availableModels))
+                        @foreach (var modelId in judgeSuggestions)
                         {
                             <option value="@modelId"></option>
                         }
                     </datalist>
 
-                    <div class="secset-preset-row">
-                        <span class="form-hint">Quick Presets:</span>
-                        <button type="button"
-                                id="btn-preset-judge-flint"
-                                class="forge-btn forge-btn-xs @(string.Equals(_settings.Guardrail.ExplicitJudgeModelId?.Trim(), SecurityPresentationHelper.PresetFlintModelId, StringComparison.OrdinalIgnoreCase) ? "forge-btn-primary" : "forge-btn-secondary")"
-                                @onclick="() => SetJudgeModelPreset(SecurityPresentationHelper.PresetFlintModelId)">
-                            @SecurityPresentationHelper.PresetFlintModelId
-                            <span class="forge-badge @flintAvailability.BadgeCssClass">@flintAvailability.BadgeLabel</span>
-                        </button>
-                        <button type="button"
-                                id="btn-preset-judge-gemma4"
-                                class="forge-btn forge-btn-xs @(string.Equals(_settings.Guardrail.ExplicitJudgeModelId?.Trim(), SecurityPresentationHelper.PresetGemma4ModelId, StringComparison.OrdinalIgnoreCase) ? "forge-btn-primary" : "forge-btn-secondary")"
-                                @onclick="() => SetJudgeModelPreset(SecurityPresentationHelper.PresetGemma4ModelId)">
-                            @SecurityPresentationHelper.PresetGemma4ModelId
-                            <span class="forge-badge @gemmaAvailability.BadgeCssClass">@gemmaAvailability.BadgeLabel</span>
-                        </button>
-                        <button type="button"
-                                id="btn-preset-judge-auto"
-                                class="forge-btn forge-btn-xs @(string.IsNullOrWhiteSpace(_settings.Guardrail.ExplicitJudgeModelId) ? "forge-btn-primary" : "forge-btn-secondary")"
-                                @onclick="() => SetJudgeModelPreset(null)">
-                            Auto (Preferred List)
-                        </button>
-                    </div>
+                    @if (judgeSuggestions.Count > 0)
+                    {
+                        <div class="secset-preset-row">
+                            <span class="form-hint">Available Catalog Models:</span>
+                            @foreach (var modelId in judgeSuggestions.Take(5))
+                            {
+                                var isSelected = string.Equals(_settings.Guardrail.ExplicitJudgeModelId?.Trim(), modelId, StringComparison.OrdinalIgnoreCase);
+                                <button type="button"
+                                        data-judge-model="@modelId"
+                                        class="forge-btn forge-btn-xs @(isSelected ? "forge-btn-primary" : "forge-btn-secondary")"
+                                        @onclick="() => SelectJudgeModel(modelId)">
+                                    @modelId
+                                </button>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_settings.Guardrail.ExplicitJudgeModelId))
+                            {
+                                <button type="button"
+                                        id="btn-clear-judge-model"
+                                        class="forge-btn forge-btn-xs forge-btn-outline"
+                                        @onclick="() => SelectJudgeModel(null)">
+                                    Clear
+                                </button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="secset-preset-row">
+                            <span class="form-hint">No models reported by the active catalog. Type a model ID manually when enabling LLM-as-a-Judge.</span>
+                            @if (!string.IsNullOrWhiteSpace(_settings.Guardrail.ExplicitJudgeModelId))
+                            {
+                                <button type="button"
+                                        id="btn-clear-judge-model"
+                                        class="forge-btn forge-btn-xs forge-btn-outline"
+                                        @onclick="() => SelectJudgeModel(null)">
+                                    Clear
+                                </button>
+                            }
+                        </div>
+                    }
                 </div>
 
                 <div class="form-group">
@@ -546,7 +570,7 @@
         }
     }
 
-    private void SetJudgeModelPreset(string? modelId)
+    private void SelectJudgeModel(string? modelId)
     {
         _settings.Guardrail.ExplicitJudgeModelId = modelId;
     }

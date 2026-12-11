@@ -404,12 +404,20 @@ public class SecurityPresentationHelperTests
 
         var suggestions = SecurityPresentationHelper.BuildJudgeModelSuggestions(
         [
-            new AvailableModelInfo("JETELAIN/FLINT", "Flint"),
             new AvailableModelInfo("qwen2.5-coder:32b", "Qwen"),
             new AvailableModelInfo("qwen2.5-coder:32b", "Qwen Dup"),
+            new AvailableModelInfo("llama3.3:70b", "Llama 3.3"),
             new AvailableModelInfo("", "Empty")
         ]);
-        Assert.Equal([SecurityPresentationHelper.PresetFlintModelId, SecurityPresentationHelper.PresetGemma4ModelId, "qwen2.5-coder:32b"], suggestions);
+        Assert.Equal(["qwen2.5-coder:32b", "llama3.3:70b"], suggestions);
+        Assert.DoesNotContain(suggestions, s => s.Contains("jetelain/", StringComparison.OrdinalIgnoreCase));
+
+        var emptySelection = SecurityPresentationHelper.EvaluateJudgeModelAvailability(null,
+        [
+            new AvailableModelInfo("qwen2.5-coder:32b", "Qwen")
+        ]);
+        Assert.False(emptySelection.IsAvailable);
+        Assert.Equal("Not Selected", emptySelection.BadgeLabel);
     }
 
     [Fact]
@@ -575,6 +583,101 @@ public class SecurityPresentationHelperTests
         Assert.False(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(blockingSast, taskSecurityReport));
         Assert.True(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(explicitDowngraded, null));
         Assert.False(SecurityPresentationHelper.IsScannerReportAutoMergeDowngraded(null, taskSecurityReport));
+    }
+
+    [Fact]
+    public void TryBuildLlmJudgeConfigurationWarning_FlagsMissingOrUnavailableModelsOnlyWhenLlmJudgeIsEnabled()
+    {
+        var catalog = new[]
+        {
+            new AvailableModelInfo("qwen2.5-coder:32b", "Qwen"),
+            new AvailableModelInfo("org/security-judge:latest", "Judge")
+        };
+
+        Assert.Null(SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = false },
+            catalog));
+
+        var noModelWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true },
+            catalog);
+        Assert.NotNull(noModelWarning);
+        Assert.Contains("no judge model is selected", noModelWarning, StringComparison.OrdinalIgnoreCase);
+
+        var missingExplicitWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "missing-model" },
+            catalog);
+        Assert.NotNull(missingExplicitWarning);
+        Assert.Contains("not found", missingExplicitWarning, StringComparison.OrdinalIgnoreCase);
+
+        var unavailableCatalogWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "qwen2.5-coder:32b" },
+            Array.Empty<AvailableModelInfo>());
+        Assert.NotNull(unavailableCatalogWarning);
+        Assert.Contains("unavailable", unavailableCatalogWarning, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Null(SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "qwen2.5-coder:32b" },
+            catalog));
+
+        Assert.Null(SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["org/security-judge"] },
+            catalog));
+
+        var missingPreferredWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["other/nonexistent-judge"] },
+            catalog);
+        Assert.NotNull(missingPreferredWarning);
+        Assert.Contains("preferred judge models", missingPreferredWarning, StringComparison.OrdinalIgnoreCase);
+
+        // Guardrail disabled suppresses LLM judge warnings even when EnableLlmJudge=true
+        Assert.Null(SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { Enabled = false, EnableLlmJudge = true },
+            catalog));
+
+        // DisplayName-only matches must not pass availability or suppress warnings
+        var displayNameMatch = SecurityPresentationHelper.EvaluateJudgeModelAvailability("Qwen", catalog);
+        Assert.False(displayNameMatch.IsAvailable);
+        Assert.Equal("Not in Catalog", displayNameMatch.BadgeLabel);
+
+        var preferredDisplayNameOnlyWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["Qwen"] },
+            catalog);
+        Assert.NotNull(preferredDisplayNameOnlyWarning);
+
+        // Empty/unavailable catalog with PreferredJudgeModels produces an unavailable-catalog warning
+        var preferredUnavailableCatalogWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["org/security-judge"] },
+            Array.Empty<AvailableModelInfo>());
+        Assert.NotNull(preferredUnavailableCatalogWarning);
+        Assert.Contains("unavailable", preferredUnavailableCatalogWarning, StringComparison.OrdinalIgnoreCase);
+
+        // FailClosedOnError=false accurately reports advisory/skip semantics instead of fail-closed claims
+        var failOpenNoModelWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, FailClosedOnError = false },
+            catalog);
+        Assert.NotNull(failOpenNoModelWarning);
+        Assert.Contains("advisory", failOpenNoModelWarning, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("fail closed", failOpenNoModelWarning, StringComparison.OrdinalIgnoreCase);
+
+        var failOpenMissingExplicitWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, FailClosedOnError = false, ExplicitJudgeModelId = "missing-model" },
+            catalog);
+        Assert.NotNull(failOpenMissingExplicitWarning);
+        Assert.DoesNotContain("disable Fail Closed", failOpenMissingExplicitWarning, StringComparison.OrdinalIgnoreCase);
+
+        var failOpenUnavailableCatalogWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, FailClosedOnError = false, ExplicitJudgeModelId = "qwen2.5-coder:32b" },
+            Array.Empty<AvailableModelInfo>());
+        Assert.NotNull(failOpenUnavailableCatalogWarning);
+        Assert.Contains("advisory", failOpenUnavailableCatalogWarning, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("fail closed", failOpenUnavailableCatalogWarning, StringComparison.OrdinalIgnoreCase);
+
+        var failOpenMissingPreferredWarning = SecurityPresentationHelper.TryBuildLlmJudgeConfigurationWarning(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, FailClosedOnError = false, PreferredJudgeModels = ["other/nonexistent-judge"] },
+            catalog);
+        Assert.NotNull(failOpenMissingPreferredWarning);
+        Assert.DoesNotContain("failing closed", failOpenMissingPreferredWarning, StringComparison.OrdinalIgnoreCase);
     }
 
     private static SecurityFinding CreateFinding(

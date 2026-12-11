@@ -413,3 +413,28 @@
     font-weight: 600;
     text-decoration: underline;
 }
+
+.ts-security-notice {
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius-md);
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    color: var(--text-primary);
+    font-size: 0.86rem;
+    line-height: 1.55;
+}
+
+.ts-security-notice-title {
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text-amber-soft);
+    margin-bottom: 0.35rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.ts-security-notice-body {
+    margin: 0;
+    color: var(--text-secondary);
+}

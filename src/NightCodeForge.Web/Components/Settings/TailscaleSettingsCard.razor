@@ -80,6 +80,17 @@
         </div>
     }
 
+    <!-- v0.1 Security Boundary Notice -->
+    <div class="mb-4 ts-security-notice" data-testid="tailscale-security-boundary-notice">
+        <div class="ts-security-notice-title">
+            <span>🛡️</span>
+            <span>v0.1 Security Boundary: Trusted LAN &amp; Private Tailnet Only</span>
+        </div>
+        <p class="ts-security-notice-body">
+            NightCodeForge <code class="font-mono">v0.1</code> does not include Web UI authentication (planned for <code class="font-mono">v0.2</code> / Step <code class="font-mono">12.43</code>) and assumes a trusted LAN or private Tailscale tailnet. Do not expose NightCodeForge to untrusted public networks or Tailscale Funnel. The <code class="font-mono">/hangfire</code> queue dashboard is restricted strictly to local loopback connections (<code class="font-mono">127.0.0.1</code> / <code class="font-mono">::1</code>).
+        </p>
+    </div>
+
     <!-- Live Status & Mobile Onboarding Card -->
     <div class="forge-subcard ts-subcard ts-subcard-mb">
         <h4 class="ts-subcard-title">

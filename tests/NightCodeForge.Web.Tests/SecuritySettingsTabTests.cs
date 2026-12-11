@@ -21,7 +21,10 @@ public class SecuritySettingsTabTests : BunitContext
 
         _catalogMock = new Mock<ILlmModelCatalogService>();
         _catalogMock.Setup(m => m.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new AvailableModelInfo("jetelain/Flint", "Flint")]);
+            .ReturnsAsync([
+                new AvailableModelInfo("qwen2.5-coder:32b", "Qwen 2.5 Coder"),
+                new AvailableModelInfo("llama3.3:70b", "Llama 3.3")
+            ]);
 
         Services.AddSingleton<ISecuritySettingsService>(_securitySettings);
         Services.AddSingleton<ILlmModelCatalogService>(_catalogMock.Object);
@@ -30,26 +33,33 @@ public class SecuritySettingsTabTests : BunitContext
     }
 
     [Fact]
-    public void SecuritySettingsTab_GlobalAndWorkspaceSaveResetAndPresets_WorkEndToEnd()
+    public void SecuritySettingsTab_GlobalAndWorkspaceSaveResetAndCatalogSelection_WorkEndToEnd()
     {
         // Global render
         var globalCut = Render<SecuritySettingsTab>(p => p.Add(x => x.WorkspaceId, (int?)null));
 
         Assert.Contains("Global System Defaults", globalCut.Find("#security-scope-badge").TextContent);
+        Assert.DoesNotContain("jetelain", globalCut.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(globalCut.FindAll("#security-llm-judge-warning"));
+        Assert.Equal("Not Selected", globalCut.Find("#judge-model-availability-badge").TextContent.Trim());
 
-        // Live catalog indicator shows Flint preset is Available and Gemma-4 is Not in Catalog
-        Assert.Contains("Available", globalCut.Find("#btn-preset-judge-flint").TextContent);
-        Assert.Contains("Not in Catalog", globalCut.Find("#btn-preset-judge-gemma4").TextContent);
+        // Enable LLM judge without a model -> configuration warning appears; selecting a catalog model clears it
+        globalCut.Find("#chk-guardrail-llm-judge").Change(true);
+        var warning = globalCut.Find("#security-llm-judge-warning");
+        Assert.Contains("no judge model is selected", warning.TextContent, StringComparison.OrdinalIgnoreCase);
 
-        // Select Flint preset, adjust SAST timeout & add ignored rule, then save
-        globalCut.Find("#btn-preset-judge-flint").Click();
+        globalCut.Find("button[data-judge-model='llama3.3:70b']").Click();
+        Assert.Empty(globalCut.FindAll("#security-llm-judge-warning"));
+        Assert.Contains("Available", globalCut.Find("#judge-model-availability-badge").TextContent);
+
         globalCut.Find("#input-sast-timeout").Change("240");
         globalCut.Find("#input-sast-ignore-rules").Input("DS126858");
         globalCut.Find("#btn-add-sast-ignore-rules").Click();
         globalCut.Find("#btn-save-security-settings").Click();
 
         var globalSaved = _securitySettings.GetSettings(null);
-        Assert.Equal("jetelain/Flint", globalSaved.Guardrail.ExplicitJudgeModelId);
+        Assert.True(globalSaved.Guardrail.EnableLlmJudge);
+        Assert.Equal("llama3.3:70b", globalSaved.Guardrail.ExplicitJudgeModelId);
         Assert.Equal(240, globalSaved.Sast.TimeoutSeconds);
         Assert.Contains("DS126858", globalSaved.Sast.IgnoreRules);
 
@@ -104,11 +114,12 @@ public class SecuritySettingsTabTests : BunitContext
         // Catalog queried only once even across re-renders
         _catalogMock.Verify(m => m.GetAvailableModelsAsync(It.IsAny<CancellationToken>()), Times.Once);
 
-        // Datalist has no duplicate jetelain/Flint option
+        // Datalist has no duplicate option and zero jetelain/* presets
         var options = cut.FindAll("#judge-model-catalog-options option")
             .Select(o => o.GetAttribute("value"))
             .ToList();
-        Assert.Equal(1, options.Count(v => string.Equals(v, SecurityPresentationHelper.PresetFlintModelId, StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(1, options.Count(v => string.Equals(v, "llama3.3:70b", StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(options, v => v != null && v.Contains("jetelain", StringComparison.OrdinalIgnoreCase));
 
         // Enter key adds rule; duplicate entry clears input and shows info toast
         var rulesInput = cut.Find("#input-sast-ignore-rules");
@@ -151,7 +162,7 @@ public class SecuritySettingsTabTests : BunitContext
 
         // 1. Live judge model availability updates on Input without requiring blur
         var judgeInput = cut.Find("#input-guardrail-judge-model");
-        judgeInput.Input("jetelain/Flint");
+        judgeInput.Input("qwen2.5-coder:32b");
         Assert.Contains("Available", cut.Find("#judge-model-availability-badge").TextContent);
 
         // 2. Typing into list input and clicking Save directly flushes pending input automatically
@@ -229,5 +240,28 @@ public class SecuritySettingsTabTests : BunitContext
 
         Assert.Equal("333", cut.Find("#input-sast-timeout").GetAttribute("value"));
         Assert.Empty(cut.FindAll("#security-external-update-banner"));
+    }
+
+    [Fact]
+    public async Task SecuritySettingsTab_EmptyCatalogWithExplicitJudgeModel_StillRendersClearButtonAndClearsSelection()
+    {
+        var initial = new NightCodeForge.Core.Security.SecuritySettings();
+        initial.Guardrail.EnableLlmJudge = true;
+        initial.Guardrail.ExplicitJudgeModelId = "custom/judge-model";
+        await _securitySettings.UpdateSettingsAsync(initial, workspaceId: null);
+
+        _catalogMock.Setup(m => m.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<AvailableModelInfo>());
+
+        var cut = Render<SecuritySettingsTab>(p => p.Add(x => x.WorkspaceId, (int?)null));
+
+        Assert.Equal("custom/judge-model", cut.Find("#input-guardrail-judge-model").GetAttribute("value"));
+        Assert.Equal("Catalog Unavailable", cut.Find("#judge-model-availability-badge").TextContent.Trim());
+
+        var clearBtn = cut.Find("#btn-clear-judge-model");
+        clearBtn.Click();
+
+        Assert.Equal(string.Empty, cut.Find("#input-guardrail-judge-model").GetAttribute("value") ?? string.Empty);
+        Assert.Empty(cut.FindAll("#btn-clear-judge-model"));
     }
 }

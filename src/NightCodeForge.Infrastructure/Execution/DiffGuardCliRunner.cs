@@ -16,7 +16,7 @@ namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
 /// Executes <c>diffguard</c> (<c>Pmad.DiffGuard</c>) directly against the task's on-disk worktree
-/// on the host (Linux/macOS) or inside WSL2 (Windows), using external temporary scratch paths
+/// on the host (native Windows <c>BareHost</c> or Linux/macOS) or inside WSL2 (Windows sandbox modes), using external temporary scratch paths
 /// and environment-forwarded credentials.
 /// </summary>
 public class DiffGuardCliRunner : IDiffRiskScanner
@@ -104,7 +104,8 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         ArgumentException.ThrowIfNullOrWhiteSpace(request.StageId);
 
         var sw = Stopwatch.StartNew();
-        var useWsl = _isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isWindowsHost = _isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var useWsl = isWindowsHost && request.Workspace.ExecutionMode != ExecutionMode.BareHost;
         var wslDistro = ResolveWslDistribution(request.Workspace, useWsl);
 
         await EnsureDiffGuardAvailableAsync(useWsl, wslDistro, cancellationToken).ConfigureAwait(false);
@@ -136,7 +137,9 @@ public class DiffGuardCliRunner : IDiffRiskScanner
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            var cliWorkDir = useWsl ? WslPathConverter.ToWslPath(request.WorkingDirectory) : request.WorkingDirectory;
+            var cliWorkDir = useWsl
+                ? WslPathConverter.ToWslPath(request.WorkingDirectory)
+                : (isWindowsHost ? hostWorkingDirectory : request.WorkingDirectory);
             var cliConfigPath = useWsl ? WslPathConverter.ToWslPath(hostConfigPath) : hostConfigPath;
             var cliSarifPath = useWsl ? WslPathConverter.ToWslPath(hostSarifPath) : hostSarifPath;
             var cliMarkdownPath = useWsl ? WslPathConverter.ToWslPath(hostMarkdownPath) : hostMarkdownPath;
@@ -166,7 +169,8 @@ public class DiffGuardCliRunner : IDiffRiskScanner
                 wslDistro,
                 request.Options.TimeoutSeconds,
                 effectiveApiKey,
-                redactedOnOutputLine);
+                redactedOnOutputLine,
+                isWindowsHost: isWindowsHost);
 
             var processResult = await _processRunner.RunAsync(spec, cancellationToken).ConfigureAwait(false);
             sw.Stop();
@@ -339,9 +343,19 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         int timeoutSeconds,
         string? apiKey,
         Action<string>? onOutputLine,
-        string? existingWslEnvOverride = null)
+        string? existingWslEnvOverride = null,
+        bool isWindowsHost = false,
+        string? userProfileOverride = null,
+        string? existingPathOverride = null,
+        Func<string, bool>? fileExists = null)
     {
-        var envVars = BuildEnvironmentVariables(useWsl, apiKey, existingWslEnvOverride);
+        var envVars = BuildEnvironmentVariables(
+            useWsl,
+            apiKey,
+            existingWslEnvOverride,
+            isWindowsHost,
+            userProfileOverride,
+            existingPathOverride);
 
         if (useWsl)
         {
@@ -365,6 +379,23 @@ public class DiffGuardCliRunner : IDiffRiskScanner
                 FileName = "wsl.exe",
                 ArgumentList = argsList,
                 WorkingDirectory = Directory.Exists(hostWorkingDirectory) ? hostWorkingDirectory : null,
+                TimeoutSeconds = timeoutSeconds,
+                EnvironmentVariables = envVars,
+                OnStandardOutput = onOutputLine,
+                OnStandardError = onOutputLine
+            };
+        }
+
+        if (isWindowsHost)
+        {
+            return new ProcessStartSpec
+            {
+                FileName = WindowsDotnetToolLauncher.ResolveToolExecutable(
+                    SecurityConstants.DiffGuardToolCommand,
+                    userProfileOverride,
+                    fileExists),
+                ArgumentList = cliArgs.ToList(),
+                WorkingDirectory = WindowsDotnetToolLauncher.ExpandTildePath(hostWorkingDirectory, userProfileOverride),
                 TimeoutSeconds = timeoutSeconds,
                 EnvironmentVariables = envVars,
                 OnStandardOutput = onOutputLine,
@@ -396,8 +427,27 @@ public class DiffGuardCliRunner : IDiffRiskScanner
     internal static IReadOnlyDictionary<string, string>? BuildEnvironmentVariables(
         bool useWsl,
         string? apiKey,
-        string? existingWslEnvOverride = null)
+        string? existingWslEnvOverride = null,
+        bool isWindowsHost = false,
+        string? userProfileOverride = null,
+        string? existingPathOverride = null)
     {
+        if (!useWsl && isWindowsHost)
+        {
+            var windowsEnv = WindowsDotnetToolLauncher.BuildWindowsEnvironmentVariables(
+                userProfileOverride,
+                existingPathOverride);
+
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                return windowsEnv;
+            }
+
+            windowsEnv ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            windowsEnv[SecurityConstants.DiffGuardApiKeyEnvironmentVariable] = apiKey;
+            return windowsEnv;
+        }
+
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             return null;
@@ -845,7 +895,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             ? SecurityFindingDisposition.HumanReviewRequired
             : SecurityFindingDisposition.Advisory,
         Message = "DiffGuard could not run cross-model LLM backdoor screening because no configured judge model was available.",
-        Recommendation = "Install a preferred judge model (e.g. jetelain/Flint or jetelain/Gemma-4-26B-A4B) or specify an explicit judge model in Security & Guardrails settings."
+        Recommendation = "Select an available judge model in Settings → Security & Guardrails (or disable LLM-as-a-Judge to run deterministic DiffGuard checks only)."
     };
 
     private string? ResolveWslDistribution(Workspace workspace, bool useWsl)
@@ -864,10 +914,24 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         return string.IsNullOrWhiteSpace(resolved) ? null : resolved.Trim();
     }
 
-    internal static string ResolveGitWorkingDirectory(string workingDirectory, string hostWorkingDirectory, bool useWsl) =>
-        useWsl && WslPathConverter.IsWslUncPath(hostWorkingDirectory)
-            ? hostWorkingDirectory
-            : workingDirectory;
+    internal static string ResolveGitWorkingDirectory(string workingDirectory, string hostWorkingDirectory, bool useWsl)
+    {
+        if (useWsl && WslPathConverter.IsWslUncPath(hostWorkingDirectory))
+        {
+            return hostWorkingDirectory;
+        }
+
+        if (!useWsl &&
+            (workingDirectory == "~" ||
+             workingDirectory.StartsWith("~/", StringComparison.Ordinal) ||
+             workingDirectory.StartsWith("~\\", StringComparison.Ordinal)) &&
+            !string.IsNullOrWhiteSpace(hostWorkingDirectory))
+        {
+            return hostWorkingDirectory;
+        }
+
+        return workingDirectory;
+    }
 
     private string ResolveHostWorkingDirectory(string workingDirectory, bool useWsl, string? wslDistro)
     {
@@ -888,14 +952,15 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             }
         }
 
-        if (!useWsl && (workingDirectory == "~" || workingDirectory.StartsWith("~/", StringComparison.Ordinal)))
+        if (!useWsl &&
+            (workingDirectory == "~" ||
+             workingDirectory.StartsWith("~/", StringComparison.Ordinal) ||
+             workingDirectory.StartsWith("~\\", StringComparison.Ordinal)))
         {
-            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!string.IsNullOrWhiteSpace(userProfile))
+            var expanded = WindowsDotnetToolLauncher.ExpandTildePath(workingDirectory);
+            if (!string.IsNullOrWhiteSpace(expanded))
             {
-                return workingDirectory.Length == 1
-                    ? userProfile
-                    : Path.Combine(userProfile, workingDirectory[2..].Replace('/', Path.DirectorySeparatorChar));
+                return expanded;
             }
         }
 

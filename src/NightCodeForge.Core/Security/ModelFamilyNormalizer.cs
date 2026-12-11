@@ -9,7 +9,7 @@ public static class ModelFamilyNormalizer
     private static readonly string[] VersionedShortPrefixes = ["o1", "o3", "o4"];
 
     /// <summary>
-    /// Extracts a normalized lowercase model family identifier (e.g. <c>jetelain/Gemma-4-26B-A4B</c> -> <c>gemma</c>).
+    /// Extracts a normalized lowercase model family identifier (e.g. <c>org/Gemma-4-26B-A4B</c> -> <c>gemma</c>).
     /// Returns <see langword="null"/> when <paramref name="modelId"/> is null or whitespace.
     /// </summary>
     public static string? ExtractFamily(string? modelId)

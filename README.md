@@ -52,6 +52,9 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 * **DevSkim & DiffGuard Integration *(Planned `v0.2`)*:** Static SAST scanning (`DevSkim`, `12.7`) and AI-assisted diff security guardrails (`Pmad.DiffGuard`, `12.28A/B`) to detect rogue agent behavior or unsafe changes and downgrade auto-merge to manual review.
 * **Secure Web UI Access *(Planned `v0.2`)*:** User authentication and session protection for the Blazor Web UI and SignalR hubs (`12.43`) when accessed over LAN or Tailscale Serve.
 
+> [!IMPORTANT]
+> **`v0.1` Network Trust Boundary:** NightCodeForge `v0.1` assumes a **trusted LAN or private Tailscale tailnet** and does not yet include Web UI user authentication (shipping in `v0.2` via `12.43`). Do **not** expose the Web UI to untrusted public networks or Tailscale Funnel. The Hangfire dashboard (`/hangfire`) is restricted strictly to local loopback connections (`127.0.0.1` / `::1`).
+
 ---
 
 ## ✨ Additional Capabilities

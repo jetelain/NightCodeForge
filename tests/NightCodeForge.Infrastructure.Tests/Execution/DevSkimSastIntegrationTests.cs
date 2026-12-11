@@ -114,7 +114,8 @@ public class DevSkimSastIntegrationTests : IDisposable
     private DevSkimSastRunner CreateRunner(
         IProcessRunner processRunner,
         ICompanionToolInstaller? installer = null,
-        bool airGappedMode = false)
+        bool airGappedMode = false,
+        bool? isWindowsOverride = null)
     {
         var wslMetadata = new Mock<IWslMetadataService>();
         wslMetadata.Setup(m => m.GetDefaultDistributionName()).Returns("Ubuntu");
@@ -149,6 +150,7 @@ public class DevSkimSastIntegrationTests : IDisposable
             pathResolver,
             installer,
             Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
+            isWindowsOverride,
             NullLogger<DevSkimSastRunner>.Instance);
     }
 
@@ -707,5 +709,153 @@ public class DevSkimSastIntegrationTests : IDisposable
         Assert.Equal(
             expected,
             DevSkimSastRunner.IsCaseInsensitiveWorkingDirectory(workingDirectory, hostWorkingDirectory, isWindowsHost));
+    }
+
+    [Fact]
+    public void BuildProcessStartSpec_WindowsBareHost_ResolvesExeDirectlyWithArgumentListAndPrependedPath()
+    {
+        var userProfile = Path.Combine(Path.GetTempPath(), "ncf-devskim-win-profile");
+        var expectedToolsDir = Path.Combine(userProfile, ".dotnet", "tools");
+        var expectedExe = Path.Combine(expectedToolsDir, "devskim.exe");
+
+        var specWithExe = DevSkimSastRunner.BuildProcessStartSpec(
+            ["analyze", "-I", _repoDir, "-O", "out.sarif", "-f", "sarif", "-g", "**/.git/**,**/bin/**"],
+            useWsl: false,
+            wslDistro: null,
+            timeoutSeconds: 90,
+            isWindowsHost: true,
+            hostWorkingDirectory: "~/repo",
+            userProfileOverride: userProfile,
+            existingPathOverride: @"C:\Windows\System32",
+            fileExists: p => string.Equals(p, expectedExe, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(expectedExe, specWithExe.FileName);
+        Assert.Contains("**/.git/**,**/bin/**", specWithExe.ArgumentList!);
+        Assert.DoesNotContain("bash", specWithExe.FileName, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wsl", specWithExe.FileName, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("cmd", specWithExe.FileName, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Path.Combine(userProfile, "repo"), specWithExe.WorkingDirectory);
+        Assert.NotNull(specWithExe.EnvironmentVariables);
+        Assert.Equal($"{expectedToolsDir};C:\\Windows\\System32", specWithExe.EnvironmentVariables!["PATH"]);
+
+        var specFallback = DevSkimSastRunner.BuildProcessStartSpec(
+            ["analyze", "-I", _repoDir],
+            useWsl: false,
+            wslDistro: null,
+            timeoutSeconds: 90,
+            isWindowsHost: true,
+            hostWorkingDirectory: _repoDir,
+            userProfileOverride: userProfile,
+            existingPathOverride: $"{expectedToolsDir};C:\\Windows\\System32",
+            fileExists: _ => false);
+
+        Assert.Equal(SecurityConstants.DevSkimToolCommand, specFallback.FileName);
+        Assert.Equal($"{expectedToolsDir};C:\\Windows\\System32", specFallback.EnvironmentVariables!["PATH"]);
+    }
+
+    [Fact]
+    public async Task RunAsync_WindowsBareHost_RunsNativelyWithoutWsl_ExpandsWorkingDirectory_AndAutoInstallsWithHostDotnet()
+    {
+        InitializeRepoWithPreExistingVulnerability();
+        File.WriteAllText(Path.Combine(_repoDir, "Changed.cs"), "public class Changed { }");
+
+        var probeCount = 0;
+        var installerMock = new Mock<ICompanionToolInstaller>();
+        installerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DevSkimToolCommand, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++probeCount >= 2);
+        installerMock
+            .Setup(i => i.EnsureToolInstalledAsync(SecurityConstants.DevSkimToolCommand, false, null, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        ProcessStartSpec? capturedSpec = null;
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                capturedSpec = spec;
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = args[args.IndexOf("-O") + 1];
+                File.WriteAllText(sarifPath, """{ "version": "2.1.0", "runs": [ { "tool": { "driver": { "name": "DevSkim" } }, "results": [] } ] }""");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, installerMock.Object, isWindowsOverride: true);
+        var result = await runner.RunAsync(new DevSkimScanRequest(
+            new Workspace
+            {
+                Id = 1,
+                RepositoryPath = _repoDir,
+                DefaultBaseBranch = "main",
+                ExecutionMode = ExecutionMode.BareHost,
+                WslDistribution = "Ubuntu-24.04"
+            },
+            new ForgeTask { Id = 19, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecuritySastOptions(),
+            DeterministicSastStage.DefaultStageId));
+
+        Assert.Equal(SecurityScanStatus.Passed, result.Status);
+        Assert.NotNull(capturedSpec);
+        Assert.NotEqual("wsl.exe", capturedSpec!.FileName);
+        Assert.NotEqual("bash", capturedSpec.FileName);
+        Assert.NotEqual("cmd.exe", capturedSpec.FileName);
+        var argsList = capturedSpec.ArgumentList!.ToList();
+        Assert.Equal("analyze", argsList[0]);
+        Assert.Equal(_repoDir, argsList[argsList.IndexOf("-I") + 1]);
+        Assert.NotNull(capturedSpec.EnvironmentVariables);
+        Assert.True(capturedSpec.EnvironmentVariables!.ContainsKey("PATH"));
+
+        installerMock.Verify(i => i.IsToolInstalledAsync(SecurityConstants.DevSkimToolCommand, false, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        installerMock.Verify(i => i.EnsureToolInstalledAsync(SecurityConstants.DevSkimToolCommand, false, null, It.IsAny<CancellationToken>()), Times.Once);
+        installerMock.Verify(i => i.IsToolInstalledAsync(SecurityConstants.DevSkimToolCommand, true, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunAsync_WindowsContainerSandbox_UsesWslAndPropagatesWorkspaceWslDistribution()
+    {
+        InitializeRepoWithPreExistingVulnerability();
+        File.WriteAllText(Path.Combine(_repoDir, "Changed.cs"), "public class Changed { }");
+
+        var installerMock = new Mock<ICompanionToolInstaller>();
+        installerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DevSkimToolCommand, true, "Ubuntu-24.04", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        ProcessStartSpec? capturedSpec = null;
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                capturedSpec = spec;
+                var sarifPath = ExtractOutputSarifPath(spec);
+                File.WriteAllText(sarifPath, """{ "version": "2.1.0", "runs": [ { "tool": { "driver": { "name": "DevSkim" } }, "results": [] } ] }""");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, installerMock.Object, isWindowsOverride: true);
+        var result = await runner.RunAsync(new DevSkimScanRequest(
+            new Workspace
+            {
+                Id = 1,
+                RepositoryPath = _repoDir,
+                DefaultBaseBranch = "main",
+                ExecutionMode = ExecutionMode.ContainerSandbox,
+                WslDistribution = "Ubuntu-24.04"
+            },
+            new ForgeTask { Id = 20, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecuritySastOptions(),
+            DeterministicSastStage.DefaultStageId));
+
+        Assert.Equal(SecurityScanStatus.Passed, result.Status);
+        Assert.NotNull(capturedSpec);
+        Assert.Equal("wsl.exe", capturedSpec!.FileName);
+        var argsList = capturedSpec.ArgumentList!.ToList();
+        Assert.Equal("-d", argsList[0]);
+        Assert.Equal("Ubuntu-24.04", argsList[1]);
+        installerMock.Verify(i => i.IsToolInstalledAsync(SecurityConstants.DevSkimToolCommand, true, "Ubuntu-24.04", It.IsAny<CancellationToken>()), Times.Once);
     }
 }

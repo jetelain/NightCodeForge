@@ -249,7 +249,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
             }
         }
 
-        // Match registry-prefixed model IDs (e.g., "hf.co/jetelain/Flint:latest" matching "jetelain/Flint")
+        // Match registry-prefixed model IDs (e.g., "hf.co/org/security-judge:latest" matching "org/security-judge")
         var registryMatches = trimmedIds
             .Where(id => id.EndsWith("/" + candidate, StringComparison.OrdinalIgnoreCase) ||
                          id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase) ||

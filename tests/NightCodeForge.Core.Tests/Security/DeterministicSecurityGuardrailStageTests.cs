@@ -664,4 +664,96 @@ public class DeterministicSecurityGuardrailStageTests
         Assert.False(cleaned.ContainsKey(PipelineDataBagKeys.SecurityGuardrailReport));
         Assert.False(cleaned.ContainsKey(PipelineDataBagKeys.StageToolResultMetadata($"{StandardStageIds.PostReviewVerification}-security-guardrail")));
     }
+
+    [Fact]
+    public void SecurityGuardrailOptions_DefaultConfiguration_DisablesLlmJudgeAndHasNoAuthorPersonalModels()
+    {
+        var defaults = new SecurityGuardrailOptions();
+
+        Assert.True(defaults.Enabled);
+        Assert.False(defaults.EnableLlmJudge);
+        Assert.True(defaults.FailClosedOnError);
+        Assert.Empty(defaults.PreferredJudgeModels);
+        Assert.Null(defaults.ExplicitJudgeModelId);
+    }
+
+    [Fact]
+    public async Task TaskOrchestrator_AutomaticMergeMode_WithCleanDeterministicGuardrail_AutoMergesWithoutDowngrade()
+    {
+        var (stage, scannerMock, _) = CreateStage(new SecurityGuardrailOptions());
+        scannerMock
+            .Setup(s => s.ScanAsync(It.IsAny<DiffGuardScanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DiffGuardScanRequest req, CancellationToken _) =>
+            {
+                Assert.False(req.Options.EnableLlmJudge);
+                return new DiffGuardScanResult(
+                    new SecurityScannerReport
+                    {
+                        Source = SecurityFindingSource.DiffGuardStatic,
+                        ScannerName = SecurityConstants.DiffGuardScannerName,
+                        Status = SecurityScanStatus.Passed,
+                        StageId = req.StageId,
+                        BlockingCount = 0,
+                        AdvisoryCount = 0,
+                        ScannedFilesCount = 1,
+                        CodebaseImpactPercent = 1.2,
+                        DurationMs = 50,
+                        MarkdownSummary = "### DiffGuard\n- Clean"
+                    },
+                    "diffguard --base main --head HEAD --no-llm",
+                    "Clean");
+            });
+
+        var taskRepo = new InMemoryTaskRepository();
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var workspace = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "WS",
+            RepositoryPath = @"C:\repo",
+            ExecutionMode = ExecutionMode.BareHost
+        });
+        var task = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = workspace.Id,
+            Title = "Clean deterministic auto-merge test",
+            Description = "Should auto-merge",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = stage.StageId,
+            MergeMode = MergeMode.Automatic
+        });
+        var depStore = new NightCodeForge.Core.Dependencies.InMemoryTaskDependencyStore();
+        depStore.AddTask(task.Id, task.WorkspaceId, task.Status);
+
+        var gitMock = new Mock<IGitWorkspaceManager>();
+        gitMock.Setup(g => g.CheckMergeableAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MergeabilityCheckResult(true, Array.Empty<string>(), "base", "feat"));
+        gitMock.Setup(g => g.GetBranchShaAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("base");
+        gitMock.Setup(g => g.GenerateDiffStatAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("1 file changed");
+        gitMock.Setup(g => g.SquashAndMergeAsync(It.IsAny<Workspace>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("merged-sha-1");
+
+        var orchestrator = new TestOrchestratorBuilder
+        {
+            TaskRepository = taskRepo,
+            WorkspaceRepository = workspaceRepo,
+            DependencyStore = depStore,
+            GitWorkspaceManager = gitMock.Object,
+            PipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline([stage]))
+        }.Build();
+
+        await orchestrator.ProcessTaskAsync(task.Id);
+
+        var persisted = await taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(persisted);
+        Assert.Equal(TaskOverallStatus.Closed, persisted!.Status);
+        Assert.Equal(MergeMode.Automatic, persisted.MergeMode);
+        gitMock.Verify(g => g.SquashAndMergeAsync(It.IsAny<Workspace>(), task.Id, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+
+        var extracted = TaskSecurityReportExtractor.Extract(persisted);
+        Assert.NotNull(extracted.GuardrailReport);
+        Assert.Equal(SecurityScanStatus.Passed, extracted.GuardrailReport!.Status);
+        Assert.False(extracted.AutoMergeDowngraded);
+    }
 }

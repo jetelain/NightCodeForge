@@ -73,7 +73,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: processMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint", "jetelain/Gemma-4-26B-A4B"] },
             TaskId: 7,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -118,7 +118,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: processMock);
 
         var resFromResolv = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: null));
@@ -131,7 +131,7 @@ public class DiffGuardEndpointResolverTests
             .ReturnsAsync(new ProcessExecutionResult(0, "127.0.0.1\n", string.Empty));
 
         var resFallback = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: null));
@@ -159,7 +159,7 @@ public class DiffGuardEndpointResolverTests
             new Mock<IProcessRunner>().Object,
             NullLogger<DiffGuardEndpointResolver>.Instance);
 
-        var opts = new SecurityGuardrailOptions { ExplicitJudgeModelId = "gpt-4.1" };
+        var opts = new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "gpt-4.1" };
         var res1 = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(opts, 0, UseWsl: false, null));
         Assert.Equal("openai", res1.LlmProvider);
         Assert.Equal("https://api.example.com/v1", res1.LlmEndpoint);
@@ -189,7 +189,7 @@ public class DiffGuardEndpointResolverTests
             catalogMock: catalogMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["security-judge:latest"] },
             TaskId: 1,
             UseWsl: false,
             null));
@@ -218,7 +218,7 @@ public class DiffGuardEndpointResolverTests
             taskRepoMock: taskRepoMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint", "jetelain/Gemma-4-26B-A4B"] },
             TaskId: 9,
             UseWsl: false,
             null));
@@ -253,7 +253,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: processMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -285,7 +285,7 @@ public class DiffGuardEndpointResolverTests
             catalogMock: catalogMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions { PreferredJudgeModels = ["jetelain/Flint", "jetelain/Gemma-4-26B-A4B"] },
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint", "jetelain/Gemma-4-26B-A4B"] },
             TaskId: 0,
             UseWsl: false,
             null));
@@ -316,7 +316,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: processMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["security-judge"] },
             TaskId: 12,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -357,7 +357,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: natProcessMock);
 
         var natResult = await natResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -378,7 +378,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: mirroredProcessMock);
 
         var mirroredResult = await mirroredResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -416,7 +416,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: processMock);
 
         var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -448,7 +448,7 @@ public class DiffGuardEndpointResolverTests
             processRunnerMock: resolvProcessMock);
 
         var resolvRes = await resolvResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["jetelain/Flint"] },
             TaskId: 0,
             UseWsl: true,
             WslDistribution: "Ubuntu"));
@@ -469,7 +469,7 @@ public class DiffGuardEndpointResolverTests
             catalogMock: catalogMock);
 
         var errRes = await catalogErrResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions(),
+            new SecurityGuardrailOptions { EnableLlmJudge = true, PreferredJudgeModels = ["security-judge"] },
             TaskId: 0,
             UseWsl: false,
             WslDistribution: null));
@@ -492,7 +492,7 @@ public class DiffGuardEndpointResolverTests
             taskRepoMock: taskRepoMock);
 
         var familyRes = await familyResolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
-            new SecurityGuardrailOptions { ExplicitJudgeModelId = "jetelain/Gemma-4-26B-A4B" },
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "jetelain/Gemma-4-26B-A4B" },
             TaskId: 44,
             UseWsl: false,
             WslDistribution: null));
@@ -500,5 +500,52 @@ public class DiffGuardEndpointResolverTests
         Assert.Equal("gemma3:27b", familyRes.ImplementationModelId);
         Assert.NotNull(familyRes.ModelFamilyWarningNotice);
         Assert.Contains("gemma", familyRes.ModelFamilyWarningNotice!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_DefaultOptions_DisablesLlmJudgeWithoutMarkingUnavailable()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>(MockBehavior.Strict);
+        var secretMock = new Mock<IApiKeySecretStore>(MockBehavior.Strict);
+        var processMock = new Mock<IProcessRunner>(MockBehavior.Strict);
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, Endpoint = "http://localhost:11434" },
+            secretStoreMock: secretMock,
+            catalogMock: catalogMock,
+            processRunnerMock: processMock);
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions(),
+            TaskId: 5,
+            UseWsl: true,
+            WslDistribution: "Ubuntu"));
+
+        Assert.False(res.UseLlmJudge);
+        Assert.False(res.JudgeModelUnavailable);
+        Assert.Null(res.LlmProvider);
+        Assert.Null(res.LlmModel);
+        Assert.Null(res.LlmEndpoint);
+        Assert.Null(res.ApiKey);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenLlmJudgeExplicitlyEnabledWithEmptyPreferredList_ReturnsJudgeModelUnavailable()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>(MockBehavior.Strict);
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, Endpoint = "http://192.168.1.50:11434" },
+            catalogMock: catalogMock);
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions { EnableLlmJudge = true },
+            TaskId: 5,
+            UseWsl: false,
+            WslDistribution: null));
+
+        Assert.False(res.UseLlmJudge);
+        Assert.True(res.JudgeModelUnavailable);
+        Assert.Null(res.LlmModel);
     }
 }

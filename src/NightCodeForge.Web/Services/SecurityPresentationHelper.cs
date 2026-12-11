@@ -66,8 +66,6 @@ public static class SecurityPresentationHelper
 {
     public const string NetUrlRulePrefix = "NET-URL-";
     public const string DepNewRulePrefix = "DEP-NEW-";
-    public const string PresetFlintModelId = "jetelain/Flint";
-    public const string PresetGemma4ModelId = "jetelain/Gemma-4-26B-A4B";
 
     private const string GatePassCssClass = "gate-pass";
     private const string GateWarnCssClass = "gate-warn";
@@ -721,9 +719,6 @@ public static class SecurityPresentationHelper
             }
         }
 
-        TryAdd(PresetFlintModelId);
-        TryAdd(PresetGemma4ModelId);
-
         if (availableModels != null)
         {
             foreach (var model in availableModels)
@@ -783,7 +778,7 @@ public static class SecurityPresentationHelper
         var trimmed = modelId?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(trimmed))
         {
-            return new JudgeModelAvailability(string.Empty, false, "Auto-Select Preferred", BadgeIndigo);
+            return new JudgeModelAvailability(string.Empty, false, "Not Selected", BadgeGray);
         }
 
         if (availableModels == null || availableModels.Count == 0)
@@ -796,14 +791,83 @@ public static class SecurityPresentationHelper
             ? trimmed[..^latestSuffix.Length]
             : trimmed;
 
-        var isAvailable = availableModels.Any(m =>
-            MatchesJudgeModelId(m.ModelId, trimmed, baseCandidate) ||
-            (!string.IsNullOrWhiteSpace(m.DisplayName) &&
-             string.Equals(m.DisplayName.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)));
+        var isAvailable = availableModels.Any(m => MatchesJudgeModelId(m.ModelId, trimmed, baseCandidate));
 
         return isAvailable
             ? new JudgeModelAvailability(trimmed, true, "Available", BadgeTeal)
             : new JudgeModelAvailability(trimmed, false, "Not in Catalog", BadgeAmber);
+    }
+
+    public static string? TryBuildLlmJudgeConfigurationWarning(
+        SecurityGuardrailOptions? guardrail,
+        IReadOnlyList<AvailableModelInfo>? availableModels)
+    {
+        if (guardrail == null || !guardrail.Enabled || !guardrail.EnableLlmJudge)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(guardrail.ExplicitJudgeModelId))
+        {
+            var availability = EvaluateJudgeModelAvailability(guardrail.ExplicitJudgeModelId, availableModels);
+            if (availability.IsAvailable)
+            {
+                return null;
+            }
+
+            if (availableModels == null || availableModels.Count == 0)
+            {
+                return guardrail.FailClosedOnError
+                    ? $"LLM-as-a-Judge is enabled with '{availability.ModelId}', but the active LLM model catalog is unavailable or returned no models. Stage 6 may fail closed if this model cannot be served."
+                    : $"LLM-as-a-Judge is enabled with '{availability.ModelId}', but the active LLM model catalog is unavailable or returned no models. Stage 6 will record an advisory warning if this model cannot be served.";
+            }
+
+            return guardrail.FailClosedOnError
+                ? $"Configured judge model '{availability.ModelId}' was not found in the active model catalog. Select an available model or disable Fail Closed on LLM Judge Error to avoid blocking Stage 6."
+                : $"Configured judge model '{availability.ModelId}' was not found in the active model catalog. Select an available model so LLM-as-a-Judge screening can run in Stage 6.";
+        }
+
+        var preferredModels = (guardrail.PreferredJudgeModels ?? [])
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .Select(m => m.Trim())
+            .ToList();
+
+        if (preferredModels.Count > 0)
+        {
+            foreach (var preferred in preferredModels)
+            {
+                if (EvaluateJudgeModelAvailability(preferred, availableModels).IsAvailable)
+                {
+                    return null;
+                }
+
+                var slashIdx = preferred.LastIndexOf('/');
+                if (slashIdx >= 0 && slashIdx + 1 < preferred.Length)
+                {
+                    var shortName = preferred[(slashIdx + 1)..].Trim();
+                    if (!string.IsNullOrEmpty(shortName) &&
+                        EvaluateJudgeModelAvailability(shortName, availableModels).IsAvailable)
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            if (availableModels == null || availableModels.Count == 0)
+            {
+                return guardrail.FailClosedOnError
+                    ? "LLM-as-a-Judge is enabled with preferred judge models, but the active LLM model catalog is unavailable or returned no models. Stage 6 may fail closed with LLM-JUDGE-UNAVAILABLE."
+                    : "LLM-as-a-Judge is enabled with preferred judge models, but the active LLM model catalog is unavailable or returned no models. Stage 6 may skip LLM screening with an advisory LLM-JUDGE-UNAVAILABLE finding.";
+            }
+
+            return guardrail.FailClosedOnError
+                ? "None of the configured preferred judge models are available in the active model catalog. Select an explicit judge model below to avoid Stage 6 failing closed."
+                : "None of the configured preferred judge models are available in the active model catalog. Select an explicit judge model below so LLM-as-a-Judge screening can run in Stage 6.";
+        }
+
+        return guardrail.FailClosedOnError
+            ? "LLM-as-a-Judge is enabled, but no judge model is selected. Choose a judge model from your active provider catalog below, or Stage 6 will fail closed with LLM-JUDGE-UNAVAILABLE."
+            : "LLM-as-a-Judge is enabled, but no judge model is selected. Choose a judge model from your active provider catalog below, or Stage 6 will skip LLM screening with an advisory LLM-JUDGE-UNAVAILABLE finding.";
     }
 
     public static bool IsScannerReportAutoMergeDowngraded(

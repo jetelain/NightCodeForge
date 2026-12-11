@@ -283,6 +283,9 @@ public class DiffGuardCliRunnerTests : IDisposable
         var closedFinding = Assert.Single(failClosedResult.Report.Findings);
         Assert.Equal(SecurityConstants.LlmJudgeUnavailableRuleId, closedFinding.RuleId);
         Assert.Equal(SecurityFindingDisposition.HumanReviewRequired, closedFinding.Disposition);
+        Assert.DoesNotContain("jetelain/", closedFinding.Recommendation ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("jetelain/", closedFinding.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("jetelain/", failClosedResult.Report.MarkdownSummary, StringComparison.OrdinalIgnoreCase);
 
         var failOpenResult = await runner.ScanAsync(new DiffGuardScanRequest(
             new Workspace { Id = 1, RepositoryPath = _repoDir, DefaultBaseBranch = "main" },
@@ -855,7 +858,8 @@ public class DiffGuardCliRunnerTests : IDisposable
             wslDistribution: null,
             timeoutSeconds: 60,
             apiKey: null,
-            onOutputLine: null);
+            onOutputLine: null,
+            isWindowsHost: false);
 
         Assert.Equal("bash", specExisting.FileName);
         Assert.Equal(_repoDir, specExisting.WorkingDirectory);
@@ -869,9 +873,181 @@ public class DiffGuardCliRunnerTests : IDisposable
             wslDistribution: null,
             timeoutSeconds: 60,
             apiKey: null,
-            onOutputLine: null);
+            onOutputLine: null,
+            isWindowsHost: false);
 
         Assert.Null(specMissing.WorkingDirectory);
+    }
+
+    [Fact]
+    public void BuildProcessStartSpec_WindowsBareHost_ResolvesExeDirectlyWithArgumentListExpandedWorkDirAndPrependedPath()
+    {
+        var userProfile = Path.Combine(Path.GetTempPath(), "ncf-win-profile");
+        var expectedToolsDir = Path.Combine(userProfile, ".dotnet", "tools");
+        var expectedExe = Path.Combine(expectedToolsDir, "diffguard.exe");
+
+        var specWithExe = DiffGuardCliRunner.BuildProcessStartSpec(
+            "~/repo",
+            "~/repo",
+            ["--base", "main", "--head", "HEAD"],
+            useWsl: false,
+            wslDistribution: null,
+            timeoutSeconds: 120,
+            apiKey: "sk-win-secret",
+            onOutputLine: null,
+            isWindowsHost: true,
+            userProfileOverride: userProfile,
+            existingPathOverride: @"C:\Windows\System32",
+            fileExists: p => string.Equals(p, expectedExe, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(expectedExe, specWithExe.FileName);
+        Assert.Equal(["--base", "main", "--head", "HEAD"], specWithExe.ArgumentList!.ToList());
+        Assert.DoesNotContain("bash", specWithExe.FileName, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wsl", specWithExe.FileName, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("cmd", specWithExe.FileName, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Path.Combine(userProfile, "repo"), specWithExe.WorkingDirectory);
+        Assert.NotNull(specWithExe.EnvironmentVariables);
+        Assert.Equal($"{expectedToolsDir};C:\\Windows\\System32", specWithExe.EnvironmentVariables!["PATH"]);
+        Assert.Equal("sk-win-secret", specWithExe.EnvironmentVariables[SecurityConstants.DiffGuardApiKeyEnvironmentVariable]);
+        Assert.False(specWithExe.EnvironmentVariables.ContainsKey(SecurityConstants.WslEnvEnvironmentVariable));
+
+        // Falls back to bare command when .exe is absent, avoids duplicate PATH prefixing, and keeps PATH when apiKey is null
+        var specFallback = DiffGuardCliRunner.BuildProcessStartSpec(
+            _repoDir,
+            _repoDir,
+            ["--base", "main"],
+            useWsl: false,
+            wslDistribution: null,
+            timeoutSeconds: 60,
+            apiKey: null,
+            onOutputLine: null,
+            isWindowsHost: true,
+            userProfileOverride: userProfile,
+            existingPathOverride: $"{expectedToolsDir};C:\\Windows\\System32",
+            fileExists: _ => false);
+
+        Assert.Equal(SecurityConstants.DiffGuardToolCommand, specFallback.FileName);
+        Assert.NotNull(specFallback.EnvironmentVariables);
+        Assert.Equal($"{expectedToolsDir};C:\\Windows\\System32", specFallback.EnvironmentVariables!["PATH"]);
+        Assert.False(specFallback.EnvironmentVariables.ContainsKey(SecurityConstants.DiffGuardApiKeyEnvironmentVariable));
+    }
+
+    [Fact]
+    public async Task ScanAsync_WindowsBareHost_RunsNativelyWithoutWsl_AndAutoInstallsWithHostDotnet()
+    {
+        var probeCount = 0;
+        var installerMock = new Mock<ICompanionToolInstaller>();
+        installerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, false, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++probeCount >= 2);
+        installerMock
+            .Setup(i => i.EnsureToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, false, null, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+        endpointMock
+            .Setup(e => e.ResolveAsync(
+                It.Is<DiffGuardEndpointResolutionRequest>(r => !r.UseWsl && r.WslDistribution == null),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        ProcessStartSpec? capturedSpec = null;
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                capturedSpec = spec;
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = args[args.IndexOf("--sarif") + 1];
+                File.WriteAllText(sarifPath, """{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"diffguard"}},"results":[]}]}""");
+                return new ProcessExecutionResult(0, "Clean", string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, endpointMock.Object, installerMock.Object, useWslOverride: true);
+        var result = await runner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace
+            {
+                Id = 1,
+                RepositoryPath = _repoDir,
+                DefaultBaseBranch = "main",
+                ExecutionMode = ExecutionMode.BareHost,
+                WslDistribution = "Ubuntu"
+            },
+            new ForgeTask { Id = 88, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions(),
+            "stage6"));
+
+        Assert.Equal(SecurityScanStatus.Passed, result.Report.Status);
+        Assert.NotNull(capturedSpec);
+        Assert.NotEqual("wsl.exe", capturedSpec!.FileName);
+        Assert.NotEqual("bash", capturedSpec.FileName);
+        Assert.NotEqual("cmd.exe", capturedSpec.FileName);
+        Assert.Contains("--no-llm", capturedSpec.ArgumentList!);
+        Assert.NotNull(capturedSpec.EnvironmentVariables);
+        Assert.True(capturedSpec.EnvironmentVariables!.ContainsKey("PATH"));
+
+        installerMock.Verify(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, false, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        installerMock.Verify(i => i.EnsureToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, false, null, It.IsAny<CancellationToken>()), Times.Once);
+        installerMock.Verify(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, true, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WindowsContainerSandbox_UsesWslAndPropagatesWslDistribution()
+    {
+        var installerMock = new Mock<ICompanionToolInstaller>();
+        installerMock
+            .Setup(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, true, "Ubuntu-24.04", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var endpointMock = new Mock<IDiffGuardEndpointResolver>();
+        endpointMock
+            .Setup(e => e.ResolveAsync(
+                It.Is<DiffGuardEndpointResolutionRequest>(r => r.UseWsl && r.WslDistribution == "Ubuntu-24.04"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiffGuardEndpointResolution(false, null, null, null, null, false, null, null));
+
+        ProcessStartSpec? capturedSpec = null;
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                capturedSpec = spec;
+                var args = spec.ArgumentList!.ToList();
+                var sarifPath = WslPathConverter.ToWindowsPath(args[args.IndexOf("--sarif") + 1]);
+                File.WriteAllText(sarifPath, """{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"diffguard"}},"results":[]}]}""");
+                return new ProcessExecutionResult(0, "Clean", string.Empty);
+            });
+
+        var runner = CreateRunner(processMock.Object, endpointMock.Object, installerMock.Object, useWslOverride: true);
+        var result = await runner.ScanAsync(new DiffGuardScanRequest(
+            new Workspace
+            {
+                Id = 1,
+                RepositoryPath = _repoDir,
+                DefaultBaseBranch = "main",
+                ExecutionMode = ExecutionMode.ContainerSandbox,
+                WslDistribution = "Ubuntu-24.04"
+            },
+            new ForgeTask { Id = 89, WorkspaceId = 1, BaseBranch = "main" },
+            _repoDir,
+            new SecurityGuardrailOptions(),
+            "stage6"));
+
+        Assert.Equal(SecurityScanStatus.Passed, result.Report.Status);
+        Assert.NotNull(capturedSpec);
+        Assert.Equal("wsl.exe", capturedSpec!.FileName);
+        var argsList = capturedSpec.ArgumentList!.ToList();
+        Assert.Equal("-d", argsList[0]);
+        Assert.Equal("Ubuntu-24.04", argsList[1]);
+        installerMock.Verify(i => i.IsToolInstalledAsync(SecurityConstants.DiffGuardToolCommand, true, "Ubuntu-24.04", It.IsAny<CancellationToken>()), Times.Once);
+        endpointMock.Verify(
+            e => e.ResolveAsync(
+                It.Is<DiffGuardEndpointResolutionRequest>(r => r.UseWsl && r.WslDistribution == "Ubuntu-24.04"),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]

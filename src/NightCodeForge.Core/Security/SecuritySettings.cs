@@ -109,8 +109,8 @@ public class SecurityGuardrailOptions
     public bool AllowUnverifiedImageExtensionsWhenStreamUnavailable { get; set; } = false;
 
     // LLM Judge Settings
-    public bool EnableLlmJudge { get; set; } = true;
-    public List<string> PreferredJudgeModels { get; set; } = ["jetelain/Flint", "jetelain/Gemma-4-26B-A4B"];
+    public bool EnableLlmJudge { get; set; } = false;
+    public List<string> PreferredJudgeModels { get; set; } = [];
     public string? ExplicitJudgeModelId { get; set; }
     public int MaxJudgeChunkBytes { get; set; } = 120_000;
     public bool FilterDeletedLines { get; set; } = false;
