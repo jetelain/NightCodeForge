@@ -107,6 +107,8 @@ public sealed class HandoffInstallerTouchpointsTests : IDisposable
         hostControl.Setup(h => h.IsWebServerRunning()).Returns(false);
         hostControl.Setup(h => h.StartWebServerAsync(installDir, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.GetConfiguredWebUrl(installDir)).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
         hostControl.Setup(h => h.OpenWebUiInBrowserAsync("http://localhost:5270/handoff?tab=import", It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
@@ -245,6 +247,8 @@ public sealed class HandoffInstallerTouchpointsTests : IDisposable
 
         var hostControl = new Mock<IHostAppControlService>();
         hostControl.Setup(h => h.GetConfiguredWebUrl(It.IsAny<string>())).Returns("http://localhost:5270/ ");
+        hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
         hostControl.Setup(h => h.OpenWebUiInBrowserAsync("http://localhost:5270/handoff", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.OpenWebUiInBrowserAsync("http://localhost:5270/handoff?tab=import", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.IsWebServerRunning()).Returns(true);

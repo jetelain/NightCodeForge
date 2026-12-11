@@ -144,4 +144,16 @@ public sealed class InstallerJsonContextTests
         Assert.Null(activeDto.TargetPeerLabel);
         Assert.Null(activeDto.HandedOffAtUtc);
     }
+
+    [Fact]
+    public void HandoffHealthProbeDto_DeserializesFromHealthEndpointPayload()
+    {
+        const string json = """{"ready":true,"ownershipState":"Active","bootId":"abc123"}""";
+        var dto = JsonSerializer.Deserialize(json, InstallerJsonContext.Default.HandoffHealthProbeDto);
+
+        Assert.NotNull(dto);
+        Assert.True(dto.Ready);
+        Assert.Equal("Active", dto.OwnershipState);
+        Assert.Equal("abc123", dto.BootId);
+    }
 }

@@ -566,7 +566,14 @@ public sealed class HostLifecycleMonitor : IDisposable
     /// <summary>
     /// Logs and persists a fatal exception that terminated startup or <c>app.Run()</c>.
     /// </summary>
-    public void RecordFatalStartupOrHostException(Exception exception)
+    public void RecordFatalStartupOrHostException(Exception exception) =>
+        RecordFatalStartupOrHostException(exception, exitCode: null);
+
+    /// <summary>
+    /// Logs and persists a fatal exception that terminated startup or <c>app.Run()</c>,
+    /// optionally recording the terminal process exit code.
+    /// </summary>
+    public void RecordFatalStartupOrHostException(Exception exception, int? exitCode)
     {
         ArgumentNullException.ThrowIfNull(exception);
 
@@ -590,7 +597,7 @@ public sealed class HostLifecycleMonitor : IDisposable
                         stoppingAtUtc: TryGetStoppingTimestampUnderLock(),
                         stoppedAtUtc: now,
                         shutdownReason: _shutdownTrigger,
-                        exitCode: null,
+                        exitCode: exitCode,
                         exceptionType: exception.GetType().FullName,
                         exceptionMessage: exception.Message),
                     out writeError);
@@ -598,12 +605,25 @@ public sealed class HostLifecycleMonitor : IDisposable
         }
 
         LogWriteFailureIfAny(InstanceLifecycleStatus.Crashed, writeError);
-        _logger.LogCritical(
-            exception,
-            "NightCodeForge terminated due to fatal startup or host exception (PID: {ProcessId}, SessionId: {SessionId}, Uptime: {Uptime}).",
-            _hostInfo.ProcessId,
-            _hostInfo.SessionId,
-            FormatUptime());
+        if (exitCode.HasValue)
+        {
+            _logger.LogCritical(
+                exception,
+                "NightCodeForge terminated due to fatal startup or host exception (PID: {ProcessId}, SessionId: {SessionId}, ExitCode: {ExitCode}, Uptime: {Uptime}).",
+                _hostInfo.ProcessId,
+                _hostInfo.SessionId,
+                exitCode.Value,
+                FormatUptime());
+        }
+        else
+        {
+            _logger.LogCritical(
+                exception,
+                "NightCodeForge terminated due to fatal startup or host exception (PID: {ProcessId}, SessionId: {SessionId}, Uptime: {Uptime}).",
+                _hostInfo.ProcessId,
+                _hostInfo.SessionId,
+                FormatUptime());
+        }
     }
 
     public int PlannedExitCode

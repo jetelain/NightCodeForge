@@ -1,6 +1,8 @@
 namespace NightCodeForge.Installer.Tests;
 
 using System.ComponentModel;
+using System.Net;
+using System.Text;
 using Moq;
 using NightCodeForge.Installer.Core.Abstractions;
 using NightCodeForge.Installer.Core.Constants;
@@ -141,11 +143,152 @@ public sealed class HostAppControlServiceTests : IDisposable
         Assert.Empty(sut.ScanBundleDirectoryAssets(Path.Combine(_workspace.RootPath, "missing")));
     }
 
+    [Fact]
+    public async Task WaitForWebServerReadyAsync_PollsHandoffHealthAndRejectsNonNightCodeForgeResponses()
+    {
+        var attempt = 0;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            Assert.Equal("http://localhost:5270/api/handoff/health", req.RequestUri?.ToString());
+            attempt++;
+            return attempt switch
+            {
+                1 => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>unrelated app</html>", Encoding.UTF8, "text/html")
+                }),
+                2 => Task.FromResult(TestArchiveHelper.JsonResponse("""{"ready":false}""")),
+                _ => Task.FromResult(TestArchiveHelper.JsonResponse(
+                    """{"ready":true,"ownershipState":"Active","bootId":"boot-123"}"""))
+            };
+        }));
+
+        var sut = CreateSut(HostPlatformType.Windows, out _, out var processControl, out _, httpClient: httpClient);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(true);
+
+        var result = await sut.WaitForWebServerReadyAsync(
+            "http://localhost:5270/",
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(1),
+            CancellationToken.None);
+
+        Assert.Equal(WebServerReadinessStatus.Ready, result.Status);
+        Assert.Equal("http://localhost:5270", result.BaseUrl);
+        Assert.Equal(3, attempt);
+    }
+
+    [Fact]
+    public async Task WaitForWebServerReadyAsync_DetectsEarlyProcessExitAndTimeout()
+    {
+        using var failingHttp = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            throw new HttpRequestException("Connection refused")));
+
+        var sutEarlyExit = CreateSut(HostPlatformType.Windows, out _, out var processControlEarly, out _, httpClient: failingHttp);
+        processControlEarly.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(false);
+
+        var earlyResult = await sutEarlyExit.WaitForWebServerReadyAsync(
+            "http://localhost:5270",
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(10),
+            TimeSpan.Zero,
+            TimeSpan.FromMilliseconds(100),
+            CancellationToken.None);
+
+        Assert.Equal(WebServerReadinessStatus.ProcessExitedEarly, earlyResult.Status);
+        Assert.Contains("exited before becoming ready", earlyResult.DiagnosticDetail, StringComparison.OrdinalIgnoreCase);
+
+        var sutTimeout = CreateSut(HostPlatformType.Windows, out _, out var processControlRunning, out _, httpClient: failingHttp);
+        processControlRunning.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(true);
+
+        var timeoutResult = await sutTimeout.WaitForWebServerReadyAsync(
+            "http://localhost:5270",
+            TimeSpan.FromMilliseconds(30),
+            TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromMilliseconds(100),
+            CancellationToken.None);
+
+        Assert.Equal(WebServerReadinessStatus.TimedOut, timeoutResult.Status);
+        Assert.Contains("Connection refused", timeoutResult.DiagnosticDetail, StringComparison.OrdinalIgnoreCase);
+
+        var invalidResult = await sutTimeout.WaitForWebServerReadyAsync("file:///tmp/bad", TimeSpan.FromSeconds(1));
+        Assert.Equal(WebServerReadinessStatus.InvalidUrl, invalidResult.Status);
+    }
+
+    [Fact]
+    public async Task WaitForWebServerReadyAsync_RecoversFromTransientIoExceptionAndRequestTimeout()
+    {
+        var attempt = 0;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler(async (_, ct) =>
+        {
+            attempt++;
+            if (attempt == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ThrowingReadHttpContent(new IOException("Mid-stream connection reset"))
+                };
+            }
+
+            if (attempt == 2)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            }
+
+            return TestArchiveHelper.JsonResponse(
+                """{"ready":true,"ownershipState":"Active","bootId":"boot-456"}""");
+        }));
+
+        var sut = CreateSut(HostPlatformType.Windows, out _, out var processControl, out _, httpClient: httpClient);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(true);
+
+        var result = await sut.WaitForWebServerReadyAsync(
+            "http://localhost:5270",
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromMilliseconds(40),
+            CancellationToken.None);
+
+        Assert.Equal(WebServerReadinessStatus.Ready, result.Status);
+        Assert.Equal(3, attempt);
+    }
+
+    [Fact]
+    public async Task WaitForWebServerReadyAsync_DoesNotIssueExtraRequestPastOverallTimeout()
+    {
+        var attempt = 0;
+        var timeProvider = new StepAdvancingTimeProvider(TimeSpan.FromMilliseconds(20));
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            attempt++;
+            throw new HttpRequestException("Connection refused");
+        }));
+
+        var sut = CreateSut(HostPlatformType.Windows, out _, out var processControl, out _, httpClient: httpClient, timeProvider: timeProvider);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(true);
+
+        var result = await sut.WaitForWebServerReadyAsync(
+            "http://localhost:5270",
+            TimeSpan.FromMilliseconds(60),
+            TimeSpan.FromMilliseconds(5),
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromSeconds(1),
+            CancellationToken.None);
+
+        Assert.Equal(WebServerReadinessStatus.TimedOut, result.Status);
+        Assert.Equal(1, attempt);
+    }
+
     private HostAppControlService CreateSut(
         HostPlatformType platformType,
         out Mock<IProcessRunner> runner,
         out Mock<IProcessControlService> processControl,
-        out Mock<IPlatformEnvironment> platform)
+        out Mock<IPlatformEnvironment> platform,
+        HttpClient? httpClient = null,
+        TimeProvider? timeProvider = null)
     {
         var rid = platformType switch
         {
@@ -165,6 +308,57 @@ public sealed class HostAppControlServiceTests : IDisposable
                 null,
                 []));
 
-        return new HostAppControlService(platform.Object, runner.Object, processControl.Object, detector.Object);
+        var resolvedHttp = httpClient ?? new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(TestArchiveHelper.JsonResponse("{}"))));
+        return new HostAppControlService(
+            resolvedHttp,
+            platform.Object,
+            runner.Object,
+            processControl.Object,
+            detector.Object,
+            timeProvider ?? TimeProvider.System);
+    }
+
+    private sealed class ThrowingReadHttpContent(Exception exceptionToThrow) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.FromException(exceptionToThrow);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new ThrowingStream(exceptionToThrow));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        private sealed class ThrowingStream(Exception ex) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => 0;
+            public override long Position { get; set; }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw ex;
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                Task.FromException<int>(ex);
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+                ValueTask.FromException<int>(ex);
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+    }
+
+    private sealed class StepAdvancingTimeProvider(TimeSpan stepPerTimestampQuery) : TimeProvider
+    {
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() =>
+            Interlocked.Add(ref _ticks, stepPerTimestampQuery.Ticks);
     }
 }

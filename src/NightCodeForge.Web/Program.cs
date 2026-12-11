@@ -421,6 +421,17 @@ catch (HostAbortedException)
     lifecycleMonitor.RecordHostAborted();
     throw;
 }
+catch (Exception ex) when (StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(ex, out var fatalExitCode, out var diagnosticMessage))
+{
+    (appLogger ?? bootstrapLoggerFactory.CreateLogger<Program>()).LogCritical(
+        ex,
+        "{DiagnosticMessage} (ExitCode: {ExitCode})",
+        diagnosticMessage,
+        fatalExitCode);
+    lifecycleMonitor.RecordFatalStartupOrHostException(ex, fatalExitCode);
+    Environment.ExitCode = fatalExitCode;
+    return fatalExitCode;
+}
 catch (Exception ex)
 {
     lifecycleMonitor.RecordFatalStartupOrHostException(ex);

@@ -11,6 +11,11 @@ public interface IHostAppControlService
 
     Task<bool> StartWebServerAsync(string installDirectory, CancellationToken cancellationToken = default);
 
+    Task<Models.WebServerReadinessResult> WaitForWebServerReadyAsync(
+        string baseUrl,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default);
+
     Task<bool> StopWebServerAsync(CancellationToken cancellationToken = default);
 
     Task<bool> OpenWebUiInBrowserAsync(string url, CancellationToken cancellationToken = default);

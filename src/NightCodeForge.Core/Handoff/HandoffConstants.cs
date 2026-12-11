@@ -45,7 +45,7 @@ public static class HandoffConstants
     public const string HostOriginRemoteName = "host-origin";
     public const string OriginRemoteName = "origin";
 
-    public const int ExitCodeRestartRequested = 75;
+    public const int ExitCodeRestartRequested = NightCodeForge.Core.Lifecycle.HostExitCodes.ExitCodeRestartRequested;
     public const string SupervisedByLauncherEnvironmentVariable = "NCF_SUPERVISED_BY_LAUNCHER";
     public const string SupervisedByLauncherValue = "1";
 

@@ -71,6 +71,8 @@ public sealed class MaintenanceHubViewModelTests
         hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
         hostControl.Setup(h => h.IsWebServerRunning()).Returns(false);
         hostControl.Setup(h => h.StartWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
         hostControl.Setup(h => h.StopWebServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.OpenWebUiInBrowserAsync("http://localhost:5270", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.OpenCliTerminalAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
@@ -250,5 +252,42 @@ public sealed class MaintenanceHubViewModelTests
         await hub.StopServerCommand.ExecuteAsync(null);
         Assert.True(hub.IsWebServerRunning);
         Assert.Contains("could not be stopped", hub.StatusMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_StartServerAsync_PollsReadinessAndReportsEarlyExitWithoutMarkingRunning()
+    {
+        var discovery = CreateInstalledDiscovery(isLegacy: false);
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.IsWebServerRunning()).Returns(false);
+        hostControl.Setup(h => h.StartWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        hostControl.SetupSequence(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.ProcessExitedEarly, "http://localhost:5270", "Port 5270 already in use."))
+            .ReturnsAsync(new WebServerReadinessResult(
+                WebServerReadinessStatus.ProcessExitedEarly,
+                "http://localhost:5270",
+                "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors."));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        await hub.StartServerCommand.ExecuteAsync(null);
+
+        Assert.False(hub.IsWebServerRunning);
+        Assert.Equal(InstallerConstants.UiStatusWebStopped, hub.ServerStatusText);
+        Assert.Contains("exited before becoming ready", hub.StatusMessage, StringComparison.OrdinalIgnoreCase);
+
+        await hub.StartServerCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors.",
+            hub.StatusMessage);
+        hostControl.Verify(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 }

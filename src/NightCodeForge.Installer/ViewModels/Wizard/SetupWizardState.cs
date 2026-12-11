@@ -26,6 +26,7 @@ public sealed class SetupWizardState
 
         ProvisionWsl = true;
         ProvisionHostDotNet = true;
+        ProvisionHostGit = true;
         ProvisionLinuxOrWslToolchain = true;
         IncludeDocker = true;
         InstallOllamaRouter = true;
@@ -44,6 +45,7 @@ public sealed class SetupWizardState
     public bool IsUpgradeMode { get; set; }
     public bool ProvisionWsl { get; set; }
     public bool ProvisionHostDotNet { get; set; }
+    public bool ProvisionHostGit { get; set; }
     public bool ProvisionLinuxOrWslToolchain { get; set; }
     public bool IncludeDocker { get; set; }
     public bool InstallOllamaRouter { get; set; }
@@ -71,5 +73,6 @@ public sealed class SetupWizardState
             ProvisionWsl,
             ProvisionHostDotNet,
             ProvisionLinuxOrWslToolchain,
-            SkipDocker: !IncludeDocker);
+            SkipDocker: !IncludeDocker,
+            ProvisionHostGit: ProvisionHostGit);
 }

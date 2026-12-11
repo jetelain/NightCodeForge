@@ -3,6 +3,7 @@ namespace NightCodeForge.Installer.ViewModels.Wizard;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NightCodeForge.Installer.Core.Constants;
+using NightCodeForge.Installer.Core.Models;
 using NightCodeForge.Installer.Core.Services;
 
 /// <summary>
@@ -164,7 +165,7 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
         _dispatcher.Post(() =>
         {
             IsBusy = true;
-            StatusMessage = "Starting NightCodeForge Web server...";
+            StatusMessage = "Starting NightCodeForge Web...";
         });
 
         try
@@ -197,6 +198,29 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
             }
 
             var baseUrl = _hostAppControl.GetConfiguredWebUrl(installDir).Trim().TrimEnd('/');
+            var readiness = await _hostAppControl.WaitForWebServerReadyAsync(
+                baseUrl,
+                TimeSpan.FromSeconds(InstallerConstants.WebServerReadinessTimeoutSeconds),
+                cancellationToken).ConfigureAwait(false);
+
+            if (readiness.Status != WebServerReadinessStatus.Ready)
+            {
+                var failureMessage = readiness.Status switch
+                {
+                    WebServerReadinessStatus.ProcessExitedEarly =>
+                        !string.IsNullOrWhiteSpace(readiness.DiagnosticDetail) &&
+                        readiness.DiagnosticDetail.Contains("exited before becoming ready", StringComparison.OrdinalIgnoreCase)
+                            ? readiness.DiagnosticDetail
+                            : $"NightCodeForge Web exited before becoming ready. {readiness.DiagnosticDetail}".Trim(),
+                    WebServerReadinessStatus.InvalidUrl =>
+                        $"Invalid Web URL '{baseUrl}'. {readiness.DiagnosticDetail}".Trim(),
+                    _ =>
+                        $"NightCodeForge Web did not respond at {baseUrl} within {InstallerConstants.WebServerReadinessTimeoutSeconds}s. {readiness.DiagnosticDetail}".Trim()
+                };
+                _dispatcher.Post(() => StatusMessage = failureMessage);
+                return;
+            }
+
             var targetUrl = string.IsNullOrWhiteSpace(relativeUrlPath)
                 ? baseUrl
                 : $"{baseUrl}{relativeUrlPath}";
@@ -206,7 +230,7 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
             _dispatcher.Post(() =>
                 StatusMessage = opened
                     ? $"Opened NightCodeForge Web UI at {targetUrl}."
-                    : $"Server started; open {targetUrl} in your browser.");
+                    : $"Server is ready; open {targetUrl} in your browser.");
         }
         catch (OperationCanceledException)
         {

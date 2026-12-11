@@ -34,6 +34,12 @@ public static class InstallerConstants
     public const string ExportsDirectoryName = "exports";
     public const string HandoffWebPath = "/handoff";
     public const string HandoffImportWebPath = "/handoff?tab=import";
+    public const string WebHealthApiPath = "/api/handoff/health";
+    public const int WebServerReadinessTimeoutSeconds = 30;
+    public const int WebServerHealthRequestTimeoutSeconds = 2;
+    public const int WebServerMinHealthRequestTimeoutMs = 50;
+    public const int WebServerReadinessPollIntervalMs = 250;
+    public const int WebServerProcessExitGraceMs = 2000;
     public const string HandoffStateStandby = "Standby";
     public const string HandoffStateActive = "Active";
     public const string UiStatusHandoffStandby = "🧳 Standby";
@@ -156,8 +162,12 @@ public static class InstallerConstants
     public const string EnvPathWindows = "Path";
     public const string EnvPathUnix = "PATH";
     public const string EnvPathExtWindows = "PATHEXT";
+    public const string EnvUsernameWindows = "USERNAME";
+    public const string EnvProgramFilesWindows = "ProgramFiles";
+    public const string EnvProgramFilesX86Windows = "ProgramFiles(x86)";
     public const string EnvUserUnix = "USER";
     public const string RootUserUnix = "root";
+    public const string NobodyUserUnix = "nobody";
     public const string EnvDisplayUnix = "DISPLAY";
     public const string EnvWaylandDisplayUnix = "WAYLAND_DISPLAY";
 
@@ -198,6 +208,12 @@ public static class InstallerConstants
     public const string UnixPathBlockEndSuffix = ") <<<";
 
     public const string DefaultWslDistro = "Ubuntu";
+    public const string DefaultWslUserName = "ncf";
+    public const string FallbackWslUserName = "ncfuser";
+    public const string WslRestartRequiredMarker = "NCF_WSL_RESTART_REQUIRED=1";
+    public const string WslRestartNotRequiredMarker = "NCF_WSL_RESTART_REQUIRED=0";
+    public const int WslDockerReadinessTimeoutSeconds = 30;
+    public const int WslDockerReadinessPollIntervalMs = 1000;
     public const string ExecutionEnvironmentSectionName = "ExecutionEnvironment";
     public const string DefaultWslDistributionKey = "DefaultWslDistribution";
     public const string DockerDesktopWslDistro = "docker-desktop";
@@ -205,6 +221,8 @@ public static class InstallerConstants
     public const string DotNet10VersionPrefix = "10.";
     public const string DotNet10Channel = "10.0";
     public const string WingetDotNet10PackageId = "Microsoft.DotNet.SDK.10";
+    public const string WingetGitPackageId = "Git.Git";
+    public const string GitForWindowsDownloadUrl = "https://git-scm.com/download/win";
     public const string DotNetInstallScriptUrl = "https://dot.net/v1/dotnet-install.ps1";
 
     public const int ExitCodeSuccess = 0;

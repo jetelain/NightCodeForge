@@ -25,12 +25,27 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         "echo \"DOTNET=$(dotnet --list-sdks 2>/dev/null | grep -c '^10\\.' || true)\"; " +
         "echo \"DOCKER=$((command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1) && echo 1 || echo 0)\"; " +
         "echo \"RG=$(command -v rg >/dev/null 2>&1 && echo 1 || echo 0)\"";
+    private const string WslDockerReadyMarker = "DOCKER_READY=1";
+    private const string WslDockerVerifyCommand =
+        "if [ \"$(id -u)\" -ne 0 ] && [ -d /run/systemd/system ] && docker info >/dev/null 2>&1 && systemctl is-active --quiet docker; then " +
+        "echo \"DOCKER_READY=1\"; " +
+        "else " +
+        "echo \"DOCKER_READY=0\"; " +
+        "echo \"SYSTEMD=$([ -d /run/systemd/system ] && echo active || echo inactive)\"; " +
+        "echo \"USER=$(id -un 2>/dev/null || echo unknown)\"; " +
+        "echo \"UID=$(id -u 2>/dev/null || echo unknown)\"; " +
+        "echo \"DOCKER_UNIT=$(systemctl is-active docker 2>&1 || true)\"; " +
+        "docker info 2>&1 || true; " +
+        "exit 1; " +
+        "fi";
+    private const int MaxLinuxUserNameLength = 32;
 
     private const double ProgressWslStart = 10.0;
     private const double ProgressDistroStart = 25.0;
     private const double ProgressDistroRetry = 28.0;
     private const double ProgressHostDotNetStart = 40.0;
     private const double ProgressHostDotNetFallback = 48.0;
+    private const double ProgressHostGitStart = 52.0;
     private const double ProgressMacOsGitStart = 55.0;
     private const double ProgressMacOsGitComplete = 65.0;
     private const double ProgressMacOsRipgrepStart = 75.0;
@@ -40,13 +55,34 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
     private readonly IPlatformEnvironment _platform;
     private readonly IProcessRunner _processRunner;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _dockerReadyTimeout;
+    private readonly TimeSpan _dockerPollInterval;
 
     public EnvironmentProvisioner(
         IPlatformEnvironment platform,
         IProcessRunner processRunner)
+        : this(
+            platform,
+            processRunner,
+            TimeProvider.System,
+            TimeSpan.FromSeconds(InstallerConstants.WslDockerReadinessTimeoutSeconds),
+            TimeSpan.FromMilliseconds(InstallerConstants.WslDockerReadinessPollIntervalMs))
+    {
+    }
+
+    internal EnvironmentProvisioner(
+        IPlatformEnvironment platform,
+        IProcessRunner processRunner,
+        TimeProvider timeProvider,
+        TimeSpan dockerReadyTimeout,
+        TimeSpan dockerPollInterval)
     {
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _dockerReadyTimeout = dockerReadyTimeout;
+        _dockerPollInterval = dockerPollInterval;
     }
 
     public async Task<EnvironmentProbeResult> ProbeAsync(
@@ -59,7 +95,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         var notes = new List<string>();
 
         var hostDotNet10 = await ProbeDotNet10Async(null, cancellationToken).ConfigureAwait(false);
-        var hostGit = await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false);
+        var hostGit = await ProbeHostGitAsync(cancellationToken).ConfigureAwait(false);
         var hostRipgrep = await ProbeSimpleSuccessAsync(InstallerConstants.RipgrepExecutable, ["--version"], cancellationToken).ConfigureAwait(false);
 
         if (_platform.Platform == HostPlatformType.Windows)
@@ -83,6 +119,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             else
             {
                 notes.Add($"WSL2 distribution '{requestedDistro}' is not installed.");
+            }
+
+            if (!hostGit)
+            {
+                notes.Add("Git for Windows is not installed.");
             }
 
             return new EnvironmentProbeResult(
@@ -179,8 +220,48 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         return new ProvisioningReport(overall, steps, postProbe);
     }
 
-    public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker)
+    public static string SanitizeWslUserName(string? rawName)
     {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            return InstallerConstants.DefaultWslUserName;
+        }
+
+        var builder = new StringBuilder(Math.Min(rawName.Length, MaxLinuxUserNameLength));
+        foreach (var ch in rawName.Trim().ToLowerInvariant())
+        {
+            if ((ch is >= 'a' and <= 'z') || (ch is >= '0' and <= '9') || ch is '_' or '-')
+            {
+                if (builder.Length == 0 && ch is not (>= 'a' and <= 'z'))
+                {
+                    continue;
+                }
+
+                builder.Append(ch);
+                if (builder.Length == MaxLinuxUserNameLength)
+                {
+                    break;
+                }
+            }
+        }
+
+        var sanitized = builder.ToString();
+        if (string.IsNullOrEmpty(sanitized) ||
+            string.Equals(sanitized, InstallerConstants.RootUserUnix, StringComparison.Ordinal) ||
+            string.Equals(sanitized, InstallerConstants.NobodyUserUnix, StringComparison.Ordinal))
+        {
+            return InstallerConstants.DefaultWslUserName;
+        }
+
+        return sanitized;
+    }
+
+    public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker) =>
+        BuildLinuxToolchainScript(isWsl, skipDocker, InstallerConstants.DefaultWslUserName);
+
+    public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker, string defaultWslUserName)
+    {
+        var sanitizedDefaultWslUser = SanitizeWslUserName(defaultWslUserName);
         var sb = new StringBuilder();
         sb.Append("#!/usr/bin/env bash\n");
         sb.Append("set -euo pipefail\n\n");
@@ -240,6 +321,79 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         sb.Append("EOF\n");
         sb.Append("chmod +x /etc/profile.d/dotnet.sh\n\n");
 
+        if (isWsl)
+        {
+            sb.Append("WSL_CONF_CHANGED=0\n");
+            sb.Append($"DEFAULT_WSL_USER=\"{sanitizedDefaultWslUser}\"\n");
+            sb.Append("EXISTING_WSL_USER=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)\n");
+            sb.Append("if [ -z \"$EXISTING_WSL_USER\" ]; then\n");
+            sb.Append("    if id -u \"$DEFAULT_WSL_USER\" >/dev/null 2>&1; then\n");
+            sb.Append($"        DEFAULT_WSL_USER=\"{InstallerConstants.DefaultWslUserName}\"\n");
+            sb.Append("    fi\n");
+            sb.Append("    if id -u \"$DEFAULT_WSL_USER\" >/dev/null 2>&1; then\n");
+            sb.Append($"        DEFAULT_WSL_USER=\"{InstallerConstants.FallbackWslUserName}\"\n");
+            sb.Append("    fi\n");
+            sb.Append("    echo \"--> Creating default non-root WSL user '$DEFAULT_WSL_USER'...\"\n");
+            sb.Append("    useradd -m -s /bin/bash \"$DEFAULT_WSL_USER\"\n");
+            sb.Append("    if getent group sudo >/dev/null 2>&1; then\n");
+            sb.Append("        usermod -aG sudo \"$DEFAULT_WSL_USER\"\n");
+            sb.Append("    fi\n");
+            sb.Append("    EXISTING_WSL_USER=\"$DEFAULT_WSL_USER\"\n");
+            sb.Append("fi\n\n");
+            sb.Append("mkdir -p /etc\n");
+            sb.Append("if [ -f /etc/wsl.conf ] && awk '{ gsub(/\\r$/, \"\") } /^[[:space:]]*\\[user\\][[:space:]]*(#.*)?$/{in_user=1;next} /^[[:space:]]*\\[/{in_user=0} in_user && /^[[:space:]]*default[[:space:]]*=/{val=$0; sub(/^[[:space:]]*default[[:space:]]*=[[:space:]]*/, \"\", val); sub(/[[:space:]]*(#.*)?$/, \"\", val); found=(val != \"\" && val != \"root\")} END{exit !found}' /etc/wsl.conf; then\n");
+            sb.Append("    echo \"--> Default WSL user is already configured in /etc/wsl.conf.\"\n");
+            sb.Append("else\n");
+            sb.Append("    echo \"--> Configuring [user] default=$EXISTING_WSL_USER in /etc/wsl.conf...\"\n");
+            sb.Append("    if [ ! -f /etc/wsl.conf ]; then\n");
+            sb.Append("        printf \"[user]\\ndefault=%s\\n\" \"$EXISTING_WSL_USER\" > /etc/wsl.conf\n");
+            sb.Append("        chmod 644 /etc/wsl.conf\n");
+            sb.Append("    else\n");
+            sb.Append("        WSL_CONF_TMP=$(mktemp /tmp/wsl.conf.XXXXXX)\n");
+            sb.Append("        awk -v target_user=\"$EXISTING_WSL_USER\" '\n");
+            sb.Append("        BEGIN { in_user=0; updated=0; has_user=0 }\n");
+            sb.Append("        {\n");
+            sb.Append("            gsub(/\\r$/, \"\")\n");
+            sb.Append("            if ($0 ~ /^[[:space:]]*\\[user\\][[:space:]]*(#.*)?$/) {\n");
+            sb.Append("                has_user=1\n");
+            sb.Append("                in_user=1\n");
+            sb.Append("                print $0\n");
+            sb.Append("                next\n");
+            sb.Append("            }\n");
+            sb.Append("            if ($0 ~ /^[[:space:]]*\\[/) {\n");
+            sb.Append("                if (in_user && !updated) {\n");
+            sb.Append("                    print \"default=\" target_user\n");
+            sb.Append("                    updated=1\n");
+            sb.Append("                }\n");
+            sb.Append("                in_user=0\n");
+            sb.Append("                print $0\n");
+            sb.Append("                next\n");
+            sb.Append("            }\n");
+            sb.Append("            if (in_user && $0 ~ /^[[:space:]]*default[[:space:]]*=/) {\n");
+            sb.Append("                if (!updated) {\n");
+            sb.Append("                    print \"default=\" target_user\n");
+            sb.Append("                    updated=1\n");
+            sb.Append("                }\n");
+            sb.Append("                next\n");
+            sb.Append("            }\n");
+            sb.Append("            print $0\n");
+            sb.Append("        }\n");
+            sb.Append("        END {\n");
+            sb.Append("            if (!has_user) {\n");
+            sb.Append("                if (NR > 0) print \"\"\n");
+            sb.Append("                print \"[user]\"\n");
+            sb.Append("                print \"default=\" target_user\n");
+            sb.Append("            } else if (in_user && !updated) {\n");
+            sb.Append("                print \"default=\" target_user\n");
+            sb.Append("            }\n");
+            sb.Append("        }' /etc/wsl.conf > \"$WSL_CONF_TMP\"\n");
+            sb.Append("        mv \"$WSL_CONF_TMP\" /etc/wsl.conf\n");
+            sb.Append("        chmod 644 /etc/wsl.conf\n");
+            sb.Append("    fi\n");
+            sb.Append("    WSL_CONF_CHANGED=1\n");
+            sb.Append("fi\n\n");
+        }
+
         if (!skipDocker)
         {
             sb.Append("if command -v docker >/dev/null 2>&1; then\n");
@@ -251,27 +405,94 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
             if (isWsl)
             {
-                sb.Append("if [ ! -f /etc/wsl.conf ] || ! grep -Eq '^[[:space:]]*systemd[[:space:]]*=[[:space:]]*true' /etc/wsl.conf; then\n");
+                sb.Append("if [ -f /etc/wsl.conf ] && awk '{ gsub(/\\r$/, \"\") } /^[[:space:]]*\\[boot\\][[:space:]]*(#.*)?$/{in_boot=1;next} /^[[:space:]]*\\[/{in_boot=0} in_boot && /^[[:space:]]*systemd[[:space:]]*=/{val=$0; sub(/^[[:space:]]*systemd[[:space:]]*=[[:space:]]*/, \"\", val); sub(/[[:space:]]*(#.*)?$/, \"\", val); found=(val ~ /^[Tt][Rr][Uu][Ee]$/)} END{exit !found}' /etc/wsl.conf; then\n");
+                sb.Append("    echo \"--> systemd=true is already configured under [boot] in /etc/wsl.conf.\"\n");
+                sb.Append("else\n");
                 sb.Append("    echo \"--> Enabling systemd=true in /etc/wsl.conf...\"\n");
                 sb.Append("    mkdir -p /etc\n");
-                sb.Append("    if [ -f /etc/wsl.conf ] && grep -Eq '^[[:space:]]*systemd[[:space:]]*=' /etc/wsl.conf; then\n");
-                sb.Append("        sed -i -E 's/^[[:space:]]*systemd[[:space:]]*=.*/systemd=true/' /etc/wsl.conf\n");
-                sb.Append("    elif ! grep -Eq '^[[:space:]]*\\[boot\\]' /etc/wsl.conf 2>/dev/null; then\n");
-                sb.Append("        printf \"\\n[boot]\\nsystemd=true\\n\" >> /etc/wsl.conf\n");
+                sb.Append("    if [ ! -f /etc/wsl.conf ]; then\n");
+                sb.Append("        printf \"[boot]\\nsystemd=true\\n\" > /etc/wsl.conf\n");
+                sb.Append("        chmod 644 /etc/wsl.conf\n");
                 sb.Append("    else\n");
-                sb.Append("        sed -i -E '/^[[:space:]]*\\[boot\\]/a systemd=true' /etc/wsl.conf\n");
+                sb.Append("        WSL_CONF_TMP=$(mktemp /tmp/wsl.conf.XXXXXX)\n");
+                sb.Append("        awk '\n");
+                sb.Append("        BEGIN { in_boot=0; updated=0; has_boot=0 }\n");
+                sb.Append("        {\n");
+                sb.Append("            gsub(/\\r$/, \"\")\n");
+                sb.Append("            if ($0 ~ /^[[:space:]]*\\[boot\\][[:space:]]*(#.*)?$/) {\n");
+                sb.Append("                has_boot=1\n");
+                sb.Append("                in_boot=1\n");
+                sb.Append("                print $0\n");
+                sb.Append("                next\n");
+                sb.Append("            }\n");
+                sb.Append("            if ($0 ~ /^[[:space:]]*\\[/) {\n");
+                sb.Append("                if (in_boot && !updated) {\n");
+                sb.Append("                    print \"systemd=true\"\n");
+                sb.Append("                    updated=1\n");
+                sb.Append("                }\n");
+                sb.Append("                in_boot=0\n");
+                sb.Append("                print $0\n");
+                sb.Append("                next\n");
+                sb.Append("            }\n");
+                sb.Append("            if (in_boot && $0 ~ /^[[:space:]]*systemd[[:space:]]*=/) {\n");
+                sb.Append("                if (!updated) {\n");
+                sb.Append("                    print \"systemd=true\"\n");
+                sb.Append("                    updated=1\n");
+                sb.Append("                }\n");
+                sb.Append("                next\n");
+                sb.Append("            }\n");
+                sb.Append("            print $0\n");
+                sb.Append("        }\n");
+                sb.Append("        END {\n");
+                sb.Append("            if (!has_boot) {\n");
+                sb.Append("                if (NR > 0) print \"\"\n");
+                sb.Append("                print \"[boot]\"\n");
+                sb.Append("                print \"systemd=true\"\n");
+                sb.Append("            } else if (in_boot && !updated) {\n");
+                sb.Append("                print \"systemd=true\"\n");
+                sb.Append("            }\n");
+                sb.Append("        }' /etc/wsl.conf > \"$WSL_CONF_TMP\"\n");
+                sb.Append("        mv \"$WSL_CONF_TMP\" /etc/wsl.conf\n");
+                sb.Append("        chmod 644 /etc/wsl.conf\n");
                 sb.Append("    fi\n");
+                sb.Append("    WSL_CONF_CHANGED=1\n");
                 sb.Append("fi\n\n");
-                sb.Append("service docker status >/dev/null 2>&1 || service docker start >/dev/null 2>&1 || true\n\n");
+                sb.Append("if command -v systemctl >/dev/null 2>&1; then\n");
+                sb.Append("    systemctl enable docker >/dev/null 2>&1 || true\n");
+                sb.Append("fi\n\n");
             }
             else
             {
-                sb.Append("systemctl enable --now docker >/dev/null 2>&1 || service docker start >/dev/null 2>&1 || true\n\n");
+                sb.Append("if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then\n");
+                sb.Append("    systemctl enable --now docker\n");
+                sb.Append("else\n");
+                sb.Append("    service docker status >/dev/null 2>&1 || service docker start\n");
+                sb.Append("fi\n\n");
             }
 
             sb.Append("for u in $(awk -F: '$3 >= 1000 && $3 < 60000 {print $1}' /etc/passwd); do\n");
-            sb.Append("    usermod -aG docker \"$u\" || true\n");
+            sb.Append("    usermod -aG docker \"$u\"\n");
             sb.Append("done\n\n");
+        }
+
+        if (isWsl)
+        {
+            if (!skipDocker)
+            {
+                sb.Append("if [ \"$WSL_CONF_CHANGED\" -eq 1 ] || [ ! -d /run/systemd/system ]; then\n");
+                sb.Append($"    echo \"{InstallerConstants.WslRestartRequiredMarker}\"\n");
+                sb.Append("else\n");
+                sb.Append($"    echo \"{InstallerConstants.WslRestartNotRequiredMarker}\"\n");
+                sb.Append("fi\n");
+            }
+            else
+            {
+                sb.Append("if [ \"$WSL_CONF_CHANGED\" -eq 1 ]; then\n");
+                sb.Append($"    echo \"{InstallerConstants.WslRestartRequiredMarker}\"\n");
+                sb.Append("else\n");
+                sb.Append($"    echo \"{InstallerConstants.WslRestartNotRequiredMarker}\"\n");
+                sb.Append("fi\n");
+            }
         }
 
         return sb.ToString();
@@ -478,6 +699,35 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10 SDK provisioning skipped by options.", InstallerLogLevel.Info, null);
         }
 
+        if (options.ProvisionHostGit)
+        {
+            if (initialProbe.HostGitInstalled)
+            {
+                await EnsureWindowsGitOnPathIfFallbackAsync(cancellationToken).ConfigureAwait(false);
+                RecordStep(steps, progress, StepGit, ProvisioningStatus.Verified, "Git for Windows is already installed.", InstallerLogLevel.Info, ProgressHostGitStart);
+            }
+            else
+            {
+                var gitStep = await ProvisionWindowsHostGitAsync(progress, cancellationToken).ConfigureAwait(false);
+                RecordStep(
+                    steps,
+                    progress,
+                    gitStep.StepName,
+                    gitStep.Status,
+                    gitStep.Message,
+                    gitStep.Status == ProvisioningStatus.Failed ? InstallerLogLevel.Error : InstallerLogLevel.Info,
+                    gitStep.Status == ProvisioningStatus.Failed ? null : ProgressHostGitStart);
+                if (gitStep.Status == ProvisioningStatus.Failed)
+                {
+                    return ProvisioningStatus.Failed;
+                }
+            }
+        }
+        else
+        {
+            RecordStep(steps, progress, StepGit, ProvisioningStatus.Skipped, "Git for Windows provisioning skipped by options.", InstallerLogLevel.Info, null);
+        }
+
         if (options.ProvisionLinuxOrWslToolchain)
         {
             var toolchainReady = initialProbe.WslInstalled &&
@@ -516,7 +766,8 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                     ReportItem(progress, StepDockerEngine, $"Provisioning Docker Engine inside WSL2 '{activeDistro}'...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
                 }
 
-                var script = BuildLinuxToolchainScript(isWsl: true, skipDocker: options.SkipDocker);
+                var defaultWslUser = SanitizeWslUserName(_platform.GetEnvironmentVariable(InstallerConstants.EnvUsernameWindows));
+                var script = BuildLinuxToolchainScript(isWsl: true, skipDocker: options.SkipDocker, defaultWslUserName: defaultWslUser);
                 var wslExecResult = await ExecuteWslRootBashScriptAsync(activeDistro, script, cancellationToken).ConfigureAwait(false);
 
                 if (wslExecResult.ExitCode != InstallerConstants.ExitCodeSuccess)
@@ -536,6 +787,79 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                     return ProvisioningStatus.Failed;
                 }
 
+                var wslOutput = StripNullCharacters(wslExecResult.StandardOutput);
+                var restartRequired = wslOutput.Contains(InstallerConstants.WslRestartRequiredMarker, StringComparison.Ordinal) ||
+                                      (dockerEnabled && !dockerReady);
+
+                if (restartRequired)
+                {
+                    var targetStep = dockerEnabled && !dockerReady ? StepDockerEngine : StepToolchain;
+                    ReportItem(
+                        progress,
+                        targetStep,
+                        $"Restarting WSL2 distribution '{activeDistro}' (wsl --terminate) to activate systemd and non-root user defaults...",
+                        InstallerLogLevel.Info,
+                        ProgressToolchainStart,
+                        ProvisioningStatus.InProgress);
+
+                    var terminateResult = await _processRunner.RunAsync(
+                        CreateWslRequest(["--terminate", activeDistro]),
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (terminateResult.ExitCode != InstallerConstants.ExitCodeSuccess)
+                    {
+                        var terminateErr = StripNullCharacters(
+                            string.IsNullOrWhiteSpace(terminateResult.StandardError)
+                                ? terminateResult.StandardOutput
+                                : terminateResult.StandardError).Trim();
+                        var terminateMessage = $"Failed to terminate WSL2 distribution '{activeDistro}' (exit code {terminateResult.ExitCode}): {terminateErr}".Trim();
+                        if (!toolchainReady)
+                        {
+                            RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Failed, terminateMessage, InstallerLogLevel.Error, null);
+                        }
+
+                        if (dockerEnabled && !dockerReady)
+                        {
+                            RecordStep(steps, progress, StepDockerEngine, ProvisioningStatus.Failed, terminateMessage, InstallerLogLevel.Error, null);
+                        }
+
+                        return ProvisioningStatus.Failed;
+                    }
+
+                    if (dockerEnabled && !dockerReady)
+                    {
+                        var (dockerVerified, dockerDiagnostic) = await WaitForWslDockerReadyAsync(activeDistro, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (!dockerVerified)
+                        {
+                            var dockerFailMessage =
+                                $"Docker Engine / systemd did not become ready inside WSL2 '{activeDistro}' as the default non-root user after restart: {dockerDiagnostic}";
+                            if (!toolchainReady)
+                            {
+                                RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressToolchainStart);
+                            }
+
+                            RecordStep(steps, progress, StepDockerEngine, ProvisioningStatus.Failed, dockerFailMessage, InstallerLogLevel.Error, null);
+                            return ProvisioningStatus.Failed;
+                        }
+                    }
+                    else
+                    {
+                        var reenterResult = await _processRunner.RunAsync(
+                            CreateWslRequest(["-d", activeDistro, "--", "id", "-un"]),
+                            cancellationToken).ConfigureAwait(false);
+                        if (reenterResult.ExitCode != InstallerConstants.ExitCodeSuccess)
+                        {
+                            Report(
+                                progress,
+                                StepToolchain,
+                                $"Warning: Failed to re-enter WSL2 distribution '{activeDistro}' after restart (exit code {reenterResult.ExitCode}).",
+                                InstallerLogLevel.Warning,
+                                null);
+                        }
+                    }
+                }
+
                 if (!toolchainReady)
                 {
                     RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressComplete);
@@ -543,7 +867,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
                 if (dockerEnabled && !dockerReady)
                 {
-                    RecordStep(steps, progress, StepDockerEngine, ProvisioningStatus.Completed, $"Provisioned Docker Engine inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressComplete);
+                    RecordStep(steps, progress, StepDockerEngine, ProvisioningStatus.Completed, $"Provisioned Docker Engine and systemd inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressComplete);
                 }
             }
         }
@@ -620,6 +944,196 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         _platform.RefreshProcessPath();
         return new ProvisioningStepResult(StepHostDotNet, ProvisioningStatus.Completed, "Installed .NET 10 SDK via dotnet-install.ps1.");
+    }
+
+    private async Task<ProvisioningStepResult> ProvisionWindowsHostGitAsync(
+        IProgress<InstallerProgressEvent>? progress,
+        CancellationToken cancellationToken)
+    {
+        ReportItem(progress, StepGit, "Installing Git for Windows via winget...", InstallerLogLevel.Info, ProgressHostGitStart, ProvisioningStatus.InProgress);
+        var wingetResult = await _processRunner.RunAsync(
+            new ProcessRunRequest
+            {
+                FileName = InstallerConstants.WingetExecutable,
+                Arguments =
+                [
+                    "install",
+                    "--id",
+                    InstallerConstants.WingetGitPackageId,
+                    "-e",
+                    "--accept-source-agreements",
+                    "--accept-package-agreements",
+                    "--silent"
+                ]
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        _platform.RefreshProcessPath();
+        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        {
+            return new ProvisioningStepResult(StepGit, ProvisioningStatus.Completed, "Installed Git for Windows via winget.");
+        }
+
+        var fallbackGitPath = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
+        if (fallbackGitPath is not null)
+        {
+            EnsureWindowsGitDirectoryOnUserPath(fallbackGitPath);
+            return new ProvisioningStepResult(StepGit, ProvisioningStatus.Completed, "Installed Git for Windows via winget.");
+        }
+
+        var errorDetails = string.IsNullOrWhiteSpace(wingetResult.StandardError)
+            ? wingetResult.StandardOutput
+            : wingetResult.StandardError;
+        var detailSuffix = string.IsNullOrWhiteSpace(errorDetails) ? string.Empty : $" ({errorDetails.Trim()})";
+        return new ProvisioningStepResult(
+            StepGit,
+            ProvisioningStatus.Failed,
+            $"Git for Windows could not be installed automatically via winget (exit code {wingetResult.ExitCode}){detailSuffix}. Download and install Git for Windows from {InstallerConstants.GitForWindowsDownloadUrl} and re-run setup.");
+    }
+
+    private async Task<bool> ProbeHostGitAsync(CancellationToken cancellationToken)
+    {
+        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        return await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    private async Task EnsureWindowsGitOnPathIfFallbackAsync(CancellationToken cancellationToken)
+    {
+        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        _platform.RefreshProcessPath();
+        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        var fallbackGitPath = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
+        if (fallbackGitPath is not null)
+        {
+            EnsureWindowsGitDirectoryOnUserPath(fallbackGitPath);
+        }
+    }
+
+    private async Task<string?> TryFindWindowsGitFallbackAsync(CancellationToken cancellationToken)
+    {
+        if (_platform.Platform != HostPlatformType.Windows)
+        {
+            return null;
+        }
+
+        foreach (var candidate in GetWindowsGitExecutableCandidates())
+        {
+            if (File.Exists(candidate) &&
+                await ProbeSimpleSuccessAsync(candidate, ["--version"], cancellationToken).ConfigureAwait(false))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private void EnsureWindowsGitDirectoryOnUserPath(string gitExecutablePath)
+    {
+        var gitDir = Path.GetDirectoryName(gitExecutablePath);
+        if (string.IsNullOrWhiteSpace(gitDir))
+        {
+            return;
+        }
+
+        var normalizedDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gitDir));
+        var current = _platform.GetUserPathVariable() ?? string.Empty;
+        var parts = current.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(static p => p.Trim())
+            .Where(static p => !string.IsNullOrWhiteSpace(p))
+            .ToList();
+
+        var alreadyPresent = parts.Any(entry =>
+            string.Equals(
+                Path.TrimEndingDirectorySeparator(entry.Trim().Trim('"').Replace('/', '\\')),
+                normalizedDir,
+                StringComparison.OrdinalIgnoreCase));
+
+        if (!alreadyPresent)
+        {
+            parts.Add(normalizedDir);
+            _platform.SetUserPathVariable(string.Join(';', parts));
+        }
+    }
+
+    private IEnumerable<string> GetWindowsGitExecutableCandidates()
+    {
+        var programFiles = _platform.GetEnvironmentVariable(InstallerConstants.EnvProgramFilesWindows);
+        if (!string.IsNullOrWhiteSpace(programFiles))
+        {
+            yield return Path.Combine(programFiles, "Git", "cmd", "git.exe");
+            yield return Path.Combine(programFiles, "Git", "bin", "git.exe");
+        }
+
+        var programFilesX86 = _platform.GetEnvironmentVariable(InstallerConstants.EnvProgramFilesX86Windows);
+        if (!string.IsNullOrWhiteSpace(programFilesX86))
+        {
+            yield return Path.Combine(programFilesX86, "Git", "cmd", "git.exe");
+        }
+
+        if (!string.IsNullOrWhiteSpace(_platform.LocalApplicationDataDirectory))
+        {
+            yield return Path.Combine(_platform.LocalApplicationDataDirectory, "Programs", "Git", "cmd", "git.exe");
+        }
+    }
+
+    private async Task<(bool Ready, string Diagnostic)> WaitForWslDockerReadyAsync(
+        string distro,
+        CancellationToken cancellationToken)
+    {
+        var startTimestamp = _timeProvider.GetTimestamp();
+        string lastDiagnostic = "Docker daemon inside WSL2 did not respond.";
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = await _processRunner.RunAsync(
+                CreateWslRequest(["-d", distro, "--", InstallerConstants.BashExecutable, "-lc", WslDockerVerifyCommand]),
+                cancellationToken).ConfigureAwait(false);
+
+            var cleanedOut = StripNullCharacters(result.StandardOutput).Trim();
+            var cleanedErr = StripNullCharacters(result.StandardError).Trim();
+
+            if (result.ExitCode == InstallerConstants.ExitCodeSuccess &&
+                cleanedOut.Contains(WslDockerReadyMarker, StringComparison.Ordinal))
+            {
+                return (true, string.Empty);
+            }
+
+            lastDiagnostic = string.Join(
+                " | ",
+                new[] { cleanedOut, cleanedErr }.Where(static s => !string.IsNullOrWhiteSpace(s)));
+            if (string.IsNullOrWhiteSpace(lastDiagnostic))
+            {
+                lastDiagnostic = $"Docker verification command exited with code {result.ExitCode}.";
+            }
+
+            var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+            if (elapsed >= _dockerReadyTimeout)
+            {
+                return (false, lastDiagnostic);
+            }
+
+            var remaining = _dockerReadyTimeout - elapsed;
+            var delay = remaining < _dockerPollInterval ? remaining : _dockerPollInterval;
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, _timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task ProvisionLinuxAsync(

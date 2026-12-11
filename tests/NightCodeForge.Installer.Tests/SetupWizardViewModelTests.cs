@@ -84,11 +84,11 @@ public sealed class SetupWizardViewModelTests
         Assert.Equal(bundleDir, wizard.Step1.BundleDirectory);
         Assert.Equal(2, wizard.Step1.DetectedBundleAssets.Count);
 
-        // Navigate to Step 2 -> pre-populates all 5 Windows items & triggers provisioning -> surfaces 3010 reboot prompt
+        // Navigate to Step 2 -> pre-populates all 6 Windows items & triggers provisioning -> surfaces 3010 reboot prompt
         await wizard.GoToAsync(1);
         Assert.Equal(1, wizard.SelectedStep);
         Assert.True(wizard.Step2.IsRebootRequired);
-        Assert.Equal(5, wizard.Step2.Steps.Count);
+        Assert.Equal(6, wizard.Step2.Steps.Count);
         Assert.Contains(wizard.Step2.Steps, s => s.Key == ProvisioningStepNames.Wsl2 && s.Status == ProvisioningStatus.RebootRequired);
         Assert.Contains(wizard.Step2.Steps, s => s.Key == ProvisioningStepNames.HostDotNet && s.Status == ProvisioningStatus.NotStarted);
 
@@ -156,6 +156,8 @@ public sealed class SetupWizardViewModelTests
         hostAppControl.Setup(c => c.IsWebServerRunning()).Returns(false);
         hostAppControl.Setup(c => c.StartWebServerAsync(@"C:\LegacyNCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostAppControl.Setup(c => c.GetConfiguredWebUrl(@"C:\LegacyNCF")).Returns("http://localhost:5270");
+        hostAppControl.Setup(c => c.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
         hostAppControl.Setup(c => c.OpenWebUiInBrowserAsync("http://localhost:5270", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostAppControl.Setup(c => c.LaunchNightCodeAssayAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -183,7 +185,7 @@ public sealed class SetupWizardViewModelTests
         await wizard.InitializeAsync();
         await wizard.GoToAsync(1);
         Assert.True(wizard.Step2.IsCompleted); // All healthy -> verifies all prerequisites upfront
-        Assert.Equal(5, wizard.Step2.Steps.Count);
+        Assert.Equal(6, wizard.Step2.Steps.Count);
         Assert.All(wizard.Step2.Steps, s =>
         {
             Assert.Equal(ProvisioningStatus.Verified, s.Status);
@@ -288,9 +290,9 @@ public sealed class SetupWizardViewModelTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProvisioningOptions _, IProgress<InstallerProgressEvent>? progress, CancellationToken _) =>
             {
-                // All 5 items must already be populated before provisioning completes!
+                // All 6 items must already be populated before provisioning completes!
                 Assert.NotNull(step2Ref);
-                Assert.Equal(5, step2Ref!.Steps.Count);
+                Assert.Equal(6, step2Ref!.Steps.Count);
                 Assert.Equal(ProvisioningStatus.Skipped, step2Ref.Steps.Single(s => s.Key == ProvisioningStepNames.Wsl2).Status);
                 Assert.Equal(ProvisioningStatus.NotStarted, step2Ref.Steps.Single(s => s.Key == ProvisioningStepNames.HostDotNet).Status);
 
@@ -318,6 +320,7 @@ public sealed class SetupWizardViewModelTests
                         new ProvisioningStepResult(ProvisioningStepNames.Wsl2, ProvisioningStatus.Skipped, "Skipped"),
                         new ProvisioningStepResult(ProvisioningStepNames.Wsl2Distro, ProvisioningStatus.Skipped, "Skipped"),
                         new ProvisioningStepResult(ProvisioningStepNames.HostDotNet, ProvisioningStatus.Completed, "Installed .NET 10 SDK."),
+                        new ProvisioningStepResult(ProvisioningStepNames.Git, ProvisioningStatus.Skipped, "Skipped"),
                         new ProvisioningStepResult(ProvisioningStepNames.SubsystemToolchain, ProvisioningStatus.Skipped, "Skipped"),
                         new ProvisioningStepResult(ProvisioningStepNames.DockerEngine, ProvisioningStatus.Skipped, "Skipped")
                     ],
@@ -372,6 +375,7 @@ public sealed class SetupWizardViewModelTests
         step3Ref = wizard.Step3;
 
         wizard.Step1.ProvisionWsl = false;
+        wizard.Step1.ProvisionHostGit = false;
         wizard.Step1.ProvisionLinuxOrWslToolchain = false;
         wizard.Step1.IncludeDocker = false;
         wizard.Step1.InstallOllamaRouter = false;
@@ -911,5 +915,69 @@ public sealed class SetupWizardViewModelTests
         Assert.False(step4.HasDiscoveredOpenAiModels);
         Assert.False(step4.ShowModelCategorySelector);
         Assert.Equal(string.Empty, step4.DiscoveredModelCountDisplay);
+    }
+
+    [Fact]
+    public async Task WizardStep5_DoesNotOpenBrowserWhenServerExitsEarlyOrTimesOut()
+    {
+        var discovery = CreateFreshDiscovery();
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(c => c.IsWebServerRunning()).Returns(false);
+        hostControl.Setup(c => c.StartWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        hostControl.Setup(c => c.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+        hostControl.SetupSequence(c => c.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.ProcessExitedEarly, "http://localhost:5270", "Exited with code 2."))
+            .ReturnsAsync(new WebServerReadinessResult(
+                WebServerReadinessStatus.ProcessExitedEarly,
+                "http://localhost:5270",
+                "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors."))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.TimedOut, "http://localhost:5270", "Health check timed out."));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.Step1.InstallDirectory = @"C:\NCF";
+
+        await mainVm.Wizard.Step5.LaunchNightCodeForgeWebCommand.ExecuteAsync(null);
+        Assert.Contains("exited before becoming ready", mainVm.Wizard.Step5.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        hostControl.Verify(c => c.OpenWebUiInBrowserAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await mainVm.Wizard.Step5.LaunchNightCodeForgeWebCommand.ExecuteAsync(null);
+        Assert.Equal(
+            "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors.",
+            mainVm.Wizard.Step5.StatusMessage);
+        hostControl.Verify(c => c.OpenWebUiInBrowserAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await mainVm.Wizard.Step5.LaunchNightCodeForgeWebCommand.ExecuteAsync(null);
+        Assert.Contains("did not respond", mainVm.Wizard.Step5.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        hostControl.Verify(c => c.OpenWebUiInBrowserAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void WizardStep2_AreSelectedPrerequisitesSatisfied_ChecksHostGitOnWindows()
+    {
+        var healthyExceptGit = new EnvironmentProbeResult(
+            HostPlatformType.Windows,
+            "win-x64",
+            WslInstalled: true,
+            WslDistroInstalled: true,
+            ResolvedWslDistroName: "Ubuntu",
+            HostDotNet10Installed: true,
+            HostGitInstalled: false,
+            HostDockerAvailable: true,
+            HostRipgrepInstalled: true,
+            WslDotNet10Installed: true,
+            WslDockerInstalled: true,
+            WslRipgrepInstalled: true,
+            DiagnosticNotes: []);
+
+        var optionsWithGit = new ProvisioningOptions("Ubuntu", true, true, true, SkipDocker: false, ProvisionHostGit: true);
+        var optionsSkipGit = new ProvisioningOptions("Ubuntu", true, true, true, SkipDocker: false, ProvisionHostGit: false);
+
+        Assert.False(WizardStep2ProvisioningViewModel.AreSelectedPrerequisitesSatisfied(healthyExceptGit, optionsWithGit));
+        Assert.True(WizardStep2ProvisioningViewModel.AreSelectedPrerequisitesSatisfied(healthyExceptGit, optionsSkipGit));
     }
 }

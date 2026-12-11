@@ -474,6 +474,15 @@ Write-Host "`n[5/6] Provisioning tools in WSL2 distro '$Distro'..." -ForegroundC
 if ($SkipDistroSetup) {
     Write-Host "Skipping distro tool setup (-SkipDistroSetup specified)." -ForegroundColor Yellow
 } else {
+    $rawWinUser = if ($env:USERNAME) { $env:USERNAME.Trim().ToLowerInvariant() } else { "" }
+    $sanitizedWslUser = ($rawWinUser -replace '[^a-z0-9_-]', '') -replace '^[^a-z]+', ''
+    if ($sanitizedWslUser.Length -gt 32) {
+        $sanitizedWslUser = $sanitizedWslUser.Substring(0, 32)
+    }
+    if ([string]::IsNullOrWhiteSpace($sanitizedWslUser) -or $sanitizedWslUser -eq "root" -or $sanitizedWslUser -eq "nobody") {
+        $sanitizedWslUser = "ncf"
+    }
+
     $distroProvisioningScript = @'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -524,12 +533,84 @@ if [ -d /usr/lib/dotnet ]; then
     export DOTNET_ROOT=/usr/lib/dotnet
 elif [ -d /usr/share/dotnet ]; then
     export DOTNET_ROOT=/usr/share/dotnet
+elif [ -d "$HOME/.dotnet" ]; then
+    export DOTNET_ROOT="$HOME/.dotnet"
 fi
-export PATH=$PATH:$DOTNET_ROOT:$HOME/.dotnet/tools
+export PATH="$PATH${DOTNET_ROOT:+:$DOTNET_ROOT}:$HOME/.dotnet/tools"
 EOF
 chmod +x /etc/profile.d/dotnet.sh
 
-# 2. Install Docker via apt
+# 2. Ensure a non-root default WSL user exists and is configured in /etc/wsl.conf
+DEFAULT_WSL_USER="__NCF_DEFAULT_WSL_USER__"
+EXISTING_WSL_USER=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)
+if [ -z "$EXISTING_WSL_USER" ]; then
+    if id -u "$DEFAULT_WSL_USER" >/dev/null 2>&1; then
+        DEFAULT_WSL_USER="ncf"
+    fi
+    if id -u "$DEFAULT_WSL_USER" >/dev/null 2>&1; then
+        DEFAULT_WSL_USER="ncfuser"
+    fi
+    echo "--> Creating default non-root WSL user '$DEFAULT_WSL_USER'..."
+    useradd -m -s /bin/bash "$DEFAULT_WSL_USER"
+    if getent group sudo >/dev/null 2>&1; then
+        usermod -aG sudo "$DEFAULT_WSL_USER"
+    fi
+    EXISTING_WSL_USER="$DEFAULT_WSL_USER"
+fi
+
+mkdir -p /etc
+if [ -f /etc/wsl.conf ] && awk '{ gsub(/\r$/, "") } /^[[:space:]]*\[user\][[:space:]]*(#.*)?$/{in_user=1;next} /^[[:space:]]*\[/{in_user=0} in_user && /^[[:space:]]*default[[:space:]]*=/{val=$0; sub(/^[[:space:]]*default[[:space:]]*=[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?$/, "", val); found=(val != "" && val != "root")} END{exit !found}' /etc/wsl.conf; then
+    echo "--> Default WSL user is already configured in /etc/wsl.conf."
+else
+    echo "--> Configuring [user] default=$EXISTING_WSL_USER in /etc/wsl.conf..."
+    if [ ! -f /etc/wsl.conf ]; then
+        printf "[user]\ndefault=%s\n" "$EXISTING_WSL_USER" > /etc/wsl.conf
+        chmod 644 /etc/wsl.conf
+    else
+        WSL_CONF_TMP=$(mktemp /tmp/wsl.conf.XXXXXX)
+        awk -v target_user="$EXISTING_WSL_USER" '
+        BEGIN { in_user=0; updated=0; has_user=0 }
+        {
+            gsub(/\r$/, "")
+            if ($0 ~ /^[[:space:]]*\[user\][[:space:]]*(#.*)?$/) {
+                has_user=1
+                in_user=1
+                print $0
+                next
+            }
+            if ($0 ~ /^[[:space:]]*\[/) {
+                if (in_user && !updated) {
+                    print "default=" target_user
+                    updated=1
+                }
+                in_user=0
+                print $0
+                next
+            }
+            if (in_user && $0 ~ /^[[:space:]]*default[[:space:]]*=/) {
+                if (!updated) {
+                    print "default=" target_user
+                    updated=1
+                }
+                next
+            }
+            print $0
+        }
+        END {
+            if (!has_user) {
+                if (NR > 0) print ""
+                print "[user]"
+                print "default=" target_user
+            } else if (in_user && !updated) {
+                print "default=" target_user
+            }
+        }' /etc/wsl.conf > "$WSL_CONF_TMP"
+        mv "$WSL_CONF_TMP" /etc/wsl.conf
+        chmod 644 /etc/wsl.conf
+    fi
+fi
+
+# 3. Install Docker via apt and enable systemd
 if command -v docker >/dev/null 2>&1; then
     echo "--> Docker is already installed in WSL."
 else
@@ -537,39 +618,124 @@ else
     apt-get install -y --no-install-recommends docker.io docker-buildx docker-compose-v2 || apt-get install -y --no-install-recommends docker.io
 fi
 
-# Ensure systemd is enabled in /etc/wsl.conf
-if [ ! -f /etc/wsl.conf ] || ! grep -q "systemd=true" /etc/wsl.conf; then
-    echo "--> Enabling systemd in /etc/wsl.conf..."
+# Ensure systemd=true is enabled in /etc/wsl.conf (section-scoped under [boot])
+if [ -f /etc/wsl.conf ] && awk '{ gsub(/\r$/, "") } /^[[:space:]]*\[boot\][[:space:]]*(#.*)?$/{in_boot=1;next} /^[[:space:]]*\[/{in_boot=0} in_boot && /^[[:space:]]*systemd[[:space:]]*=/{val=$0; sub(/^[[:space:]]*systemd[[:space:]]*=[[:space:]]*/, "", val); sub(/[[:space:]]*(#.*)?$/, "", val); found=(val ~ /^[Tt][Rr][Uu][Ee]$/)} END{exit !found}' /etc/wsl.conf; then
+    echo "--> systemd=true is already configured under [boot] in /etc/wsl.conf."
+else
+    echo "--> Enabling systemd=true in /etc/wsl.conf..."
     mkdir -p /etc
-    if ! grep -q "\[boot\]" /etc/wsl.conf 2>/dev/null; then
-        printf "\n[boot]\nsystemd=true\n" >> /etc/wsl.conf
+    if [ ! -f /etc/wsl.conf ]; then
+        printf "[boot]\nsystemd=true\n" > /etc/wsl.conf
+        chmod 644 /etc/wsl.conf
     else
-        sed -i '/\[boot\]/a systemd=true' /etc/wsl.conf
+        WSL_CONF_TMP=$(mktemp /tmp/wsl.conf.XXXXXX)
+        awk '
+        BEGIN { in_boot=0; updated=0; has_boot=0 }
+        {
+            gsub(/\r$/, "")
+            if ($0 ~ /^[[:space:]]*\[boot\][[:space:]]*(#.*)?$/) {
+                has_boot=1
+                in_boot=1
+                print $0
+                next
+            }
+            if ($0 ~ /^[[:space:]]*\[/) {
+                if (in_boot && !updated) {
+                    print "systemd=true"
+                    updated=1
+                }
+                in_boot=0
+                print $0
+                next
+            }
+            if (in_boot && $0 ~ /^[[:space:]]*systemd[[:space:]]*=/) {
+                if (!updated) {
+                    print "systemd=true"
+                    updated=1
+                }
+                next
+            }
+            print $0
+        }
+        END {
+            if (!has_boot) {
+                if (NR > 0) print ""
+                print "[boot]"
+                print "systemd=true"
+            } else if (in_boot && !updated) {
+                print "systemd=true"
+            }
+        }' /etc/wsl.conf > "$WSL_CONF_TMP"
+        mv "$WSL_CONF_TMP" /etc/wsl.conf
+        chmod 644 /etc/wsl.conf
     fi
 fi
 
-# Start Docker daemon service
-service docker status >/dev/null 2>&1 || service docker start >/dev/null 2>&1 || true
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable docker >/dev/null 2>&1 || true
+fi
 
-# Add regular user(s) (UID >= 1000) to docker group
+# Add regular user(s) (1000 <= UID < 60000) to docker group
 for u in $(awk -F: '$3 >= 1000 && $3 < 60000 {print $1}' /etc/passwd); do
     echo "--> Adding user '$u' to docker group..."
-    usermod -aG docker "$u" || true
+    usermod -aG docker "$u"
 done
 
 # Configure Git safe directory for seamless Windows-to-WSL mount operations
 git config --system --add safe.directory '*' || true
 
-echo "--> WSL2 toolchain verification:"
+echo "--> WSL2 toolchain pre-restart summary:"
 echo "    dotnet : $(dotnet --version 2>/dev/null || echo 'not found')"
 echo "    docker : $(docker --version 2>/dev/null || echo 'not found')"
 echo "    ripgrep: $(rg --version 2>/dev/null | head -n 1 || echo 'not found')"
 echo "    git    : $(git --version 2>/dev/null || echo 'not found')"
 '@
+    $distroProvisioningScript = $distroProvisioningScript.Replace("__NCF_DEFAULT_WSL_USER__", $sanitizedWslUser)
 
     Write-Host "Running provisioning script inside WSL2 distribution '$Distro'..." -ForegroundColor Cyan
     Invoke-WslBashScript -TargetDistro $Distro -ScriptContent $distroProvisioningScript -User "root"
-    Write-Host "WSL2 distribution '$Distro' provisioned successfully." -ForegroundColor Green
+
+    Write-Host "Terminating WSL2 distribution '$Distro' to activate systemd and default non-root user..." -ForegroundColor Cyan
+    & wsl.exe --terminate $Distro
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to terminate WSL2 distribution '$Distro' (exit code $LASTEXITCODE)."
+    }
+
+    Write-Host "Waiting for systemd and Docker daemon inside WSL2 '$Distro' as default user..." -ForegroundColor Cyan
+    $dockerReady = $false
+    $lastDockerDiagnostic = ""
+    $dockerVerifyCmd = 'if [ "$(id -u)" -ne 0 ] && [ -d /run/systemd/system ] && docker info >/dev/null 2>&1 && systemctl is-active --quiet docker; then echo "DOCKER_READY=1"; else echo "DOCKER_READY=0"; echo "SYSTEMD=$([ -d /run/systemd/system ] && echo active || echo inactive)"; echo "USER=$(id -un 2>/dev/null || echo unknown)"; echo "UID=$(id -u 2>/dev/null || echo unknown)"; echo "DOCKER_UNIT=$(systemctl is-active docker 2>&1 || true)"; docker info 2>&1 || true; exit 1; fi'
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $prevErrorAction = $ErrorActionPreference
+        $prevWslUtf8 = $env:WSL_UTF8
+        try {
+            $ErrorActionPreference = "Continue"
+            $env:WSL_UTF8 = "1"
+            $probeLines = & wsl.exe -d $Distro -- bash -lc $dockerVerifyCmd 2>&1
+            $probeExit = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $prevErrorAction
+            if ($null -eq $prevWslUtf8) {
+                Remove-Item Env:WSL_UTF8 -ErrorAction SilentlyContinue
+            } else {
+                $env:WSL_UTF8 = $prevWslUtf8
+            }
+        }
+        $probeText = (($probeLines | Out-String) -replace "`0", "").Trim()
+        if ($probeExit -eq 0 -and $probeText -match "DOCKER_READY=1") {
+            $dockerReady = $true
+            break
+        }
+        $lastDockerDiagnostic = $probeText
+        Start-Sleep -Seconds 1
+    }
+
+    if (-not $dockerReady) {
+        throw "Docker Engine / systemd did not become ready inside WSL2 '$Distro' as default non-root user within 30s. Diagnostics: $lastDockerDiagnostic"
+    }
+
+    Write-Host "WSL2 distribution '$Distro' provisioned and Docker/systemd verified." -ForegroundColor Green
 }
 
 # -------------------------------------------------------------

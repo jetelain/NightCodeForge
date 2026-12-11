@@ -1,9 +1,11 @@
 namespace NightCodeForge.Installer.Core.Services;
 
 using System.ComponentModel;
+using System.Text.Json;
 using NightCodeForge.Installer.Core.Abstractions;
 using NightCodeForge.Installer.Core.Constants;
 using NightCodeForge.Installer.Core.Models;
+using NightCodeForge.Installer.Core.Serialization;
 
 /// <summary>
 /// Cross-platform launcher and process control helper for NightCodeForge Web, CLI terminals,
@@ -23,21 +25,27 @@ public sealed class HostAppControlService : IHostAppControlService
         "xterm"
     ];
 
+    private readonly HttpClient _httpClient;
     private readonly IPlatformEnvironment _platform;
     private readonly IProcessRunner _processRunner;
     private readonly IProcessControlService _processControl;
     private readonly IInstallationDetector _installationDetector;
+    private readonly TimeProvider _timeProvider;
 
     public HostAppControlService(
+        HttpClient httpClient,
         IPlatformEnvironment platform,
         IProcessRunner processRunner,
         IProcessControlService processControl,
-        IInstallationDetector installationDetector)
+        IInstallationDetector installationDetector,
+        TimeProvider timeProvider)
     {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _processControl = processControl ?? throw new ArgumentNullException(nameof(processControl));
         _installationDetector = installationDetector ?? throw new ArgumentNullException(nameof(installationDetector));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
     public bool IsWebServerRunning() =>
@@ -94,6 +102,150 @@ public sealed class HostAppControlService : IHostAppControlService
                 Detached = true
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<WebServerReadinessResult> WaitForWebServerReadyAsync(
+        string baseUrl,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default) =>
+        WaitForWebServerReadyAsync(
+            baseUrl,
+            timeout,
+            TimeSpan.FromMilliseconds(InstallerConstants.WebServerReadinessPollIntervalMs),
+            TimeSpan.FromMilliseconds(InstallerConstants.WebServerProcessExitGraceMs),
+            TimeSpan.FromSeconds(InstallerConstants.WebServerHealthRequestTimeoutSeconds),
+            cancellationToken);
+
+    internal async Task<WebServerReadinessResult> WaitForWebServerReadyAsync(
+        string baseUrl,
+        TimeSpan timeout,
+        TimeSpan pollInterval,
+        TimeSpan processExitGracePeriod,
+        TimeSpan requestTimeout,
+        CancellationToken cancellationToken)
+    {
+        var trimmed = baseUrl?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed) ||
+            !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return new WebServerReadinessResult(
+                WebServerReadinessStatus.InvalidUrl,
+                trimmed,
+                "Configured Web URL is not a valid HTTP/HTTPS URL.");
+        }
+
+        var normalizedBaseUrl = trimmed.TrimEnd('/');
+        var healthUrl = $"{normalizedBaseUrl}{InstallerConstants.WebHealthApiPath}";
+        var startTimestamp = _timeProvider.GetTimestamp();
+        var attemptCount = 0;
+        string? lastDiagnostic = null;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var elapsedBeforeProbe = _timeProvider.GetElapsedTime(startTimestamp);
+            var remaining = timeout - elapsedBeforeProbe;
+            if (attemptCount > 0 && remaining <= TimeSpan.Zero)
+            {
+                if (elapsedBeforeProbe >= processExitGracePeriod && !IsWebServerRunning())
+                {
+                    return new WebServerReadinessResult(
+                        WebServerReadinessStatus.ProcessExitedEarly,
+                        normalizedBaseUrl,
+                        "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors (such as missing Git or a port conflict).");
+                }
+
+                return new WebServerReadinessResult(
+                    WebServerReadinessStatus.TimedOut,
+                    normalizedBaseUrl,
+                    lastDiagnostic ?? $"Timed out after {(int)Math.Ceiling(timeout.TotalSeconds)}s waiting for {healthUrl}.");
+            }
+
+            var effectiveRequestTimeout = remaining > TimeSpan.Zero
+                ? (remaining < requestTimeout ? remaining : requestTimeout)
+                : TimeSpan.FromMilliseconds(InstallerConstants.WebServerMinHealthRequestTimeoutMs);
+
+            attemptCount++;
+
+            using (var requestTimeoutCts = new CancellationTokenSource(effectiveRequestTimeout, _timeProvider))
+            using (var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, requestTimeoutCts.Token))
+            {
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, healthUrl);
+                    using var response = await _httpClient
+                        .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestCts.Token)
+                        .ConfigureAwait(false);
+
+                    if (response.IsSuccessStatusCode)
+                    {
+                        await using var stream = await response.Content
+                            .ReadAsStreamAsync(requestCts.Token)
+                            .ConfigureAwait(false);
+                        var dto = await JsonSerializer.DeserializeAsync(
+                            stream,
+                            InstallerJsonContext.Default.HandoffHealthProbeDto,
+                            requestCts.Token).ConfigureAwait(false);
+
+                        if (dto is { Ready: true } &&
+                            !string.IsNullOrWhiteSpace(dto.BootId) &&
+                            !string.IsNullOrWhiteSpace(dto.OwnershipState))
+                        {
+                            return new WebServerReadinessResult(WebServerReadinessStatus.Ready, normalizedBaseUrl, null);
+                        }
+
+                        lastDiagnostic =
+                            $"Endpoint {healthUrl} returned HTTP {(int)response.StatusCode} without a valid NightCodeForge health payload (another process may be using this port).";
+                    }
+                    else
+                    {
+                        lastDiagnostic = $"Health endpoint {healthUrl} returned HTTP {(int)response.StatusCode}.";
+                    }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    if (lastDiagnostic is null || effectiveRequestTimeout >= requestTimeout)
+                    {
+                        lastDiagnostic = $"Health probe to {healthUrl} timed out.";
+                    }
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException)
+                {
+                    lastDiagnostic = ex.Message;
+                }
+                catch (JsonException ex)
+                {
+                    lastDiagnostic = $"Endpoint {healthUrl} returned non-NightCodeForge JSON ({ex.Message}).";
+                }
+            }
+
+            var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
+            if (elapsed >= processExitGracePeriod && !IsWebServerRunning())
+            {
+                return new WebServerReadinessResult(
+                    WebServerReadinessStatus.ProcessExitedEarly,
+                    normalizedBaseUrl,
+                    "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors (such as missing Git or a port conflict).");
+            }
+
+            if (elapsed >= timeout)
+            {
+                return new WebServerReadinessResult(
+                    WebServerReadinessStatus.TimedOut,
+                    normalizedBaseUrl,
+                    lastDiagnostic ?? $"Timed out after {(int)Math.Ceiling(timeout.TotalSeconds)}s waiting for {healthUrl}.");
+            }
+
+            var delayRemaining = timeout - elapsed;
+            var delay = delayRemaining < pollInterval ? delayRemaining : pollInterval;
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, _timeProvider, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     public async Task<bool> StopWebServerAsync(CancellationToken cancellationToken = default)

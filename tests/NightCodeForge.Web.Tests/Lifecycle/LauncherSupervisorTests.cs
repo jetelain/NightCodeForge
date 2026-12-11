@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Lifecycle;
 using NightCodeForge.Launcher;
 using Xunit;
 
@@ -767,6 +768,34 @@ public class LauncherSupervisorTests : IDisposable
         var exitCode = await runTask;
         Assert.Equal(ExitCodeClassifier.ExitCodeRestartRequested, exitCode);
         Assert.Equal(1, starter.StartCount);
+    }
+
+    [Fact]
+    public async Task Supervisor_ConfigurationErrorExitCode2_StopsImmediatelyWithoutRetrying()
+    {
+        Assert.Equal(HostExitCodes.ExitCodeConfigurationError, ExitCodeClassifier.ExitCodeConfigurationError);
+        Assert.True(ExitCodeClassifier.IsNonRecoverableExitCode(ExitCodeClassifier.ExitCodeConfigurationError));
+        Assert.False(ExitCodeClassifier.IsNonRecoverableExitCode(ExitCodeClassifier.ExitCodeSuccess));
+        Assert.False(ExitCodeClassifier.IsNonRecoverableExitCode(1));
+        Assert.False(ExitCodeClassifier.IsNonRecoverableExitCode(ExitCodeClassifier.ExitCodeRestartRequested));
+
+        var starter = new FakeChildProcessStarter(run =>
+            FakeChildProcessHandle.Completed(pid: 9000 + run, exitCode: ExitCodeClassifier.ExitCodeConfigurationError));
+        var logger = new CapturingLauncherLogger();
+        var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 11, 20, 22, 0, 0, TimeSpan.Zero));
+        var config = CreateConfig(
+            autoRestartEnabled: true,
+            restartDelay: TimeSpan.FromSeconds(5),
+            maxRapidCrashes: 5);
+
+        using var supervisor = new LauncherSupervisor(starter, logger, timeProvider, isWindows: true);
+        var exitCode = await supervisor.RunAsync(config, CancellationToken.None);
+
+        Assert.Equal(ExitCodeClassifier.ExitCodeConfigurationError, exitCode);
+        Assert.Equal(1, starter.StartCount);
+        Assert.Contains(logger.Entries, e =>
+            e.Level == "ERR" &&
+            e.Message.Contains("non-recoverable configuration/startup error code 2", StringComparison.Ordinal));
     }
 
     private LauncherConfiguration CreateConfig(

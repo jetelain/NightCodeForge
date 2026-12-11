@@ -62,10 +62,12 @@ internal static class InstallerTestFactory
             resolvedEnv,
             resolvedPlatform);
         var resolvedHostControl = hostAppControl ?? new HostAppControlService(
+            resolvedHttp,
             resolvedPlatform,
             resolvedRunner,
             resolvedControl,
-            resolvedDetector);
+            resolvedDetector,
+            TimeProvider.System);
         var resolvedDoctor = forgeDoctor ?? new ForgeDoctorService(
             resolvedHttp,
             resolvedPlatform,

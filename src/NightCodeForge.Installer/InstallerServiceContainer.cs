@@ -162,10 +162,12 @@ public sealed class InstallerServiceContainer : IDisposable
             environmentProvisioner,
             platform);
         var hostAppControl = new HostAppControlService(
+            httpClient,
             platform,
             processRunner,
             processControl,
-            installationDetector);
+            installationDetector,
+            TimeProvider.System);
         var forgeDoctor = new ForgeDoctorService(
             httpClient,
             platform,

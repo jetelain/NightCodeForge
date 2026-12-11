@@ -103,6 +103,9 @@
                       IsVisible="{Binding IsWindowsHost}" />
             <CheckBox Content="Verify / install .NET 10 SDK on Host"
                       IsChecked="{Binding ProvisionHostDotNet}" />
+            <CheckBox Content="Verify / install Git for Windows on Host"
+                      IsChecked="{Binding ProvisionHostGit}"
+                      IsVisible="{Binding IsWindowsHost}" />
             <CheckBox Content="Provision Linux / WSL2 toolchain (.NET 10 SDK, ripgrep, git, ICU, locales)"
                       IsChecked="{Binding ProvisionLinuxOrWslToolchain}" />
             <CheckBox Content="Include Docker Engine inside WSL2 / Linux"

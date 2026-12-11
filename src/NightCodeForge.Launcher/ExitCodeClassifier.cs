@@ -32,6 +32,9 @@ public static class ExitCodeClassifier
         return !isWindows && exitCode is ExitCodeSigIntUnix or ExitCodeSigQuitUnix or ExitCodeSigTermUnix;
     }
 
+    public static bool IsNonRecoverableExitCode(int exitCode) =>
+        exitCode == ExitCodeConfigurationError;
+
     public static string? TryDescribeKnownCrashCode(int exitCode)
     {
         return unchecked((uint)exitCode) switch

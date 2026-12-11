@@ -56,6 +56,7 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
 
         ProvisionWsl = _state.ProvisionWsl;
         ProvisionHostDotNet = _state.ProvisionHostDotNet;
+        ProvisionHostGit = _state.ProvisionHostGit;
         ProvisionLinuxOrWslToolchain = _state.ProvisionLinuxOrWslToolchain;
         IncludeDocker = _state.IncludeDocker;
         InstallOllamaRouter = _state.InstallOllamaRouter;
@@ -125,6 +126,9 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool ProvisionHostDotNet { get; set; }
+
+    [ObservableProperty]
+    public partial bool ProvisionHostGit { get; set; }
 
     [ObservableProperty]
     public partial bool ProvisionLinuxOrWslToolchain { get; set; }
@@ -253,6 +257,12 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
     partial void OnProvisionHostDotNetChanged(bool value)
     {
         _state.ProvisionHostDotNet = value;
+        NotifyConfigurationChanged();
+    }
+
+    partial void OnProvisionHostGitChanged(bool value)
+    {
+        _state.ProvisionHostGit = value;
         NotifyConfigurationChanged();
     }
 
@@ -462,7 +472,11 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
                 ? ".NET 10 SDK Ready"
                 : ".NET 10 SDK Missing";
 
-        GitStatusText = probe.HostGitInstalled ? "Installed" : "Not detected on PATH";
+        GitStatusText = probe.HostGitInstalled
+            ? "Installed"
+            : probe.Platform == HostPlatformType.Windows
+                ? "Missing (will provision via winget)"
+                : "Not detected on PATH";
         OllamaRouterStatusText = FormatOllamaRouterSummary(discovery.OllamaRouter);
         UpgradeBannerText = BuildUpgradeBannerText(discovery);
 

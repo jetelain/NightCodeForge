@@ -142,6 +142,14 @@ public sealed class LauncherSupervisor : IDisposable
                 continue;
             }
 
+            if (ExitCodeClassifier.IsNonRecoverableExitCode(exitCode))
+            {
+                _logger.Error(
+                    $"Server (PID {childPid}) exited with non-recoverable configuration/startup error code {formattedExit}. " +
+                    "Stopping supervision immediately without retrying; inspect server logs for details.");
+                return exitCode;
+            }
+
             var uptimeText = FormatDuration(uptime);
             if (!config.AutoRestartEnabled)
             {

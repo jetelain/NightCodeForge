@@ -1,7 +1,9 @@
 namespace NightCodeForge.Web.Tests.Lifecycle;
 
 using System.Collections.Concurrent;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
@@ -9,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Lifecycle;
 using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Infrastructure.Lifecycle;
@@ -901,6 +904,101 @@ public class HostLifecycleLoggingTests : IDisposable
         Assert.NotNull(assessment.PreviousState);
         Assert.Equal(75, assessment.PreviousState!.ExitCode);
         Assert.Equal(HostLifecycleMonitor.TriggerHandoffRestart, assessment.PreviousState.ShutdownReason);
+    }
+
+    [Fact]
+    public void StartupExceptionClassifier_ClassifiesGitPrerequisiteAndWrappedPortConflictsWithoutCatchingGenericInvalidOperation()
+    {
+        // GitPrerequisiteException
+        Assert.True(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            new GitPrerequisiteException("git missing"),
+            out var gitExit,
+            out var gitDiag));
+        Assert.Equal(HostExitCodes.ExitCodeConfigurationError, gitExit);
+        Assert.Contains("git missing", gitDiag, StringComparison.Ordinal);
+
+        // Wrapped IOException -> AddressInUseException
+        var wrappedAddressInUse = new IOException("Failed to bind", new AddressInUseException("port 5270 in use"));
+        Assert.True(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            wrappedAddressInUse,
+            out var addressExit,
+            out var addressDiag));
+        Assert.Equal(HostExitCodes.ExitCodeConfigurationError, addressExit);
+        Assert.Contains("already in use", addressDiag, StringComparison.OrdinalIgnoreCase);
+
+        // Wrapped AggregateException -> IOException -> SocketException(AddressAlreadyInUse)
+        var wrappedSocket = new AggregateException(
+            new IOException("Bind failure", new SocketException((int)SocketError.AddressAlreadyInUse)));
+        Assert.True(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            wrappedSocket,
+            out var socketExit,
+            out _));
+        Assert.Equal(HostExitCodes.ExitCodeConfigurationError, socketExit);
+
+        // Unrelated InvalidOperationException and non-port IOException must NOT match
+        Assert.False(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            new InvalidOperationException("Unrelated service registration error"),
+            out _,
+            out _));
+        Assert.False(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            new IOException("Disk full", new SocketException((int)SocketError.ConnectionReset)),
+            out _,
+            out _));
+        Assert.False(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            null,
+            out var nullExit,
+            out var nullDiag));
+        Assert.Equal(HostExitCodes.ExitCodeSuccess, nullExit);
+        Assert.Equal(string.Empty, nullDiag);
+
+        // Multi-branch AggregateException where unrelated branch precedes AddressInUseException
+        var multiBranch = new AggregateException(
+            new InvalidOperationException("Unrelated branch"),
+            new IOException("Bind failed", new AddressInUseException("port 5270 busy")));
+        Assert.True(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            multiBranch,
+            out var multiExit,
+            out var multiDiag));
+        Assert.Equal(HostExitCodes.ExitCodeConfigurationError, multiExit);
+        Assert.Contains("already in use", multiDiag, StringComparison.OrdinalIgnoreCase);
+
+        // Platform-specific Git download URL
+        Assert.True(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            new GitPrerequisiteException("git missing"),
+            isWindows: true,
+            out _,
+            out var winDiag));
+        Assert.Contains(StartupExceptionClassifier.WindowsGitDownloadUrl, winDiag, StringComparison.Ordinal);
+
+        Assert.True(StartupExceptionClassifier.TryClassifyNonRecoverableStartupError(
+            new GitPrerequisiteException("git missing"),
+            isWindows: false,
+            out _,
+            out var unixDiag));
+        Assert.Contains(StartupExceptionClassifier.CrossPlatformGitDownloadUrl, unixDiag, StringComparison.Ordinal);
+        Assert.DoesNotContain(StartupExceptionClassifier.WindowsGitDownloadUrl, unixDiag, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Monitor_RecordFatalStartupOrHostException_PersistsExplicitExitCode2()
+    {
+        var store = CreateStateStore(new FakeProcessLivenessChecker(_ => false));
+        var logger = new CapturingLogger<HostLifecycleMonitor>();
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 11, 20, 22, 0, 0, TimeSpan.Zero));
+
+        using (var monitor = new HostLifecycleMonitor(store, CreateHostInfo(), logger, timeProvider, () => { }, _ => { }))
+        {
+            monitor.BeginStartup();
+            monitor.RecordFatalStartupOrHostException(
+                new GitPrerequisiteException("Git missing"),
+                HostExitCodes.ExitCodeConfigurationError);
+        }
+
+        var assessment = store.InspectPreviousRun(currentProcessId: 99999);
+        Assert.Equal(PreviousInstanceAssessmentKind.Crashed, assessment.Kind);
+        Assert.NotNull(assessment.PreviousState);
+        Assert.Equal(HostExitCodes.ExitCodeConfigurationError, assessment.PreviousState!.ExitCode);
+        Assert.Equal(typeof(GitPrerequisiteException).FullName, assessment.PreviousState.ExceptionType);
     }
 
     private InstanceLifecycleStateStore CreateStateStore(IProcessLivenessChecker livenessChecker)

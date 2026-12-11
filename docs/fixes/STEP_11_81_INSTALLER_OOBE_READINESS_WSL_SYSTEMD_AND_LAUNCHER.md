@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `H1`, `H2`, `H3`  
 > *Target Release:* `v0.1.0` (OOBE Readiness)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Installer`](../../src/NightCodeForge.Installer), [`src/NightCodeForge.Launcher`](../../src/NightCodeForge.Launcher), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`install.ps1`](../../install.ps1), [`tests/NightCodeForge.Installer.Tests`](../../tests/NightCodeForge.Installer.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 

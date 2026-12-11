@@ -974,11 +974,12 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     {
         var canonicalOrGlobal = AppContext.BaseDirectory;
         var installedVersion = await GetInstalledGitVersionAsync(canonicalOrGlobal, cancellationToken)
-            ?? throw new InvalidOperationException("Unable to determine the installed Git version.");
+            ?? throw new GitPrerequisiteException(
+                "Git CLI is not installed or could not be executed to determine its version.");
 
         if (installedVersion < NightCodeForge.Core.Workflow.ConflictResolutionConstants.MinimumRequiredGitVersion)
         {
-            throw new InvalidOperationException(
+            throw new GitPrerequisiteException(
                 $"Installed Git version {installedVersion} is older than required minimum {NightCodeForge.Core.Workflow.ConflictResolutionConstants.MinimumRequiredGitVersion}. Please upgrade Git.");
         }
     }

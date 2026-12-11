@@ -82,7 +82,8 @@ public sealed record ProvisioningOptions(
     bool ProvisionWsl,
     bool ProvisionHostDotNet,
     bool ProvisionLinuxOrWslToolchain,
-    bool SkipDocker);
+    bool SkipDocker,
+    bool ProvisionHostGit = true);
 
 public sealed record ProvisioningStepResult(
     string StepName,
@@ -377,6 +378,19 @@ public sealed record OpenAiProviderConfigurationSummary(
     int ContextWindowTokens,
     bool ApiKeyStoredInKeyring,
     string ConfigFilePath);
+
+public enum WebServerReadinessStatus
+{
+    Ready,
+    ProcessExitedEarly,
+    TimedOut,
+    InvalidUrl
+}
+
+public sealed record WebServerReadinessResult(
+    WebServerReadinessStatus Status,
+    string BaseUrl,
+    string? DiagnosticDetail);
 
 public sealed record ExistingOpenAiProviderConfig(
     string Endpoint,

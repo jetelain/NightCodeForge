@@ -264,7 +264,8 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         Assert.DoesNotContain("packages.microsoft.com/config/ubuntu/${UBUNTU_CODENAME}", script, StringComparison.Ordinal);
         Assert.Contains("${DOTNET_ROOT:+:$DOTNET_ROOT}", script, StringComparison.Ordinal);
         Assert.Contains("$HOME/.dotnet", script, StringComparison.Ordinal);
-        Assert.Contains("sed -i -E 's/^[[:space:]]*systemd[[:space:]]*=.*/systemd=true/' /etc/wsl.conf", script, StringComparison.Ordinal);
+        Assert.Contains("in_boot && $0 ~ /^[[:space:]]*systemd[[:space:]]*=/", script, StringComparison.Ordinal);
+        Assert.Contains("print \"systemd=true\"", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -580,6 +581,417 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         {
             Assert.True(percentages[i] >= percentages[i - 1], $"Progress went backwards: {percentages[i - 1]} -> {percentages[i]}");
         }
+    }
+
+    [Theory]
+    [InlineData("Julien", "julien")]
+    [InlineData("John.Doe@Corp", "johndoecorp")]
+    [InlineData("123admin", "admin")]
+    [InlineData("", "ncf")]
+    [InlineData("   ", "ncf")]
+    [InlineData("root", "ncf")]
+    [InlineData("nobody", "ncf")]
+    [InlineData("a_very_long_windows_username_exceeding_32_characters", "a_very_long_windows_username_exc")]
+    public void SanitizeWslUserName_NormalizesAndFallsBackForInvalidOrReservedInputs(string raw, string expected)
+    {
+        Assert.Equal(expected, EnvironmentProvisioner.SanitizeWslUserName(raw));
+    }
+
+    [Fact]
+    public void BuildLinuxToolchainScript_WslProvisionsDefaultNonRootUserAndSystemdWithoutMaskingErrors()
+    {
+        var script = EnvironmentProvisioner.BuildLinuxToolchainScript(isWsl: true, skipDocker: false, "Julien");
+
+        Assert.Contains("DEFAULT_WSL_USER=\"julien\"", script, StringComparison.Ordinal);
+        Assert.Contains("if id -u \"$DEFAULT_WSL_USER\" >/dev/null 2>&1; then", script, StringComparison.Ordinal);
+        Assert.Contains($"DEFAULT_WSL_USER=\"{InstallerConstants.FallbackWslUserName}\"", script, StringComparison.Ordinal);
+        Assert.Contains("useradd -m -s /bin/bash \"$DEFAULT_WSL_USER\"", script, StringComparison.Ordinal);
+        Assert.Contains("[user]\\ndefault=%s", script, StringComparison.Ordinal);
+        Assert.Contains("val != \"root\"", script, StringComparison.Ordinal);
+        Assert.Contains("in_user", script, StringComparison.Ordinal);
+        Assert.Contains("in_boot", script, StringComparison.Ordinal);
+        Assert.Contains("[Tt][Rr][Uu][Ee]", script, StringComparison.Ordinal);
+        Assert.Contains("gsub(/\\r$/, \"\")", script, StringComparison.Ordinal);
+        Assert.Contains("chmod 644 /etc/wsl.conf", script, StringComparison.Ordinal);
+        Assert.Contains("usermod -aG docker \"$u\"", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("usermod -aG docker \"$u\" || true", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("service docker start >/dev/null 2>&1 || true", script, StringComparison.Ordinal);
+        Assert.Contains(InstallerConstants.WslRestartRequiredMarker, script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildLinuxToolchainScript_NativeLinuxDoesNotTouchWslConfOrMaskDockerErrors()
+    {
+        var script = EnvironmentProvisioner.BuildLinuxToolchainScript(isWsl: false, skipDocker: false, "Julien");
+
+        Assert.DoesNotContain("/etc/wsl.conf", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("useradd -m", script, StringComparison.Ordinal);
+        Assert.DoesNotContain(InstallerConstants.WslRestartRequiredMarker, script, StringComparison.Ordinal);
+        Assert.DoesNotContain("service docker start >/dev/null 2>&1 || true", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("usermod -aG docker \"$u\" || true", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_TerminatesWslAndVerifiesDockerAsDefaultNonRootUser()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        platform.Setup(p => p.GetEnvironmentVariable(InstallerConstants.EnvUsernameWindows)).Returns("DevUser");
+
+        var terminated = false;
+        var verifiedAsNonRoot = false;
+        var wslExecutions = new List<string>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable)
+                {
+                    wslExecutions.Add(joined);
+                    if (joined == "--status")
+                    {
+                        return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                    }
+
+                    if (joined == "-l -q")
+                    {
+                        return new ProcessExecutionResult(0, "Ubuntu\r\n", string.Empty);
+                    }
+
+                    if (joined.Contains("DOTNET=", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, terminated ? "DOTNET=1\nDOCKER=1\nRG=1\n" : "DOTNET=0\nDOCKER=0\nRG=0\n", string.Empty);
+                    }
+
+                    if (joined.Contains("wslpath", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, "/mnt/c/temp/provision.sh\n", string.Empty);
+                    }
+
+                    if (joined.Contains("bash /mnt/c/temp/provision.sh", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, InstallerConstants.WslRestartRequiredMarker + "\n", string.Empty);
+                    }
+
+                    if (joined == "--terminate Ubuntu")
+                    {
+                        terminated = true;
+                        return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                    }
+
+                    if (joined.Contains("DOCKER_READY=1", StringComparison.Ordinal))
+                    {
+                        Assert.DoesNotContain("-u root", joined, StringComparison.Ordinal);
+                        Assert.Contains("[ \"$(id -u)\" -ne 0 ]", joined, StringComparison.Ordinal);
+                        Assert.True(terminated);
+                        verifiedAsNonRoot = true;
+                        return new ProcessExecutionResult(0, "DOCKER_READY=1\n", string.Empty);
+                    }
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(
+            platform.Object,
+            runner.Object,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(200),
+            TimeSpan.FromMilliseconds(10));
+        var report = await sut.ProvisionAsync(new ProvisioningOptions(
+            WslDistroName: "Ubuntu",
+            ProvisionWsl: true,
+            ProvisionHostDotNet: true,
+            ProvisionLinuxOrWslToolchain: true,
+            SkipDocker: false,
+            ProvisionHostGit: true));
+
+        Assert.Equal(ProvisioningStatus.Completed, report.OverallStatus);
+        Assert.True(terminated);
+        Assert.True(verifiedAsNonRoot);
+        Assert.Contains("--terminate Ubuntu", wslExecutions);
+        Assert.Contains(report.Steps, s => s.StepName == ProvisioningStepNames.DockerEngine && s.Status == ProvisioningStatus.Completed);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_SurfacesDockerFailureAfterWslTerminate()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable)
+                {
+                    if (joined == "--status") return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                    if (joined == "-l -q") return new ProcessExecutionResult(0, "Ubuntu\r\n", string.Empty);
+                    if (joined.Contains("DOTNET=", StringComparison.Ordinal)) return new ProcessExecutionResult(0, "DOTNET=1\nDOCKER=0\nRG=1\n", string.Empty);
+                    if (joined.Contains("wslpath", StringComparison.Ordinal)) return new ProcessExecutionResult(0, "/mnt/c/temp/provision.sh\n", string.Empty);
+                    if (joined.Contains("bash /mnt/c/temp/provision.sh", StringComparison.Ordinal)) return new ProcessExecutionResult(0, InstallerConstants.WslRestartRequiredMarker, string.Empty);
+                    if (joined == "--terminate Ubuntu") return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                    if (joined.Contains("DOCKER_READY=1", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(1, "DOCKER_READY=0\nSYSTEMD=inactive\nUSER=ncf\n", "permission denied");
+                    }
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(
+            platform.Object,
+            runner.Object,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(30),
+            TimeSpan.FromMilliseconds(10));
+        var report = await sut.ProvisionAsync(new ProvisioningOptions("Ubuntu", true, true, true, SkipDocker: false, ProvisionHostGit: true));
+
+        Assert.Equal(ProvisioningStatus.Failed, report.OverallStatus);
+        var dockerStep = report.Steps.Single(s => s.StepName == ProvisioningStepNames.DockerEngine);
+        Assert.Equal(ProvisioningStatus.Failed, dockerStep.Status);
+        Assert.Contains("SYSTEMD=inactive", dockerStep.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProbeAsync_Windows_DetectsGitFromStandardInstallPathFallback()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var fallbackGitDir = Path.Combine(platform.Object.LocalApplicationDataDirectory, "Programs", "Git", "cmd");
+        Directory.CreateDirectory(fallbackGitDir);
+        var fallbackGitExe = Path.Combine(fallbackGitDir, "git.exe");
+        await File.WriteAllTextAsync(fallbackGitExe, "git");
+
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "not on path");
+                }
+
+                if (string.Equals(req.FileName, fallbackGitExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0.windows.1", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable && string.Join(' ', req.Arguments) == "--status")
+                {
+                    return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable && string.Join(' ', req.Arguments) == "-l -q")
+                {
+                    return new ProcessExecutionResult(0, "Ubuntu\r\n", string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, "DOTNET=1\nDOCKER=1\nRG=1\n", string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var probe = await sut.ProbeAsync("Ubuntu");
+
+        Assert.True(probe.HostGitInstalled);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_InstallsMissingGitViaWingetAndSurfacesManualUrlOnFailure()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var gitInstalled = false;
+        var wingetSucceeds = true;
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WingetExecutable && joined.Contains(InstallerConstants.WingetGitPackageId, StringComparison.Ordinal))
+                {
+                    if (wingetSucceeds)
+                    {
+                        gitInstalled = true;
+                        return new ProcessExecutionResult(0, "Successfully installed", string.Empty);
+                    }
+
+                    return new ProcessExecutionResult(1, string.Empty, "winget unavailable");
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return gitInstalled
+                        ? new ProcessExecutionResult(0, "git version 2.47.0.windows.1", string.Empty)
+                        : new ProcessExecutionResult(1, string.Empty, "not found");
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var successReport = await sut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, true, false, true, ProvisionHostGit: true));
+
+        Assert.Equal(ProvisioningStatus.Completed, successReport.OverallStatus);
+        Assert.Contains(successReport.Steps, s => s.StepName == ProvisioningStepNames.Git && s.Status == ProvisioningStatus.Completed);
+        platform.Verify(p => p.RefreshProcessPath(), Times.AtLeastOnce);
+
+        // Failure case when winget is unavailable
+        gitInstalled = false;
+        wingetSucceeds = false;
+        var failureReport = await sut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, true, false, true, ProvisionHostGit: true));
+
+        Assert.Equal(ProvisioningStatus.Failed, failureReport.OverallStatus);
+        var gitFailure = failureReport.Steps.Single(s => s.StepName == ProvisioningStepNames.Git);
+        Assert.Equal(ProvisioningStatus.Failed, gitFailure.Status);
+        Assert.Contains(InstallerConstants.GitForWindowsDownloadUrl, gitFailure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_SkipDockerWslRestartWarnsWhenReentryFails()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var terminated = false;
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable)
+                {
+                    if (joined == "--status") return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                    if (joined == "-l -q") return new ProcessExecutionResult(0, "Ubuntu\r\n", string.Empty);
+                    if (joined.Contains("DOTNET=", StringComparison.Ordinal)) return new ProcessExecutionResult(0, "DOTNET=0\nDOCKER=0\nRG=0\n", string.Empty);
+                    if (joined.Contains("wslpath", StringComparison.Ordinal)) return new ProcessExecutionResult(0, "/mnt/c/temp/provision.sh\n", string.Empty);
+                    if (joined.Contains("bash /mnt/c/temp/provision.sh", StringComparison.Ordinal)) return new ProcessExecutionResult(0, InstallerConstants.WslRestartRequiredMarker + "\n", string.Empty);
+                    if (joined == "--terminate Ubuntu")
+                    {
+                        terminated = true;
+                        return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                    }
+
+                    if (joined == "-d Ubuntu -- id -un")
+                    {
+                        return new ProcessExecutionResult(1, string.Empty, "reentry error");
+                    }
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var events = new List<InstallerProgressEvent>();
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var report = await sut.ProvisionAsync(
+            new ProvisioningOptions("Ubuntu", true, true, true, SkipDocker: true, ProvisionHostGit: true),
+            new SynchronousProgress<InstallerProgressEvent>(e => events.Add(e)));
+
+        Assert.True(terminated);
+        Assert.Equal(ProvisioningStatus.Completed, report.OverallStatus);
+        Assert.Contains(events, e =>
+            e.Level == InstallerLogLevel.Warning &&
+            e.Message.Contains("Failed to re-enter WSL2 distribution 'Ubuntu'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_AddsFallbackGitDirectoryToUserPathAfterWingetAndWhenPreinstalled()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var fallbackGitDir = Path.Combine(platform.Object.LocalApplicationDataDirectory, "Programs", "Git", "cmd");
+        Directory.CreateDirectory(fallbackGitDir);
+        var fallbackGitExe = Path.Combine(fallbackGitDir, "git.exe");
+
+        var currentUserPath = @"C:\Windows\System32";
+        var updatedUserPaths = new List<string>();
+        platform.Setup(p => p.GetUserPathVariable()).Returns(() => currentUserPath);
+        platform.Setup(p => p.SetUserPathVariable(It.IsAny<string>()))
+            .Callback<string>(val =>
+            {
+                currentUserPath = val;
+                updatedUserPaths.Add(val);
+            });
+
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WingetExecutable && joined.Contains(InstallerConstants.WingetGitPackageId, StringComparison.Ordinal))
+                {
+                    File.WriteAllText(fallbackGitExe, "git");
+                    return new ProcessExecutionResult(0, "Installed", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "not on path");
+                }
+
+                if (string.Equals(req.FileName, fallbackGitExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    return File.Exists(fallbackGitExe)
+                        ? new ProcessExecutionResult(0, "git version 2.47.0.windows.1", string.Empty)
+                        : new ProcessExecutionResult(1, string.Empty, "missing");
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+
+        // Case 1: winget installs Git into fallback directory without updating current process PATH
+        var wingetReport = await sut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, true, false, true, ProvisionHostGit: true));
+        Assert.Equal(ProvisioningStatus.Completed, wingetReport.OverallStatus);
+        Assert.Contains(updatedUserPaths, p => p.Contains(fallbackGitDir, StringComparison.OrdinalIgnoreCase));
+
+        // Case 2: Git is already installed at fallback path while missing from PATH -> repairs user PATH without invoking winget
+        currentUserPath = @"C:\Windows\System32";
+        updatedUserPaths.Clear();
+        runner.Invocations.Clear();
+
+        var preinstalledReport = await sut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, true, false, true, ProvisionHostGit: true));
+        Assert.Equal(ProvisioningStatus.Verified, preinstalledReport.OverallStatus);
+        Assert.Contains(updatedUserPaths, p => p.Contains(fallbackGitDir, StringComparison.OrdinalIgnoreCase));
+        runner.Verify(
+            r => r.RunAsync(It.Is<ProcessRunRequest>(req => req.FileName == InstallerConstants.WingetExecutable), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>

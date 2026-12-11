@@ -397,23 +397,58 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             return;
         }
 
+        _dispatcher.Post(() =>
+        {
+            IsBusy = true;
+            StatusMessage = "Starting NightCodeForge Web...";
+        });
+
         try
         {
             var started = await _services.HostAppControl.StartWebServerAsync(InstallDirectory, _lifetimeToken)
                 .ConfigureAwait(false);
 
+            if (!started)
+            {
+                _dispatcher.Post(() =>
+                {
+                    RefreshRunningState();
+                    StatusMessage = $"Could not locate NightCodeForge launcher in '{InstallDirectory}'.";
+                });
+                return;
+            }
+
+            var baseUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory).Trim().TrimEnd('/');
+            var readiness = await _services.HostAppControl.WaitForWebServerReadyAsync(
+                baseUrl,
+                TimeSpan.FromSeconds(InstallerConstants.WebServerReadinessTimeoutSeconds),
+                _lifetimeToken).ConfigureAwait(false);
+
             _dispatcher.Post(() =>
             {
+                WebUrl = baseUrl;
                 RefreshRunningState();
-                if (started)
+
+                if (readiness.Status == WebServerReadinessStatus.Ready)
                 {
                     IsWebServerRunning = true;
                     ServerStatusText = InstallerConstants.UiStatusWebRunning;
-                    StatusMessage = $"Started NightCodeForge Web ({WebUrl}).";
+                    StatusMessage = $"Started NightCodeForge Web ({baseUrl}).";
+                }
+                else if (readiness.Status == WebServerReadinessStatus.ProcessExitedEarly)
+                {
+                    IsWebServerRunning = false;
+                    ServerStatusText = InstallerConstants.UiStatusWebStopped;
+                    StatusMessage =
+                        !string.IsNullOrWhiteSpace(readiness.DiagnosticDetail) &&
+                        readiness.DiagnosticDetail.Contains("exited before becoming ready", StringComparison.OrdinalIgnoreCase)
+                            ? readiness.DiagnosticDetail
+                            : $"NightCodeForge Web exited before becoming ready. {readiness.DiagnosticDetail ?? "Inspect logs/ for startup errors."}".Trim();
                 }
                 else
                 {
-                    StatusMessage = $"Could not locate NightCodeForge launcher in '{InstallDirectory}'.";
+                    StatusMessage =
+                        $"NightCodeForge Web did not become ready at {baseUrl}. {readiness.DiagnosticDetail ?? "Inspect logs/ for startup errors."}".Trim();
                 }
             });
         }
@@ -424,6 +459,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         catch (Exception ex)
         {
             _dispatcher.Post(() => StatusMessage = $"Failed to start server: {ex.Message}");
+        }
+        finally
+        {
+            _dispatcher.Post(() => IsBusy = false);
         }
     }
 

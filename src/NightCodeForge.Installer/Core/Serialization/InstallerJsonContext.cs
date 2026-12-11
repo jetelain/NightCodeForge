@@ -42,6 +42,11 @@ public sealed record HandoffStateDto(
     [property: JsonPropertyName("targetPeerLabel")] string? TargetPeerLabel,
     [property: JsonPropertyName("sourceMachineName")] string? SourceMachineName);
 
+public sealed record HandoffHealthProbeDto(
+    [property: JsonPropertyName("ready")] bool Ready,
+    [property: JsonPropertyName("ownershipState")] string? OwnershipState,
+    [property: JsonPropertyName("bootId")] string? BootId);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
@@ -53,6 +58,7 @@ public sealed record HandoffStateDto(
 [JsonSerializable(typeof(RouterInfoProbeDto))]
 [JsonSerializable(typeof(RouterRecommendationsDto))]
 [JsonSerializable(typeof(HandoffStateDto))]
+[JsonSerializable(typeof(HandoffHealthProbeDto))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(JsonArray))]
 [JsonSerializable(typeof(JsonNode))]

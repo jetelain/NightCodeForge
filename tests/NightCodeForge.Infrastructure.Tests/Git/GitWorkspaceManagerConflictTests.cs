@@ -87,14 +87,14 @@ public class GitWorkspaceManagerConflictTests : IDisposable
     public async Task ValidateGitVersionAsync_UnparsableOutput_ThrowsInsteadOfSilentlyPassing()
     {
         var manager = CreateManagerWithGitVersionOutput("garbage output");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ValidateGitVersionAsync());
+        await Assert.ThrowsAsync<GitPrerequisiteException>(() => manager.ValidateGitVersionAsync());
     }
 
     [Fact]
     public async Task ValidateGitVersionAsync_OldGit_Throws()
     {
         var manager = CreateManagerWithGitVersionOutput("git version 2.30.1");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.ValidateGitVersionAsync());
+        await Assert.ThrowsAsync<GitPrerequisiteException>(() => manager.ValidateGitVersionAsync());
     }
 
 

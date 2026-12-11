@@ -247,6 +247,13 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
                 ".NET 10 SDK is installed on Windows host.",
                 "Host .NET 10 SDK provisioning skipped by options.");
             AddPlannedStep(
+                ProvisioningStepNames.Git,
+                "Git for Windows",
+                options.ProvisionHostGit,
+                markSatisfiedImmediately,
+                "Git for Windows is installed on Windows host.",
+                "Git for Windows provisioning skipped by options.");
+            AddPlannedStep(
                 ProvisioningStepNames.SubsystemToolchain,
                 $"WSL2 Toolchain ({distroLabel})",
                 options.ProvisionLinuxOrWslToolchain,
@@ -368,6 +375,11 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
             }
 
             if (options.ProvisionHostDotNet && !probe.HostDotNet10Installed)
+            {
+                return false;
+            }
+
+            if (options.ProvisionHostGit && !probe.HostGitInstalled)
             {
                 return false;
             }
