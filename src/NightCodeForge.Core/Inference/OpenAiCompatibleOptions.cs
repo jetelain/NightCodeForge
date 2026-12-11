@@ -21,7 +21,7 @@ public class OpenAiAllowedModel
     /// <summary>
     /// Safe context window in tokens, used directly to size Crucible in-loop compaction.
     /// </summary>
-    public int ContextWindowTokens { get; set; } = 131072;
+    public int ContextWindowTokens { get; set; } = LlmProviderOptions.DefaultContextWindowTokens;
 
     /// <summary>
     /// Indicates whether the model supports chain-of-thought or reasoning parameters (e.g. OpenAI o1/o3-mini, DeepSeek-R1).
@@ -81,7 +81,7 @@ public class OpenAiCompatibleOptions
 
     /// <summary>
     /// Default context window tokens used for discovered models if the endpoint returns model IDs
-    /// without context_length metadata and no manual override is configured (default: 131,072).
+    /// without context_length metadata and no manual override is configured (default: 32,768).
     /// </summary>
-    public int DefaultDiscoveredContextTokens { get; set; } = 131072;
+    public int DefaultDiscoveredContextTokens { get; set; } = LlmProviderOptions.DefaultContextWindowTokens;
 }

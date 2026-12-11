@@ -534,15 +534,39 @@ public class DomainEntitiesTests
     }
 
     [Fact]
-    public void CreateStandardGlobalProfiles_NullDefaultModelId_UsesKnownDefaultBaseline()
+    public void CreateStandardGlobalProfiles_NullDefaultModelId_LeavesModelNameEmptyWithoutSyntheticFallback()
     {
-        Assert.Equal("Qwen4-35B-A3B:latest", KnownDefaultModels.DefaultBaseline);
-
         var options = new DefaultLlmProviderOptions(DefaultModelId: null);
         var profiles = AgentProfile.CreateStandardGlobalProfiles(options);
 
         Assert.Equal(5, profiles.Count);
-        Assert.All(profiles, p => Assert.Equal("Qwen4-35B-A3B:latest", p.ModelName));
+        Assert.All(profiles, p => Assert.Equal(string.Empty, p.ModelName));
+    }
+
+    [Theory]
+    [InlineData("xa-a-a", "a-a", true)]
+    [InlineData("gpt-5.2", "gpt-5", true)]
+    [InlineData("gpt-50", "gpt-5", false)]
+    public void ReasoningModelClassifier_IsTokenMatch_HandlesOverlappingNonBoundaryPrefixes(string text, string token, bool expected)
+    {
+        Assert.Equal(expected, NightCodeForge.Core.Inference.ReasoningModelClassifier.IsTokenMatch(text, token));
+    }
+
+    [Theory]
+    [InlineData("o1-mini", true)]
+    [InlineData("o3-mini", true)]
+    [InlineData("o4-mini", true)]
+    [InlineData("openai/o4-mini", true)]
+    [InlineData("gpt-5", true)]
+    [InlineData("gpt-5.2-mini", true)]
+    [InlineData("deepseek-r1:32b", false)]
+    [InlineData("qwq:32b", false)]
+    [InlineData("qwen3:32b-thinking", false)]
+    [InlineData("gpt-4o", false)]
+    [InlineData("scenario4", false)]
+    public void ReasoningModelClassifier_IsTemperatureRestrictedModelName_OnlyFlagsOpenAiStrictReasoningFamilies(string modelId, bool expected)
+    {
+        Assert.Equal(expected, NightCodeForge.Core.Inference.ReasoningModelClassifier.IsTemperatureRestrictedModelName(modelId));
     }
 }
 

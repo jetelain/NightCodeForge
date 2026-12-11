@@ -201,6 +201,24 @@ public class Step125BTaskDifficultyTests : IDisposable
     }
 
     [Fact]
+    public void CreateStandardGlobalProfiles_WhenExpertHarnessIsAcpAndModelUnset_LeavesExpertModelEmptyWithoutSpeculativeFallback()
+    {
+        var options = new DefaultLlmProviderOptions(
+            DefaultModelId: "gpt-4o",
+            ExpertHarnessId: StandardHarnessIds.Acp,
+            ExpertModelId: null);
+
+        var profiles = AgentProfile.CreateStandardGlobalProfiles(options);
+        var impl = profiles.Single(p => p.Id == StandardStageIds.Implementation);
+
+        Assert.NotNull(impl.DifficultyOverrides);
+        var expert = impl.DifficultyOverrides![TaskDifficulty.Expert];
+        Assert.Equal(StandardHarnessIds.Acp, expert.HarnessId);
+        Assert.Equal(string.Empty, expert.ModelName);
+        Assert.NotEqual("gemini-4-argon", expert.ModelName);
+    }
+
+    [Fact]
     public void ResolveForDifficulty_UsesStrictlySelfContainedInheritanceChain_WithoutCrossRoleFallback()
     {
         var implWithoutDifficult = new AgentProfile

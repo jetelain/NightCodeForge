@@ -236,7 +236,7 @@ public static class ShowcaseOverlayGenerator
             return stageModel;
         }
 
-        return KnownDefaultModels.DefaultBaseline;
+        return ShowcaseFixtureDefaults.FallbackModelId;
     }
 
     private static string ResolvePrimaryHardwareTarget(ShowcaseGatewayOverlay gateway)

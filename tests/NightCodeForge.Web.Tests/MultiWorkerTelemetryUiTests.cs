@@ -9,6 +9,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Configuration;
+using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Web.Components.Monitoring;
 using NightCodeForge.Web.Components.Settings;
 using NightCodeForge.Web.Services;
@@ -335,6 +336,7 @@ public class MultiWorkerTelemetryUiTests : BunitContext
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(catalogMock.Object);
         Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
+        Services.AddSingleton<IOpenAiModelAllowlistCache>(new OpenAiModelAllowlistCache());
         Services.AddSingleton(configWriterMock.Object);
         Services.AddSingleton<IOptions<LlmProviderOptions>>(Options.Create(initialOptions));
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());

@@ -27,7 +27,6 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
 
     public static readonly IReadOnlyList<AcpModelOption> DefaultAntigravityModels =
     [
-        new("gemini-4-argon", "Gemini 4 Argon", DefaultThoughtLevels),
         new("gemini-3.8-flash", "Gemini 3.8 Flash", DefaultThoughtLevels),
         new("claude-opus-5-5", "Claude Opus 5.5", DefaultThoughtLevels),
         new("claude-sonnet-5-5", "Claude Sonnet 5.5", DefaultThoughtLevels),
@@ -656,7 +655,6 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
 
     private static string FormatModelDisplayName(string modelId) => modelId switch
     {
-        "gemini-4-argon" => "Gemini 4 Argon",
         "gemini-3.8-flash" => "Gemini 3.8 Flash",
         "claude-opus-5-5" => "Claude Opus 5.5",
         "claude-sonnet-5-5" => "Claude Sonnet 5.5",

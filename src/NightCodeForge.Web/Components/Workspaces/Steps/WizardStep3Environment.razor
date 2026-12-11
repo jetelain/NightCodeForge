@@ -170,7 +170,7 @@
                     <input id="dedicated-model-select" 
                            type="text" 
                            class="forge-input font-mono" 
-                           placeholder="@($"e.g. {KnownDefaultModels.DefaultBaseline}")" 
+                           placeholder="Enter model ID" 
                            @bind="Model.DedicatedModelName" />
                 }
                 <span class="form-hint">All 5 standard pipeline profiles will be customized with this model.</span>
@@ -208,8 +208,9 @@
             }
         }
 
-        var defaultModel = Configuration["LlmProvider:DefaultModelId"] ?? Configuration["LlmProvider:ModelId"] ?? KnownDefaultModels.DefaultBaseline;
-        if (string.IsNullOrWhiteSpace(Model.DedicatedModelName))
+        var configuredModel = Configuration["LlmProvider:DefaultModelId"] ?? Configuration["LlmProvider:ModelId"];
+        var defaultModel = !string.IsNullOrWhiteSpace(configuredModel) ? configuredModel.Trim() : string.Empty;
+        if (string.IsNullOrWhiteSpace(Model.DedicatedModelName) && !string.IsNullOrWhiteSpace(defaultModel))
         {
             Model.DedicatedModelName = defaultModel;
         }
@@ -226,7 +227,11 @@
         catch (Exception)
         {
             // Non-fatal probe failure: LLM provider is offline or unreachable, fallback to configured model
-            _availableModels = new List<AvailableModelInfo> { new(Model.DedicatedModelName ?? defaultModel, Model.DedicatedModelName ?? defaultModel) };
+            var fallbackModel = !string.IsNullOrWhiteSpace(Model.DedicatedModelName) ? Model.DedicatedModelName : defaultModel;
+            if (!string.IsNullOrWhiteSpace(fallbackModel))
+            {
+                _availableModels = new List<AvailableModelInfo> { new(fallbackModel, fallbackModel) };
+            }
         }
     }
 

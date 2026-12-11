@@ -33,6 +33,7 @@ public class AcpHarnessCatalogServiceTests
         Assert.False(status.IsAuthenticated);
         Assert.Null(status.DetectedExecutablePath);
         Assert.NotEmpty(status.AvailableModels);
+        Assert.DoesNotContain(status.AvailableModels, m => string.Equals(m.ModelId, "gemini-4-argon", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

@@ -332,7 +332,8 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         progress?.Report("Configuring agent profiles...");
         try
         {
-            var defaultModel = _configuration["LlmProvider:DefaultModelId"] ?? _configuration["LlmProvider:ModelId"] ?? KnownDefaultModels.DefaultBaseline;
+            var configuredModel = _configuration["LlmProvider:DefaultModelId"] ?? _configuration["LlmProvider:ModelId"];
+            var defaultModel = !string.IsNullOrWhiteSpace(configuredModel) ? configuredModel.Trim() : string.Empty;
 
             if (model.UseDedicatedAgentProfiles)
             {

@@ -219,6 +219,7 @@ public partial class TranscriptBrowserService : ITranscriptBrowserService
                 ? OllamaRoutingTarget.Cloud
                 : OllamaRoutingTarget.Auto; // Dynamic routing across on-premise targets (Host GPU or LAN Server)
 
+            await _chatClientFactory.EnsureModelCatalogWarmedAsync(cancellationToken).ConfigureAwait(false);
             var client = _chatClientFactory.CreateClient(null, target);
             if (client != null)
             {

@@ -3,6 +3,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
@@ -61,7 +62,9 @@ public static class OllamaChatClientFactory
             };
         var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : (!string.IsNullOrWhiteSpace(options.DefaultModelId) ? options.DefaultModelId.Trim() : KnownDefaultModels.DefaultBaseline);
+            : (!string.IsNullOrWhiteSpace(options.DefaultModelId)
+                ? options.DefaultModelId.Trim()
+                : throw new ModelNotConfiguredException(options.ProviderType));
 
         var retryHandler = operationsControlService != null
             ? new TransientHttpErrorRetryHandler(innerHandler, logger, timeProvider, effectiveRetryOptions, operationsControlService)

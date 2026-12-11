@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -7,6 +8,8 @@ using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Optimizations;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Agents.Tests;
@@ -268,5 +271,287 @@ public class HarnessAgentFactoryTests
         var strategy = Assert.IsType<PiStyleCrucibleCompactionStrategy>(setup.Options.CompactionStrategy);
         Assert.Equal(CrucibleCompactionOptions.DefaultReserveTokens, strategy.Options.ReserveTokens);
         Assert.Equal(65536 - CrucibleCompactionOptions.DefaultReserveTokens, strategy.Options.TriggerThresholdTokens);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WarmsOpenAiAllowlistBeforeCreateClient_PreventingModelNotAllowedException()
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = "openai/gpt-4o",
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        });
+
+        var cache = new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache();
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock.Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var models = new List<AvailableModelInfo>
+                {
+                    new("openai/gpt-4o", "GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible)
+                };
+                cache.SetDiscoveredModels(models);
+                return models;
+            });
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => catalogMock.Object);
+        using var sp = services.BuildServiceProvider();
+
+        var coordinator = new OpenAiAllowlistWarmupCoordinator(
+            options,
+            cache,
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
+
+        using var chatClientFactory = new OpenAiCompatibleChatClientFactory(
+            options,
+            NullLoggerFactory.Instance,
+            new Mock<IOperationsTelemetryService>().Object,
+            new Mock<IOperationsControlService>().Object,
+            TimeProvider.System,
+            Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),
+            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(),
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new OpenAiChatClientDependencies(
+                cache,
+                new OpenAiDefaultModelSelector(),
+                Mock.Of<IApiKeySecretStore>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                coordinator));
+
+        var factory = new HarnessAgentFactory(
+            chatClientFactory,
+            new NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService(
+                new HttpClient(),
+                options,
+                cache,
+                new OpenAiDefaultModelSelector(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance),
+            new OpenAiCapabilityResolver(options, cache, EmptyLlmContextWindowCache.Instance),
+            new Mock<IGlobalOptimizationSettingsService>().Object,
+            options,
+            NullLogger<HarnessAgentFactory>.Instance);
+
+        var setup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "ideation", ModelName = "openai/gpt-4o" }),
+            CancellationToken.None);
+
+        Assert.Equal("openai/gpt-4o", setup.EffectiveModelId);
+        catalogMock.Verify(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("o1-mini", false)]
+    [InlineData("o3-mini", false)]
+    [InlineData("o4-mini", false)]
+    [InlineData("openai/o4-mini", false)]
+    [InlineData("gpt-5", false)]
+    [InlineData("gpt-5-mini", false)]
+    [InlineData("deepseek-reasoner", false)]
+    [InlineData("gpt-4o", true)]
+    [InlineData("gpt-4.1", true)]
+    [InlineData("scenario4", true)]
+    public async Task CreateAsync_OpenAiCapabilityResolver_SuppressesBothDefaultAndExplicitTemperatureOnReasoningModels(
+        string modelId,
+        bool shouldAllowTemperature)
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = modelId
+        });
+
+        var factory = new HarnessAgentFactory(
+            new TestCrucibleHarnessBuilder.TestSingleChatClientFactory(new Mock<IChatClient>().Object),
+            Mock.Of<ILlmGatewayService>(),
+            new OpenAiCapabilityResolver(options, new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache(), EmptyLlmContextWindowCache.Instance),
+            new Mock<IGlobalOptimizationSettingsService>().Object,
+            options,
+            NullLogger<HarnessAgentFactory>.Instance);
+
+        // Case 1: Ideation DefaultTemperature
+        var ideationSetup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "ideation", ModelName = modelId, ContextWindowTokens = 32768 }, temperature: 0.25f),
+            CancellationToken.None);
+
+        // Case 2: Explicit AgentProfile.Temperature
+        var profileTempSetup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "task-review", ModelName = modelId, Temperature = 0.6, ContextWindowTokens = 32768 }),
+            CancellationToken.None);
+
+        if (shouldAllowTemperature)
+        {
+            Assert.Equal(0.25f, ideationSetup.Options.ChatOptions!.Temperature);
+            Assert.Equal(0.6f, profileTempSetup.Options.ChatOptions!.Temperature);
+        }
+        else
+        {
+            Assert.Null(ideationSetup.Options.ChatOptions!.Temperature);
+            Assert.Null(profileTempSetup.Options.ChatOptions!.Temperature);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveVisionCapabilityAsync_WhenAutoSelectWithEmptyCache_WarmsCatalogAndResolvesDiscoveredModelVision()
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = null,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        });
+
+        var cache = new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache();
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock.Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var models = new List<AvailableModelInfo>
+                {
+                    new("openai/gpt-4o", "GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible, SupportsVision: true)
+                };
+                cache.SetDiscoveredModels(models);
+                return models;
+            });
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => catalogMock.Object);
+        using var sp = services.BuildServiceProvider();
+
+        var coordinator = new OpenAiAllowlistWarmupCoordinator(
+            options,
+            cache,
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
+
+        using var chatClientFactory = new OpenAiCompatibleChatClientFactory(
+            options,
+            NullLoggerFactory.Instance,
+            new Mock<IOperationsTelemetryService>().Object,
+            new Mock<IOperationsControlService>().Object,
+            TimeProvider.System,
+            Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),
+            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(),
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new OpenAiChatClientDependencies(
+                cache,
+                new OpenAiDefaultModelSelector(),
+                Mock.Of<IApiKeySecretStore>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                coordinator));
+
+        var gateway = new NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService(
+            new HttpClient(),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+            NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
+
+        var factory = new HarnessAgentFactory(
+            chatClientFactory,
+            gateway,
+            new OpenAiCapabilityResolver(options, cache, EmptyLlmContextWindowCache.Instance),
+            new Mock<IGlobalOptimizationSettingsService>().Object,
+            options,
+            NullLogger<HarnessAgentFactory>.Instance);
+
+        var supportsVision = await factory.ResolveVisionCapabilityAsync(new AgentProfile { Id = "ideation", ModelName = "" });
+
+        Assert.True(supportsVision);
+        catalogMock.Verify(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ResolveVisionCapabilityAsync_WhenAutoSelectAndNoModelsDiscovered_ReturnsFalseWithoutThrowing()
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = null,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        });
+
+        var cache = new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => Mock.Of<ILlmModelCatalogService>());
+        using var sp = services.BuildServiceProvider();
+
+        var coordinator = new OpenAiAllowlistWarmupCoordinator(
+            options,
+            cache,
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
+
+        using var chatClientFactory = new OpenAiCompatibleChatClientFactory(
+            options,
+            NullLoggerFactory.Instance,
+            new Mock<IOperationsTelemetryService>().Object,
+            new Mock<IOperationsControlService>().Object,
+            TimeProvider.System,
+            Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),
+            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(),
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new OpenAiChatClientDependencies(
+                cache,
+                new OpenAiDefaultModelSelector(),
+                Mock.Of<IApiKeySecretStore>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                coordinator));
+
+        var factory = new HarnessAgentFactory(
+            chatClientFactory,
+            Mock.Of<ILlmGatewayService>(),
+            new OpenAiCapabilityResolver(options, cache, EmptyLlmContextWindowCache.Instance),
+            new Mock<IGlobalOptimizationSettingsService>().Object,
+            options,
+            NullLogger<HarnessAgentFactory>.Instance);
+
+        var supportsVision = await factory.ResolveVisionCapabilityAsync(new AgentProfile { Id = "ideation", ModelName = "" });
+
+        Assert.False(supportsVision);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenAutoSelect_PropagatesDiscoveredEffectiveModelToCompactionStrategy()
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = null,
+            ModelProfiles = new Dictionary<string, ModelCapabilityProfile>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["auto-selected-model"] = new() { ContextWindowTokens = 64000 }
+            }
+        });
+
+        var clientMock = new Mock<IChatClient>();
+        clientMock.Setup(c => c.GetService(typeof(ChatClientMetadata), null))
+            .Returns(new ChatClientMetadata("OpenAI", null, "auto-selected-model"));
+
+        var factory = new HarnessAgentFactory(
+            new TestCrucibleHarnessBuilder.TestSingleChatClientFactory(clientMock.Object),
+            Mock.Of<ILlmGatewayService>(),
+            new OpenAiCapabilityResolver(options, new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache(), EmptyLlmContextWindowCache.Instance),
+            new Mock<IGlobalOptimizationSettingsService>().Object,
+            options,
+            NullLogger<HarnessAgentFactory>.Instance);
+
+        var setup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "ideation", ModelName = string.Empty }),
+            CancellationToken.None);
+
+        var piStrategy = Assert.IsType<PiStyleCrucibleCompactionStrategy>(setup.Options.CompactionStrategy);
+        Assert.Equal("auto-selected-model", setup.EffectiveModelId);
+        Assert.Equal("auto-selected-model", piStrategy.Options.SummarizerModelId);
+        Assert.Equal(64000, piStrategy.Options.ContextWindowTokens);
+        Assert.Equal("ModelCapabilityProfile", piStrategy.Options.ResolutionSource);
     }
 }

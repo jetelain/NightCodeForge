@@ -98,6 +98,20 @@ public static class TransientErrorDetector
         "chat prompt error"
     ];
 
+    private static readonly string[] NonRetryableQuotaOrBillingMarkers =
+    [
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "credit_balance",
+        "credit balance",
+        "account_deactivated",
+        "quota_exceeded",
+        "exceeded your current quota",
+        "insufficient credits",
+        "billing_not_active",
+        "out of credits"
+    ];
+
     /// <summary>
     /// Checks whether an HTTP status code represents a transient server or rate limiting condition.
     /// HTTP 500 is included because Ollama reports many transient conditions (memory pressure, model load, runner crash) as 500.
@@ -144,6 +158,28 @@ public static class TransientErrorDetector
         }
 
         return responseBody.Contains("\"loadAccepted\"", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Checks whether an HTTP 429 response body represents a non-transient quota exhaustion or billing error
+    /// that will not succeed on short-term retry backoff.
+    /// </summary>
+    public static bool IsNonRetryableQuotaOrBillingError(HttpStatusCode statusCode, string? responseBody)
+    {
+        if (statusCode != HttpStatusCode.TooManyRequests || string.IsNullOrWhiteSpace(responseBody))
+        {
+            return false;
+        }
+
+        foreach (var marker in NonRetryableQuotaOrBillingMarkers)
+        {
+            if (responseBody.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

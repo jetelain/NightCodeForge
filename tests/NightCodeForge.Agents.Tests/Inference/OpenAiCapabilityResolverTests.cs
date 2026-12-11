@@ -75,19 +75,20 @@ public class OpenAiCapabilityResolverTests
     }
 
     [Fact]
-    public void BuildReasoningProperties_EmitsReasoningEffortWithoutThinkFlag()
+    public void BuildReasoningProperties_ReturnsEmptyWithoutLegacyReasoningEffortOrThinkFlag()
     {
         var options = new LlmProviderOptions { ReasoningEffort = "medium" };
         var resolver = CreateResolver(options);
 
         var props = resolver.BuildReasoningProperties("o1-preview");
 
-        Assert.Equal("medium", props["reasoning_effort"]);
+        Assert.Empty(props);
+        Assert.False(props.ContainsKey("reasoning_effort"));
         Assert.False(props.ContainsKey("think"), "OpenAI-compatible endpoints must not emit Ollama 'think' flag.");
     }
 
     [Fact]
-    public void CreateChatOptions_WithAgentProfile_PopulatesChatOptionsCorrectly()
+    public void CreateChatOptions_WithReasoningProfile_PopulatesReasoningAndSuppressesTemperature()
     {
         var options = new LlmProviderOptions { DefaultModelId = "gpt-4o" };
         var resolver = CreateResolver(options);
@@ -102,13 +103,13 @@ public class OpenAiCapabilityResolverTests
         var chatOptions = resolver.CreateChatOptions(profile);
 
         Assert.Equal("o3-mini", chatOptions.ModelId);
-        Assert.Equal(0.7f, chatOptions.Temperature);
-        Assert.Equal("high", chatOptions.AdditionalProperties?["reasoning_effort"]);
-        Assert.False(chatOptions.AdditionalProperties?.ContainsKey("think"));
+        Assert.Null(chatOptions.Temperature);
+        Assert.Equal(ReasoningEffort.High, chatOptions.Reasoning?.Effort);
+        Assert.Null(chatOptions.AdditionalProperties);
     }
 
     [Fact]
-    public void CreateChatOptions_WhenThinkingEffortNone_SuppressesReasoningProperties()
+    public void CreateChatOptions_WhenThinkingEffortNone_SuppressesReasoningOptions()
     {
         var options = new LlmProviderOptions { DefaultModelId = "gpt-4o" };
         var resolver = CreateResolver(options);
@@ -124,16 +125,16 @@ public class OpenAiCapabilityResolverTests
 
         Assert.Equal("gpt-4o", chatOptions.ModelId);
         Assert.Equal(0.5f, chatOptions.Temperature);
-        Assert.True(chatOptions.AdditionalProperties == null || !chatOptions.AdditionalProperties.ContainsKey("reasoning_effort"));
-        Assert.True(chatOptions.AdditionalProperties == null || !chatOptions.AdditionalProperties.ContainsKey("think"));
+        Assert.Null(chatOptions.Reasoning);
+        Assert.Null(chatOptions.AdditionalProperties);
     }
 
     [Theory]
-    [InlineData(ThinkingEffort.Low, "low")]
-    [InlineData(ThinkingEffort.Medium, "medium")]
-    [InlineData(ThinkingEffort.High, "high")]
-    [InlineData(ThinkingEffort.CustomBudget, "high")]
-    public void CreateChatOptions_WithVariousThinkingEfforts_MapsCorrectly(ThinkingEffort effort, string expectedReasoningEffort)
+    [InlineData(ThinkingEffort.Low, ReasoningEffort.Low)]
+    [InlineData(ThinkingEffort.Medium, ReasoningEffort.Medium)]
+    [InlineData(ThinkingEffort.High, ReasoningEffort.High)]
+    [InlineData(ThinkingEffort.CustomBudget, ReasoningEffort.High)]
+    public void CreateChatOptions_WithVariousThinkingEfforts_MapsToChatOptionsReasoningCorrectly(ThinkingEffort effort, ReasoningEffort expectedEffort)
     {
         var options = new LlmProviderOptions();
         var resolver = CreateResolver(options);
@@ -146,26 +147,40 @@ public class OpenAiCapabilityResolverTests
 
         var chatOptions = resolver.CreateChatOptions(profile);
 
-        Assert.Equal(expectedReasoningEffort, chatOptions.AdditionalProperties?["reasoning_effort"]);
-        Assert.False(chatOptions.AdditionalProperties?.ContainsKey("think"));
+        Assert.Equal(expectedEffort, chatOptions.Reasoning?.Effort);
+        Assert.Null(chatOptions.AdditionalProperties);
     }
 
     [Fact]
-    public void CreateChatOptions_WhenProfileNull_FallsBackToDefaultModel()
+    public void CreateChatOptions_WhenProfileNull_FallsBackToDefaultModelAndGatesReasoningOnCapability()
     {
-        var options = new LlmProviderOptions
+        var nonReasoningOptions = new LlmProviderOptions
         {
             DefaultModelId = "gpt-4o-mini",
             ReasoningEffort = "low"
         };
-        var resolver = CreateResolver(options);
+        var nonReasoningResolver = CreateResolver(nonReasoningOptions);
 
-        var chatOptions = resolver.CreateChatOptions(null);
+        var nonReasoningChatOptions = nonReasoningResolver.CreateChatOptions(null);
 
-        Assert.Equal("gpt-4o-mini", chatOptions.ModelId);
-        Assert.Null(chatOptions.Temperature);
-        Assert.Equal("low", chatOptions.AdditionalProperties?["reasoning_effort"]);
-        Assert.False(chatOptions.AdditionalProperties?.ContainsKey("think"));
+        Assert.Equal("gpt-4o-mini", nonReasoningChatOptions.ModelId);
+        Assert.Null(nonReasoningChatOptions.Temperature);
+        Assert.Null(nonReasoningChatOptions.Reasoning);
+        Assert.Null(nonReasoningChatOptions.AdditionalProperties);
+
+        var reasoningOptions = new LlmProviderOptions
+        {
+            DefaultModelId = "o4-mini",
+            ReasoningEffort = "low"
+        };
+        var reasoningResolver = CreateResolver(reasoningOptions);
+
+        var reasoningChatOptions = reasoningResolver.CreateChatOptions(null);
+
+        Assert.Equal("o4-mini", reasoningChatOptions.ModelId);
+        Assert.Null(reasoningChatOptions.Temperature);
+        Assert.Equal(ReasoningEffort.Low, reasoningChatOptions.Reasoning?.Effort);
+        Assert.Null(reasoningChatOptions.AdditionalProperties);
     }
 
     [Fact]
@@ -203,6 +218,81 @@ public class OpenAiCapabilityResolverTests
         Assert.Null(resolver.CreateChatOptions(new AgentProfile { ModelName = "allowed-model" }).MaxOutputTokens);
         Assert.Null(resolver.CreateChatOptions(new AgentProfile { ModelName = "profile-model" }).MaxOutputTokens);
         Assert.Null(resolver.CreateChatOptions(null, "allowed-model").MaxOutputTokens);
+    }
+
+    [Theory]
+    [InlineData("gpt-4o")]
+    [InlineData("gpt-4.1")]
+    [InlineData("deepseek-chat")]
+    [InlineData("scenario4")]
+    public void CreateChatOptions_NonReasoningModels_DoNotEmitReasoningAndPreserveTemperature(string modelId)
+    {
+        var options = new LlmProviderOptions { DefaultModelId = modelId };
+        var resolver = CreateResolver(options);
+
+        var chatOptions = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = modelId,
+            Temperature = 0.4,
+            ThinkingEffort = ThinkingEffort.High
+        });
+
+        Assert.Equal(0.4f, chatOptions.Temperature);
+        Assert.Null(chatOptions.Reasoning);
+        Assert.Null(chatOptions.AdditionalProperties);
+    }
+
+    [Fact]
+    public void CreateChatOptions_WhenCachedModelSupportsReasoning_PopulatesReasoningAndSuppressesTemperature()
+    {
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([
+            new AvailableModelInfo("custom/reasoning-alpha", "Alpha", SupportsReasoning: true),
+            new AvailableModelInfo("custom/standard-beta", "Beta", SupportsReasoning: false)
+        ]);
+
+        var options = new LlmProviderOptions { ReasoningEffort = "xhigh" };
+        var resolver = new OpenAiCapabilityResolver(Options.Create(options), cache, EmptyLlmContextWindowCache.Instance);
+
+        var reasoningOpts = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = "custom/reasoning-alpha",
+            Temperature = 0.7,
+            ThinkingEffort = ThinkingEffort.High
+        });
+        Assert.Null(reasoningOpts.Temperature);
+        Assert.Equal(ReasoningEffort.High, reasoningOpts.Reasoning?.Effort);
+
+        var nonReasoningOpts = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = "custom/standard-beta",
+            Temperature = 0.7,
+            ThinkingEffort = ThinkingEffort.High
+        });
+        Assert.Equal(0.7f, nonReasoningOpts.Temperature);
+        Assert.Null(nonReasoningOpts.Reasoning);
+    }
+
+    [Fact]
+    public void CreateChatOptions_WhenProfileExplicitlyAllowsTemperature_PreservesTemperatureEvenOnReasoningModel()
+    {
+        var options = new LlmProviderOptions();
+        options.ModelProfiles["deepseek-r1"] = new ModelCapabilityProfile
+        {
+            SupportsReasoning = true,
+            SupportsTemperature = true
+        };
+        var resolver = CreateResolver(options);
+
+        var chatOptions = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = "deepseek/deepseek-r1",
+            Temperature = 0.6,
+            ThinkingEffort = ThinkingEffort.Medium
+        });
+
+        Assert.Equal(0.6f, chatOptions.Temperature);
+        Assert.Equal(ReasoningEffort.Medium, chatOptions.Reasoning?.Effort);
     }
 }
 

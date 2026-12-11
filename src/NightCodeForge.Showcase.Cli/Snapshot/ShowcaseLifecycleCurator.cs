@@ -620,7 +620,7 @@ public static class ShowcaseLifecycleCurator
                 StageKind = nameof(WorkflowStageKind.Deterministic),
                 AgentProfileId = DefaultAgentProfileId,
                 HarnessId = StandardHarnessIds.Crucible,
-                ModelName = KnownDefaultModels.DefaultBaseline,
+                ModelName = ShowcaseFixtureDefaults.FallbackModelId,
                 StartedAt = referenceNowUtc.AddMinutes(-14),
                 CompletedAt = referenceNowUtc.AddMinutes(-12),
                 DurationMs = 18_400,
@@ -713,7 +713,7 @@ public static class ShowcaseLifecycleCurator
                 .OrderByDescending(r => r.StartedAt)
                 .Select(r => r.ModelName)
                 .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))
-              ?? KnownDefaultModels.DefaultBaseline;
+              ?? ShowcaseFixtureDefaults.FallbackModelId;
 
         // Synthesize an earlier completed TaskReview stage only when activeStageOrder is strictly past TaskReview
         if (activeStageOrder > StageOrderTaskReview &&
@@ -934,7 +934,7 @@ public static class ShowcaseLifecycleCurator
                 StageKind = nameof(WorkflowStageKind.Deterministic),
                 AgentProfileId = DefaultAgentProfileId,
                 HarnessId = StandardHarnessIds.Crucible,
-                ModelName = KnownDefaultModels.DefaultBaseline,
+                ModelName = ShowcaseFixtureDefaults.FallbackModelId,
                 StartedAt = referenceNowUtc.AddMinutes(-45),
                 CompletedAt = referenceNowUtc.AddMinutes(-43),
                 DurationMs = 24_800,
@@ -988,7 +988,7 @@ public static class ShowcaseLifecycleCurator
                 StageKind = nameof(WorkflowStageKind.Agentic),
                 AgentProfileId = DefaultAgentProfileId,
                 HarnessId = StandardHarnessIds.Crucible,
-                ModelName = KnownDefaultModels.DefaultBaseline,
+                ModelName = ShowcaseFixtureDefaults.FallbackModelId,
                 StartedAt = referenceNowUtc.AddHours(-3),
                 CompletedAt = referenceNowUtc.AddHours(-2).AddMinutes(-45),
                 DurationMs = 95_000,
@@ -1020,7 +1020,7 @@ public static class ShowcaseLifecycleCurator
                 AttemptIndex = 1,
                 AgentProfileId = DefaultAgentProfileId,
                 HarnessId = StandardHarnessIds.Crucible,
-                ModelName = KnownDefaultModels.DefaultBaseline,
+                ModelName = ShowcaseFixtureDefaults.FallbackModelId,
                 StartedAt = referenceNowUtc.AddHours(-3),
                 CompletedAt = referenceNowUtc.AddHours(-2).AddMinutes(-45),
                 Status = StageExecutionStatus.Completed,
@@ -1171,7 +1171,7 @@ public static class ShowcaseLifecycleCurator
                 AttemptIndex = 1,
                 AgentProfileId = DefaultAgentProfileId,
                 HarnessId = StandardHarnessIds.Crucible,
-                ModelName = KnownDefaultModels.DefaultBaseline,
+                ModelName = ShowcaseFixtureDefaults.FallbackModelId,
                 StartedAt = referenceNowUtc.AddMinutes(-25),
                 Status = StageExecutionStatus.Running,
                 InputTokens = 11_400,

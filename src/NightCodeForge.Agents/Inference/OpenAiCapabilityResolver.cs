@@ -1,14 +1,15 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Agents.Inference;
 
 /// <summary>
 /// Capability resolver specialized for OpenAI-compatible inference endpoints (vLLM, OpenRouter, OpenAI):
-/// Configures reasoning effort adhering strictly to the standard <c>reasoning_effort</c> parameter
-/// ("high", "medium", "low") without emitting Ollama-specific <c>think: true</c> tags.
+/// Populates <see cref="ChatOptions.Reasoning"/> strictly for reasoning-capable models (normalizing
+/// <c>xhigh</c> to <see cref="ReasoningEffort.High"/>) and suppresses unsupported <c>temperature</c> parameters.
 /// </summary>
 public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
 {
@@ -57,28 +58,67 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
         return val is "low" or "medium" or "high" ? val : "high";
     }
 
-    public AdditionalPropertiesDictionary BuildReasoningProperties(string? modelId, string? requestedEffort = null)
+    public AdditionalPropertiesDictionary BuildReasoningProperties(string? modelId, string? requestedEffort = null) =>
+        new();
+
+    public bool SupportsReasoning(string? modelId)
     {
-        return new AdditionalPropertiesDictionary
+        var effectiveModel = ResolveEffectiveModel(null, modelId);
+        if (string.IsNullOrWhiteSpace(effectiveModel))
         {
-            ["reasoning_effort"] = ResolveReasoningEffort(modelId, requestedEffort)
-        };
+            return false;
+        }
+
+        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        if (profile?.SupportsReasoning is { } profileOverride)
+        {
+            return profileOverride;
+        }
+
+        var allowedModel = _options.Value.OpenAiCompatible?.AllowedModels?
+            .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase));
+        if (allowedModel?.SupportsReasoning == true)
+        {
+            return true;
+        }
+
+        if (_allowlistCache.TryGetModel(effectiveModel, out var discovered) && discovered?.SupportsReasoning == true)
+        {
+            return true;
+        }
+
+        return ReasoningModelClassifier.IsReasoningModelName(effectiveModel);
+    }
+
+    public bool ShouldSuppressTemperature(string? modelId)
+    {
+        var effectiveModel = ResolveEffectiveModel(null, modelId);
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            return false;
+        }
+
+        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        if (profile?.SupportsTemperature is { } supportsTemperature)
+        {
+            return !supportsTemperature;
+        }
+
+        return SupportsReasoning(effectiveModel);
     }
 
     public ChatOptions CreateChatOptions(AgentProfile? profile, string? modelId = null)
     {
-        var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
-            ? modelId.Trim()
-            : (!string.IsNullOrWhiteSpace(profile?.ModelName) ? profile.ModelName.Trim() : _options.Value.DefaultModelId?.Trim());
+        var effectiveModel = ResolveEffectiveModel(profile, modelId);
 
         var chatOptions = new ChatOptions
         {
             ModelId = effectiveModel,
-            Temperature = (float?)profile?.Temperature
+            Temperature = ShouldSuppressTemperature(effectiveModel) ? null : (float?)profile?.Temperature
         };
 
-        // If profile explicitly requests ThinkingEffort.None, do not emit reasoning properties
-        if (profile?.ThinkingEffort == ThinkingEffort.None)
+        // Gate ChatOptions.Reasoning strictly on profile opt-in and model reasoning capability
+        if (profile?.ThinkingEffort == ThinkingEffort.None || !SupportsReasoning(effectiveModel))
         {
             return chatOptions;
         }
@@ -87,7 +127,11 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
             ? MapThinkingEffort(profile.ThinkingEffort)
             : null;
 
-        chatOptions.AdditionalProperties = BuildReasoningProperties(effectiveModel, requestedEffort);
+        var resolvedEffort = ResolveReasoningEffort(effectiveModel, requestedEffort);
+        chatOptions.Reasoning = new ReasoningOptions
+        {
+            Effort = MapToReasoningEffort(resolvedEffort)
+        };
         return chatOptions;
     }
 
@@ -127,6 +171,18 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
 
         return false;
     }
+
+    private string? ResolveEffectiveModel(AgentProfile? profile, string? modelId) =>
+        !string.IsNullOrWhiteSpace(modelId)
+            ? modelId.Trim()
+            : (!string.IsNullOrWhiteSpace(profile?.ModelName) ? profile.ModelName.Trim() : _options.Value.DefaultModelId?.Trim());
+
+    private static ReasoningEffort MapToReasoningEffort(string resolvedEffort) => resolvedEffort switch
+    {
+        "low" => ReasoningEffort.Low,
+        "medium" => ReasoningEffort.Medium,
+        _ => ReasoningEffort.High
+    };
 
     private static string? MapThinkingEffort(ThinkingEffort effort) => effort switch
     {

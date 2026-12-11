@@ -123,17 +123,15 @@ public static class ServiceCollectionExtensions
             case LlmProviderType.OpenAiCompatible:
                 services.TryAddSingleton<IDefaultModelSelector, OpenAiDefaultModelSelector>();
                 services.TryAddSingleton<ILlmCapabilityResolver, Inference.OpenAiCapabilityResolver>();
+                services.TryAddSingleton<Inference.IOpenAiAllowlistWarmupCoordinator, Inference.OpenAiAllowlistWarmupCoordinator>();
                 services.TryAddSingleton<Inference.OpenAiChatClientDependencies>();
                 services.TryAddSingleton<Inference.ILlmChatClientFactory, Inference.OpenAiCompatibleChatClientFactory>();
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(providerType), providerType, "Unsupported LLM provider type.");
         }
-        services.TryAddSingleton(sp =>
-        {
-            var factory = sp.GetRequiredService<Inference.ILlmChatClientFactory>();
-            return factory.CreateClient();
-        });
+        services.TryAddSingleton<IChatClient>(sp =>
+            new Inference.DeferredLlmChatClient(sp.GetRequiredService<Inference.ILlmChatClientFactory>()));
 
         return services;
     }

@@ -42,7 +42,7 @@ public class LlmProviderOptions : ILlmProviderOptions
         set => _maxConcurrentInferenceTasks = Math.Clamp(value, MinConcurrentInferenceTasks, MaxConcurrentInferenceTasksLimit);
     }
 
-    public const int DefaultContextWindowTokens = 131072;
+    public const int DefaultContextWindowTokens = 32768;
     public const double DefaultStreamIdleTimeoutMinutes = 15; // Generous mid-stream silence tolerance (minimum recommended)
 
     /// <summary>
@@ -145,7 +145,7 @@ public class LlmProviderOptions : ILlmProviderOptions
     public string? ExpertHarnessId { get; set; }
 
     /// <summary>
-    /// Optional model identifier for Expert difficulty tasks (e.g. "gemini-4-argon").
+    /// Optional model identifier for Expert difficulty tasks (e.g. an ACP catalog model or high-capability cloud model).
     /// </summary>
     public string? ExpertModelId { get; set; }
 

@@ -61,9 +61,6 @@ public interface IHarnessAgentFactory
 /// <inheritdoc />
 public sealed class HarnessAgentFactory : IHarnessAgentFactory
 {
-    private const string ReasoningModelMarkerO1 = "o1";
-    private const string ReasoningModelMarkerO3 = "o3";
-
     private readonly ILlmChatClientFactory _chatClientFactory;
     private readonly ILlmGatewayService _gatewayService;
     private readonly ILlmCapabilityResolver _capabilityResolver;
@@ -102,6 +99,15 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
             ? profile.ModelName.Trim()
             : _llmOptions.ModelId?.Trim();
 
+        bool catalogWarmed = false;
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            await _chatClientFactory.EnsureModelCatalogWarmedAsync(cancellationToken).ConfigureAwait(false);
+            catalogWarmed = true;
+
+            effectiveModel = _chatClientFactory.TryResolveEffectiveModelId(profile.ModelName)?.Trim();
+        }
+
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             return false;
@@ -125,6 +131,11 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
             }
         }
 
+        if (!catalogWarmed)
+        {
+            await _chatClientFactory.EnsureModelCatalogWarmedAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         bool discoveredVision = false;
         try
         {
@@ -143,6 +154,7 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         ArgumentNullException.ThrowIfNull(request);
         var profile = request.Profile;
 
+        await _chatClientFactory.EnsureModelCatalogWarmedAsync(cancellationToken).ConfigureAwait(false);
         var baseClient = _chatClientFactory.CreateClient(profile, request.SessionId);
         var effectiveModel = !string.IsNullOrWhiteSpace(profile.ModelName)
             ? profile.ModelName
@@ -188,12 +200,13 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
             GuidedGrammarHelper.ApplyGrammarConstraints(chatOptions, grammarFlags);
         }
 
-        if (request.DefaultTemperature.HasValue
+        if (_capabilityResolver.ShouldSuppressTemperature(effectiveModel))
+        {
+            chatOptions.Temperature = null;
+        }
+        else if (request.DefaultTemperature.HasValue
             && chatOptions.Temperature == null
-            && profile.Temperature == null
-            && (effectiveModel == null
-                || (!effectiveModel.Contains(ReasoningModelMarkerO1, StringComparison.OrdinalIgnoreCase)
-                    && !effectiveModel.Contains(ReasoningModelMarkerO3, StringComparison.OrdinalIgnoreCase))))
+            && profile.Temperature == null)
         {
             chatOptions.Temperature = request.DefaultTemperature.Value;
         }
@@ -201,10 +214,10 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         var (explicitContext, resolutionSource) = await ResolveContextWindowAsync(profile, effectiveModel, cancellationToken);
 
         var compactionStrategy = ModelCapabilityResolver.BuildCompactionStrategy(
-            profile,
-            _logger,
             _llmOptions,
-            explicitContextWindowTokens: explicitContext,
+            effectiveModel,
+            _logger,
+            explicitContextWindowTokens: explicitContext ?? profile.ContextWindowTokens,
             summarizerClient: baseClient,
             explicitResolutionSource: resolutionSource);
 

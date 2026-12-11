@@ -682,6 +682,25 @@ public class TelemetryChatClientTests
         Assert.Equal(effort, TelemetryChatClient.ResolveThinkingEffort(options));
     }
 
+    [Theory]
+    [InlineData(ReasoningEffort.None, "none")]
+    [InlineData(ReasoningEffort.Low, "low")]
+    [InlineData(ReasoningEffort.Medium, "medium")]
+    [InlineData(ReasoningEffort.High, "high")]
+    [InlineData(ReasoningEffort.ExtraHigh, "xhigh")]
+    public void ResolveThinkingEffort_WhenChatOptionsReasoningSetAndAdditionalPropertiesNull_ResolvesEffort(
+        ReasoningEffort effort,
+        string expected)
+    {
+        var options = new ChatOptions
+        {
+            AdditionalProperties = null,
+            Reasoning = new ReasoningOptions { Effort = effort }
+        };
+
+        Assert.Equal(expected, TelemetryChatClient.ResolveThinkingEffort(options));
+    }
+
     [Fact]
     public async Task GetStreamingResponseAsync_WithFunctionCallContent_IncrementsTokensAndPopulatesPreview()
     {

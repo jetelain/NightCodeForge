@@ -94,7 +94,8 @@ public class OpenAiCompatibleChatClientFactoryTests
         IOpenAiModelAllowlistCache cache,
         IApiKeySecretStore? secretStore = null,
         NightCodeForge.Core.Inference.IOpenAiCallCostCalculator? costCalculator = null,
-        NightCodeForge.Core.Inference.IOpenAiSessionUsageStore? sessionUsageStore = null) =>
+        NightCodeForge.Core.Inference.IOpenAiSessionUsageStore? sessionUsageStore = null,
+        IOpenAiAllowlistWarmupCoordinator? warmupCoordinator = null) =>
         new(
             Options.Create(options),
             NullLoggerFactory.Instance,
@@ -109,7 +110,8 @@ public class OpenAiCompatibleChatClientFactoryTests
                 new OpenAiDefaultModelSelector(),
                 secretStore ?? new FakeSecretStore(),
                 costCalculator ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
-                sessionUsageStore ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>()));
+                sessionUsageStore ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                warmupCoordinator ?? Mock.Of<IOpenAiAllowlistWarmupCoordinator>()));
 
     [Fact]
     public void CreateClient_WhenModelNotAllowed_ThrowsModelNotAllowedException()
@@ -552,5 +554,147 @@ public class OpenAiCompatibleChatClientFactoryTests
 
         Assert.Same(storeFromDi, deps.SessionUsageStore);
         Assert.IsType<OpenAiCompatibleGatewayService>(gateway);
+    }
+
+    [Fact]
+    public async Task OpenAiAllowlistWarmupCoordinator_CoalescesConcurrentWarmups_AndRetriesAfterTransientFailure()
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = "openai/gpt-4o",
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        });
+        var cache = new OpenAiModelAllowlistCache();
+
+        int callCount = 0;
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool shouldFail = true;
+
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock.Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken ct) =>
+            {
+                var attempt = Interlocked.Increment(ref callCount);
+                if (attempt == 1 && shouldFail)
+                {
+                    await gate.Task.WaitAsync(ct);
+                    throw new HttpRequestException("Simulated transient outage");
+                }
+
+                var models = new List<AvailableModelInfo>
+                {
+                    new("openai/gpt-4o", "GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible)
+                };
+                cache.SetDiscoveredModels(models);
+                return models;
+            });
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => catalogMock.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var coordinator = new OpenAiAllowlistWarmupCoordinator(
+            options,
+            cache,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
+
+        // Concurrent calls while first attempt is in flight -> only 1 catalog fetch
+        var t1 = coordinator.EnsureWarmedAsync();
+        var t2 = coordinator.EnsureWarmedAsync();
+        gate.SetResult(true);
+        await Task.WhenAll(t1, t2);
+        Assert.Equal(1, callCount);
+        Assert.Empty(cache.GetDiscoveredModels());
+
+        // Subsequent call after transient failure retries and succeeds
+        shouldFail = false;
+        await coordinator.EnsureWarmedAsync();
+        Assert.Equal(2, callCount);
+        Assert.True(cache.IsModelAllowed("openai/gpt-4o"));
+
+        // Warmed cache does not trigger another fetch
+        await coordinator.EnsureWarmedAsync();
+        Assert.Equal(2, callCount);
+    }
+
+    [Fact]
+    public void AddNightCodeForgeAgents_WithUnsetDefaultModelIdAndEmptyCache_ResolvesDeferredIChatClientWithoutCrashing()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(_telemetryMock.Object);
+        services.AddSingleton(_opsControlMock.Object);
+        services.AddSingleton<IApiKeySecretStore>(new FakeSecretStore());
+        services.Configure<LlmProviderOptions>(o =>
+        {
+            o.ProviderType = LlmProviderType.OpenAiCompatible;
+            o.DefaultModelId = null;
+            o.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        });
+
+        services.AddNightCodeForgeInference(LlmProviderType.OpenAiCompatible);
+        services.AddNightCodeForgeAgents(LlmProviderType.OpenAiCompatible);
+
+        using var provider = services.BuildServiceProvider();
+
+        // DI resolution of IChatClient succeeds without crashing on eager model validation
+        var chatClient = provider.GetRequiredService<IChatClient>();
+        Assert.IsType<DeferredLlmChatClient>(chatClient);
+
+        // Direct CreateClient without any configured/discovered model fails fast with ModelNotConfiguredException
+        var factory = provider.GetRequiredService<ILlmChatClientFactory>();
+        Assert.Throws<ModelNotConfiguredException>(() => factory.CreateClient());
+    }
+
+    [Fact]
+    public async Task DeferredLlmChatClient_GetResponseAndStreaming_WarmCatalogBeforeCreateClient_AndGetServiceIsLazy()
+    {
+        var callSequence = new List<string>();
+        var innerClientMock = new Mock<IChatClient>();
+        innerClientMock
+            .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
+        innerClientMock
+            .Setup(c => c.GetStreamingResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns(ToAsyncEnumerable(new ChatResponseUpdate(ChatRole.Assistant, "chunk")));
+
+        var factoryMock = new Mock<ILlmChatClientFactory>();
+        factoryMock.Setup(f => f.EnsureModelCatalogWarmedAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => callSequence.Add("warm"))
+            .Returns(Task.CompletedTask);
+        factoryMock.Setup(f => f.CreateClient(It.IsAny<string?>()))
+            .Callback((string? model) => callSequence.Add($"create:{model ?? "(default)"}"))
+            .Returns(innerClientMock.Object);
+
+        using var deferred = new DeferredLlmChatClient(factoryMock.Object);
+
+        Assert.Same(deferred, deferred.GetService(typeof(IChatClient)));
+        factoryMock.Verify(f => f.CreateClient(It.IsAny<string?>()), Times.Never);
+
+        var response = await deferred.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hi")],
+            new ChatOptions { ModelId = "openai/gpt-4o" });
+        Assert.Equal("ok", response.Text);
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var update in deferred.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "stream")]))
+        {
+            updates.Add(update);
+        }
+        Assert.Single(updates);
+
+        Assert.Equal(["warm", "create:openai/gpt-4o", "warm", "create:(default)"], callSequence);
+    }
+
+    private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(params ChatResponseUpdate[] updates)
+    {
+        foreach (var update in updates)
+        {
+            await Task.Yield();
+            yield return update;
+        }
     }
 }

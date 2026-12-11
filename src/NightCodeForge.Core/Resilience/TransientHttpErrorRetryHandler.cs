@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
@@ -12,6 +13,8 @@ namespace NightCodeForge.Core.Resilience;
 /// </summary>
 public class TransientHttpErrorRetryHandler : DelegatingHandler
 {
+    public const int MaxDiagnosticBodyBytes = 64 * 1024;
+
     public static readonly HttpRequestOptionsKey<Action<RetryNotificationContext>> RetryCallbackKey =
         new("NightCodeForge.Resilience.RetryCallback");
 
@@ -151,18 +154,19 @@ public class TransientHttpErrorRetryHandler : DelegatingHandler
                 {
                     if (!bodyLoaded)
                     {
-                        body = response.Content != null ? await response.Content.ReadAsStringAsync(cancellationToken) : null;
                         bodyLoaded = true;
+                        body = await ReadBoundedResponseBodyPreservingContentAsync(response, request.RequestUri, cancellationToken);
                     }
                     return body;
                 }
 
                 bool isTransientStatus = TransientErrorDetector.IsTransientStatusCode(response.StatusCode);
-                if (isTransientStatus && response.StatusCode is HttpStatusCode.InternalServerError or HttpStatusCode.ServiceUnavailable)
+                if (isTransientStatus && response.StatusCode is HttpStatusCode.InternalServerError or HttpStatusCode.ServiceUnavailable or HttpStatusCode.TooManyRequests)
                 {
                     var responseBody = await GetResponseBodyAsync();
                     if (TransientErrorDetector.IsNonRetryablePromptError(response.StatusCode, responseBody) ||
-                        TransientErrorDetector.IsNonRetryablePreloadQualificationError(response.StatusCode, responseBody))
+                        TransientErrorDetector.IsNonRetryablePreloadQualificationError(response.StatusCode, responseBody) ||
+                        TransientErrorDetector.IsNonRetryableQuotaOrBillingError(response.StatusCode, responseBody))
                     {
                         isTransientStatus = false;
                     }
@@ -557,5 +561,211 @@ public class TransientHttpErrorRetryHandler : DelegatingHandler
         }
 
         return clone;
+    }
+
+    private async Task<string?> ReadBoundedResponseBodyPreservingContentAsync(
+        HttpResponseMessage response,
+        Uri? requestUri,
+        CancellationToken cancellationToken)
+    {
+        var originalContent = response.Content;
+        if (originalContent == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var stream = await originalContent.ReadAsStreamAsync(cancellationToken);
+            var buffer = new byte[MaxDiagnosticBodyBytes + 1];
+            int totalRead = 0;
+
+            while (totalRead < buffer.Length)
+            {
+                int read = await stream.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), cancellationToken);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+            }
+
+            var diagnosticLength = Math.Min(totalRead, MaxDiagnosticBodyBytes);
+            var encoding = ResolveContentEncoding(originalContent.Headers.ContentType?.CharSet);
+            var diagnosticText = diagnosticLength > 0
+                ? encoding.GetString(buffer, 0, diagnosticLength)
+                : string.Empty;
+
+            HttpContent replacementContent;
+            if (totalRead <= MaxDiagnosticBodyBytes)
+            {
+                replacementContent = new ByteArrayContent(buffer, 0, totalRead);
+                CopyContentHeaders(originalContent, replacementContent, copyContentLength: false);
+                response.Content = replacementContent;
+                await stream.DisposeAsync().ConfigureAwait(false);
+                originalContent.Dispose();
+            }
+            else
+            {
+                replacementContent = new StreamContent(new PrefixedReadStream(buffer, totalRead, stream, originalContent));
+                CopyContentHeaders(originalContent, replacementContent, copyContentLength: true);
+                response.Content = replacementContent;
+            }
+
+            return diagnosticText;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to inspect HTTP {StatusCode} diagnostic response body for {Uri}.",
+                (int)response.StatusCode,
+                requestUri);
+            return null;
+        }
+    }
+
+    private static Encoding ResolveContentEncoding(string? charSet)
+    {
+        if (string.IsNullOrWhiteSpace(charSet))
+        {
+            return Encoding.UTF8;
+        }
+
+        var trimmed = charSet.Trim().Trim('"');
+        try
+        {
+            return Encoding.GetEncoding(trimmed);
+        }
+        catch (ArgumentException)
+        {
+            // Justification: Unknown or malformed Content-Type charset values safely fall back to UTF-8 for error diagnostics.
+            return Encoding.UTF8;
+        }
+    }
+
+    private static void CopyContentHeaders(HttpContent source, HttpContent destination, bool copyContentLength)
+    {
+        foreach (var (name, values) in source.Headers)
+        {
+            if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            destination.Headers.TryAddWithoutValidation(name, values);
+        }
+
+        if (copyContentLength && source.Headers.ContentLength.HasValue)
+        {
+            destination.Headers.ContentLength = source.Headers.ContentLength.Value;
+        }
+    }
+
+    private sealed class PrefixedReadStream : Stream
+    {
+        private readonly byte[] _prefix;
+        private readonly int _prefixLength;
+        private readonly Stream _innerStream;
+        private readonly IDisposable? _ownerContent;
+        private int _prefixOffset;
+        private bool _disposed;
+
+        public PrefixedReadStream(byte[] prefix, int prefixLength, Stream innerStream, IDisposable? ownerContent = null)
+        {
+            _prefix = prefix;
+            _prefixLength = prefixLength;
+            _innerStream = innerStream;
+            _ownerContent = ownerContent;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_prefixOffset < _prefixLength)
+            {
+                if (buffer.IsEmpty)
+                {
+                    return 0;
+                }
+
+                int toCopy = Math.Min(buffer.Length, _prefixLength - _prefixOffset);
+                _prefix.AsSpan(_prefixOffset, toCopy).CopyTo(buffer);
+                _prefixOffset += toCopy;
+                return toCopy;
+            }
+
+            return _innerStream.Read(buffer);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_prefixOffset < _prefixLength)
+            {
+                if (buffer.IsEmpty)
+                {
+                    return ValueTask.FromResult(0);
+                }
+
+                int toCopy = Math.Min(buffer.Length, _prefixLength - _prefixOffset);
+                _prefix.AsMemory(_prefixOffset, toCopy).CopyTo(buffer);
+                _prefixOffset += toCopy;
+                return ValueTask.FromResult(toCopy);
+            }
+
+            return _innerStream.ReadAsync(buffer, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                if (disposing)
+                {
+                    _innerStream.Dispose();
+                    _ownerContent?.Dispose();
+                }
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                await _innerStream.DisposeAsync().ConfigureAwait(false);
+                _ownerContent?.Dispose();
+            }
+
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

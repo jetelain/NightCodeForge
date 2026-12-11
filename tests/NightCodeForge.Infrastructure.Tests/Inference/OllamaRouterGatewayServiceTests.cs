@@ -592,18 +592,18 @@ public class OllamaRouterGatewayServiceTests
         Assert.Equal("qwen3.6:35b-a3b", mappedJuniorOnly.DefaultModelId);
         Assert.Equal(LlmProviderOptions.DefaultContextWindowTokens, mappedJuniorOnly.ContextWindowTokens);
 
-        // Context floor: software_architect < 131072 floors to 131072; missing senior_developer uses junior_developer; missing software_architect uses agentic_chat
+        // Context floor: software_architect < DefaultContextWindowTokens floors to DefaultContextWindowTokens; missing senior_developer uses junior_developer; missing software_architect uses agentic_chat
         var smallArchitectDto = new RouterRecommendationsDto(
             DateTimeOffset.UtcNow,
             new Dictionary<string, RouterRoleRecommendationDto>
             {
-                ["software_architect"] = new("software_architect", "arch-64k", 65536, null, [])
+                ["software_architect"] = new("software_architect", "arch-16k", 16384, null, [])
             });
         var mappedSmallArch = OllamaRouterRecommendationMapper.Map(smallArchitectDto);
-        Assert.Equal("arch-64k", mappedSmallArch.ArchitectModelId);
-        Assert.Equal("arch-64k", mappedSmallArch.DefaultModelId);
+        Assert.Equal("arch-16k", mappedSmallArch.ArchitectModelId);
+        Assert.Equal("arch-16k", mappedSmallArch.DefaultModelId);
         Assert.Null(mappedSmallArch.CoderModelId);
-        Assert.Equal(131072, mappedSmallArch.ContextWindowTokens);
+        Assert.Equal(LlmProviderOptions.DefaultContextWindowTokens, mappedSmallArch.ContextWindowTokens);
 
         // Basic-only / empty matrix has no usable recommendations and ApplyToOptions fails fast
         var basicOnlyDto = new RouterRecommendationsDto(

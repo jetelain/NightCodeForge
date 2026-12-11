@@ -154,7 +154,7 @@ public class ModelCapabilityResolverTests
             NullLogger.Instance);
 
         Assert.Equal(LlmProviderOptions.DefaultContextWindowTokens, strategy.Options.ContextWindowTokens);
-        Assert.Equal("Default (128k fallback)", strategy.Options.ResolutionSource);
+        Assert.Equal("Default (32k fallback)", strategy.Options.ResolutionSource);
     }
 
     [Fact]

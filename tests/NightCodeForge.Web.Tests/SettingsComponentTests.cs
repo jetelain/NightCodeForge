@@ -16,6 +16,7 @@ using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Data.Repositories;
+using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Web.Components.Pages;
 using NightCodeForge.Web.Components.Settings;
 using NightCodeForge.Web.Components.Workspaces;
@@ -49,6 +50,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     private readonly Mock<IOptionsMonitor<TailscaleOptions>> _tailscaleOptionsMonitor;
     private readonly MockAcpHarnessCatalogService _acpCatalogService;
     private readonly FakeApiKeySecretStore _secretStore;
+    private readonly OpenAiModelAllowlistCache _allowlistCache;
     private readonly Dictionary<string, string?> _fakeEnvVars = new(StringComparer.Ordinal);
     private readonly ApiKeySettingsUiService _apiKeyUiService;
 
@@ -86,6 +88,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         _tailscaleOptionsMonitor = new Mock<IOptionsMonitor<TailscaleOptions>>();
         _acpCatalogService = new MockAcpHarnessCatalogService();
         _secretStore = new FakeApiKeySecretStore();
+        _allowlistCache = new OpenAiModelAllowlistCache();
         _apiKeyUiService = new ApiKeySettingsUiService(
             _secretStore,
             name => _fakeEnvVars.TryGetValue(name, out var val) ? val : null);
@@ -112,6 +115,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<NightCodeForge.Agents.Tools.IWebSearchService>(_webSearchService);
         Services.AddSingleton<ILlmModelCatalogService>(_catalogService);
         Services.AddSingleton<IOpenAiEndpointProbeService>(_openAiProbeService);
+        Services.AddSingleton<IOpenAiModelAllowlistCache>(_allowlistCache);
         Services.AddSingleton<IAcpHarnessCatalogService>(_acpCatalogService);
         Services.AddSingleton<IHostSdkDiscoveryService>(_sdkService);
         Services.AddSingleton<ILlmGatewayService>(_gatewayService);
@@ -1485,6 +1489,176 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.Equal(0.30m, saved.CachedInputCostPerMillion);
     }
 
+    [Fact]
+    public void OllamaRouterGatewayCard_TestAndSave_PopulatesAllowlistCacheOnlyForMatchingActiveOpenAiEndpoint()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels:
+            [
+                new AvailableModelInfo("openai/gpt-4o", "GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible, SupportsVision: true)
+            ]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        // 1. Active matching OpenAiCompatible endpoint -> cache populated on probe
+        Assert.True(_allowlistCache.IsModelAllowed("openai/gpt-4o"));
+
+        // 2. Unsaved draft probe against a different endpoint -> must NOT overwrite live cache
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels:
+            [
+                new AvailableModelInfo("draft-endpoint/model", "Draft Model", 32768, ProviderType: LlmProviderType.OpenAiCompatible)
+            ]);
+
+        cut.Find("#openai-endpoint-input").Input("https://other-provider.example.com/v1");
+        cut.Find("#btn-test-connection").Click();
+
+        Assert.True(_allowlistCache.IsModelAllowed("openai/gpt-4o"));
+        Assert.False(_allowlistCache.IsModelAllowed("draft-endpoint/model"));
+
+        // 3. Matching endpoint (with trailing slash) + Save Settings -> refreshes live cache
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels:
+            [
+                new AvailableModelInfo("deepseek/deepseek-reasoner", "DeepSeek Reasoner", 65536, ProviderType: LlmProviderType.OpenAiCompatible, SupportsReasoning: true)
+            ]);
+
+        cut.Find("#openai-endpoint-input").Input("https://openrouter.ai/api/v1/");
+        cut.Find("#btn-save-settings").Click();
+
+        Assert.True(_allowlistCache.IsModelAllowed("deepseek/deepseek-reasoner"));
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_TestConnection_WhenActiveProviderIsOllamaRouter_DoesNotMutateOpenAiAllowlistCache()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            IsSuccess: true,
+            IsDiscoveryImplemented: true,
+            DiscoveredCount: 1,
+            VerifiedModels:
+            [
+                new AvailableModelInfo("openai/gpt-4o", "GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible)
+            ]);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        var radioInputs = cut.FindAll("input[name=providerOption]");
+        radioInputs[2].Change(new ChangeEventArgs { Value = "OpenAiCompatible" });
+
+        cut.Find("#btn-test-connection").Click();
+
+        Assert.Empty(_allowlistCache.GetDiscoveredModels());
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_TestConnection_WithUnsavedDraftAllowedModels_DoesNotRestrictLiveDynamicCacheUntilSaved()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _llmOptions.OpenAiCompatible.AllowedModels = [];
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        _allowlistCache.SetDiscoveredModels(
+        [
+            new AvailableModelInfo("openai/gpt-4o", "GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible),
+            new AvailableModelInfo("anthropic/claude-sonnet-4", "Claude Sonnet 4", 200000, ProviderType: LlmProviderType.OpenAiCompatible)
+        ]);
+
+        _openAiProbeService.Handler = (req, _) =>
+        {
+            var models = req.AllowedModels?.Count > 0
+                ? req.AllowedModels.Select(m => new AvailableModelInfo(m.ModelId, m.DisplayName ?? m.ModelId, m.ContextWindowTokens, ProviderType: LlmProviderType.OpenAiCompatible)).ToList()
+                : _allowlistCache.GetDiscoveredModels().ToList();
+            return Task.FromResult(new EndpointVerificationResult(true, true, models.Count, models));
+        };
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        // Add an unsaved manual model override in AllowedModelsTable without clicking Save Settings
+        cut.Find("#btn-add-allowed-model").Click();
+        cut.Find("#input-model-id").Change("draft/only-model");
+        cut.Find("#btn-save-model").Click();
+
+        cut.Find("#btn-test-connection").Click();
+
+        // Live dynamic allowlist cache must NOT be overwritten/restricted by unsaved draft AllowedModels
+        Assert.True(_allowlistCache.IsModelAllowed("openai/gpt-4o"));
+        Assert.True(_allowlistCache.IsModelAllowed("anthropic/claude-sonnet-4"));
+        Assert.False(_allowlistCache.IsModelAllowed("draft/only-model"));
+
+        // Saving applies the configured AllowedModels and refreshes the cache
+        cut.Find("#btn-save-settings").Click();
+        Assert.True(_allowlistCache.IsModelAllowed("draft/only-model"));
+    }
+
+    [Fact]
+    public async Task OllamaRouterGatewayCard_SaveSettings_CancelsInFlightTestProbe_SoStaleProbeDoesNotOverwriteSavedCache()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        var inFlightProbeStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowStaleProbeCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool firstProbeCompleted = false;
+        int callNum = 0;
+
+        _openAiProbeService.Handler = async (_, ct) =>
+        {
+            int current = Interlocked.Increment(ref callNum);
+            if (current == 1)
+            {
+                firstProbeCompleted = true;
+                return new EndpointVerificationResult(true, true, 1, [new AvailableModelInfo("initial/model", "Initial", 128000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+            }
+
+            if (current == 2)
+            {
+                inFlightProbeStarted.SetResult(true);
+                try
+                {
+                    await allowStaleProbeCompletion.Task.WaitAsync(ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return new EndpointVerificationResult(true, true, 1, [new AvailableModelInfo("stale/probe-model", "Stale", 32768, ProviderType: LlmProviderType.OpenAiCompatible)]);
+                }
+
+                return new EndpointVerificationResult(true, true, 1, [new AvailableModelInfo("stale/probe-model", "Stale", 32768, ProviderType: LlmProviderType.OpenAiCompatible)]);
+            }
+
+            return new EndpointVerificationResult(true, true, 1, [new AvailableModelInfo("saved/fresh-model", "Saved Fresh", 128000, ProviderType: LlmProviderType.OpenAiCompatible)]);
+        };
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        Assert.True(firstProbeCompleted);
+
+        var testTask = cut.InvokeAsync(() => cut.Find("#btn-test-connection").Click());
+        await inFlightProbeStarted.Task;
+
+        await cut.InvokeAsync(() => cut.Find("#btn-save-settings").Click());
+        allowStaleProbeCompletion.SetResult(true);
+        await testTask;
+
+        Assert.True(_allowlistCache.IsModelAllowed("saved/fresh-model"));
+        Assert.False(_allowlistCache.IsModelAllowed("stale/probe-model"));
+    }
+
     #endregion
 
     #region AgentProfilesTab Tests
@@ -1791,7 +1965,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
         harnessSelect!.Change(StandardHarnessIds.Acp);
 
         var updatedImplStdRow = cut.Find("[data-profile-id='implementation'] [data-tier='Standard']");
-        Assert.Contains("gemini-4-argon", updatedImplStdRow.InnerHtml);
+        var expectedDefaultAcpModel = AcpHarnessCatalogService.DefaultAntigravityModels[0].ModelId;
+        Assert.Contains(expectedDefaultAcpModel, updatedImplStdRow.InnerHtml);
         Assert.DoesNotContain("OllamaRouter Target", updatedImplStdRow.TextContent);
 
         var thinkingSelect = updatedImplStdRow.QuerySelector("select.tier-thinking-select");
@@ -1804,7 +1979,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         using var db = new AppDbContext(_dbOptions);
         var implAfter = db.AgentProfiles.First(p => p.WorkspaceId == null && p.Id == StandardStageIds.Implementation);
         Assert.Equal(StandardHarnessIds.Acp, implAfter.HarnessId);
-        Assert.Equal("gemini-4-argon", implAfter.ModelName);
+        Assert.Equal(expectedDefaultAcpModel, implAfter.ModelName);
         Assert.Equal(ThinkingEffort.High, implAfter.ThinkingEffort);
     }
 

@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `C1`, `C2`, `C4`, `H9`, `L6`  
 > *Target Release:* `v0.1.0` (Must Fix)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`src/NightCodeForge.Installer`](../../src/NightCodeForge.Installer), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -74,9 +74,11 @@ Brand-new mainstream users configuring **OpenRouter, OpenAI, DeepSeek, or other 
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Core.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Web.Tests`):**
-   - `C1`: Verify startup warms `IOpenAiModelAllowlistCache` even when `DefaultModelId` is already set; verify async single-flight lazy warmup prevents `ModelNotAllowedException` without sync-over-async when cache starts empty; verify Settings → Gateway test/save populates the allowlist cache only for the active matching `OpenAiCompatible` endpoint.
-   - `C2`: Verify neither `appsettings.json` nor `KnownDefaultModels.DefaultBaseline` contains `"Qwen4-35B-A3B:latest"` or `225280`, Showcase fixtures use their own constant, and `Auto-select` with no discovered models does not seed synthetic author models or crash DI startup.
-   - `C4`: Verify `OpenAiModelsResponseParser` detects `o4`/`gpt-5`/`deepseek-reasoner`, `ChatOptions.Reasoning` is populated only when `SupportsReasoning == true` (omitted for `gpt-4o`/`gpt-4.1`/`deepseek-chat`), `TelemetryChatClient` resolves effort even when `AdditionalProperties == null`, and `Temperature` is omitted for `o1`/`o3`/`o4-mini`/`gpt-5` in Ideation and task execution.
-   - `H9`: Verify HTTP `429` with `insufficient_quota` returns on attempt 1 with preserved readable error content (including large payloads), while standard `429` rate limits still retry.
-   - `L6`: Verify `AgentProfile` ACP expert overrides and UI placeholders do not default to `"gemini-4-argon"`.
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass; run full suite before tagging `v0.1.0`.
+   - [x] `C1`: Verify startup warms `IOpenAiModelAllowlistCache` even when `DefaultModelId` is already set; verify async single-flight lazy warmup prevents `ModelNotAllowedException` without sync-over-async when cache starts empty; verify Settings → Gateway test/save populates the allowlist cache only for the active matching `OpenAiCompatible` endpoint.
+   - [x] `C2`: Verify neither `appsettings.json` nor `KnownDefaultModels.DefaultBaseline` contains `"Qwen4-35B-A3B:latest"` or `225280`, Showcase fixtures use their own constant, and `Auto-select` with no discovered models does not seed synthetic author models or crash DI startup.
+   - [x] `C4`: Verify `OpenAiModelsResponseParser` detects `o4`/`gpt-5`/`deepseek-reasoner`, `ChatOptions.Reasoning` is populated only when `SupportsReasoning == true` (omitted for `gpt-4o`/`gpt-4.1`/`deepseek-chat`), `TelemetryChatClient` resolves effort even when `AdditionalProperties == null`, and `Temperature` is omitted for `o1`/`o3`/`o4-mini`/`gpt-5` in Ideation and task execution.
+   - [x] `H9`: Verify HTTP `429` with `insufficient_quota` returns on attempt 1 with preserved readable error content (including large payloads), while standard `429` rate limits still retry.
+   - [x] `L6`: Verify `AgentProfile` ACP expert overrides and UI placeholders do not default to `"gemini-4-argon"`.
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [ ] Run full suite (including Acceptance/E2E) before tagging `v0.1.0`.

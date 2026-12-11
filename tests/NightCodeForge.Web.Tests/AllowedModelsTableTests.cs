@@ -384,4 +384,17 @@ public class AllowedModelsTableTests : BunitContext
         Assert.Equal(0.28m, saved.CompletionCostPerMillion);
         Assert.Equal(0.014m, saved.CachedInputCostPerMillion);
     }
+
+    [Fact]
+    public void AllowedModelsTable_OpenAddModal_DefaultsContextWindowToLlmProviderDefault()
+    {
+        List<OpenAiAllowedModel> models = [];
+        var cut = Render<AllowedModelsTable>(p => p
+            .Add(x => x.Models, models));
+
+        cut.Find("#btn-add-allowed-model").Click();
+
+        var ctxInput = cut.Find("#input-context-tokens");
+        Assert.Equal(LlmProviderOptions.DefaultContextWindowTokens.ToString(), ctxInput.GetAttribute("value"));
+    }
 }

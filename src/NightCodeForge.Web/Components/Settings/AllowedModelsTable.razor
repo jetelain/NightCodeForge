@@ -221,7 +221,7 @@
         _isNewModel = true;
         _editingModel = new OpenAiAllowedModel
         {
-            ContextWindowTokens = 131072,
+            ContextWindowTokens = LlmProviderOptions.DefaultContextWindowTokens,
             DefaultThinkingEffort = ThinkingEffort.Medium
         };
         _validationError = null;

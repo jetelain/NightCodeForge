@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Infrastructure.Inference;
@@ -268,7 +269,7 @@ public static class OpenAiModelsResponseParser
                 if (p.ValueKind == JsonValueKind.String)
                 {
                     var paramStr = p.GetString()?.ToLowerInvariant();
-                    if (paramStr == "reasoning_effort" || paramStr == "thinking")
+                    if (paramStr is "reasoning" or "reasoning_effort" or "thinking")
                     {
                         return true;
                     }
@@ -276,13 +277,7 @@ public static class OpenAiModelsResponseParser
             }
         }
 
-        var lowerId = modelId.ToLowerInvariant();
-        if (lowerId.Contains("reasoning") || lowerId.Contains("thinking") || lowerId.Contains("qwq"))
-        {
-            return true;
-        }
-
-        if (IsTokenMatch(lowerId, "r1") || IsTokenMatch(lowerId, "o1") || IsTokenMatch(lowerId, "o3"))
+        if (ReasoningModelClassifier.IsReasoningModelName(modelId))
         {
             return true;
         }
@@ -291,9 +286,7 @@ public static class OpenAiModelsResponseParser
         {
             if (arch.TryGetProperty("instruct_type", out var it) && it.ValueKind == JsonValueKind.String)
             {
-                var val = it.GetString()?.ToLowerInvariant() ?? string.Empty;
-                if (val.Contains("reasoning") || val.Contains("thinking") || val.Contains("qwq") ||
-                    IsTokenMatch(val, "r1") || IsTokenMatch(val, "o1") || IsTokenMatch(val, "o3"))
+                if (ReasoningModelClassifier.IsReasoningModelName(it.GetString()))
                 {
                     return true;
                 }
@@ -462,7 +455,7 @@ public static class OpenAiModelsResponseParser
             return true;
         }
 
-        if (IsTokenMatch(lowerId, "moe"))
+        if (ReasoningModelClassifier.IsTokenMatch(lowerId, "moe"))
         {
             return true;
         }
@@ -481,34 +474,13 @@ public static class OpenAiModelsResponseParser
             if (arch.TryGetProperty("instruct_type", out var it) && it.ValueKind == JsonValueKind.String)
             {
                 var val = it.GetString()?.ToLowerInvariant() ?? string.Empty;
-                if (val.Contains("mixtral") || IsTokenMatch(val, "moe"))
+                if (val.Contains("mixtral") || ReasoningModelClassifier.IsTokenMatch(val, "moe"))
                 {
                     return true;
                 }
             }
         }
 
-        return false;
-    }
-
-    private static bool IsTokenMatch(string text, string token)
-    {
-        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(token)) return false;
-
-        int index = 0;
-        while ((index = text.IndexOf(token, index, StringComparison.Ordinal)) >= 0)
-        {
-            bool startOk = index == 0 || !char.IsLetterOrDigit(text[index - 1]);
-            int afterIndex = index + token.Length;
-            bool endOk = afterIndex >= text.Length || !char.IsLetterOrDigit(text[afterIndex]);
-
-            if (startOk && endOk)
-            {
-                return true;
-            }
-
-            index += token.Length;
-        }
         return false;
     }
 }

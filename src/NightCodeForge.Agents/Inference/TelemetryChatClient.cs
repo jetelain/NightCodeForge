@@ -1243,6 +1243,19 @@ public class TelemetryChatClient : DelegatingChatClient
 
     public static string ResolveThinkingEffort(ChatOptions? options)
     {
+        if (options?.Reasoning?.Effort is { } reasoningEffort)
+        {
+            return reasoningEffort switch
+            {
+                ReasoningEffort.None => "none",
+                ReasoningEffort.Low => "low",
+                ReasoningEffort.Medium => "medium",
+                ReasoningEffort.High => "high",
+                ReasoningEffort.ExtraHigh => "xhigh",
+                _ => "unknown"
+            };
+        }
+
         if (options?.AdditionalProperties == null)
         {
             return "unknown";

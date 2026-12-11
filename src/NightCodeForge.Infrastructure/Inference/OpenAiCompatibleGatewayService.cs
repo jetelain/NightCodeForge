@@ -84,7 +84,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
 
     public Task<int> ResolveContextWindowAsync(string modelName, CancellationToken cancellationToken = default)
     {
-        string effectiveModel;
+        string? effectiveModel = null;
         if (!string.IsNullOrWhiteSpace(modelName))
         {
             effectiveModel = modelName.Trim();
@@ -114,26 +114,25 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
                         CachedInputCostPerMillion: m.CachedInputCostPerMillion))
                     .ToList();
                 selected = _defaultModelSelector.SelectDefaultModel(candidates);
-                effectiveModel = selected?.ModelId ?? KnownDefaultModels.DefaultBaseline;
+                effectiveModel = selected?.ModelId;
             }
-            else
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            // 1. Manual AllowedModels override
+            var manual = _options.Value.OpenAiCompatible?.AllowedModels?
+                .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase));
+            if (manual != null && manual.ContextWindowTokens > 0)
             {
-                effectiveModel = KnownDefaultModels.DefaultBaseline;
+                return Task.FromResult(manual.ContextWindowTokens);
             }
-        }
 
-        // 1. Manual AllowedModels override
-        var manual = _options.Value.OpenAiCompatible?.AllowedModels?
-            .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase));
-        if (manual != null && manual.ContextWindowTokens > 0)
-        {
-            return Task.FromResult(manual.ContextWindowTokens);
-        }
-
-        // 2. Discovered cache
-        if (_allowlistCache.TryGetModel(effectiveModel, out var discoveredModel) && discoveredModel?.ContextWindowTokens is { } tokens && tokens > 0)
-        {
-            return Task.FromResult(tokens);
+            // 2. Discovered cache
+            if (_allowlistCache.TryGetModel(effectiveModel, out var discoveredModel) && discoveredModel?.ContextWindowTokens is { } tokens && tokens > 0)
+            {
+                return Task.FromResult(tokens);
+            }
         }
 
         // 3. Default discovered tokens

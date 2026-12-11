@@ -11,10 +11,12 @@
 @inject ILlmGatewayService GatewayService
 @inject ILlmModelCatalogService ModelCatalogService
 @inject IOpenAiEndpointProbeService OpenAiEndpointProbeService
+@inject IOpenAiModelAllowlistCache OpenAiModelAllowlistCache
 @inject ILlmConfigurationWriter ConfigurationWriter
 @inject IOptions<LlmProviderOptions> LlmOptions
 @inject IApiKeySettingsUiService ApiKeySettingsUi
 @inject ToastService ToastService
+@inject ILogger<OllamaRouterGatewayCard> Logger
 
 <div class="forge-card mt-3 gw-card">
     <!-- Header -->
@@ -1020,13 +1022,15 @@
         var probeCts = new CancellationTokenSource();
         _probeCts = probeCts;
         _isVerifying = true;
+        var probedEndpoint = _openAiEndpoint;
+        var probedAllowedModels = _allowedModels.ToList();
         try
         {
             var probeRequest = new OpenAiEndpointProbeRequest(
-                Endpoint: _openAiEndpoint,
+                Endpoint: probedEndpoint,
                 ApiKeyOverride: string.IsNullOrWhiteSpace(_openAiApiKeyInput) ? null : _openAiApiKeyInput,
                 OrganizationId: string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId,
-                AllowedModels: _allowedModels.ToList(),
+                AllowedModels: probedAllowedModels,
                 DefaultDiscoveredContextTokens: LlmOptions.Value.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
 
             var result = await OpenAiEndpointProbeService.ProbeEndpointAsync(probeRequest, probeCts.Token);
@@ -1040,6 +1044,7 @@
                 ? verifiedModels.ToList()
                 : [];
             _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
+            TrySyncAllowlistCacheForActiveEndpoint(_verificationResult, probedEndpoint, probedAllowedModels, isAfterSave: false);
 
             if (_verificationResult.IsSuccess)
             {
@@ -1163,6 +1168,14 @@
             if (_selectedProvider == LlmProviderType.OpenAiCompatible)
             {
                 await ConfigurationWriter.SaveAllowedModelsAsync(_allowedModels);
+
+                if (OllamaRouterGatewayUiHelper.MatchesActiveOpenAiEndpoint(
+                        GatewayService.ProviderType,
+                        LlmOptions.Value.EffectiveEndpoint,
+                        _openAiEndpoint))
+                {
+                    await RefreshAllowlistCacheAfterSaveAsync();
+                }
             }
 
             if (_selectedProvider != GatewayService.ProviderType)
@@ -1185,6 +1198,85 @@
         finally
         {
             _isSaving = false;
+        }
+    }
+
+    private void TrySyncAllowlistCacheForActiveEndpoint(
+        EndpointVerificationResult? result,
+        string probedEndpoint,
+        IReadOnlyList<OpenAiAllowedModel>? draftAllowedModels,
+        bool isAfterSave)
+    {
+        if (result is not { IsSuccess: true, VerifiedModels.Count: > 0 })
+        {
+            return;
+        }
+
+        var canSync = isAfterSave
+            ? OllamaRouterGatewayUiHelper.MatchesActiveOpenAiEndpoint(
+                GatewayService.ProviderType,
+                LlmOptions.Value.EffectiveEndpoint,
+                probedEndpoint)
+            : OllamaRouterGatewayUiHelper.CanSyncAllowlistCacheOnProbe(
+                GatewayService.ProviderType,
+                LlmOptions.Value.EffectiveEndpoint,
+                probedEndpoint,
+                LlmOptions.Value.OpenAiCompatible?.AllowedModels,
+                draftAllowedModels);
+
+        if (canSync)
+        {
+            OpenAiModelAllowlistCache.SetDiscoveredModels(result.VerifiedModels);
+        }
+    }
+
+    private async Task RefreshAllowlistCacheAfterSaveAsync()
+    {
+        CancelPendingProbe();
+        var probeVersion = _probeVersion;
+        var savedEndpoint = _openAiEndpoint;
+        var savedAllowedModels = _allowedModels.ToList();
+        var probeCts = new CancellationTokenSource();
+        _probeCts = probeCts;
+        try
+        {
+            var probeRequest = new OpenAiEndpointProbeRequest(
+                Endpoint: savedEndpoint,
+                ApiKeyOverride: null,
+                OrganizationId: string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId.Trim(),
+                AllowedModels: savedAllowedModels,
+                DefaultDiscoveredContextTokens: LlmOptions.Value.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
+
+            var result = await OpenAiEndpointProbeService.ProbeEndpointAsync(probeRequest, probeCts.Token);
+            if (_disposed || probeVersion != _probeVersion || _selectedProvider != LlmProviderType.OpenAiCompatible)
+            {
+                return;
+            }
+
+            if (result is { IsSuccess: true, VerifiedModels.Count: > 0 })
+            {
+                _verificationResult = result;
+                _availableModels = result.VerifiedModels.ToList();
+                _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
+                TrySyncAllowlistCacheForActiveEndpoint(result, savedEndpoint, savedAllowedModels, isAfterSave: true);
+            }
+        }
+        catch (OperationCanceledException) when (probeCts.IsCancellationRequested || probeVersion != _probeVersion)
+        {
+            // Superseded by a newer probe, endpoint edit, provider switch, or component disposal.
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to refresh OpenAI model allowlist cache after saving Settings for {Endpoint}.", savedEndpoint);
+        }
+        finally
+        {
+            if (ReferenceEquals(_probeCts, probeCts))
+            {
+                _probeCts = null;
+            }
+
+            probeCts.Dispose();
         }
     }
 }

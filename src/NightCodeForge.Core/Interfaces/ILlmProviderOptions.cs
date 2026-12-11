@@ -24,7 +24,7 @@ public interface ILlmProviderOptions
 /// Default or custom implementation of <see cref="ILlmProviderOptions"/> for setup, convenience, and testing.
 /// </summary>
 public record DefaultLlmProviderOptions(
-    string? DefaultModelId = KnownDefaultModels.DefaultBaseline,
+    string? DefaultModelId = null,
     ThinkingEffort DefaultThinkingEffort = ThinkingEffort.Medium,
     string? CoderModelId = null,
     ThinkingEffort? CoderThinkingEffort = null,

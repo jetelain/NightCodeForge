@@ -67,6 +67,12 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     public IChatClient CreateClient(AgentProfile? profile, string? sessionId) =>
         CreateClient(profile?.ModelName, profile?.RoutingTarget ?? OllamaRoutingTarget.Auto, sessionId);
 
+    public virtual Task EnsureModelCatalogWarmedAsync(CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public string? TryResolveEffectiveModelId(string? modelId = null) =>
+        TryResolveEffectiveModelId(modelId, _options.Value);
+
     public IChatClient CreateClient(string? modelId, OllamaRoutingTarget routingTarget, string? sessionId)
     {
         var options = _options.Value;
@@ -94,7 +100,13 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     /// Resolves the effective model identifier to instantiate. Subclasses can specialize model resolution
     /// according to provider-specific strategies (e.g. dynamic discovery / allowlist cache).
     /// </summary>
-    protected virtual string ResolveEffectiveModelId(string? modelId, LlmProviderOptions options)
+    protected virtual string ResolveEffectiveModelId(string? modelId, LlmProviderOptions options) =>
+        TryResolveEffectiveModelId(modelId, options) ?? throw new ModelNotConfiguredException(options.ProviderType);
+
+    /// <summary>
+    /// Resolves the effective model identifier without throwing if no model is configured or discovered.
+    /// </summary>
+    protected virtual string? TryResolveEffectiveModelId(string? modelId, LlmProviderOptions options)
     {
         if (!string.IsNullOrWhiteSpace(modelId))
         {
@@ -106,7 +118,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
             return options.DefaultModelId.Trim();
         }
 
-        return KnownDefaultModels.DefaultBaseline;
+        return null;
     }
 
     protected virtual IOpenAiCallCostCalculator? CallCostCalculator => null;

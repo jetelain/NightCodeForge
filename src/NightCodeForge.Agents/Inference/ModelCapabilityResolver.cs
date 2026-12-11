@@ -91,7 +91,7 @@ public static class ModelCapabilityResolver
         else
         {
             contextWindow = LlmProviderOptions.DefaultContextWindowTokens;
-            resolutionSource = "Default (128k fallback)";
+            resolutionSource = "Default (32k fallback)";
         }
 
         bool isSmallWindow = contextWindow <= CrucibleCompactionOptions.SmallContextWindowTokens;
@@ -111,7 +111,7 @@ public static class ModelCapabilityResolver
 
         int defaultKeepRecent = isSmallWindow
             ? Math.Max(CrucibleCompactionOptions.MinSmallWindowBudgetTokens, usableTokens / 2)
-            : contextWindow < LlmProviderOptions.DefaultContextWindowTokens
+            : contextWindow < CrucibleCompactionOptions.StandardLargeContextWindowTokens
                 ? Math.Min(CrucibleCompactionOptions.DefaultKeepRecentTokens, Math.Max(CrucibleCompactionOptions.MinSmallWindowBudgetTokens, usableTokens / 3))
                 : CrucibleCompactionOptions.DefaultKeepRecentTokens;
 

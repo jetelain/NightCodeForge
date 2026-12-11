@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
@@ -25,13 +26,15 @@ public sealed class OpenAiChatClientDependencies
         IDefaultModelSelector defaultModelSelector,
         IApiKeySecretStore secretStore,
         IOpenAiCallCostCalculator callCostCalculator,
-        IOpenAiSessionUsageStore sessionUsageStore)
+        IOpenAiSessionUsageStore sessionUsageStore,
+        IOpenAiAllowlistWarmupCoordinator allowlistWarmupCoordinator)
     {
         AllowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
         DefaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
         SecretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
         CallCostCalculator = callCostCalculator ?? throw new ArgumentNullException(nameof(callCostCalculator));
         SessionUsageStore = sessionUsageStore ?? throw new ArgumentNullException(nameof(sessionUsageStore));
+        AllowlistWarmupCoordinator = allowlistWarmupCoordinator ?? throw new ArgumentNullException(nameof(allowlistWarmupCoordinator));
     }
 
     public IOpenAiModelAllowlistCache AllowlistCache { get; }
@@ -39,6 +42,7 @@ public sealed class OpenAiChatClientDependencies
     public IApiKeySecretStore SecretStore { get; }
     public IOpenAiCallCostCalculator CallCostCalculator { get; }
     public IOpenAiSessionUsageStore SessionUsageStore { get; }
+    public IOpenAiAllowlistWarmupCoordinator AllowlistWarmupCoordinator { get; }
 }
 
 /// <summary>
@@ -54,6 +58,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     private readonly IApiKeySecretStore _secretStore;
     private readonly IOpenAiCallCostCalculator _callCostCalculator;
     private readonly IOpenAiSessionUsageStore _sessionUsageStore;
+    private readonly IOpenAiAllowlistWarmupCoordinator _allowlistWarmupCoordinator;
 
     public OpenAiCompatibleChatClientFactory(
         IOptions<LlmProviderOptions> options,
@@ -73,8 +78,12 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         _secretStore = openAiDependencies.SecretStore;
         _callCostCalculator = openAiDependencies.CallCostCalculator;
         _sessionUsageStore = openAiDependencies.SessionUsageStore;
+        _allowlistWarmupCoordinator = openAiDependencies.AllowlistWarmupCoordinator;
         _secretStore.SecretChanged += OnSecretChanged;
     }
+
+    public override Task EnsureModelCatalogWarmedAsync(CancellationToken cancellationToken = default) =>
+        _allowlistWarmupCoordinator.EnsureWarmedAsync(cancellationToken);
 
     protected override IOpenAiCallCostCalculator? CallCostCalculator => _callCostCalculator;
     protected override IOpenAiSessionUsageStore? SessionUsageStore => _sessionUsageStore;
@@ -97,7 +106,10 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         base.Dispose(disposing);
     }
 
-    protected override string ResolveEffectiveModelId(string? modelId, LlmProviderOptions options)
+    protected override string ResolveEffectiveModelId(string? modelId, LlmProviderOptions options) =>
+        TryResolveEffectiveModelId(modelId, options) ?? throw new ModelNotConfiguredException(LlmProviderType.OpenAiCompatible);
+
+    protected override string? TryResolveEffectiveModelId(string? modelId, LlmProviderOptions options)
     {
         if (!string.IsNullOrWhiteSpace(modelId))
         {
@@ -138,7 +150,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
             }
         }
 
-        return KnownDefaultModels.DefaultBaseline;
+        return null;
     }
 
     protected override IChatClient CreateRawChatClient(

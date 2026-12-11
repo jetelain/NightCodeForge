@@ -365,4 +365,36 @@ public class OllamaCapabilityResolverTests
         Assert.Null(resolver.CreateChatOptions(new AgentProfile { ModelName = "profile-model" }).MaxOutputTokens);
         Assert.Null(resolver.CreateChatOptions(null, "profile-model").MaxOutputTokens);
     }
+
+    [Theory]
+    [InlineData("deepseek-r1:32b", false)]
+    [InlineData("qwq:32b", false)]
+    [InlineData("qwen3:32b-thinking", false)]
+    [InlineData("o3-mini", true)]
+    [InlineData("o4-mini", true)]
+    [InlineData("gpt-5", true)]
+    [InlineData("qwen3-coder:30b", false)]
+    public void ShouldSuppressTemperature_PreservesTemperatureForOllamaReasoningModels_AndSuppressesOpenAiStrictModels(
+        string modelId,
+        bool expectedSuppressed)
+    {
+        var resolver = CreateResolver(new LlmProviderOptions { DefaultModelId = modelId });
+
+        Assert.Equal(expectedSuppressed, resolver.ShouldSuppressTemperature(modelId));
+
+        var chatOptions = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = modelId,
+            Temperature = 0.6
+        });
+
+        if (expectedSuppressed)
+        {
+            Assert.Null(chatOptions.Temperature);
+        }
+        else
+        {
+            Assert.Equal(0.6f, chatOptions.Temperature);
+        }
+    }
 }

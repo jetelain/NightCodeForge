@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Agents.Inference;
@@ -163,7 +164,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         var chatOptions = new ChatOptions
         {
             ModelId = effectiveModel,
-            Temperature = (float?)profile?.Temperature
+            Temperature = ShouldSuppressTemperature(effectiveModel) ? null : (float?)profile?.Temperature
         };
 
         if (!string.IsNullOrWhiteSpace(effectiveModel)
@@ -233,6 +234,51 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         }
 
         return false;
+    }
+
+    public bool SupportsReasoning(string? modelId)
+    {
+        var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
+            ? modelId.Trim()
+            : _options.Value.DefaultModelId?.Trim();
+
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            return false;
+        }
+
+        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        if (profile?.SupportsReasoning is { } profileOverride)
+        {
+            return profileOverride;
+        }
+
+        if (_capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability))
+        {
+            return capability.SupportsThinking;
+        }
+
+        return ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel);
+    }
+
+    public bool ShouldSuppressTemperature(string? modelId)
+    {
+        var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
+            ? modelId.Trim()
+            : _options.Value.DefaultModelId?.Trim();
+
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            return false;
+        }
+
+        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        if (profile?.SupportsTemperature is { } supportsTemperature)
+        {
+            return !supportsTemperature;
+        }
+
+        return ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel);
     }
 
     private bool ShouldUseDynamicCapability(string modelId, ModelThinkingCapability capability)

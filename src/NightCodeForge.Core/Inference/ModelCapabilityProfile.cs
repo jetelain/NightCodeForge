@@ -33,4 +33,16 @@ public class ModelCapabilityProfile
     /// When <see langword="null"/>, vision capability is determined dynamically from model discovery.
     /// </summary>
     public bool? SupportsVision { get; set; }
+
+    /// <summary>
+    /// Optional static override declaring whether this model supports reasoning effort parameters.
+    /// When <see langword="null"/>, reasoning support is resolved from catalog discovery and model family heuristics.
+    /// </summary>
+    public bool? SupportsReasoning { get; set; }
+
+    /// <summary>
+    /// Optional static override declaring whether this model accepts explicit temperature sampling values.
+    /// When <see langword="null"/>, temperature is suppressed automatically for reasoning-capable models.
+    /// </summary>
+    public bool? SupportsTemperature { get; set; }
 }

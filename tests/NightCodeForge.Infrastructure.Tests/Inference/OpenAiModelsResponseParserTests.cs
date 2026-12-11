@@ -155,9 +155,16 @@ public class OpenAiModelsResponseParserTests
     [Theory]
     [InlineData("deepseek-ai/deepseek-r1", true)]
     [InlineData("deepseek-r1-distill-qwen-32b", true)]
+    [InlineData("deepseek-reasoner", true)]
+    [InlineData("deepseek/deepseek-reasoner", true)]
     [InlineData("openai/o1-mini", true)]
     [InlineData("o1-preview", true)]
     [InlineData("o3-mini", true)]
+    [InlineData("o4-mini", true)]
+    [InlineData("openai/o4-mini", true)]
+    [InlineData("gpt-5", true)]
+    [InlineData("gpt-5-mini", true)]
+    [InlineData("openai/gpt-5", true)]
     [InlineData("qwq-32b-preview", true)]
     [InlineData("custom-model-with-thinking-mode", true)]
     [InlineData("starcoder1", false)]
@@ -166,8 +173,12 @@ public class OpenAiModelsResponseParserTests
     [InlineData("auto1", false)]
     [InlineData("demo1", false)]
     [InlineData("scenario3", false)]
+    [InlineData("scenario4", false)]
     [InlineData("amber1", false)]
     [InlineData("gpt-4o", false)]
+    [InlineData("gpt-4.1", false)]
+    [InlineData("gpt-50", false)]
+    [InlineData("deepseek-chat", false)]
     public void Parse_ReasoningHeuristic_CorrectlyDistinguishesTokenBoundaries(string modelId, bool expectedSupportsReasoning)
     {
         var json = $$"""
@@ -263,15 +274,20 @@ public class OpenAiModelsResponseParserTests
             {
               "id": "model-with-explicit-flag",
               "supports_reasoning": true
+            },
+            {
+              "id": "google/gemini-2.5-pro",
+              "supported_parameters": ["tools", "reasoning"]
             }
           ]
         }
         """;
 
         var models = OpenAiModelsResponseParser.Parse(json);
-        Assert.Equal(2, models.Count);
+        Assert.Equal(3, models.Count);
         Assert.True(models[0].SupportsReasoning);
         Assert.True(models[1].SupportsReasoning);
+        Assert.True(models[2].SupportsReasoning);
     }
 
     [Theory]

@@ -225,7 +225,7 @@ public static class AgentProfileAcpPresentationHelper
             if (string.IsNullOrWhiteSpace(profile.ModelName) ||
                 !acpModels.Any(m => string.Equals(m.ModelId, profile.ModelName, StringComparison.OrdinalIgnoreCase)))
             {
-                profile.ModelName = acpModels[0].ModelId;
+                profile.ModelName = acpModels.Count > 0 ? acpModels[0].ModelId : string.Empty;
             }
 
             NormalizeAcpProfileSettings(profile, acpStatus);

@@ -263,6 +263,7 @@ public class VisionUiComponentTests : BunitContext
 
         Services.AddSingleton(catalogMock.Object);
         Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
+        Services.AddSingleton<IOpenAiModelAllowlistCache>(new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache());
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(Mock.Of<ILlmConfigurationWriter>());
         Services.AddSingleton(Options.Create(new LlmProviderOptions()));

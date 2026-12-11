@@ -263,7 +263,7 @@ Avoid over-decomposing into micro-tasks; structure cohesive PR-sized tasks with 
 
         var defaultModel = !string.IsNullOrWhiteSpace(options.DefaultModelId) 
             ? options.DefaultModelId.Trim() 
-            : KnownDefaultModels.DefaultBaseline;
+            : string.Empty;
         var coderModel = !string.IsNullOrWhiteSpace(options.CoderModelId) ? options.CoderModelId.Trim() : defaultModel;
         var coderEffort = options.CoderThinkingEffort ?? options.DefaultThinkingEffort;
 
@@ -294,7 +294,7 @@ Avoid over-decomposing into micro-tasks; structure cohesive PR-sized tasks with 
                 var isAcp = string.Equals(expertHarness, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase);
                 var expertModel = !string.IsNullOrWhiteSpace(options.ExpertModelId)
                     ? options.ExpertModelId.Trim()
-                    : (isAcp ? "gemini-4-argon" : archModel);
+                    : (isAcp ? string.Empty : archModel);
                 var expertEffort = options.ExpertThinkingEffort ?? ThinkingEffort.High;
 
                 return new DifficultyStageOverride

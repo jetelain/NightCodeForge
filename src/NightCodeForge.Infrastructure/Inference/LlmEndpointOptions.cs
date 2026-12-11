@@ -10,7 +10,7 @@ namespace NightCodeForge.Infrastructure.Inference;
 public class LlmEndpointOptions
 {
     public const string DefaultEndpoint = "http://localhost:11434";
-    public const int DefaultContextWindowTokens = 131072;
+    public const int DefaultContextWindowTokens = 32768;
     public const double DefaultRequestTimeoutMinutes = 10;
     public const double MinRequestTimeoutMinutes = 1;
     public const double MaxRequestTimeoutMinutes = 35_791;

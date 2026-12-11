@@ -729,6 +729,197 @@ public class TransientHttpErrorRetryHandlerTests
         Assert.Single(mockInner.Invocations);
     }
 
+    [Theory]
+    [InlineData("""{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}""")]
+    [InlineData("""{"error":{"code":"billing_hard_limit_reached","message":"Billing hard limit has been reached."}}""")]
+    [InlineData("""{"error":{"message":"Your credit_balance is too low to access the API."}}""")]
+    [InlineData("""{"error":{"code":"account_deactivated","message":"Account deactivated."}}""")]
+    [InlineData("""{"error":{"code":"quota_exceeded","message":"Monthly quota exceeded."}}""")]
+    public async Task SendAsync_DoesNotRetry429_WhenQuotaOrBillingExhausted_AndPreservesReadableBody(string errorJson)
+    {
+        var mockInner = new MockHttpMessageHandler();
+        mockInner.EnqueueResponse(HttpStatusCode.TooManyRequests, errorJson);
+
+        var handler = CreateHandler(mockInner, maxRetries: 5);
+        using var client = new HttpClient(handler);
+
+        var response = await client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions"));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Single(mockInner.Invocations);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(errorJson, body);
+    }
+
+    [Fact]
+    public async Task SendAsync_429WithOversizedQuotaBody_FailsFastAndPreservesFullNonSeekableStream()
+    {
+        const string prefix = "{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota.";
+        var paddingLength = TransientHttpErrorRetryHandler.MaxDiagnosticBodyBytes * 3;
+        var fullPayload = prefix + new string('x', paddingLength) + "\"}}";
+        var payloadBytes = Encoding.UTF8.GetBytes(fullPayload);
+
+        var mockInner = new MockHttpMessageHandler();
+        mockInner.EnqueueRawResponse(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = new StreamContent(new NonSeekableReadStream(payloadBytes))
+            {
+                Headers =
+                {
+                    ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json") { CharSet = "utf-8" }
+                }
+            }
+        });
+
+        var handler = CreateHandler(mockInner, maxRetries: 5);
+        using var client = new HttpClient(handler);
+
+        var response = await client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions"));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Single(mockInner.Invocations);
+        var downstreamBody = await response.Content.ReadAsStringAsync();
+        Assert.Equal(fullPayload.Length, downstreamBody.Length);
+        Assert.Equal(fullPayload, downstreamBody);
+    }
+
+    [Fact]
+    public async Task SendAsync_Standard429RateLimit_StillRetriesWithRetryAfter()
+    {
+        var mockInner = new MockHttpMessageHandler();
+        var rateLimitResponse = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = new StringContent("""{"error":{"code":"rate_limit_exceeded","message":"Rate limit reached for requests per min (RPM). Please try again in 20ms."}}""", Encoding.UTF8, "application/json")
+        };
+        rateLimitResponse.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMilliseconds(1));
+        mockInner.EnqueueRawResponse(rateLimitResponse);
+        mockInner.EnqueueResponse(HttpStatusCode.OK, """{"id":"ok"}""");
+
+        var handler = CreateHandler(mockInner, maxRetries: 3);
+        using var client = new HttpClient(handler);
+
+        var response = await client.SendAsync(new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(2, mockInner.Invocations.Count);
+    }
+
+    [Fact]
+    public async Task SendAsync_429WithOversizedQuotaBody_DisposesOriginalContentAndHandlesZeroByteAndCancelledReads()
+    {
+        const string prefix = "{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota.";
+        var fullPayload = prefix + new string('x', TransientHttpErrorRetryHandler.MaxDiagnosticBodyBytes * 2) + "\"}}";
+        var payloadBytes = Encoding.UTF8.GetBytes(fullPayload);
+        var trackingStream = new NonSeekableReadStream(payloadBytes);
+        var trackingContent = new TrackingStreamContent(trackingStream);
+        trackingContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+
+        var mockInner = new MockHttpMessageHandler();
+        mockInner.EnqueueRawResponse(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = trackingContent
+        });
+
+        var handler = CreateHandler(mockInner, maxRetries: 5);
+        using var client = new HttpClient(handler);
+
+        using var response = await client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions"),
+            HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.False(trackingContent.IsDisposed);
+
+        await using var responseStream = await response.Content.ReadAsStreamAsync();
+        Assert.Equal(0, responseStream.Read(Span<byte>.Empty));
+
+        using var canceledCts = new CancellationTokenSource();
+        canceledCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => responseStream.ReadAsync(new byte[16], canceledCts.Token).AsTask());
+
+        using var reader = new StreamReader(responseStream, Encoding.UTF8, leaveOpen: true);
+        var readAll = await reader.ReadToEndAsync();
+        Assert.Equal(fullPayload, readAll);
+
+        response.Dispose();
+        Assert.True(trackingContent.IsDisposed);
+        Assert.True(trackingStream.IsDisposed);
+    }
+
+    [Fact]
+    public async Task SendAsync_429WithMismatchedContentLengthOnSmallBody_UsesExactBufferedLengthAndDisposesStream()
+    {
+        const string errorJson = """{"error":{"code":"insufficient_quota","message":"No quota left."}}""";
+        var payloadBytes = Encoding.UTF8.GetBytes(errorJson);
+        var trackingStream = new NonSeekableReadStream(payloadBytes);
+        var trackingContent = new TrackingStreamContent(trackingStream);
+        trackingContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        trackingContent.Headers.ContentLength = payloadBytes.Length + 500;
+
+        var mockInner = new MockHttpMessageHandler();
+        mockInner.EnqueueRawResponse(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = trackingContent
+        });
+
+        var handler = CreateHandler(mockInner, maxRetries: 5);
+        using var client = new HttpClient(handler);
+
+        using var response = await client.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions"),
+            HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.True(trackingContent.IsDisposed);
+        Assert.True(trackingStream.IsDisposed);
+        Assert.Equal(payloadBytes.Length, response.Content.Headers.ContentLength);
+        Assert.Equal(errorJson, await response.Content.ReadAsStringAsync());
+    }
+
+    private sealed class TrackingStreamContent : StreamContent
+    {
+        public bool IsDisposed { get; private set; }
+
+        public TrackingStreamContent(Stream content) : base(content) { }
+
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class NonSeekableReadStream : Stream
+    {
+        private readonly MemoryStream _inner;
+        public bool IsDisposed { get; private set; }
+
+        public NonSeekableReadStream(byte[] bytes) => _inner = new MemoryStream(bytes);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => _inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => _inner.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            if (disposing) _inner.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class ControllableFakeTimeProvider : TimeProvider
     {
         private DateTimeOffset _utcNow = new(2026, 11, 2, 12, 0, 0, TimeSpan.Zero);

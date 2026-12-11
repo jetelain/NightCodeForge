@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -16,7 +17,7 @@ public interface ILlmCapabilityResolver
     string ResolveReasoningEffort(string? modelId, string? requestedEffort = null);
 
     /// <summary>
-    /// Builds provider-tailored reasoning properties (e.g. "think" flag for Ollama, "reasoning_effort" for OpenAI).
+    /// Builds provider-tailored additional reasoning properties (e.g. "think" flag for Ollama).
     /// </summary>
     AdditionalPropertiesDictionary BuildReasoningProperties(string? modelId, string? requestedEffort = null);
 
@@ -30,5 +31,15 @@ public interface ILlmCapabilityResolver
     /// over dynamic capability caches (fail-closed <see langword="false"/> when unknown).
     /// </summary>
     bool SupportsVision(string? modelId);
+
+    /// <summary>
+    /// Determines whether the target model supports reasoning effort parameters.
+    /// </summary>
+    bool SupportsReasoning(string? modelId) => ReasoningModelClassifier.IsReasoningModelName(modelId);
+
+    /// <summary>
+    /// Determines whether temperature must be omitted for the target model (e.g. OpenAI reasoning models).
+    /// </summary>
+    bool ShouldSuppressTemperature(string? modelId) => false;
 }
 

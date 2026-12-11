@@ -1,3 +1,5 @@
+using NightCodeForge.Agents.Inference;
+
 namespace NightCodeForge.Agents.Compaction;
 
 /// <summary>
@@ -18,6 +20,9 @@ public sealed class CrucibleCompactionOptions
 
     /// <summary>Context windows at or below this size use proportional reserve/keep-recent budgets.</summary>
     public const int SmallContextWindowTokens = 32768;
+
+    /// <summary>Standard 128k context window ceiling below which proportional recent-token budgets apply.</summary>
+    public const int StandardLargeContextWindowTokens = 131072;
 
     /// <summary>Minimum reserve/keep-recent budget used for small context windows.</summary>
     public const int MinSmallWindowBudgetTokens = 2048;
@@ -61,12 +66,12 @@ public sealed class CrucibleCompactionOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// Total context window in tokens (e.g. 131072 for 128k baseline, 225280 for full production models).
+    /// Total context window in tokens (e.g. 32768 conservative baseline, 131072 for 128k models).
     /// In a multi-node fleet or reverse-proxy cluster, this should be based on the largest capability of the fleet
     /// (the highest context ceiling across capable targets or cloud overflow) to avoid premature compaction
     /// when high-VRAM nodes can service the extended context.
     /// </summary>
-    public int ContextWindowTokens { get; set; } = 131072;
+    public int ContextWindowTokens { get; set; } = LlmProviderOptions.DefaultContextWindowTokens;
 
     /// <summary>
     /// Token headroom reserved for model generation and reasoning.
