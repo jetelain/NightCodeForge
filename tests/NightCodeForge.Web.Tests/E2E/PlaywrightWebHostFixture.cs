@@ -305,6 +305,7 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
         psi.Environment[AppDbContext.WorkspaceIdSeedEnvironmentVariable] = DefaultWorkspaceSeed;
         psi.Environment["ConnectionStrings__DefaultConnection"] = $"Data Source={_tempDbPath};";
         psi.Environment["ConnectionStrings__HangfireConnection"] = $"Data Source={_tempHangfireDbPath};";
+        E2ELlmConfiguration.ApplyTo(psi);
 
         var logDir = Path.Combine(repoRoot, "artifacts");
         Directory.CreateDirectory(logDir);

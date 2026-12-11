@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Playwright;
+using NightCodeForge.Infrastructure.Data;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -439,6 +441,8 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
         psi.Environment[NightCodeForge.Infrastructure.Data.AppDbContext.WorkspaceIdSeedEnvironmentVariable] = _workspaceSeed;
         psi.Environment["ConnectionStrings__DefaultConnection"] = $"Data Source={_tempDbPath};";
         psi.Environment["ConnectionStrings__HangfireConnection"] = $"Data Source={_tempHangfireDbPath};";
+        var e2eLlm = E2ELlmConfiguration.ApplyTo(psi);
+        _output.WriteLine($"[E2E] Launching NightCodeForge.Web with {E2ELlmConfiguration.Describe(e2eLlm)}");
 
         var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
         var logDir = Path.Combine(repoRoot, "artifacts");
@@ -468,6 +472,7 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
                 var check = await http.GetAsync(_baseUrl);
                 if (check.IsSuccessStatusCode)
                 {
+                    await VerifySeededGlobalAgentProfilesAsync(e2eLlm);
                     return;
                 }
             }
@@ -481,6 +486,33 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
         }
 
         throw new TimeoutException($"Timed out waiting for NightCodeForge.Web at {_baseUrl} to start.");
+    }
+
+    private async Task VerifySeededGlobalAgentProfilesAsync(E2ELlmSettings e2eLlm)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite($"Data Source={_tempDbPath};Pooling=False;Default Timeout=30;")
+            .Options;
+
+        await using var db = new AppDbContext(options);
+        var profiles = await db.AgentProfiles
+            .Where(p => p.WorkspaceId == null)
+            .ToListAsync();
+
+        Assert.NotEmpty(profiles);
+        foreach (var profile in profiles)
+        {
+            Assert.Equal(e2eLlm.ModelId, profile.ModelName);
+            if (profile.DifficultyOverrides != null)
+            {
+                foreach (var (_, stageOverride) in profile.DifficultyOverrides)
+                {
+                    Assert.NotNull(stageOverride);
+                    Assert.Equal(e2eLlm.ModelId, stageOverride.ModelName);
+                    Assert.Equal(e2eLlm.ExpertHarnessId, stageOverride.HarnessId);
+                }
+            }
+        }
     }
 
     private static string FindWebProjectPath()

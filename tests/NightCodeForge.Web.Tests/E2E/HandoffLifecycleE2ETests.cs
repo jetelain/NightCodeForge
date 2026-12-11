@@ -868,6 +868,7 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
             psi.Environment["ConnectionStrings__DefaultConnection"] = $"Data Source={_dbPath};";
             psi.Environment["ConnectionStrings__HangfireConnection"] = $"Data Source={_hangfireDbPath};";
             psi.Environment[HandoffConstants.SupervisedByLauncherEnvironmentVariable] = "1";
+            E2ELlmConfiguration.ApplyTo(psi);
 
             var proc = new Process { StartInfo = psi };
             proc.OutputDataReceived += (_, e) =>

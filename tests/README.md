@@ -43,6 +43,7 @@ dotnet test
 - **Rule 1 (Synthetic Workspaces):** E2E and integration tests must create ephemeral synthetic workspaces with IDs > 1,000,000 or clean temporary folders to avoid polluting developer workspaces.
 - **Rule 2 (No Silent Test Failures):** Tests must assert explicit outcomes; catching exceptions and asserting true without verifying error types is strictly forbidden.
 - **Rule 3 (Strict Test Isolation):** Tests must not rely on shared static state or execution order; each test creates its own scoped DbContext and temporary Git worktree.
+- **Rule 4 (Centralized E2E LLM Configuration):** E2E web hosts are configured centrally in [`E2ELlmConfiguration.cs`](NightCodeForge.Web.Tests/E2E/E2ELlmConfiguration.cs) (`OllamaRouter` at `http://localhost:11434` with `Qwen4-35B-A3B:latest` across all agent roles and `crucible` expert harness) so E2E runs never fall back to cloud models. Override temporarily via `NCF_E2E_LLM_PROVIDER`, `NCF_E2E_LLM_ENDPOINT`, or `NCF_E2E_LLM_MODEL`.
 
 ## 5. Usage Example
 
