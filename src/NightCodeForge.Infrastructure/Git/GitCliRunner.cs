@@ -17,6 +17,8 @@ namespace NightCodeForge.Infrastructure.Git;
 /// </summary>
 public class GitCliRunner : IGitCliRunner
 {
+    private const string SafeDirectoryConfig = "safe.directory=*";
+
     private readonly IProcessRunner _processRunner;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IWslMetadataService _wslMetadataService;
@@ -60,11 +62,22 @@ public class GitCliRunner : IGitCliRunner
         int? timeoutSeconds,
         IReadOnlyDictionary<string, string>? environmentVariables,
         CancellationToken cancellationToken = default) =>
+        ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, environmentVariables, wslDistribution: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<GitCommandResult> ExecuteAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        int? timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
         ExecuteCoreAsync(
             workingDirectory,
             argumentsList,
             timeoutSeconds,
             environmentVariables,
+            wslDistribution,
             (spec, ct) => _processRunner.RunAsync(spec, ct),
             (result, elapsed) => (result.ExitCode, result.StandardOutput, result.StandardError,
                 new GitCommandResult(result.ExitCode, result.StandardOutput, result.StandardError, elapsed)),
@@ -77,11 +90,22 @@ public class GitCliRunner : IGitCliRunner
         int? timeoutSeconds,
         IReadOnlyDictionary<string, string>? environmentVariables,
         CancellationToken cancellationToken = default) =>
+        ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, environmentVariables, wslDistribution: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<GitRawCommandResult> ExecuteRawAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        int? timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
         ExecuteCoreAsync(
             workingDirectory,
             argumentsList,
             timeoutSeconds,
             environmentVariables,
+            wslDistribution,
             (spec, ct) => _processRunner.RunRawAsync(spec, ct),
             (result, elapsed) => (result.ExitCode, string.Empty, result.StandardError,
                 new GitRawCommandResult(result.ExitCode, result.StandardOutputBytes, result.StandardError, elapsed)),
@@ -92,6 +116,7 @@ public class GitCliRunner : IGitCliRunner
         IEnumerable<string> argumentsList,
         int? timeoutSeconds,
         IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
         Func<ProcessStartSpec, CancellationToken, Task<TProcessResult>> runProcess,
         Func<TProcessResult, TimeSpan, (int ExitCode, string SafeStdOut, string StdErr, TResult Result)> mapResult,
         CancellationToken cancellationToken)
@@ -104,7 +129,7 @@ public class GitCliRunner : IGitCliRunner
         var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         string distro = string.Empty;
         string linuxDir = workingDirectory;
-        var isWslTarget = isWindows && TryResolveWslTarget(workingDirectory, out distro, out linuxDir);
+        var isWslTarget = isWindows && TryResolveWslTarget(workingDirectory, wslDistribution, out distro, out linuxDir);
 
         if (!SkipDirectoryValidation)
         {
@@ -198,7 +223,7 @@ public class GitCliRunner : IGitCliRunner
             {
                 wslArgs.Add($"{kvp.Key}={kvp.Value}");
             }
-            wslArgs.AddRange(["git", "-c", "core.pager=cat", "-C", linuxDir]);
+            wslArgs.AddRange(["git", "-c", "core.pager=cat", "-c", SafeDirectoryConfig, "-C", linuxDir]);
             wslArgs.AddRange(argsArray);
 
             return new ProcessStartSpec
@@ -220,9 +245,15 @@ public class GitCliRunner : IGitCliRunner
         };
     }
 
-    private bool TryResolveWslTarget(string workingDirectory, out string distro, out string linuxDir)
+    private bool TryResolveWslTarget(
+        string workingDirectory,
+        string? wslDistributionOverride,
+        out string distro,
+        out string linuxDir)
     {
-        distro = _wslMetadataService.GetDefaultDistributionName();
+        distro = !string.IsNullOrWhiteSpace(wslDistributionOverride)
+            ? wslDistributionOverride.Trim()
+            : _wslMetadataService.GetDefaultDistributionName();
         linuxDir = workingDirectory;
 
         if (string.IsNullOrWhiteSpace(workingDirectory))
@@ -263,7 +294,7 @@ public class GitCliRunner : IGitCliRunner
         }
 
         var effectiveDistro = !string.IsNullOrWhiteSpace(distro) ? distro : _wslMetadataService.GetDefaultDistributionName();
-        var user = _wslMetadataService.GetDefaultUserName();
+        var user = _wslMetadataService.GetDefaultUserName(effectiveDistro);
         var checkPath = WslPathConverter.ToWslUncPath(linuxDir, effectiveDistro, user);
 
         if (!Directory.Exists(checkPath))

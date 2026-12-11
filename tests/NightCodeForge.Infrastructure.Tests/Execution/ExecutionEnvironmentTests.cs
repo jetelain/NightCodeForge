@@ -156,6 +156,10 @@ public class ExecutionEnvironmentTests
 
         Assert.DoesNotContain(mounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
         Assert.DoesNotContain(mounts, m => m.ContainerPath == "/home/gruearbre/.dotnet");
+        Assert.Contains(mounts, m =>
+            m.HostPath == "/home/gruearbre/.dotnet" &&
+            m.ContainerPath == ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath &&
+            m.IsReadOnly);
     }
 
     [Fact]
@@ -949,7 +953,7 @@ public class ExecutionEnvironmentTests
         {
             Assert.Equal("wsl.exe", capturedExe);
             Assert.Contains("-d Ubuntu-22.04", capturedArgs);
-            Assert.Contains("bash -c cd \"/mnt/c/Work/Repo\" && dotnet --version", capturedArgs);
+            Assert.Contains($"bash -lc cd '/mnt/c/Work/Repo' && {WslDotnetShellBootstrap.BootstrapSnippet} && dotnet --version", capturedArgs);
         }
     }
 

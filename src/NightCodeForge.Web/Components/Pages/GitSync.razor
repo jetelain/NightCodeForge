@@ -260,7 +260,9 @@
             var mirrorPath = ws.Ext4MirrorPath ?? string.Empty;
             var baseBranch = ws.DefaultBaseBranch ?? "main";
 
-            await MirrorSyncService.PullFromHostAsync(mirrorPath, baseBranch);
+            await (!string.IsNullOrWhiteSpace(ws.WslDistribution)
+                ? MirrorSyncService.PullFromHostAsync(mirrorPath, baseBranch, ws.WslDistribution)
+                : MirrorSyncService.PullFromHostAsync(mirrorPath, baseBranch));
             GitSyncService.RecordFetch(ws.Id);
             await RefreshDataAsync();
             ToastService.Show("Pull Complete", "Ext4 Mirror updated with latest host commits.", ToastLevel.Success);

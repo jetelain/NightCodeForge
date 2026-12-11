@@ -149,7 +149,7 @@ public class GitCliRunnerTests : IDisposable
 
         var mockWslMeta = new Mock<IWslMetadataService>();
         mockWslMeta.Setup(m => m.GetDefaultDistributionName()).Returns("Ubuntu-24.04");
-        mockWslMeta.Setup(m => m.GetDefaultUserName()).Returns("runner");
+        mockWslMeta.Setup(m => m.GetDefaultUserName(It.IsAny<string?>())).Returns("runner");
 
         var gitRunner = new GitCliRunner(
             mockRunner,
@@ -183,8 +183,10 @@ public class GitCliRunnerTests : IDisposable
         Assert.Contains("GIT_INDEX_FILE=/tmp/temp.index", envArgs);
         Assert.Equal("-c", args[gitIndex + 1]);
         Assert.Equal("core.pager=cat", args[gitIndex + 2]);
-        Assert.Equal("-C", args[gitIndex + 3]);
-        Assert.Equal(linuxPath, args[gitIndex + 4]);
+        Assert.Equal("-c", args[gitIndex + 3]);
+        Assert.Equal("safe.directory=*", args[gitIndex + 4]);
+        Assert.Equal("-C", args[gitIndex + 5]);
+        Assert.Equal(linuxPath, args[gitIndex + 6]);
         Assert.DoesNotContain(@"\\wsl", string.Join(" ", args));
     }
 

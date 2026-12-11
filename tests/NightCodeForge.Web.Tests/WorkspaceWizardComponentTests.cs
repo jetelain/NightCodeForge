@@ -776,7 +776,7 @@ public class WorkspaceWizardComponentTests : BunitContext
     private class MockWslMetadataService : IWslMetadataService
     {
         public string GetDefaultDistributionName() => "Ubuntu";
-        public string GetDefaultUserName() => "julien";
+        public string GetDefaultUserName(string? distribution = null) => "julien";
         public void ClearCache() { }
     }
 

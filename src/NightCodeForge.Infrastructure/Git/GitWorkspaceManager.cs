@@ -86,7 +86,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         // Check if worktree is already actively registered and present on disk
         try
         {
-            var worktreeListResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["worktree", "list", "--porcelain"], cancellationToken: cancellationToken);
+            var worktreeListResult = await ExecuteGitAsync(canonicalPath, ["worktree", "list", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
             var isWorktreeRegistered = IsWorktreeActivelyRegistered(worktreeListResult.StandardOutput, worktreePath);
 
             if (isWorktreeRegistered && WorktreeDirectoryExists(worktreePath, workspace))
@@ -105,16 +105,16 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         if (WorktreeDirectoryExists(worktreePath, workspace))
         {
             _logger.LogWarning("Worktree directory '{WorktreePath}' exists on disk but is not actively registered in git; cleaning up", worktreePath);
-            await DeleteDirectorySafeAsync(worktreePath, cancellationToken);
+            await DeleteDirectorySafeAsync(worktreePath, workspace.WslDistribution, cancellationToken);
         }
 
         // Unlock stale metadata for this task (e.g. if directory was deleted externally) before pruning
-        GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger);
+        GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger, workspace.WslDistribution);
 
         // Prune stale worktrees
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["worktree", "prune"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["worktree", "prune"], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -124,7 +124,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         // Configure Git native worktree relative paths and prevent automatic worktree pruning
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["config", "worktree.useRelativePaths", "true"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["config", "worktree.useRelativePaths", "true"], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -133,9 +133,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         try
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 canonicalPath,
                 ["config", GitWorktreeMetadataSanitizer.WorktreePruneExpireConfigKey, GitWorktreeMetadataSanitizer.WorktreePruneExpireNeverValue],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -143,10 +144,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             _logger.LogDebug(ex, "Setting {ConfigKey} in '{CanonicalPath}' ignored", GitWorktreeMetadataSanitizer.WorktreePruneExpireConfigKey, canonicalPath);
         }
 
-        await EnsureWorktreeExcludedAsync(canonicalPath, cancellationToken);
+        await EnsureWorktreeExcludedAsync(canonicalPath, workspace.WslDistribution, cancellationToken);
 
         // Check if branch already exists
-        var branchListResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["branch", "--list", branchName], cancellationToken: cancellationToken);
+        var branchListResult = await ExecuteGitAsync(canonicalPath, ["branch", "--list", branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
         var branchExists = branchListResult.StandardOutput
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Any(b => b.TrimStart('*', '+', ' ', '\t').Equals(branchName, StringComparison.OrdinalIgnoreCase));
@@ -154,24 +155,26 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         // Create locked worktree so accidental `git worktree prune` cannot delete NCF-managed metadata
         if (branchExists)
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 canonicalPath,
                 ["worktree", "add", "--lock", "--reason", GitWorktreeMetadataSanitizer.ManagedWorktreeLockReason, worktreePath, branchName],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
         else
         {
             var effectiveBaseBranch = await ResolveEffectiveBaseBranchCoreAsync(canonicalPath, workspace, taskId, baseBranch, cancellationToken);
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 canonicalPath,
                 ["worktree", "add", "--lock", "--reason", GitWorktreeMetadataSanitizer.ManagedWorktreeLockReason, "-b", branchName, worktreePath, effectiveBaseBranch],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
 
         // Ensure relativeworktrees extension is unset so Microsoft.Build.Tasks.Git in MSBuild does not fail
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["config", "--unset", "extensions.relativeworktrees"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["config", "--unset", "extensions.relativeworktrees"], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -241,7 +244,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         // 1. Forward pointer in worktree: <worktree>/.git
-        var hostWorktree = ResolveHostAccessiblePath(worktreePath);
+        var hostWorktree = ResolveHostAccessiblePath(worktreePath, workspace.WslDistribution);
         var forwardGitFile = Path.Combine(hostWorktree, ".git");
 
         if (File.Exists(forwardGitFile))
@@ -273,8 +276,8 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         // 2. Reverse pointer in canonical clone: <canonical>/.git/worktrees/task-{taskId}/gitdir
-        var hostCanonical = ResolveHostAccessiblePath(canonicalPath);
-        var gitVersion = await GetInstalledGitVersionAsync(canonicalPath, cancellationToken).ConfigureAwait(false);
+        var hostCanonical = ResolveHostAccessiblePath(canonicalPath, workspace.WslDistribution);
+        var gitVersion = await GetInstalledGitVersionAsync(canonicalPath, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         var supportsRelativeWorktrees = gitVersion is not null && gitVersion >= GitRelativeWorktreeMinimumVersion;
         string expectedReverse;
         if (!supportsRelativeWorktrees)
@@ -370,7 +373,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["worktree", "remove", "--force", "--force", worktreePath], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["worktree", "remove", "--force", "--force", worktreePath], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -381,7 +384,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             {
                 if (WorktreeDirectoryExists(worktreePath, workspace))
                 {
-                    await DeleteDirectorySafeAsync(worktreePath, cancellationToken);
+                    await DeleteDirectorySafeAsync(worktreePath, workspace.WslDistribution, cancellationToken);
                 }
             }
             catch (Exception dex) when (dex is not OperationCanceledException)
@@ -391,7 +394,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
             try
             {
-                GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger);
+                GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger, workspace.WslDistribution);
             }
             catch (Exception lex) when (lex is not OperationCanceledException)
             {
@@ -401,7 +404,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["worktree", "prune"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["worktree", "prune"], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (Exception pex) when (pex is not OperationCanceledException)
         {
@@ -412,7 +415,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             if (WorktreeDirectoryExists(worktreePath, workspace))
             {
-                await DeleteDirectorySafeAsync(worktreePath, cancellationToken);
+                await DeleteDirectorySafeAsync(worktreePath, workspace.WslDistribution, cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -440,7 +443,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                     : wt;
             }
 
-            return _pathResolver.GetAgentWorktreePath(workspace.Id, taskId);
+            return !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.GetAgentWorktreePath(workspace.Id, taskId, workspace.WslDistribution)
+                : _pathResolver.GetAgentWorktreePath(workspace.Id, taskId);
         }
 
         var canonical = GetCanonicalWorkingPath(workspace);
@@ -481,28 +486,30 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             taskId, stageName, workingPath);
 
         // Stage all changes
-        await _gitCliRunner.ExecuteAsync(workingPath, ["add", "-A"], cancellationToken: cancellationToken);
+        await ExecuteGitAsync(workingPath, ["add", "-A"], workspace.WslDistribution, cancellationToken: cancellationToken);
 
         // Check if there are changes to commit
-        var status = await _gitCliRunner.ExecuteAsync(workingPath, ["status", "--porcelain"], cancellationToken: cancellationToken);
+        var status = await ExecuteGitAsync(workingPath, ["status", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
         if (string.IsNullOrWhiteSpace(status.StandardOutput))
         {
             // Empty commit to guarantee checkpoint creation
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 workingPath,
                 ["commit", "--allow-empty", "-m", commitMessage, "--no-verify"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
         else
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 workingPath,
                 ["commit", "-m", commitMessage, "--no-verify"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
 
         // Return exact 40-char SHA commit hash
-        var revParseResult = await _gitCliRunner.ExecuteAsync(workingPath, ["rev-parse", "HEAD"], cancellationToken: cancellationToken);
+        var revParseResult = await ExecuteGitAsync(workingPath, ["rev-parse", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
         var sha = revParseResult.StandardOutput.Trim();
 
         _logger.LogInformation("WIP checkpoint created for ForgeTask #{TaskId}: {Sha}", taskId, sha);
@@ -530,7 +537,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         bool diffSucceeded = false;
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(workingPath, diffArgs, cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(workingPath, diffArgs, workspace.WslDistribution, cancellationToken: cancellationToken);
             rawDiff = result.StandardOutput;
             diffSucceeded = true;
         }
@@ -556,7 +563,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             try
             {
                 _logger.LogInformation("Attempting fallback branch diff for ForgeTask #{TaskId} against canonical repo '{CanonicalPath}'", taskId, canonicalPath);
-                var canonicalResult = await _gitCliRunner.ExecuteAsync(canonicalPath, diffArgs, cancellationToken: cancellationToken);
+                var canonicalResult = await ExecuteGitAsync(canonicalPath, diffArgs, workspace.WslDistribution, cancellationToken: cancellationToken);
                 rawDiff = canonicalResult.StandardOutput;
                 diffSucceeded = true;
             }
@@ -609,10 +616,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         _logger.LogInformation("Generating live diff for ForgeTask #{TaskId} against '{BaseBranch}' in '{WorktreePath}'",
             taskId, effectiveBaseBranch, worktreePath);
 
-        var diffTarget = await ResolveMergeBaseAsync(worktreePath, effectiveBaseBranch, cancellationToken);
+        var diffTarget = await ResolveMergeBaseAsync(worktreePath, effectiveBaseBranch, workspace.WslDistribution, cancellationToken);
         string[] diffArgs = BuildDiffArgs(diffTarget, isStat: false);
 
-        var result = await ExecuteWithIsolatedIndexAsync(worktreePath, taskId, diffArgs, cancellationToken);
+        var result = await ExecuteWithIsolatedIndexAsync(worktreePath, taskId, diffArgs, workspace.WslDistribution, cancellationToken);
         return result.StandardOutput;
     }
 
@@ -643,7 +650,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         bool statSucceeded = false;
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(targetPath, statArgs, cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(targetPath, statArgs, workspace.WslDistribution, cancellationToken: cancellationToken);
             rawStat = result.StandardOutput;
             statSucceeded = true;
         }
@@ -674,7 +681,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             try
             {
                 _logger.LogInformation("Attempting fallback diff stat for ForgeTask #{TaskId} against canonical repo '{CanonicalPath}'", taskId, canonicalPath);
-                var canonicalResult = await _gitCliRunner.ExecuteAsync(canonicalPath, statArgs, cancellationToken: cancellationToken);
+                var canonicalResult = await ExecuteGitAsync(canonicalPath, statArgs, workspace.WslDistribution, cancellationToken: cancellationToken);
                 rawStat = canonicalResult.StandardOutput;
                 statSucceeded = true;
                 lastGitException = null;
@@ -745,10 +752,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         _logger.LogInformation("Generating live diff stat for ForgeTask #{TaskId} against '{BaseBranch}' in '{WorktreePath}'",
             taskId, effectiveBaseBranch, worktreePath);
 
-        var statTarget = await ResolveMergeBaseAsync(worktreePath, effectiveBaseBranch, cancellationToken);
+        var statTarget = await ResolveMergeBaseAsync(worktreePath, effectiveBaseBranch, workspace.WslDistribution, cancellationToken);
         string[] statArgs = BuildDiffArgs(statTarget, isStat: true);
 
-        var result = await ExecuteWithIsolatedIndexAsync(worktreePath, taskId, statArgs, cancellationToken);
+        var result = await ExecuteWithIsolatedIndexAsync(worktreePath, taskId, statArgs, workspace.WslDistribution, cancellationToken);
         return FormatStatOutput(result.StandardOutput);
     }
 
@@ -770,7 +777,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         string rawDiff = string.Empty;
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(canonicalPath, diffArgs.ToArray(), cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(canonicalPath, diffArgs.ToArray(), workspace.WslDistribution, cancellationToken: cancellationToken);
             rawDiff = result.StandardOutput;
         }
         catch (Exception ex)
@@ -827,10 +834,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             branchName, baseBranch, canonicalPath);
 
         // 1. Checkout target base branch in canonical clone (ensuring clean state first)
-        await _gitCliRunner.ExecuteAsync(canonicalPath, ["reset", "--hard", "HEAD"], cancellationToken: cancellationToken);
+        await ExecuteGitAsync(canonicalPath, ["reset", "--hard", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["checkout", baseBranch], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["checkout", baseBranch], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -839,11 +846,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 throw new BaseBranchNotFoundException(baseBranch, canonicalPath, ex);
             }
 
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["checkout", "-B", baseBranch], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["checkout", "-B", baseBranch], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
 
         // Ensure feature branch exists locally (fetch from host-origin or origin if working in mirror)
-        var branchCheck = await _gitCliRunner.ExecuteAsync(canonicalPath, ["branch", "--list", branchName], cancellationToken: cancellationToken);
+        var branchCheck = await ExecuteGitAsync(canonicalPath, ["branch", "--list", branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
         var hasBranch = branchCheck.StandardOutput
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Any(b => b.TrimStart('*', '+', ' ', '\t').Equals(branchName, StringComparison.OrdinalIgnoreCase));
@@ -853,7 +860,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             var fetched = false;
             try
             {
-                await _gitCliRunner.ExecuteAsync(canonicalPath, ["fetch", "host-origin", $"{branchName}:{branchName}"], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(canonicalPath, ["fetch", "host-origin", $"{branchName}:{branchName}"], workspace.WslDistribution, cancellationToken: cancellationToken);
                 fetched = true;
             }
             catch (GitCommandException ex)
@@ -865,7 +872,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             {
                 try
                 {
-                    await _gitCliRunner.ExecuteAsync(canonicalPath, ["fetch", "origin", $"{branchName}:{branchName}"], cancellationToken: cancellationToken);
+                    await ExecuteGitAsync(canonicalPath, ["fetch", "origin", $"{branchName}:{branchName}"], workspace.WslDistribution, cancellationToken: cancellationToken);
                     fetched = true;
                 }
                 catch (GitCommandException ex)
@@ -881,24 +888,24 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         // Capture pre-squash SHA on base branch for deterministic rollback capability
-        var preRev = await _gitCliRunner.ExecuteAsync(canonicalPath, ["rev-parse", "HEAD"], cancellationToken: cancellationToken);
+        var preRev = await ExecuteGitAsync(canonicalPath, ["rev-parse", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
         var preSquashSha = preRev.StandardOutput.Trim();
 
         // 2. Perform squash merge
         try
         {
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["merge", "--squash", branchName], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["merge", "--squash", branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
         catch (GitCommandException ex)
         {
             // Collect conflicted files before resetting canonical clone
-            var diffResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["diff", "--name-only", "--diff-filter=U"], cancellationToken: cancellationToken);
+            var diffResult = await ExecuteGitAsync(canonicalPath, ["diff", "--name-only", "--diff-filter=U"], workspace.WslDistribution, cancellationToken: cancellationToken);
             var conflictedFiles = diffResult.StandardOutput
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
 
             // Atomic rollback: restore canonical clone with git reset --hard HEAD (clean -fd is forbidden)
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["reset", "--hard", "HEAD"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["reset", "--hard", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
 
             if (conflictedFiles.Count > 0)
             {
@@ -911,12 +918,13 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         // 3. Commit squashed changeset
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             canonicalPath,
             ["commit", "-m", safeMessage, "--no-verify"],
+            workspace.WslDistribution,
             cancellationToken: cancellationToken);
 
-        var revParse = await _gitCliRunner.ExecuteAsync(canonicalPath, ["rev-parse", "HEAD"], cancellationToken: cancellationToken);
+        var revParse = await ExecuteGitAsync(canonicalPath, ["rev-parse", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
         var squashSha = revParse.StandardOutput.Trim();
 
         _logger.LogInformation("Squash merge completed for ForgeTask #{TaskId} on '{BaseBranch}' with SHA {Sha}", taskId, baseBranch, squashSha);
@@ -928,16 +936,20 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     public static readonly Version GitRelativeWorktreeMinimumVersion = new(2, 45, 0);
     private readonly ConcurrentDictionary<string, Version?> _gitVersionCache = new(StringComparer.OrdinalIgnoreCase);
 
-    private async Task<Version?> GetInstalledGitVersionAsync(string workingDirectory, CancellationToken cancellationToken)
+    private Task<Version?> GetInstalledGitVersionAsync(string workingDirectory, CancellationToken cancellationToken) =>
+        GetInstalledGitVersionAsync(workingDirectory, wslDistribution: null, cancellationToken);
+
+    private async Task<Version?> GetInstalledGitVersionAsync(string workingDirectory, string? wslDistribution, CancellationToken cancellationToken)
     {
-        if (_gitVersionCache.TryGetValue(workingDirectory, out var cachedVersion))
+        var cacheKey = $"{wslDistribution ?? string.Empty}|{workingDirectory}";
+        if (_gitVersionCache.TryGetValue(cacheKey, out var cachedVersion))
         {
             return cachedVersion;
         }
 
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(workingDirectory, ["--version"], cancellationToken: cancellationToken).ConfigureAwait(false);
+            var result = await ExecuteGitAsync(workingDirectory, ["--version"], wslDistribution, cancellationToken: cancellationToken).ConfigureAwait(false);
             var match = System.Text.RegularExpressions.Regex.Match(result.StandardOutput, @"(\d+)\.(\d+)(?:\.(\d+))?");
             if (match.Success)
             {
@@ -945,7 +957,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 var minor = int.Parse(match.Groups[2].Value);
                 var build = match.Groups[3].Success ? int.Parse(match.Groups[3].Value) : 0;
                 var version = new Version(major, minor, build);
-                _gitVersionCache[workingDirectory] = version;
+                _gitVersionCache[cacheKey] = version;
                 return version;
             }
         }
@@ -988,11 +1000,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         // 1. Check if merge is already in progress (resuming)
-        var isMergeInProgress = await IsMergeInProgressAsync(worktreePath, cancellationToken);
+        var isMergeInProgress = await IsMergeInProgressAsync(worktreePath, workspace.WslDistribution, cancellationToken);
         if (isMergeInProgress)
         {
             _logger.LogInformation("Resuming existing in-progress merge in worktree '{WorktreePath}' for task #{TaskId}", worktreePath, taskId);
-            var unmergedResult = await _gitCliRunner.ExecuteAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], cancellationToken: cancellationToken);
+            var unmergedResult = await ExecuteGitAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], workspace.WslDistribution, cancellationToken: cancellationToken);
             var unmergedFiles = unmergedResult.StandardOutput
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
@@ -1005,7 +1017,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         // 2. Precondition: Worktree must be clean if merge is not in progress
-        var statusCheck = await _gitCliRunner.ExecuteAsync(worktreePath, ["status", "--porcelain"], cancellationToken: cancellationToken);
+        var statusCheck = await ExecuteGitAsync(worktreePath, ["status", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
         if (!string.IsNullOrWhiteSpace(statusCheck.StandardOutput))
         {
             throw new GitCommandException(
@@ -1021,18 +1033,21 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
         {
             using var wsLock = await _workspaceLockProvider.AcquireLockAsync(workspace.Id, cancellationToken);
-            await _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, effectiveBaseBranch, cancellationToken);
+            await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, effectiveBaseBranch, workspace.WslDistribution, cancellationToken)
+                : _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, effectiveBaseBranch, cancellationToken));
         }
 
         // 4. Merge baseBranch into worktree with diff3 conflict style
         try
         {
-            var mergeResult = await _gitCliRunner.ExecuteAsync(
+            var mergeResult = await ExecuteGitAsync(
                 worktreePath,
                 ["-c", "merge.conflictStyle=diff3", "merge", "--no-edit", effectiveBaseBranch],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
 
-            var revParse = await _gitCliRunner.ExecuteAsync(worktreePath, ["rev-parse", "HEAD"], cancellationToken: cancellationToken);
+            var revParse = await ExecuteGitAsync(worktreePath, ["rev-parse", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
             var currentSha = revParse.StandardOutput.Trim();
 
             _logger.LogInformation("Cleanly synchronized feature branch for task #{TaskId} with '{BaseBranch}' (SHA: {Sha})", taskId, effectiveBaseBranch, currentSha);
@@ -1046,7 +1061,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         catch (GitCommandException)
         {
             // Enumerate conflicted files
-            var diffResult = await _gitCliRunner.ExecuteAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], cancellationToken: cancellationToken);
+            var diffResult = await ExecuteGitAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U"], workspace.WslDistribution, cancellationToken: cancellationToken);
             var conflictedFiles = diffResult.StandardOutput
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
@@ -1080,10 +1095,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         var canonicalPath = GetCanonicalWorkingPath(workspace);
         var branchName = $"feature/task-{taskId}";
 
-        var baseShaResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["rev-parse", baseBranch], cancellationToken: cancellationToken);
+        var baseShaResult = await ExecuteGitAsync(canonicalPath, ["rev-parse", baseBranch], workspace.WslDistribution, cancellationToken: cancellationToken);
         var baseSha = baseShaResult.StandardOutput.Trim();
 
-        var featureShaResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["rev-parse", branchName], cancellationToken: cancellationToken);
+        var featureShaResult = await ExecuteGitAsync(canonicalPath, ["rev-parse", branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
         var featureSha = featureShaResult.StandardOutput.Trim();
 
         GitCommandResult? mergeTreeResult = null;
@@ -1092,9 +1107,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         try
         {
-            mergeTreeResult = await _gitCliRunner.ExecuteAsync(
+            mergeTreeResult = await ExecuteGitAsync(
                 canonicalPath,
                 ["merge-tree", "--write-tree", "--name-only", baseBranch, branchName],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
             mergeTreeOutput = mergeTreeResult.StandardOutput;
         }
@@ -1153,10 +1169,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         var worktreePath = GetWorktreePath(workspace, taskId);
         if (!WorktreeDirectoryExists(worktreePath, workspace)) return;
 
-        if (await IsMergeInProgressAsync(worktreePath, cancellationToken))
+        if (await IsMergeInProgressAsync(worktreePath, workspace.WslDistribution, cancellationToken))
         {
             _logger.LogInformation("Aborting in-progress merge for task #{TaskId} in '{WorktreePath}'", taskId, worktreePath);
-            await _gitCliRunner.ExecuteAsync(worktreePath, ["merge", "--abort"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(worktreePath, ["merge", "--abort"], workspace.WslDistribution, cancellationToken: cancellationToken);
         }
     }
 
@@ -1164,7 +1180,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     public async Task<string> GetBranchShaAsync(Workspace workspace, string branchName, CancellationToken cancellationToken = default)
     {
         var canonicalPath = GetCanonicalWorkingPath(workspace);
-        var result = await _gitCliRunner.ExecuteAsync(canonicalPath, ["rev-parse", branchName], cancellationToken: cancellationToken);
+        var result = await ExecuteGitAsync(canonicalPath, ["rev-parse", branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
         return result.StandardOutput.Trim();
     }
 
@@ -1172,15 +1188,15 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     public async Task ResetCanonicalBranchAsync(Workspace workspace, string baseBranch, string targetSha, CancellationToken cancellationToken = default)
     {
         var canonicalPath = GetCanonicalWorkingPath(workspace);
-        await _gitCliRunner.ExecuteAsync(canonicalPath, ["checkout", baseBranch], cancellationToken: cancellationToken);
-        await _gitCliRunner.ExecuteAsync(canonicalPath, ["reset", "--hard", targetSha], cancellationToken: cancellationToken);
+        await ExecuteGitAsync(canonicalPath, ["checkout", baseBranch], workspace.WslDistribution, cancellationToken: cancellationToken);
+        await ExecuteGitAsync(canonicalPath, ["reset", "--hard", targetSha], workspace.WslDistribution, cancellationToken: cancellationToken);
     }
 
-    private async Task<bool> IsMergeInProgressAsync(string worktreePath, CancellationToken cancellationToken)
+    private async Task<bool> IsMergeInProgressAsync(string worktreePath, string? wslDistribution, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(worktreePath, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(worktreePath, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], wslDistribution, cancellationToken: cancellationToken);
             return result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput);
         }
         catch (GitCommandException)
@@ -1201,8 +1217,8 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         _logger.LogWarning("Reverting and cleaning repository working tree in '{WorkingPath}'", workingPath);
 
-        await _gitCliRunner.ExecuteAsync(workingPath, ["reset", "--hard", "HEAD"], cancellationToken: cancellationToken);
-        await _gitCliRunner.ExecuteAsync(workingPath, ["clean", "-fd"], cancellationToken: cancellationToken);
+        await ExecuteGitAsync(workingPath, ["reset", "--hard", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
+        await ExecuteGitAsync(workingPath, ["clean", "-fd"], workspace.WslDistribution, cancellationToken: cancellationToken);
     }
 
     /// <inheritdoc />
@@ -1228,10 +1244,12 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
         {
-            await _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, effectiveBaseBranch, cancellationToken);
+            await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, effectiveBaseBranch, workspace.WslDistribution, cancellationToken)
+                : _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, effectiveBaseBranch, cancellationToken));
         }
 
-        var remotesResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["remote"], cancellationToken: cancellationToken);
+        var remotesResult = await ExecuteGitAsync(canonicalPath, ["remote"], workspace.WslDistribution, cancellationToken: cancellationToken);
         var remotes = remotesResult.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         var primaryRemote = remotes.FirstOrDefault(r => string.Equals(r, "host-origin", StringComparison.OrdinalIgnoreCase))
@@ -1241,7 +1259,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         if (primaryRemote != null)
         {
             // Upstream remote configured: fetch latest commits from remote base branch and reset to remote ref
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["fetch", primaryRemote, effectiveBaseBranch], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["fetch", primaryRemote, effectiveBaseBranch], workspace.WslDistribution, cancellationToken: cancellationToken);
             targetResetRef = $"{primaryRemote}/{effectiveBaseBranch}";
         }
 
@@ -1249,7 +1267,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         bool isWorktreeRegistered = false;
         try
         {
-            var worktreeListResult = await _gitCliRunner.ExecuteAsync(canonicalPath, ["worktree", "list", "--porcelain"], cancellationToken: cancellationToken);
+            var worktreeListResult = await ExecuteGitAsync(canonicalPath, ["worktree", "list", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
             isWorktreeRegistered = IsWorktreeActivelyRegistered(worktreeListResult.StandardOutput, worktreePath);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1263,9 +1281,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             // Case A: Worktree Exists & Is Registered
             // Spec ordering: Clean and purge untracked files FIRST, then hard reset to base branch ref
-            await _gitCliRunner.ExecuteAsync(worktreePath, ["reset", "--hard", "HEAD"], cancellationToken: cancellationToken);
-            await _gitCliRunner.ExecuteAsync(worktreePath, ["clean", "-fdx"], cancellationToken: cancellationToken);
-            await _gitCliRunner.ExecuteAsync(worktreePath, ["reset", "--hard", targetResetRef], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(worktreePath, ["reset", "--hard", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
+            await ExecuteGitAsync(worktreePath, ["clean", "-fdx"], workspace.WslDistribution, cancellationToken: cancellationToken);
+            await ExecuteGitAsync(worktreePath, ["reset", "--hard", targetResetRef], workspace.WslDistribution, cancellationToken: cancellationToken);
 
             await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
         }
@@ -1274,21 +1292,21 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             // Case B: Worktree Does Not Exist or Is Corrupted
             if (worktreeExistsOnDisk)
             {
-                await DeleteDirectorySafeAsync(worktreePath, cancellationToken);
+                await DeleteDirectorySafeAsync(worktreePath, workspace.WslDistribution, cancellationToken);
             }
 
-            GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger);
+            GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger, workspace.WslDistribution);
 
             try
             {
-                await _gitCliRunner.ExecuteAsync(canonicalPath, ["worktree", "prune"], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(canonicalPath, ["worktree", "prune"], workspace.WslDistribution, cancellationToken: cancellationToken);
             }
             catch (GitCommandException ex)
             {
                 _logger.LogDebug(ex, "Worktree prune failed in '{CanonicalPath}'", canonicalPath);
             }
 
-            await _gitCliRunner.ExecuteAsync(canonicalPath, ["branch", "-f", branchName, targetResetRef], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(canonicalPath, ["branch", "-f", branchName, targetResetRef], workspace.WslDistribution, cancellationToken: cancellationToken);
             await EnsureWorktreeAsync(workspace, taskId, effectiveBaseBranch, cancellationToken);
         }
 
@@ -1297,11 +1315,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             if (remotes.Contains(targetRemote, StringComparer.OrdinalIgnoreCase))
             {
-                var lsRemote = await _gitCliRunner.ExecuteAsync(canonicalPath, ["ls-remote", "--heads", targetRemote, branchName], cancellationToken: cancellationToken);
+                var lsRemote = await ExecuteGitAsync(canonicalPath, ["ls-remote", "--heads", targetRemote, branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
                 if (!string.IsNullOrWhiteSpace(lsRemote.StandardOutput) && lsRemote.StandardOutput.Contains(branchName, StringComparison.OrdinalIgnoreCase))
                 {
                     _logger.LogInformation("Reconciling remote branch '{BranchName}' on '{Remote}' after hard reset", branchName, targetRemote);
-                    await _gitCliRunner.ExecuteAsync(canonicalPath, ["push", "--force", targetRemote, branchName], cancellationToken: cancellationToken);
+                    await ExecuteGitAsync(canonicalPath, ["push", "--force", targetRemote, branchName], workspace.WslDistribution, cancellationToken: cancellationToken);
                 }
             }
         }
@@ -1321,13 +1339,13 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         await SanitizeCanonicalWorktreesAsync(canonicalPath, workspace, cancellationToken);
 
-        await DeleteBranchInRepoSafeAsync(canonicalPath, branchName, baseBranch, cancellationToken);
+        await DeleteBranchInRepoSafeAsync(canonicalPath, branchName, baseBranch, workspace.WslDistribution, cancellationToken);
 
         if (!string.IsNullOrWhiteSpace(workspace.RepositoryPath) &&
             !string.Equals(workspace.RepositoryPath, canonicalPath, StringComparison.OrdinalIgnoreCase) &&
             Directory.Exists(workspace.RepositoryPath))
         {
-            await DeleteBranchInRepoSafeAsync(workspace.RepositoryPath, branchName, baseBranch, cancellationToken);
+            await DeleteBranchInRepoSafeAsync(workspace.RepositoryPath, branchName, baseBranch, wslDistribution: null, cancellationToken);
         }
     }
 
@@ -1335,14 +1353,15 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         string repoPath,
         string branchName,
         string fallbackBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         try
         {
-            var headRef = await _gitCliRunner.ExecuteAsync(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"], cancellationToken: cancellationToken);
+            var headRef = await ExecuteGitAsync(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"], wslDistribution, cancellationToken: cancellationToken);
             if (string.Equals(headRef.StandardOutput.Trim(), branchName, StringComparison.OrdinalIgnoreCase))
             {
-                await _gitCliRunner.ExecuteAsync(repoPath, ["checkout", fallbackBranch], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(repoPath, ["checkout", fallbackBranch], wslDistribution, cancellationToken: cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1352,10 +1371,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         try
         {
-            var branchList = await _gitCliRunner.ExecuteAsync(repoPath, ["branch", "--list", branchName], cancellationToken: cancellationToken);
+            var branchList = await ExecuteGitAsync(repoPath, ["branch", "--list", branchName], wslDistribution, cancellationToken: cancellationToken);
             if (!string.IsNullOrWhiteSpace(branchList.StandardOutput))
             {
-                await _gitCliRunner.ExecuteAsync(repoPath, ["branch", "-D", branchName], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(repoPath, ["branch", "-D", branchName], wslDistribution, cancellationToken: cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1404,7 +1423,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 }
                 else
                 {
-                    checkPath = ToWslUncPathOrThrow(workspace.Ext4MirrorPath);
+                    checkPath = ToWslUncPathOrThrow(workspace.Ext4MirrorPath, workspace.WslDistribution);
                 }
 
                 if (Directory.Exists(checkPath))
@@ -1436,7 +1455,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             .Trim();
     }
 
-    private async Task EnsureWorktreeExcludedAsync(string canonicalPath, CancellationToken cancellationToken)
+    private async Task EnsureWorktreeExcludedAsync(string canonicalPath, string? wslDistribution, CancellationToken cancellationToken)
     {
         try
         {
@@ -1444,10 +1463,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             string targetCanonical = canonicalPath;
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (canonicalPath.StartsWith('/') || canonicalPath.StartsWith('~')))
             {
-                targetCanonical = ToWslUncPathOrThrow(canonicalPath);
+                targetCanonical = ToWslUncPathOrThrow(canonicalPath, wslDistribution);
             }
 
-            var result = await _gitCliRunner.ExecuteAsync(canonicalPath, ["rev-parse", "--git-path", "info/exclude"], cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(canonicalPath, ["rev-parse", "--git-path", "info/exclude"], wslDistribution, cancellationToken: cancellationToken);
             var excludeRelOrAbs = result.StandardOutput.Trim();
             if (string.IsNullOrWhiteSpace(excludeRelOrAbs))
             {
@@ -1485,7 +1504,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
     private async Task SanitizeCanonicalWorktreesAsync(string canonicalPath, Workspace workspace, CancellationToken cancellationToken)
     {
-        var gitVersion = await GetInstalledGitVersionAsync(canonicalPath, cancellationToken).ConfigureAwait(false);
+        var gitVersion = await GetInstalledGitVersionAsync(canonicalPath, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         bool? supportsRelativeWorktrees = gitVersion is not null
             ? gitVersion >= GitRelativeWorktreeMinimumVersion
             : null;
@@ -1496,7 +1515,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             var mirrorDirName = Path.GetFileName(workspace.Ext4MirrorPath.TrimEnd('/', '\\'));
             if (!GitWorktreeMetadataSanitizer.IsSiblingCanonicalDirName(mirrorDirName))
             {
-                worktreesRootPath = _pathResolver.GetAgentWorkspaceRootPath(workspace.Id);
+                worktreesRootPath = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? _pathResolver.GetAgentWorkspaceRootPath(workspace.Id, workspace.WslDistribution)
+                    : _pathResolver.GetAgentWorkspaceRootPath(workspace.Id);
             }
         }
 
@@ -1505,7 +1526,8 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             _pathResolver,
             _logger,
             supportsRelativeWorktrees,
-            worktreesRootPath);
+            worktreesRootPath,
+            workspace.WslDistribution);
     }
 
     private static bool IsWorktreeActivelyRegistered(string porcelainOutput, string worktreePath)
@@ -1552,24 +1574,28 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                currentPath.Equals(normTarget, StringComparison.OrdinalIgnoreCase);
     }
 
-    private string ResolveHostAccessiblePath(string path)
+    private string ResolveHostAccessiblePath(string path, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return path;
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (path.StartsWith('/') || path.StartsWith('~')))
         {
-            return ToWslUncPathOrThrow(path);
+            return ToWslUncPathOrThrow(path, wslDistribution);
         }
         return path;
     }
 
-    private string ToWslUncPathOrThrow(string posixPath)
+    private string ToWslUncPathOrThrow(string posixPath, string? wslDistribution = null)
     {
-        var distro = _wslMetadataService.GetDefaultDistributionName();
+        var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? wslDistribution.Trim()
+            : _wslMetadataService.GetDefaultDistributionName();
         if (string.IsNullOrWhiteSpace(distro))
         {
             throw new WslDistributionUnavailableException(posixPath);
         }
-        var user = _wslMetadataService.GetDefaultUserName();
+        var user = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _wslMetadataService.GetDefaultUserName(distro)
+            : _wslMetadataService.GetDefaultUserName();
         return WslPathConverter.ToWslUncPath(posixPath, distro, user);
     }
 
@@ -1596,7 +1622,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             try
             {
-                var hostPath = ResolveHostAccessiblePath(worktreePath);
+                var hostPath = ResolveHostAccessiblePath(worktreePath, workspace.WslDistribution);
                 if (!string.Equals(hostPath, worktreePath, StringComparison.OrdinalIgnoreCase) && Directory.Exists(hostPath))
                 {
                     return true;
@@ -1632,11 +1658,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         return Path.Combine(Path.GetTempPath(), $"ncf_diff_{taskId}_{Guid.NewGuid():N}.index");
     }
 
-    private async Task<string> ResolveMergeBaseAsync(string worktreePath, string baseBranch, CancellationToken cancellationToken)
+    private async Task<string> ResolveMergeBaseAsync(string worktreePath, string baseBranch, string? wslDistribution, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(worktreePath, ["merge-base", baseBranch, "HEAD"], cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(worktreePath, ["merge-base", baseBranch, "HEAD"], wslDistribution, cancellationToken: cancellationToken);
             var sha = result.StandardOutput.Trim();
             if (!string.IsNullOrWhiteSpace(sha))
             {
@@ -1666,10 +1692,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         var effectiveBaseBranch = baseBranch;
-        var baseExists = await CheckRefExistsAsync(workingDir, effectiveBaseBranch, cancellationToken);
+        var baseExists = await CheckRefExistsAsync(workingDir, effectiveBaseBranch, workspace.WslDistribution, cancellationToken);
         if (!baseExists)
         {
-            var defaultExists = await CheckRefExistsAsync(workingDir, workspace.DefaultBaseBranch, cancellationToken);
+            var defaultExists = await CheckRefExistsAsync(workingDir, workspace.DefaultBaseBranch, workspace.WslDistribution, cancellationToken);
             if (defaultExists)
             {
                 _logger.LogWarning(
@@ -1682,7 +1708,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         return effectiveBaseBranch;
     }
 
-    private async Task<bool> CheckRefExistsAsync(string workingDir, string refName, CancellationToken cancellationToken)
+    private async Task<bool> CheckRefExistsAsync(string workingDir, string refName, string? wslDistribution, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(workingDir) || string.IsNullOrWhiteSpace(refName))
         {
@@ -1691,7 +1717,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(workingDir, ["rev-parse", "-q", "--verify", refName], cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(workingDir, ["rev-parse", "-q", "--verify", refName], wslDistribution, cancellationToken: cancellationToken);
             return result != null && result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput);
         }
         catch (Exception ex)
@@ -1705,6 +1731,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         string worktreePath,
         int taskId,
         string[] gitArgs,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         var tempIndex = ResolveTempIndexPath(worktreePath, taskId);
@@ -1713,9 +1740,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             var env = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = tempIndex };
 
             // 1. Initialize temp index from HEAD refs without touching .git/index
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 worktreePath,
                 ["read-tree", "HEAD"],
+                wslDistribution,
                 timeoutSeconds: null,
                 environmentVariables: env,
                 cancellationToken: cancellationToken);
@@ -1723,17 +1751,19 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             // 2. Register untracked files into the temporary index only
             var addArgs = new List<string> { "add", "-N", "--", "." };
             addArgs.AddRange(GitDiffConstants.ExclusionPathspecs);
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 worktreePath,
                 addArgs.ToArray(),
+                wslDistribution,
                 timeoutSeconds: null,
                 environmentVariables: env,
                 cancellationToken: cancellationToken);
 
             // 3. Diff comparing base target with working tree via the temporary index
-            return await _gitCliRunner.ExecuteAsync(
+            return await ExecuteGitAsync(
                 worktreePath,
                 gitArgs,
+                wslDistribution,
                 timeoutSeconds: null,
                 environmentVariables: env,
                 cancellationToken: cancellationToken);
@@ -1744,11 +1774,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
         finally
         {
-            await DeleteTempIndexSafeAsync(tempIndex, CancellationToken.None);
+            await DeleteTempIndexSafeAsync(tempIndex, wslDistribution, CancellationToken.None);
         }
     }
 
-    private async Task DeleteTempIndexSafeAsync(string tempIndex, CancellationToken cancellationToken = default)
+    private async Task DeleteTempIndexSafeAsync(string tempIndex, string? wslDistribution, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(tempIndex)) return;
 
@@ -1760,7 +1790,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 return;
             }
 
-            var hostPath = ResolveHostAccessiblePath(tempIndex);
+            var hostPath = ResolveHostAccessiblePath(tempIndex, wslDistribution);
             if (!string.Equals(hostPath, tempIndex, StringComparison.OrdinalIgnoreCase) && File.Exists(hostPath))
             {
                 File.Delete(hostPath);
@@ -1776,7 +1806,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             try
             {
-                var distro = _wslMetadataService.GetDefaultDistributionName();
+                var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? wslDistribution.Trim()
+                    : _wslMetadataService.GetDefaultDistributionName();
                 if (string.IsNullOrWhiteSpace(distro))
                 {
                     distro = _pathResolver.GetWslDistributionName();
@@ -1809,11 +1841,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
     }
 
-    private async Task DeleteDirectorySafeAsync(string path, CancellationToken cancellationToken = default)
+    private async Task DeleteDirectorySafeAsync(string path, string? wslDistribution, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        var hostPath = ResolveHostAccessiblePath(path);
+        var hostPath = ResolveHostAccessiblePath(path, wslDistribution);
         if (Directory.Exists(hostPath))
         {
             try
@@ -1842,7 +1874,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             try
             {
-                var distro = _wslMetadataService.GetDefaultDistributionName();
+                var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? wslDistribution.Trim()
+                    : _wslMetadataService.GetDefaultDistributionName();
                 if (string.IsNullOrWhiteSpace(distro))
                 {
                     distro = _pathResolver.GetWslDistributionName();
@@ -1873,6 +1907,30 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 _logger.LogWarning(ex, "Failed to remove directory in WSL at '{Path}'", path);
             }
         }
+    }
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        int? timeoutSeconds = null,
+        IReadOnlyDictionary<string, string>? environmentVariables = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            return _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds,
+                environmentVariables,
+                wslDistribution.Trim(),
+                cancellationToken);
+        }
+
+        return environmentVariables != null
+            ? _gitCliRunner.ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, environmentVariables, cancellationToken)
+            : _gitCliRunner.ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, cancellationToken);
     }
 
     private static string[] BuildDiffArgs(string revisionRange, bool isStat = false)

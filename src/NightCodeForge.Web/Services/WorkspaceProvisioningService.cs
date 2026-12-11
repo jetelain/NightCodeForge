@@ -276,7 +276,9 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         try
         {
             progress?.Report("Configuring host repository and initializing Ext4 mirror...");
-            var targetMirrorDir = _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+            var targetMirrorDir = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
+                : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
             var ext4Path = await _gitMirrorSyncService.InitializeMirrorAsync(workspace, targetMirrorDir, cancellationToken);
             workspace.Ext4MirrorPath = ext4Path;
             await _workspaceRepository.UpdateAsync(workspace, cancellationToken);

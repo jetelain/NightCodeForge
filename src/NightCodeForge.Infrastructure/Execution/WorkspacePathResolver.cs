@@ -72,7 +72,24 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             return _userOverride;
         }
 
-        return _wslMetadataService.GetDefaultUserName();
+        return !string.IsNullOrWhiteSpace(_distributionOverride)
+            ? _wslMetadataService.GetDefaultUserName(_distributionOverride.Trim())
+            : _wslMetadataService.GetDefaultUserName();
+    }
+
+    public string GetWslUserName(string? wslDistribution)
+    {
+        if (!string.IsNullOrWhiteSpace(_userOverride))
+        {
+            return _userOverride;
+        }
+
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            return _wslMetadataService.GetDefaultUserName(wslDistribution.Trim());
+        }
+
+        return GetWslUserName();
     }
 
     public string ToHostPath(string path) => ToHostPath(path, wslDistribution: null);
@@ -96,7 +113,9 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
                 var distro = !string.IsNullOrWhiteSpace(wslDistribution)
                     ? wslDistribution.Trim()
                     : GetWslDistributionName();
-                var user = GetWslUserName();
+                var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? GetWslUserName(distro)
+                    : GetWslUserName();
                 if (string.IsNullOrWhiteSpace(distro) || string.IsNullOrWhiteSpace(user))
                 {
                     return path;
@@ -121,11 +140,17 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
         return path;
     }
 
-    public string GetAgentWorkspaceRootPath(int workspaceId)
+    public string GetAgentWorkspaceRootPath(int workspaceId) =>
+        GetAgentWorkspaceRootPath(workspaceId, wslDistribution: null);
+
+    public string GetAgentWorkspaceRootPath(int workspaceId, string? wslDistribution)
     {
         if (IsWindows)
         {
-            return $"/home/{GetWslUserName()}/.nightcodeforge/wks/{workspaceId}";
+            var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? GetWslUserName(wslDistribution)
+                : GetWslUserName();
+            return $"/home/{user}/.nightcodeforge/wks/{workspaceId}";
         }
 
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -137,25 +162,29 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
         return $"{userProfile.Replace('\\', '/')}/.nightcodeforge/wks/{workspaceId}";
     }
 
-    public string GetAgentWorkingClonePath(int workspaceId)
-    {
-        return $"{GetAgentWorkspaceRootPath(workspaceId)}/clone";
-    }
+    public string GetAgentWorkingClonePath(int workspaceId) =>
+        GetAgentWorkingClonePath(workspaceId, wslDistribution: null);
 
-    public string GetAgentWorktreePath(int workspaceId, int taskId)
-    {
-        return $"{GetAgentWorkspaceRootPath(workspaceId)}/task-{taskId}";
-    }
+    public string GetAgentWorkingClonePath(int workspaceId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/clone";
 
-    public string GetAttachmentsPath(int workspaceId)
-    {
-        return $"{GetAgentWorkspaceRootPath(workspaceId)}/attachments";
-    }
+    public string GetAgentWorktreePath(int workspaceId, int taskId) =>
+        GetAgentWorktreePath(workspaceId, taskId, wslDistribution: null);
 
-    public string GetWorkspaceMemoryPath(int workspaceId)
-    {
-        return $"{GetAgentWorkspaceRootPath(workspaceId)}/{AgentMemoryConstants.LocalMemoryDirectoryName}";
-    }
+    public string GetAgentWorktreePath(int workspaceId, int taskId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/task-{taskId}";
+
+    public string GetAttachmentsPath(int workspaceId) =>
+        GetAttachmentsPath(workspaceId, wslDistribution: null);
+
+    public string GetAttachmentsPath(int workspaceId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/attachments";
+
+    public string GetWorkspaceMemoryPath(int workspaceId) =>
+        GetWorkspaceMemoryPath(workspaceId, wslDistribution: null);
+
+    public string GetWorkspaceMemoryPath(int workspaceId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/{AgentMemoryConstants.LocalMemoryDirectoryName}";
 
     public string GetHostRemoteUrl(string repositoryPath)
     {
@@ -171,9 +200,12 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
     }
 
     public string ResolveCruciblePath(int workspaceId, string relativeOrContainerPath)
-        => ResolveCruciblePath(workspaceId, relativeOrContainerPath, null);
+        => ResolveCruciblePath(workspaceId, relativeOrContainerPath, null, null);
 
     public string ResolveCruciblePath(int workspaceId, string relativeOrContainerPath, int? taskId)
+        => ResolveCruciblePath(workspaceId, relativeOrContainerPath, taskId, null);
+
+    public string ResolveCruciblePath(int workspaceId, string relativeOrContainerPath, int? taskId, string? wslDistribution)
     {
         var raw = (relativeOrContainerPath ?? string.Empty).Trim();
         var normalized = raw.Replace('\\', '/');
@@ -201,41 +233,55 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             }
         }
 
+        var effectiveDistro = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? wslDistribution.Trim()
+            : GetWslDistributionName();
+        var effectiveUser = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? GetWslUserName(effectiveDistro)
+            : GetWslUserName();
+
         if (workspaceId > 0 && TryGetLocalMemoryRelativePath(raw, out var memoryRel))
         {
             return IsWindows
                 ? JoinMemoryPath(
-                    $@"\\wsl.localhost\{GetWslDistributionName()}\home\{GetWslUserName()}\.nightcodeforge\wks\{workspaceId}\{AgentMemoryConstants.LocalMemoryDirectoryName}",
+                    $@"\\wsl.localhost\{effectiveDistro}\home\{effectiveUser}\.nightcodeforge\wks\{workspaceId}\{AgentMemoryConstants.LocalMemoryDirectoryName}",
                     memoryRel,
                     '\\')
-                : JoinMemoryPath(GetWorkspaceMemoryPath(workspaceId), memoryRel, '/');
+                : JoinMemoryPath(GetWorkspaceMemoryPath(workspaceId, wslDistribution), memoryRel, '/');
         }
 
         string baseWorkingRoot;
         if (IsWindows)
         {
             baseWorkingRoot = effectiveTaskId.HasValue
-                ? $@"\\wsl.localhost\{GetWslDistributionName()}\home\{GetWslUserName()}\.nightcodeforge\wks\{workspaceId}\task-{effectiveTaskId.Value}"
-                : $@"\\wsl.localhost\{GetWslDistributionName()}\home\{GetWslUserName()}\.nightcodeforge\wks\{workspaceId}\clone";
+                ? $@"\\wsl.localhost\{effectiveDistro}\home\{effectiveUser}\.nightcodeforge\wks\{workspaceId}\task-{effectiveTaskId.Value}"
+                : $@"\\wsl.localhost\{effectiveDistro}\home\{effectiveUser}\.nightcodeforge\wks\{workspaceId}\clone";
         }
         else
         {
             baseWorkingRoot = effectiveTaskId.HasValue
-                ? GetAgentWorktreePath(workspaceId, effectiveTaskId.Value)
-                : GetAgentWorkingClonePath(workspaceId);
+                ? GetAgentWorktreePath(workspaceId, effectiveTaskId.Value, wslDistribution)
+                : GetAgentWorkingClonePath(workspaceId, wslDistribution);
         }
 
-        return ResolveCruciblePath(baseWorkingRoot, raw, effectiveTaskId);
+        return ResolveCruciblePath(baseWorkingRoot, raw, effectiveTaskId, wslDistribution);
     }
 
-    public string ResolveCruciblePath(string workspaceRoot, string relativeOrContainerPath, int? taskId = null)
+    public string ResolveCruciblePath(string workspaceRoot, string relativeOrContainerPath, int? taskId = null) =>
+        ResolveCruciblePath(workspaceRoot, relativeOrContainerPath, taskId, wslDistribution: null);
+
+    public string ResolveCruciblePath(string workspaceRoot, string relativeOrContainerPath, int? taskId, string? wslDistribution)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
 
         if (IsWindows && (workspaceRoot.StartsWith('/') || workspaceRoot.StartsWith('~')))
         {
-            var distro = GetWslDistributionName();
-            var user = GetWslUserName();
+            var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? wslDistribution.Trim()
+                : GetWslDistributionName();
+            var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? GetWslUserName(distro)
+                : GetWslUserName();
             workspaceRoot = WslPathConverter.ToWslUncPath(workspaceRoot, distro, user);
         }
 

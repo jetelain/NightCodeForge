@@ -169,6 +169,13 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             await _stdin.WriteLineAsync(
                 $"export {ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}");
         }
+        if (_options.MountHostSdks &&
+            (environmentVariables == null ||
+             !environmentVariables.ContainsKey(ContainerExecutorOptions.DotNetRootEnvVarName)))
+        {
+            var dotnetRoot = ContainerMountAndDriftBuilder.ResolveDotnetRootPath(_options);
+            await _stdin.WriteLineAsync($"export {ContainerExecutorOptions.DotNetRootEnvVarName}=\"{dotnetRoot}\"");
+        }
         var hasCustomLang = environmentVariables != null && environmentVariables.ContainsKey("LANG");
         var hasCustomLcAll = environmentVariables != null && environmentVariables.ContainsKey("LC_ALL");
         if (!hasCustomLang || !hasCustomLcAll)
@@ -203,7 +210,11 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             }
         }
         await _stdin.WriteLineAsync($"mkdir -p {ContainerExecutorOptions.ContainerHomePath}/.dotnet 2>/dev/null || true");
-        await _stdin.WriteLineAsync($"if [ ! -w {ContainerExecutorOptions.ContainerHomePath} ] || [ ! -w {ContainerExecutorOptions.ContainerHomePath}/.dotnet ]; then export HOME=\"{FallbackHomePathExpression}\"; mkdir -p \"$HOME/.dotnet\" 2>/dev/null || true; else export HOME=\"{ContainerExecutorOptions.ContainerHomePath}\"; fi");
+        var homeUnwritableCondition = _options.IsRestrictedReadOnly
+            ? $"[ ! -w {ContainerExecutorOptions.ContainerHomePath} ]"
+            : $"{{ [ ! -w {ContainerExecutorOptions.ContainerHomePath} ] || [ ! -w {ContainerExecutorOptions.ContainerHomePath}/.dotnet ]; }}";
+        await _stdin.WriteLineAsync(
+            $"if {homeUnwritableCondition} && [ -w /tmp ]; then export HOME=\"{FallbackHomePathExpression}\"; mkdir -p \"$HOME/.dotnet\" 2>/dev/null || true; else export HOME=\"{ContainerExecutorOptions.ContainerHomePath}\"; fi");
         if (!hasCustomPath)
         {
             await _stdin.WriteLineAsync("if [ -d \"$HOME/.cargo/bin\" ]; then case \":$PATH:\" in *\":$HOME/.cargo/bin:\"*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac; fi");

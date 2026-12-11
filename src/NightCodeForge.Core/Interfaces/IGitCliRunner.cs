@@ -91,13 +91,6 @@ public interface IGitCliRunner
     /// <summary>
     /// Executes a native Git CLI command asynchronously with optional environment variables.
     /// </summary>
-    /// <param name="workingDirectory">Repository working directory.</param>
-    /// <param name="argumentsList">Git CLI arguments list (without leading 'git').</param>
-    /// <param name="timeoutSeconds">Optional command timeout in seconds.</param>
-    /// <param name="environmentVariables">Optional environment variables to pass to the Git process.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Execution result containing exit code, stdout, stderr, and duration.</returns>
-    /// <exception cref="GitCommandException">Thrown if Git exits with a non-zero exit code.</exception>
     Task<GitCommandResult> ExecuteAsync(
         string workingDirectory,
         IEnumerable<string> argumentsList,
@@ -105,6 +98,18 @@ public interface IGitCliRunner
         IReadOnlyDictionary<string, string>? environmentVariables,
         CancellationToken cancellationToken = default) =>
         ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, cancellationToken);
+
+    /// <summary>
+    /// Executes a native Git CLI command asynchronously with optional environment variables and target WSL distribution.
+    /// </summary>
+    Task<GitCommandResult> ExecuteAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        int? timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, environmentVariables, cancellationToken);
 
     /// <summary>
     /// Executes a native Git CLI command asynchronously and returns unmodified raw standard output bytes.
@@ -122,7 +127,8 @@ public interface IGitCliRunner
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Executes a native Git CLI command asynchronously with optional environment variables and returns unmodified raw standard output bytes.
+    /// Executes a native Git CLI command asynchronously with optional environment variables,
+    /// returning unmodified raw standard output bytes.
     /// </summary>
     Task<GitRawCommandResult> ExecuteRawAsync(
         string workingDirectory,
@@ -131,4 +137,17 @@ public interface IGitCliRunner
         IReadOnlyDictionary<string, string>? environmentVariables,
         CancellationToken cancellationToken = default) =>
         ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, cancellationToken);
+
+    /// <summary>
+    /// Executes a native Git CLI command asynchronously with optional environment variables and target WSL distribution,
+    /// returning unmodified raw standard output bytes.
+    /// </summary>
+    Task<GitRawCommandResult> ExecuteRawAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        int? timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
+        ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, environmentVariables, cancellationToken);
 }

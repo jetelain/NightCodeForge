@@ -47,14 +47,44 @@ public interface IGitMirrorSyncService
     Task PullFromHostAsync(string mirrorRepoPath, string baseBranch, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Fetches and pulls the latest base branch commits from host-origin within the target WSL distribution.
+    /// </summary>
+    Task PullFromHostAsync(
+        string mirrorRepoPath,
+        string baseBranch,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
+        PullFromHostAsync(mirrorRepoPath, baseBranch, cancellationToken);
+
+    /// <summary>
     /// Pushes the task branch to host-origin. If the host working tree has uncommitted edits to tracked files,
     /// falls back to pushing to feature/task-{id}-ncf and raises an alert.
     /// </summary>
     Task<GitSyncResult> PushToHostAsync(string mirrorRepoPath, int taskId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Pushes the task branch to host-origin within the target WSL distribution.
+    /// </summary>
+    Task<GitSyncResult> PushToHostAsync(
+        string mirrorRepoPath,
+        int taskId,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
+        PushToHostAsync(mirrorRepoPath, taskId, cancellationToken);
+
+    /// <summary>
     /// Pushes the merged base branch (e.g. main) from the mirror repository back to host-origin following squash and merge.
     /// If the host working tree has uncommitted edits to tracked files, falls back to {baseBranch}-ncf and raises an alert.
     /// </summary>
     Task<GitSyncResult> PushBaseBranchToHostAsync(string mirrorRepoPath, string baseBranch, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Pushes the merged base branch from the mirror repository back to host-origin within the target WSL distribution.
+    /// </summary>
+    Task<GitSyncResult> PushBaseBranchToHostAsync(
+        string mirrorRepoPath,
+        string baseBranch,
+        string? wslDistribution,
+        CancellationToken cancellationToken = default) =>
+        PushBaseBranchToHostAsync(mirrorRepoPath, baseBranch, cancellationToken);
 }

@@ -175,7 +175,7 @@ public class WorkspacePathResolverTests
         public string User { get; set; } = "linuxdev";
 
         public string GetDefaultDistributionName() => Distro;
-        public string GetDefaultUserName() => User;
+        public string GetDefaultUserName(string? distribution = null) => User;
         public void ClearCache() { }
     }
 

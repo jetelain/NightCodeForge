@@ -117,7 +117,7 @@ public sealed class SetupWizardViewModelTests
             .ReturnsAsync(ncfAsset);
         releaseManager.Setup(r => r.ResolveLatestOllamaRouterReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(routerAsset);
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\LegacyNCF", It.IsAny<bool>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\LegacyNCF", It.IsAny<bool>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), InstallerConstants.DefaultWslDistro))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "1.0.0", @"C:\LegacyNCF", true, false, false, true));
         releaseManager.Setup(r => r.DeployOllamaRouterAsync(routerAsset, null, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ReleaseDeploymentResult("OllamaRouter", "1.0.0", @"C:\OR", false, false, false, false));
@@ -331,8 +331,8 @@ public sealed class SetupWizardViewModelTests
 
         WizardStep3SoftwareViewModel? step3Ref = null;
         var observedStep3MidRun = new List<(string Key, ProvisioningStatus Status)>();
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ComponentReleaseAsset asset, string? dir, bool _, IProgress<InstallerProgressEvent>? progress, CancellationToken _) =>
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+            .ReturnsAsync((ComponentReleaseAsset asset, string? dir, bool _, IProgress<InstallerProgressEvent>? progress, CancellationToken _, string? _) =>
             {
                 Assert.NotNull(step3Ref);
                 Assert.Equal(7, step3Ref!.Components.Count);

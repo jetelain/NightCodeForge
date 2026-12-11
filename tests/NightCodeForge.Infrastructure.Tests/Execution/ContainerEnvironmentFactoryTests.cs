@@ -31,8 +31,11 @@ public class ContainerEnvironmentFactoryTests
         });
 
         _pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>())).Returns<int>(id => $"~/.nightcodeforge/wks/{id}/memory");
+        _pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>())).Returns<int, string?>((id, _) => $"~/.nightcodeforge/wks/{id}/memory");
         _pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+        _pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
         _pathResolverMock.Setup(p => p.GetWslUserName()).Returns("testuser");
+        _pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("testuser");
         _sdkDiscoveryMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/host/dotnet"]);
         _sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
             .Returns(new HostSdkDiscoveryDetails(["/host/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));

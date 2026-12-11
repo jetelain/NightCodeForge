@@ -335,4 +335,44 @@ public class WorkspaceGitRecoveryServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.LockedFileName)));
         Assert.Equal("gitdir: ../clone/.git/worktrees/task-171", (await File.ReadAllTextAsync(forwardGitFile)).Trim());
     }
+
+    [Fact]
+    public async Task RecoverWorkspaceAsync_And_AlignMirror_ForwardWslDistributionToGitCliAndPathResolver()
+    {
+        var sut = CreateSut();
+        var workspace = new Workspace
+        {
+            Id = 18,
+            Name = "Wsl Recovery WS",
+            RepositoryPath = _tempDir,
+            Ext4MirrorPath = "/home/dev/.nightcodeforge/wks/18/clone",
+            DefaultBaseBranch = "main",
+            WslDistribution = "  Debian-Dev  "
+        };
+
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 44, WorkspaceId = 18, Status = TaskOverallStatus.Open });
+        _pathResolverMock.Setup(p => p.GetAgentWorktreePath(18, 44, "  Debian-Dev  "))
+            .Returns("/home/dev/.nightcodeforge/wks/18/task-44");
+        _gitCliRunner.Handler = (_, args) =>
+        {
+            if (args == "worktree list --porcelain")
+            {
+                return new GitCommandResult(0, "worktree /home/dev/.nightcodeforge/wks/18/clone\nHEAD abcdef\n", string.Empty, TimeSpan.Zero);
+            }
+
+            if (args == "status --porcelain")
+            {
+                return new GitCommandResult(0, " M dirty.cs\n", string.Empty, TimeSpan.Zero);
+            }
+
+            return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero);
+        };
+
+        await sut.RecoverWorkspaceAsync(workspace);
+        await sut.AlignMirrorWithHostOriginAsync(workspace);
+
+        _pathResolverMock.Verify(p => p.GetAgentWorktreePath(18, 44, "  Debian-Dev  "), Times.Once);
+        Assert.NotEmpty(_gitCliRunner.ExecutedCommands);
+        Assert.All(_gitCliRunner.ExecutedCommands, cmd => Assert.Equal("Debian-Dev", cmd.WslDistribution));
+    }
 }

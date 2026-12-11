@@ -222,7 +222,7 @@ public class DiffGuardCliRunnerTests : IDisposable
         Assert.DoesNotContain("--llm-api-key", cmdArgs);
         Assert.DoesNotContain("sk-super-secret", cmdArgs);
         Assert.DoesNotContain("sk-super-secret", result.ExecutedCommand);
-        Assert.Contains("export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec diffguard", string.Join(' ', cmdArgs));
+        Assert.Contains($"{WslDotnetShellBootstrap.BootstrapSnippet} && exec diffguard", string.Join(' ', cmdArgs));
 
         Assert.NotNull(capturedSpec.EnvironmentVariables);
         Assert.Equal("sk-super-secret", capturedSpec.EnvironmentVariables![SecurityConstants.DiffGuardApiKeyEnvironmentVariable]);
@@ -537,7 +537,7 @@ public class DiffGuardCliRunnerTests : IDisposable
         var joined = string.Join(' ', spec.ArgumentList!);
         Assert.Contains("case \"$dir\" in '~')", joined);
         Assert.Contains("'~/'" , joined);
-        Assert.Contains("export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec diffguard", joined);
+        Assert.Contains($"{WslDotnetShellBootstrap.BootstrapSnippet} && exec diffguard", joined);
     }
 
     [Fact]

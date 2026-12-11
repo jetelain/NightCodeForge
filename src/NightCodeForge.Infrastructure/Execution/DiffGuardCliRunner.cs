@@ -23,7 +23,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
 {
     private const string TempSubdirectory = "ncf-diffguard";
     private const string PathAndWorkDirPreambleCommand =
-        "dir=\"$1\"; shift; case \"$dir\" in '~') dir=\"$HOME\";; '~/'*) dir=\"$HOME/${dir#'~/'}\";; esac; cd \"$dir\" && export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec diffguard \"$@\"";
+        $"dir=\"$1\"; shift; case \"$dir\" in '~') dir=\"$HOME\";; '~/'*) dir=\"$HOME/${{dir#'~/'}}\";; esac; cd \"$dir\" && {WslDotnetShellBootstrap.BootstrapSnippet} && exec diffguard \"$@\"";
 
     private const int ExitCodeClean = 0;
     private const int ExitCodeError = 1;
@@ -881,7 +881,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             !workingDirectory.StartsWith("//", StringComparison.Ordinal) &&
             !string.IsNullOrWhiteSpace(wslDistro))
         {
-            var user = _pathResolver.GetWslUserName();
+            var user = _pathResolver.GetWslUserName(wslDistro);
             if (!string.IsNullOrWhiteSpace(user))
             {
                 return WslPathConverter.ToWslUncPath(workingDirectory, wslDistro, user);

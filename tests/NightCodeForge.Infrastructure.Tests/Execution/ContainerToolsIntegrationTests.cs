@@ -229,6 +229,7 @@ public class ContainerToolsIntegrationTests : IDisposable
         var companionInstaller = new CompanionToolInstaller(
             processRunner,
             Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+            wslMetadataService,
             NullLogger<CompanionToolInstaller>.Instance);
         var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
 

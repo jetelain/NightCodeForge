@@ -11,9 +11,10 @@ public interface IWslMetadataService
     string GetDefaultDistributionName();
 
     /// <summary>
-    /// Gets the default Linux username within the target WSL2 distribution. Cached across invocations.
+    /// Gets the default Linux username within the target WSL2 distribution (or the default distribution when omitted).
+    /// Cached per distribution across invocations.
     /// </summary>
-    string GetDefaultUserName();
+    string GetDefaultUserName(string? distribution = null);
 
     /// <summary>
     /// Clears any cached metadata, forcing subsequent queries to re-evaluate from the system.

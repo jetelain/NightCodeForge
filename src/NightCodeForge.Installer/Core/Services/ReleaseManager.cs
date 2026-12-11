@@ -117,7 +117,8 @@ public sealed class ReleaseManager : IReleaseManager
         string? targetInstallDirectory,
         bool createDesktopShortcut,
         IProgress<InstallerProgressEvent>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? wslDistribution = null)
     {
         ArgumentNullException.ThrowIfNull(asset);
 
@@ -163,6 +164,7 @@ public sealed class ReleaseManager : IReleaseManager
                             preservedUrls,
                             createDesktopShortcut,
                             discovery.OllamaRouter.IsInstalled ? discovery.OllamaRouter.InstallDirectory : null,
+                            wslDistribution,
                             progress,
                             cancellationToken).ConfigureAwait(false);
                     },
@@ -916,6 +918,7 @@ public sealed class ReleaseManager : IReleaseManager
         string preservedUrls,
         bool createDesktopShortcut,
         string? detectedOllamaRouterDir,
+        string? wslDistribution,
         IProgress<InstallerProgressEvent>? progress,
         CancellationToken cancellationToken)
     {
@@ -932,6 +935,15 @@ public sealed class ReleaseManager : IReleaseManager
         Directory.CreateDirectory(logsDir);
         Directory.CreateDirectory(binDir);
         Directory.CreateDirectory(skillsDir);
+
+        if (_platform.Platform == HostPlatformType.Windows && !string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            await InstallerUserConfigWriter.PersistDefaultWslDistributionAsync(
+                installDir,
+                wslDistribution.Trim(),
+                static (msg, ex) => ex is null ? new InstallerException(msg) : new InstallerException(msg, ex),
+                cancellationToken).ConfigureAwait(false);
+        }
 
         var dbPath = Path.Combine(dataDir, InstallerConstants.MainDatabaseFileName).Replace('\\', '/');
         var hangfireDbPath = Path.Combine(dataDir, InstallerConstants.HangfireDatabaseFileName).Replace('\\', '/');

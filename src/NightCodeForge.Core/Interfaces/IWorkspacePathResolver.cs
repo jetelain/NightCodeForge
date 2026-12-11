@@ -12,9 +12,21 @@ public interface IWorkspacePathResolver
     string GetAgentWorkspaceRootPath(int workspaceId) => $"~/.nightcodeforge/wks/{workspaceId}";
 
     /// <summary>
+    /// Gets the base path to the agent's workspace directory for the specified WSL2 distribution.
+    /// </summary>
+    string GetAgentWorkspaceRootPath(int workspaceId, string? wslDistribution) =>
+        GetAgentWorkspaceRootPath(workspaceId);
+
+    /// <summary>
     /// Gets the canonical path to the agent's isolated Git working clone (~/.nightcodeforge/wks/{workspaceId}/clone).
     /// </summary>
     string GetAgentWorkingClonePath(int workspaceId) => $"{GetAgentWorkspaceRootPath(workspaceId)}/clone";
+
+    /// <summary>
+    /// Gets the canonical path to the agent's isolated Git working clone for the specified WSL2 distribution.
+    /// </summary>
+    string GetAgentWorkingClonePath(int workspaceId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/clone";
 
     /// <summary>
     /// Gets the path to an isolated Git worktree for a specific task (~/.nightcodeforge/wks/{workspaceId}/task-{taskId}).
@@ -23,16 +35,34 @@ public interface IWorkspacePathResolver
         $"{GetAgentWorkspaceRootPath(workspaceId)}/task-{taskId}";
 
     /// <summary>
+    /// Gets the path to an isolated Git worktree for a specific task in the specified WSL2 distribution.
+    /// </summary>
+    string GetAgentWorktreePath(int workspaceId, int taskId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/task-{taskId}";
+
+    /// <summary>
     /// Gets the canonical path to the workspace's read-only attachments directory (~/.nightcodeforge/wks/{workspaceId}/attachments).
     /// </summary>
     string GetAttachmentsPath(int workspaceId) =>
         $"{GetAgentWorkspaceRootPath(workspaceId)}/attachments";
 
     /// <summary>
+    /// Gets the canonical path to the workspace's read-only attachments directory for the specified WSL2 distribution.
+    /// </summary>
+    string GetAttachmentsPath(int workspaceId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/attachments";
+
+    /// <summary>
     /// Gets the canonical path to the workspace's local agent memory directory (~/.nightcodeforge/wks/{workspaceId}/memory).
     /// </summary>
     string GetWorkspaceMemoryPath(int workspaceId) =>
         $"{GetAgentWorkspaceRootPath(workspaceId)}/memory";
+
+    /// <summary>
+    /// Gets the canonical path to the workspace's local agent memory directory for the specified WSL2 distribution.
+    /// </summary>
+    string GetWorkspaceMemoryPath(int workspaceId, string? wslDistribution) =>
+        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/memory";
 
     /// <summary>
     /// Gets the Git remote URL for host-origin (converts Windows path to /mnt/... mount path on Windows, raw path on Unix).
@@ -54,12 +84,24 @@ public interface IWorkspacePathResolver
         ResolveCruciblePath(workspaceId, relativeOrContainerPath);
 
     /// <summary>
+    /// Resolves Crucible file tool paths (read/write/edit) for a specific task worktree and WSL2 distribution.
+    /// </summary>
+    string ResolveCruciblePath(int workspaceId, string relativeOrContainerPath, int? taskId, string? wslDistribution) =>
+        ResolveCruciblePath(workspaceId, relativeOrContainerPath, taskId);
+
+    /// <summary>
     /// Resolves Crucible file tool paths (read/write/edit) given a workspace root directory on the host.
     /// Remaps /workspace virtual container paths to the host filesystem, taking into account
     /// /workspace/clone and /workspace/task-{id} worktrees.
     /// </summary>
     string ResolveCruciblePath(string workspaceRoot, string relativeOrContainerPath, int? taskId = null) =>
         ResolveCruciblePath(0, relativeOrContainerPath, taskId);
+
+    /// <summary>
+    /// Resolves Crucible file tool paths (read/write/edit) given a workspace root directory and WSL2 distribution.
+    /// </summary>
+    string ResolveCruciblePath(string workspaceRoot, string relativeOrContainerPath, int? taskId, string? wslDistribution) =>
+        ResolveCruciblePath(workspaceRoot, relativeOrContainerPath, taskId);
 
     /// <summary>
     /// Gets the targeted WSL2 distribution name.
@@ -70,6 +112,11 @@ public interface IWorkspacePathResolver
     /// Gets the targeted WSL2 user name.
     /// </summary>
     string GetWslUserName();
+
+    /// <summary>
+    /// Gets the WSL2 user name for the specified distribution (or the default distribution when omitted).
+    /// </summary>
+    string GetWslUserName(string? wslDistribution) => GetWslUserName();
 
     /// <summary>
     /// Converts a Unix agent execution path (e.g. /home/user/.nightcodeforge/... or ~/...) to a host-accessible path.

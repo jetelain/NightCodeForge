@@ -49,10 +49,11 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         var repoDir = ResolveRepositoryDirectory(workspace);
         var defaultBranch = ResolveDefaultBranchName(workspace);
 
-        var result = await _gitCliRunner.ExecuteAsync(
+        var result = await ExecuteGitAsync(
             repoDir,
             ["for-each-ref", "--format=%(refname:short)", "refs/heads/"],
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            workspace.WslDistribution,
+            cancellationToken).ConfigureAwait(false);
 
         var branches = result.StandardOutput
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -90,17 +91,17 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
 
         if (string.IsNullOrEmpty(normalizedDir))
         {
-            var rootEntries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, string.Empty, cancellationToken).ConfigureAwait(false);
+            var rootEntries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, string.Empty, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
             return new GitDirectoryListing(resolved, string.Empty, rootEntries);
         }
 
-        var targetEntry = await InspectSingleEntryAsync(repoDir, resolved.CommitSha, normalizedDir, cancellationToken).ConfigureAwait(false);
+        var targetEntry = await InspectSingleEntryAsync(repoDir, resolved.CommitSha, normalizedDir, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         if (targetEntry.Kind != GitTreeEntryKind.Directory)
         {
             throw new GitBrowserInvalidInputException($"Path '{normalizedDir}' is not a directory at ref '{resolved.ResolvedRef}'.");
         }
 
-        var entries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, normalizedDir, cancellationToken).ConfigureAwait(false);
+        var entries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, normalizedDir, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         return new GitDirectoryListing(resolved, normalizedDir, entries);
     }
 
@@ -114,11 +115,11 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         var workspace = await GetWorkspaceOrThrowAsync(workspaceId, cancellationToken).ConfigureAwait(false);
         var repoDir = ResolveRepositoryDirectory(workspace);
         var validatedRef = GitBrowserInputValidator.ValidateRef(resolvedRef);
-        var commitSha = await TryResolveCommitShaAsync(repoDir, validatedRef, cancellationToken).ConfigureAwait(false)
+        var commitSha = await TryResolveCommitShaAsync(repoDir, validatedRef, workspace.WslDistribution, cancellationToken).ConfigureAwait(false)
             ?? throw new GitBrowserRefNotFoundException(validatedRef);
 
         var normalizedPath = GitBrowserInputValidator.NormalizeAndValidatePath(targetPath);
-        var rootEntries = await ListDirectoryRawAsync(repoDir, commitSha, string.Empty, cancellationToken).ConfigureAwait(false);
+        var rootEntries = await ListDirectoryRawAsync(repoDir, commitSha, string.Empty, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         var result = new Dictionary<string, IReadOnlyList<GitTreeEntry>>(StringComparer.Ordinal)
         {
             [string.Empty] = rootEntries
@@ -139,7 +140,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
                     break;
                 }
 
-                var childEntries = await ListDirectoryRawAsync(repoDir, commitSha, prefix, cancellationToken).ConfigureAwait(false);
+                var childEntries = await ListDirectoryRawAsync(repoDir, commitSha, prefix, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
                 result[prefix] = childEntries;
                 currentEntries = childEntries;
             }
@@ -163,7 +164,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
 
         if (string.IsNullOrEmpty(normalizedPath))
         {
-            var rootEntries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, string.Empty, cancellationToken).ConfigureAwait(false);
+            var rootEntries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, string.Empty, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
             return new GitPathInspectionResult(
                 ResolvedRef: resolved,
                 Path: string.Empty,
@@ -179,13 +180,13 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
                 MaxPreviewBytes: null);
         }
 
-        var entry = await InspectSingleEntryAsync(repoDir, resolved.CommitSha, normalizedPath, cancellationToken).ConfigureAwait(false);
+        var entry = await InspectSingleEntryAsync(repoDir, resolved.CommitSha, normalizedPath, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
 
         switch (entry.Kind)
         {
             case GitTreeEntryKind.Directory:
             {
-                var childEntries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, normalizedPath, cancellationToken).ConfigureAwait(false);
+                var childEntries = await ListDirectoryRawAsync(repoDir, resolved.CommitSha, normalizedPath, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
                 return new GitPathInspectionResult(
                     ResolvedRef: resolved,
                     Path: entry.Path,
@@ -218,7 +219,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
 
             case GitTreeEntryKind.Symlink:
             {
-                var linkSize = entry.SizeBytes ?? await GetBlobSizeAsync(repoDir, entry.ObjectSha, cancellationToken).ConfigureAwait(false);
+                var linkSize = entry.SizeBytes ?? await GetBlobSizeAsync(repoDir, entry.ObjectSha, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
                 if (linkSize > GitRepositoryBrowserConstants.MaxSymlinkTargetBytes)
                 {
                     return new GitPathInspectionResult(
@@ -236,10 +237,11 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
                         MaxPreviewBytes: GitRepositoryBrowserConstants.MaxSymlinkTargetBytes);
                 }
 
-                var rawLink = await _gitCliRunner.ExecuteRawAsync(
+                var rawLink = await ExecuteGitRawAsync(
                     repoDir,
                     ["show", "--no-textconv", $"{resolved.CommitSha}:{normalizedPath}"],
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    workspace.WslDistribution,
+                    cancellationToken).ConfigureAwait(false);
 
                 var targetText = Utf8Strict.GetString(rawLink.StandardOutputBytes).TrimEnd('\r', '\n');
                 return new GitPathInspectionResult(
@@ -260,7 +262,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
             case GitTreeEntryKind.File:
             default:
             {
-                var blobSize = entry.SizeBytes ?? await GetBlobSizeAsync(repoDir, entry.ObjectSha, cancellationToken).ConfigureAwait(false);
+                var blobSize = entry.SizeBytes ?? await GetBlobSizeAsync(repoDir, entry.ObjectSha, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
                 if (blobSize > GitRepositoryBrowserConstants.MaxPreviewFileBytes)
                 {
                     return new GitPathInspectionResult(
@@ -278,10 +280,11 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
                         MaxPreviewBytes: GitRepositoryBrowserConstants.MaxPreviewFileBytes);
                 }
 
-                var rawBlob = await _gitCliRunner.ExecuteRawAsync(
+                var rawBlob = await ExecuteGitRawAsync(
                     repoDir,
                     ["show", "--no-textconv", $"{resolved.CommitSha}:{normalizedPath}"],
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    workspace.WslDistribution,
+                    cancellationToken).ConfigureAwait(false);
 
                 if (!BinaryContentDetector.TryDecodeText(rawBlob.StandardOutputBytes, out var decodedText, out var inspection))
                 {
@@ -325,21 +328,23 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
 
     private string ResolveRepositoryDirectory(Workspace workspace)
     {
-        if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) && IsDirectoryAccessible(workspace.Ext4MirrorPath))
+        if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) && IsDirectoryAccessible(workspace.Ext4MirrorPath, workspace.WslDistribution))
         {
             return workspace.Ext4MirrorPath;
         }
 
         if (workspace.ExecutionMode != ExecutionMode.BareHost)
         {
-            var workingClone = _pathResolver.GetAgentWorkingClonePath(workspace.Id);
-            if (!string.IsNullOrWhiteSpace(workingClone) && IsDirectoryAccessible(workingClone))
+            var workingClone = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
+                : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+            if (!string.IsNullOrWhiteSpace(workingClone) && IsDirectoryAccessible(workingClone, workspace.WslDistribution))
             {
                 return workingClone;
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(workspace.RepositoryPath) && IsDirectoryAccessible(workspace.RepositoryPath))
+        if (!string.IsNullOrWhiteSpace(workspace.RepositoryPath) && IsDirectoryAccessible(workspace.RepositoryPath, workspace.WslDistribution))
         {
             return workspace.RepositoryPath;
         }
@@ -347,7 +352,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         throw new GitBrowserRepositoryNotFoundException(workspace.Id);
     }
 
-    private bool IsDirectoryAccessible(string? path)
+    private bool IsDirectoryAccessible(string? path, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -359,7 +364,9 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
             return true;
         }
 
-        var hostPath = _pathResolver.ToHostPath(path);
+        var hostPath = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _pathResolver.ToHostPath(path, wslDistribution)
+            : _pathResolver.ToHostPath(path);
         if (!string.Equals(hostPath, path, StringComparison.Ordinal) && DirectoryExistsCheck(hostPath))
         {
             return true;
@@ -368,8 +375,12 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
             (path.StartsWith('/') || path.StartsWith('~') || WslPathConverter.IsWslUncPath(path)))
         {
-            var distro = _wslMetadataService.GetDefaultDistributionName();
-            var user = _wslMetadataService.GetDefaultUserName();
+            var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? wslDistribution.Trim()
+                : _wslMetadataService.GetDefaultDistributionName();
+            var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? _wslMetadataService.GetDefaultUserName(distro)
+                : _wslMetadataService.GetDefaultUserName();
             if (!string.IsNullOrWhiteSpace(distro) && !string.IsNullOrWhiteSpace(user))
             {
                 var uncPath = WslPathConverter.ToWslUncPath(path, distro, user);
@@ -396,7 +407,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         var effectiveRequestedRef = string.IsNullOrWhiteSpace(requestedRef) ? defaultBranch : requestedRef.Trim();
         var validatedRef = GitBrowserInputValidator.ValidateRef(effectiveRequestedRef);
 
-        var directSha = await TryResolveCommitShaAsync(repoDir, validatedRef, cancellationToken).ConfigureAwait(false);
+        var directSha = await TryResolveCommitShaAsync(repoDir, validatedRef, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         if (directSha != null)
         {
             return new GitResolvedRef(validatedRef, directSha, null);
@@ -410,7 +421,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
             var task = await _taskRepository.GetByIdAsync(fallbackTaskId.Value, cancellationToken).ConfigureAwait(false);
             if (task != null && task.WorkspaceId == workspace.Id)
             {
-                var fallback = await TryResolveTaskFallbackAsync(repoDir, validatedRef, task, defaultBranch, cancellationToken).ConfigureAwait(false);
+                var fallback = await TryResolveTaskFallbackAsync(repoDir, validatedRef, task, defaultBranch, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
                 if (fallback != null)
                 {
                     _logger.LogInformation(
@@ -431,6 +442,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         string requestedRef,
         ForgeTask task,
         string workspaceDefaultBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(task.SquashCommitSha))
@@ -438,7 +450,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
             var candidateSha = task.SquashCommitSha.Trim();
             if (TryValidateRefSilently(candidateSha, out var validatedSha))
             {
-                var resolvedSha = await TryResolveCommitShaAsync(repoDir, validatedSha, cancellationToken).ConfigureAwait(false);
+                var resolvedSha = await TryResolveCommitShaAsync(repoDir, validatedSha, wslDistribution, cancellationToken).ConfigureAwait(false);
                 if (resolvedSha != null)
                 {
                     return new GitResolvedRef(
@@ -454,7 +466,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
             var candidateBase = task.BaseBranch.Trim();
             if (TryValidateRefSilently(candidateBase, out var validatedBase))
             {
-                var resolvedBaseSha = await TryResolveCommitShaAsync(repoDir, validatedBase, cancellationToken).ConfigureAwait(false);
+                var resolvedBaseSha = await TryResolveCommitShaAsync(repoDir, validatedBase, wslDistribution, cancellationToken).ConfigureAwait(false);
                 if (resolvedBaseSha != null)
                 {
                     return new GitResolvedRef(
@@ -467,7 +479,7 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
 
         if (TryValidateRefSilently(workspaceDefaultBranch, out var validatedDefault))
         {
-            var resolvedDefaultSha = await TryResolveCommitShaAsync(repoDir, validatedDefault, cancellationToken).ConfigureAwait(false);
+            var resolvedDefaultSha = await TryResolveCommitShaAsync(repoDir, validatedDefault, wslDistribution, cancellationToken).ConfigureAwait(false);
             if (resolvedDefaultSha != null)
             {
                 return new GitResolvedRef(
@@ -494,14 +506,19 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         }
     }
 
-    private async Task<string?> TryResolveCommitShaAsync(string repoDir, string validatedRef, CancellationToken cancellationToken)
+    private async Task<string?> TryResolveCommitShaAsync(
+        string repoDir,
+        string validatedRef,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(
+            var result = await ExecuteGitAsync(
                 repoDir,
                 ["rev-parse", "--verify", "--quiet", $"{validatedRef}^{{commit}}"],
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                wslDistribution,
+                cancellationToken).ConfigureAwait(false);
 
             var sha = result.StandardOutput.Trim();
             return string.IsNullOrEmpty(sha) ? null : sha;
@@ -517,9 +534,10 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         string repoDir,
         string commitSha,
         string normalizedPath,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
-        var entries = await QueryLsTreeAsync(repoDir, commitSha, normalizedPath, cancellationToken).ConfigureAwait(false);
+        var entries = await QueryLsTreeAsync(repoDir, commitSha, normalizedPath, wslDistribution, cancellationToken).ConfigureAwait(false);
         var match = entries.FirstOrDefault(e => string.Equals(e.Path, normalizedPath, StringComparison.Ordinal));
 
         return match ?? throw new GitBrowserPathNotFoundException(normalizedPath);
@@ -529,13 +547,14 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         string repoDir,
         string commitSha,
         string normalizedDirectoryPath,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         var pathArg = string.IsNullOrEmpty(normalizedDirectoryPath)
             ? null
             : normalizedDirectoryPath + "/";
 
-        var entries = await QueryLsTreeAsync(repoDir, commitSha, pathArg, cancellationToken).ConfigureAwait(false);
+        var entries = await QueryLsTreeAsync(repoDir, commitSha, pathArg, wslDistribution, cancellationToken).ConfigureAwait(false);
         return entries
             .OrderBy(e => e.Kind == GitTreeEntryKind.Directory ? 0 : 1)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
@@ -547,22 +566,28 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
         string repoDir,
         string commitSha,
         string? pathSpec,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         var args = string.IsNullOrEmpty(pathSpec)
             ? new[] { "ls-tree", "-l", "-z", commitSha }
             : new[] { "--literal-pathspecs", "ls-tree", "-l", "-z", commitSha, "--", pathSpec };
 
-        var rawResult = await _gitCliRunner.ExecuteRawAsync(repoDir, args, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var rawResult = await ExecuteGitRawAsync(repoDir, args, wslDistribution, cancellationToken).ConfigureAwait(false);
         return ParseLsTreeOutput(rawResult.StandardOutputBytes);
     }
 
-    private async Task<long> GetBlobSizeAsync(string repoDir, string objectSha, CancellationToken cancellationToken)
+    private async Task<long> GetBlobSizeAsync(
+        string repoDir,
+        string objectSha,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
     {
-        var sizeResult = await _gitCliRunner.ExecuteAsync(
+        var sizeResult = await ExecuteGitAsync(
             repoDir,
             ["cat-file", "-s", objectSha],
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            wslDistribution,
+            cancellationToken).ConfigureAwait(false);
 
         if (!long.TryParse(sizeResult.StandardOutput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var size))
         {
@@ -571,6 +596,42 @@ public sealed class GitRepositoryBrowserService : IGitRepositoryBrowserService
 
         return size;
     }
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds: null,
+                environmentVariables: null,
+                wslDistribution.Trim(),
+                cancellationToken)
+            : _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                cancellationToken: cancellationToken);
+
+    private Task<GitRawCommandResult> ExecuteGitRawAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitCliRunner.ExecuteRawAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds: null,
+                environmentVariables: null,
+                wslDistribution.Trim(),
+                cancellationToken)
+            : _gitCliRunner.ExecuteRawAsync(
+                workingDirectory,
+                argumentsList,
+                cancellationToken: cancellationToken);
 
     internal static IReadOnlyList<GitTreeEntry> ParseLsTreeOutput(byte[] rawBytes)
     {

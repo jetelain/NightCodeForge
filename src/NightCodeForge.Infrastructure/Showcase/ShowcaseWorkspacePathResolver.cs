@@ -78,5 +78,7 @@ public sealed class ShowcaseWorkspacePathResolver : IWorkspacePathResolver
 
     public string GetWslUserName() => string.Empty;
 
+    public string GetWslUserName(string? wslDistribution) => string.Empty;
+
     public string ToHostPath(string path) => path;
 }

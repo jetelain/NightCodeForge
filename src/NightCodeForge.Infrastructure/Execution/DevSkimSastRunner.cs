@@ -20,7 +20,7 @@ public class DevSkimSastRunner : IDevSkimSastRunner
 {
     private const string TempSarifSubdirectory = "ncf-devskim";
     private const string PathPreambleCommand =
-        "if [ \"$1\" = \"analyze\" ] && [ \"$2\" = \"-I\" ]; then src=\"$3\"; case \"$src\" in '~') src=\"$HOME\";; '~/'*) src=\"$HOME/${src#'~/'}\";; esac; shift 3; set -- analyze -I \"$src\" \"$@\"; fi; export PATH=\"$HOME/.dotnet/tools:$PATH\" && exec devskim \"$@\"";
+        $"if [ \"$1\" = \"analyze\" ] && [ \"$2\" = \"-I\" ]; then src=\"$3\"; case \"$src\" in '~') src=\"$HOME\";; '~/'*) src=\"$HOME/${{src#'~/'}}\";; esac; shift 3; set -- analyze -I \"$src\" \"$@\"; fi; {WslDotnetShellBootstrap.BootstrapSnippet} && exec devskim \"$@\"";
 
     private readonly IProcessRunner _processRunner;
     private readonly IGitCliRunner _gitCliRunner;
@@ -336,7 +336,7 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             !workingDirectory.StartsWith("//", StringComparison.Ordinal) &&
             !string.IsNullOrWhiteSpace(wslDistro))
         {
-            var user = _pathResolver.GetWslUserName();
+            var user = _pathResolver.GetWslUserName(wslDistro);
             if (!string.IsNullOrWhiteSpace(user))
             {
                 return WslPathConverter.ToWslUncPath(workingDirectory, wslDistro, user);

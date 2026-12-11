@@ -141,6 +141,8 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
         try
         {
             var cancellationToken = _state.LifetimeToken;
+            var wslDistro = await ResolveWslDistroAsync(cancellationToken).ConfigureAwait(false);
+
             _dispatcher.Post(() => UpdateComponent(
                 DeploymentComponentKeys.NightCodeForgeWeb,
                 ProvisioningStatus.InProgress,
@@ -153,7 +155,8 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
                 _state.InstallDirectory,
                 CreateDesktopShortcut,
                 CreateBandProgress(progress, 5.0, 45.0, DeploymentComponentKeys.NightCodeForgeWeb),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                wslDistro).ConfigureAwait(false);
 
             _state.NightCodeForgeDeployment = ncfDeployment;
             _state.InstallDirectory = ncfDeployment.InstallDirectory;
@@ -197,7 +200,6 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
                         ? DeploymentComponentKeys.ForCompanionTool(CompanionToolCatalog.All[0].PackageId)
                         : null);
 
-                var wslDistro = await ResolveWslDistroAsync(cancellationToken).ConfigureAwait(false);
                 var outcomes = await _nuGetProvisioner.ProvisionAllAsync(
                     source,
                     wslDistro,

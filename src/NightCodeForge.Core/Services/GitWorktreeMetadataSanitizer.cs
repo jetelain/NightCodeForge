@@ -114,13 +114,15 @@ public static partial class GitWorktreeMetadataSanitizer
         string canonicalRepoPath,
         int taskId,
         IWorkspacePathResolver pathResolver,
-        ILogger logger)
+        ILogger logger,
+        string? wslDistribution = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(canonicalRepoPath);
         ArgumentNullException.ThrowIfNull(pathResolver);
         ArgumentNullException.ThrowIfNull(logger);
 
-        var (hostCanonicalPath, _) = ResolvePaths(canonicalRepoPath, pathResolver, logger);
+        var normalizedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var (hostCanonicalPath, _) = ResolvePaths(canonicalRepoPath, pathResolver, logger, normalizedDistro);
         if (string.IsNullOrWhiteSpace(hostCanonicalPath) || !Directory.Exists(hostCanonicalPath))
         {
             return 0;
@@ -190,13 +192,16 @@ public static partial class GitWorktreeMetadataSanitizer
         IWorkspacePathResolver pathResolver,
         ILogger logger,
         bool? supportsRelativeWorktrees = null,
-        string? worktreesRootPath = null)
+        string? worktreesRootPath = null,
+        string? wslDistribution = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(canonicalRepoPath);
         ArgumentNullException.ThrowIfNull(pathResolver);
         ArgumentNullException.ThrowIfNull(logger);
 
-        var (hostCanonicalPath, executionCanonicalPath) = ResolvePaths(canonicalRepoPath, pathResolver, logger);
+        var normalizedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var (hostCanonicalPath, executionCanonicalPath, extractedDistro) = ResolvePathsWithDistro(canonicalRepoPath, pathResolver, logger, normalizedDistro);
+        var effectiveWslDistribution = normalizedDistro ?? extractedDistro;
         if (string.IsNullOrWhiteSpace(hostCanonicalPath) || !Directory.Exists(hostCanonicalPath))
         {
             return 0;
@@ -212,7 +217,7 @@ public static partial class GitWorktreeMetadataSanitizer
         string? normExecWorktreesRoot = null;
         if (!string.IsNullOrWhiteSpace(worktreesRootPath))
         {
-            var (resolvedHostRoot, resolvedExecRoot) = ResolvePaths(worktreesRootPath, pathResolver, logger);
+            var (resolvedHostRoot, resolvedExecRoot) = ResolvePaths(worktreesRootPath, pathResolver, logger, effectiveWslDistribution);
             if (!string.IsNullOrWhiteSpace(resolvedHostRoot))
             {
                 hostWorktreesRoot = resolvedHostRoot.TrimEnd('/', '\\');
@@ -248,6 +253,7 @@ public static partial class GitWorktreeMetadataSanitizer
                     normExecWorktreesRoot,
                     supportsRelativeWorktrees,
                     pathResolver,
+                    effectiveWslDistribution,
                     logger);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -272,6 +278,7 @@ public static partial class GitWorktreeMetadataSanitizer
         string? normExecWorktreesRoot,
         bool? supportsRelativeWorktrees,
         IWorkspacePathResolver pathResolver,
+        string? wslDistribution,
         ILogger logger)
     {
         var entryName = Path.GetFileName(entryDir);
@@ -380,7 +387,7 @@ public static partial class GitWorktreeMetadataSanitizer
 
         if (IsContainerVirtualPath(currentGitDir) ||
             IsContainerVirtualPath(currentCommonDir) ||
-            (IsTmpPath(currentGitDir) && !TargetExistsOnHost(currentGitDir!, pathResolver, logger)))
+            (IsTmpPath(currentGitDir) && !TargetExistsOnHost(currentGitDir!, pathResolver, wslDistribution, logger)))
         {
             DeleteDirectorySafe(entryDir, logger);
             logger.LogWarning(
@@ -536,21 +543,32 @@ public static partial class GitWorktreeMetadataSanitizer
     private static (string HostCanonicalPath, string ExecutionCanonicalPath) ResolvePaths(
         string canonicalRepoPath,
         IWorkspacePathResolver pathResolver,
-        ILogger logger)
+        ILogger logger,
+        string? wslDistribution = null)
     {
-        if (TryExtractWslExecutionPath(canonicalRepoPath, out var uncExecPath))
+        var (hostPath, execPath, _) = ResolvePathsWithDistro(canonicalRepoPath, pathResolver, logger, wslDistribution);
+        return (hostPath, execPath);
+    }
+
+    private static (string HostCanonicalPath, string ExecutionCanonicalPath, string? ExtractedDistro) ResolvePathsWithDistro(
+        string canonicalRepoPath,
+        IWorkspacePathResolver pathResolver,
+        ILogger logger,
+        string? wslDistribution = null)
+    {
+        if (TryExtractWslExecutionPath(canonicalRepoPath, out var uncExecPath, out var extractedDistro))
         {
-            return (canonicalRepoPath, uncExecPath);
+            return (canonicalRepoPath, uncExecPath, extractedDistro);
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
             (canonicalRepoPath.StartsWith('/') || canonicalRepoPath.StartsWith('~')))
         {
-            var hostPath = pathResolver.ToHostPath(canonicalRepoPath);
-            var execPath = TryExtractWslExecutionPath(hostPath, out var mappedExecPath)
+            var hostPath = ResolveHostPath(pathResolver, canonicalRepoPath, wslDistribution);
+            var execPath = TryExtractWslExecutionPath(hostPath, out var mappedExecPath, out var mappedDistro)
                 ? mappedExecPath
-                : ExpandPosixTilde(canonicalRepoPath, pathResolver, logger);
-            return (hostPath, execPath);
+                : ExpandPosixTilde(canonicalRepoPath, pathResolver, wslDistribution, logger);
+            return (hostPath, execPath, mappedDistro);
         }
 
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && IsTildePath(canonicalRepoPath))
@@ -559,16 +577,17 @@ public static partial class GitWorktreeMetadataSanitizer
             if (!string.IsNullOrWhiteSpace(userProfile))
             {
                 var expanded = CombinePosixTildeBase(userProfile.Replace('\\', '/').TrimEnd('/'), canonicalRepoPath);
-                return (expanded, expanded);
+                return (expanded, expanded, null);
             }
         }
 
-        return (canonicalRepoPath, canonicalRepoPath);
+        return (canonicalRepoPath, canonicalRepoPath, null);
     }
 
-    private static bool TryExtractWslExecutionPath(string? path, out string executionPath)
+    private static bool TryExtractWslExecutionPath(string? path, out string executionPath, out string? distribution)
     {
         executionPath = string.Empty;
+        distribution = null;
         if (string.IsNullOrWhiteSpace(path))
         {
             return false;
@@ -580,9 +599,38 @@ public static partial class GitWorktreeMetadataSanitizer
             return false;
         }
 
+        distribution = uncMatch.Groups[1].Value;
         var rest = uncMatch.Groups[2].Value.Replace('\\', '/').TrimStart('/');
         executionPath = string.IsNullOrEmpty(rest) ? "/" : $"/{rest}";
         return true;
+    }
+
+    private static string ResolveHostPath(IWorkspacePathResolver pathResolver, string path, string? wslDistribution)
+    {
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            var resolved = pathResolver.ToHostPath(path, wslDistribution);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        return pathResolver.ToHostPath(path);
+    }
+
+    private static string ResolveWslUserName(IWorkspacePathResolver pathResolver, string? wslDistribution)
+    {
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            var resolved = pathResolver.GetWslUserName(wslDistribution);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        return pathResolver.GetWslUserName();
     }
 
     private static bool IsTildePath(string path) =>
@@ -601,7 +649,7 @@ public static partial class GitWorktreeMetadataSanitizer
         return string.IsNullOrEmpty(rel) ? homeBase : $"{homeBase}/{rel}";
     }
 
-    private static string ExpandPosixTilde(string path, IWorkspacePathResolver pathResolver, ILogger logger)
+    private static string ExpandPosixTilde(string path, IWorkspacePathResolver pathResolver, string? wslDistribution, ILogger logger)
     {
         if (!IsTildePath(path))
         {
@@ -610,7 +658,7 @@ public static partial class GitWorktreeMetadataSanitizer
 
         try
         {
-            var wslUser = pathResolver.GetWslUserName();
+            var wslUser = ResolveWslUserName(pathResolver, wslDistribution);
             if (string.IsNullOrWhiteSpace(wslUser))
             {
                 return path;
@@ -662,7 +710,7 @@ public static partial class GitWorktreeMetadataSanitizer
                normalized.StartsWith(TmpPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool TargetExistsOnHost(string targetPath, IWorkspacePathResolver pathResolver, ILogger logger)
+    private static bool TargetExistsOnHost(string targetPath, IWorkspacePathResolver pathResolver, string? wslDistribution, ILogger logger)
     {
         if (File.Exists(targetPath) || Directory.Exists(targetPath))
         {
@@ -673,7 +721,7 @@ public static partial class GitWorktreeMetadataSanitizer
         {
             try
             {
-                var hostPath = pathResolver.ToHostPath(targetPath);
+                var hostPath = ResolveHostPath(pathResolver, targetPath, wslDistribution);
                 if (!string.IsNullOrWhiteSpace(hostPath) &&
                     !string.Equals(hostPath, targetPath, StringComparison.OrdinalIgnoreCase) &&
                     (File.Exists(hostPath) || Directory.Exists(hostPath)))

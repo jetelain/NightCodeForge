@@ -198,6 +198,10 @@ public static class InstallerConstants
     public const string UnixPathBlockEndSuffix = ") <<<";
 
     public const string DefaultWslDistro = "Ubuntu";
+    public const string ExecutionEnvironmentSectionName = "ExecutionEnvironment";
+    public const string DefaultWslDistributionKey = "DefaultWslDistribution";
+    public const string DockerDesktopWslDistro = "docker-desktop";
+    public const string DockerDesktopDataWslDistro = "docker-desktop-data";
     public const string DotNet10VersionPrefix = "10.";
     public const string DotNet10Channel = "10.0";
     public const string WingetDotNet10PackageId = "Microsoft.DotNet.SDK.10";

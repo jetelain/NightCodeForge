@@ -105,6 +105,7 @@ public class DevSkimLiveCliAcceptanceTests : IDisposable
         var installer = new CompanionToolInstaller(
             processRunner,
             Options.Create(new SecurityOptions()),
+            wslMetadata,
             NullLogger<CompanionToolInstaller>.Instance);
 
         var gitManagerMock = new Mock<IGitWorkspaceManager>();

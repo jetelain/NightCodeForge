@@ -70,10 +70,14 @@ public interface ITaskWorkspacePreparer
     Task<MergeabilityCheckResult?> CheckMergeableAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default);
     Task PullMirrorFromHostLockedAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default);
     Task PullMirrorFromHostUnlockedAsync(string mirrorPath, string baseBranch, CancellationToken cancellationToken = default);
+    Task PullMirrorFromHostUnlockedAsync(string mirrorPath, string baseBranch, string? wslDistribution, CancellationToken cancellationToken = default) =>
+        PullMirrorFromHostUnlockedAsync(mirrorPath, baseBranch, cancellationToken);
     Task<string?> GetBranchShaAsync(Workspace workspace, string branchName, CancellationToken cancellationToken = default);
     Task<string> SquashAndMergeAsync(Workspace workspace, int taskId, string baseBranch, string commitMessage, CancellationToken cancellationToken = default);
     Task ResetCanonicalBranchAsync(Workspace workspace, string branchName, string targetSha, CancellationToken cancellationToken = default);
     Task<GitSyncResult> PushBaseBranchToHostAsync(string mirrorPath, string baseBranch, CancellationToken cancellationToken = default);
+    Task<GitSyncResult> PushBaseBranchToHostAsync(string mirrorPath, string baseBranch, string? wslDistribution, CancellationToken cancellationToken = default) =>
+        PushBaseBranchToHostAsync(mirrorPath, baseBranch, cancellationToken);
     Task RemoveWorktreeSafeAsync(Workspace workspace, int taskId, string contextDescription, CancellationToken cancellationToken = default);
     Task DeleteTaskBranchSafeAsync(Workspace workspace, int taskId, string contextDescription, CancellationToken cancellationToken = default);
     Task CleanupTaskContainerSafeAsync(Workspace workspace, int taskId, string contextDescription, CancellationToken cancellationToken = default);

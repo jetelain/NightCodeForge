@@ -393,4 +393,52 @@ public class GitWorktreeMetadataSanitizerTests : IDisposable
         Assert.False(File.Exists(Path.Combine(suffixedAdminDir, GitWorktreeMetadataSanitizer.LockedFileName)));
         Assert.True(File.Exists(Path.Combine(otherAdminDir, GitWorktreeMetadataSanitizer.LockedFileName)));
     }
+
+    [Fact]
+    public void Sanitize_And_UnlockWorktreesForTask_ForwardTrimmedWslDistribution_AndPreserveInferredUncDistro()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var cloneDir = Path.Combine(_tempRoot, "clone");
+        var worktreeDir = Path.Combine(_tempRoot, "task-91");
+        var adminDir = Path.Combine(cloneDir, ".git", "worktrees", "task-91");
+        var strayTmpAdminDir = Path.Combine(cloneDir, ".git", "worktrees", "stray-tmp");
+        Directory.CreateDirectory(adminDir);
+        Directory.CreateDirectory(worktreeDir);
+        Directory.CreateDirectory(strayTmpAdminDir);
+
+        const string posixClonePath = "/home/dev/.nightcodeforge/wks/9/clone";
+        const string strayTmpTarget = "/tmp/nonexistent-stray-wt/.git";
+        _pathResolverMock.Setup(p => p.ToHostPath(posixClonePath, "Debian-Dev")).Returns(cloneDir);
+        _pathResolverMock.Setup(p => p.ToHostPath(strayTmpTarget, "Debian-Dev")).Returns(Path.Combine(_tempRoot, "missing-stray"));
+
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.GitDirFileName), "/workspace/task-91/.git\n");
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.CommonDirFileName), "../..\n");
+        File.WriteAllText(Path.Combine(strayTmpAdminDir, GitWorktreeMetadataSanitizer.GitDirFileName), $"{strayTmpTarget}\n");
+        File.WriteAllText(Path.Combine(strayTmpAdminDir, GitWorktreeMetadataSanitizer.CommonDirFileName), "../..\n");
+
+        var repairs = GitWorktreeMetadataSanitizer.Sanitize(
+            posixClonePath,
+            _pathResolverMock.Object,
+            NullLogger.Instance,
+            wslDistribution: "  Debian-Dev  ");
+
+        Assert.Equal(2, repairs);
+        Assert.False(Directory.Exists(strayTmpAdminDir));
+        Assert.True(File.Exists(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.LockedFileName)));
+
+        var unlocked = GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(
+            posixClonePath,
+            91,
+            _pathResolverMock.Object,
+            NullLogger.Instance,
+            wslDistribution: "  Debian-Dev  ");
+
+        Assert.Equal(1, unlocked);
+        _pathResolverMock.Verify(p => p.ToHostPath(posixClonePath, "Debian-Dev"), Times.Exactly(2));
+        _pathResolverMock.Verify(p => p.ToHostPath(strayTmpTarget, "Debian-Dev"), Times.Once);
+    }
 }

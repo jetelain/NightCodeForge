@@ -90,6 +90,31 @@ internal static class InstallerUserConfigWriter
         }
     }
 
+    public static Task<string> PersistDefaultWslDistributionAsync(
+        string installDirectory,
+        string wslDistribution,
+        Func<string, Exception?, Exception> createException,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(installDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(wslDistribution);
+
+        var normalizedDistro = wslDistribution.Trim();
+        return UpdateConfigAsync(
+            installDirectory,
+            (root, configFilePath) =>
+            {
+                var section = MergeAndNormalizeSection(
+                    root,
+                    InstallerConstants.ExecutionEnvironmentSectionName,
+                    configFilePath,
+                    createException);
+                SetStringProperty(section, InstallerConstants.DefaultWslDistributionKey, normalizedDistro);
+            },
+            createException,
+            cancellationToken);
+    }
+
     public static JsonObject MergeAndNormalizeSection(
         JsonObject parent,
         string canonicalKey,

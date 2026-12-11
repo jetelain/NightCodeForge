@@ -430,6 +430,8 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             runnerMock.Object,
             gitMock.Object,
             factoryMock.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         // 1. Get environment (caches it)
@@ -476,6 +478,8 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             runnerMock.Object,
             gitMock.Object,
             factoryMock.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         // Cache Standard tier first and backdate its LastExecutionTimestampUtc by 10 minutes

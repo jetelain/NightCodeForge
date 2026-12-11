@@ -406,6 +406,27 @@ public class WorkspaceProvisioningServiceTests : IDisposable
         Assert.NotSame(model.GitHubSettings, workspace.GitHubSettings);
     }
 
+    [Fact]
+    public async Task ProvisionWorkspaceAsync_WithCustomWslDistribution_ForwardsDistroToGetAgentWorkingClonePath()
+    {
+        var repoDir = Path.Combine(_tempDir, "custom-distro-app");
+        Directory.CreateDirectory(repoDir);
+
+        var model = new WorkspaceCreationModel
+        {
+            Name = "CustomDistroApp",
+            RepositoryPath = repoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.WslDirect,
+            WslDistribution = "Debian-Dev"
+        };
+
+        var workspace = await _service.ProvisionWorkspaceAsync(model);
+
+        Assert.Equal("Debian-Dev", workspace.WslDistribution);
+        Assert.Contains((workspace.Id, "Debian-Dev"), _pathResolver.ClonePathCalls);
+    }
+
     private class TestGitCliRunner : IGitCliRunner
     {
         public Func<string, IReadOnlyList<string>, GitCommandResult>? ExecuteHandler { get; set; }
@@ -464,6 +485,20 @@ public class WorkspaceProvisioningServiceTests : IDisposable
 
     private class TestWorkspacePathResolver : IWorkspacePathResolver
     {
+        public List<(int WorkspaceId, string? WslDistribution)> ClonePathCalls { get; } = new();
+
+        public string GetAgentWorkingClonePath(int workspaceId)
+        {
+            ClonePathCalls.Add((workspaceId, null));
+            return $"~/.nightcodeforge/wks/{workspaceId}/clone";
+        }
+
+        public string GetAgentWorkingClonePath(int workspaceId, string? wslDistribution)
+        {
+            ClonePathCalls.Add((workspaceId, wslDistribution));
+            return $"~/.nightcodeforge/wks/{workspaceId}/clone";
+        }
+
         public string GetHostRemoteUrl(string repositoryPath) => repositoryPath;
         public string ResolveCruciblePath(int workspaceId, string relativeOrContainerPath) => relativeOrContainerPath;
         public string GetWslDistributionName() => "Ubuntu";
@@ -473,7 +508,7 @@ public class WorkspaceProvisioningServiceTests : IDisposable
     private class TestWslMetadataService : IWslMetadataService
     {
         public string GetDefaultDistributionName() => "Ubuntu";
-        public string GetDefaultUserName() => "julien";
+        public string GetDefaultUserName(string? distribution = null) => "julien";
         public void ClearCache() { }
     }
 

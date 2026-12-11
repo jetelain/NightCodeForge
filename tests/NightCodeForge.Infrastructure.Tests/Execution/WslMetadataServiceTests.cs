@@ -156,7 +156,9 @@ public class WslMetadataServiceTests
         // Arrange
         var mockRunner = new MockProcessRunner
         {
-            Handler = (file, args) => new ProcessExecutionResult(0, "gruearbre\n", string.Empty)
+            Handler = (file, args) => args.Contains("--list")
+                ? new ProcessExecutionResult(0, "  NAME    STATE\n* Ubuntu  Running\n", string.Empty)
+                : new ProcessExecutionResult(0, "gruearbre\n", string.Empty)
         };
 
         var service = CreateService(mockRunner, isWindowsOverride: true);
@@ -168,9 +170,9 @@ public class WslMetadataServiceTests
         // Assert
         Assert.Equal("gruearbre", user1);
         Assert.Equal("gruearbre", user2);
-        Assert.Equal(1, mockRunner.CallCount);
-        Assert.Equal("wsl.exe", mockRunner.Invocations[0].FileName);
-        Assert.Equal(new[] { "bash", "-c", "echo $USER" }, mockRunner.Invocations[0].ArgumentList);
+        Assert.Equal(2, mockRunner.CallCount);
+        Assert.Equal("wsl.exe", mockRunner.Invocations[1].FileName);
+        Assert.Equal(new[] { "-d", "Ubuntu", "--", "bash", "-c", "echo $USER" }, mockRunner.Invocations[1].ArgumentList);
     }
 
     [Fact]
@@ -231,7 +233,8 @@ public class WslMetadataServiceTests
             }
         };
 
-        var service = CreateService(mockRunner, isWindowsOverride: true);
+        var options = Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" });
+        var service = CreateService(mockRunner, options: options, isWindowsOverride: true);
 
         // Act
         var fallbackUser = service.GetDefaultUserName();
@@ -301,6 +304,49 @@ public class WslMetadataServiceTests
         finally
         {
             Environment.SetEnvironmentVariable(envVarName, previous);
+        }
+    }
+
+    [Theory]
+    [InlineData("Windows Subsystem for Linux has no installed distributions.\nDistributions can be installed by visiting the Microsoft Store:\nhttps://aka.ms/wslstore")]
+    [InlineData("Sous-système Windows pour Linux n'a aucune distribution installée.\nLes distributions peuvent être installées à partir du Microsoft Store :\nhttps://aka.ms/wslstore")]
+    public void ParseDefaultDistribution_NoInstalledDistributionsMessage_ReturnsNull(string output)
+    {
+        Assert.Null(WslMetadataService.ParseDefaultDistribution(output));
+    }
+
+    [Fact]
+    public void ParseDefaultDistribution_FrenchMultiWordState_ReturnsDistroName()
+    {
+        const string output = "  NOM              ÉTAT                    VERSION\n* Ubuntu-24.04     En cours d'exécution    2\n";
+        Assert.Equal("Ubuntu-24.04", WslMetadataService.ParseDefaultDistribution(output));
+    }
+
+    [Fact]
+    public void GetDefaultDistributionName_WhenWslExecutableIsBlank_FallsBackToWslExe()
+    {
+        var previousEnv = Environment.GetEnvironmentVariable("NCF_WSL_DISTRIBUTION");
+        try
+        {
+            Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", null);
+            var mockRunner = new MockProcessRunner
+            {
+                Handler = (_, _) => new ProcessExecutionResult(0, "* Debian Running 2\n", string.Empty)
+            };
+
+            var service = CreateService(
+                mockRunner,
+                options: Options.Create(new ExecutionEnvironmentProviderOptions { WslExecutable = "   " }),
+                isWindowsOverride: true);
+
+            var distro = service.GetDefaultDistributionName();
+
+            Assert.Equal("Debian", distro);
+            Assert.Equal("wsl.exe", mockRunner.Invocations[0].FileName);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", previousEnv);
         }
     }
 }

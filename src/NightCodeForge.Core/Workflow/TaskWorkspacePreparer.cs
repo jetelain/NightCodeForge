@@ -121,7 +121,9 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
                 {
                     try
                     {
-                        var defaultMirrorDir = _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                        var defaultMirrorDir = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                            ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
+                            : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
                         var initializedPath = await _gitMirrorSyncService.InitializeMirrorAsync(workspace, defaultMirrorDir, cancellationToken);
                         if (!string.IsNullOrWhiteSpace(initializedPath))
                         {
@@ -151,7 +153,9 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
                         }
                         baseBranchResolved = true;
 
-                        await _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, cancellationToken);
+                        await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                            ? _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, workspace.WslDistribution, cancellationToken)
+                            : _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, cancellationToken));
                     }
                     catch (Exception mex) when (mex is not OperationCanceledException)
                     {
@@ -194,13 +198,21 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         ArgumentNullException.ThrowIfNull(workspace);
 
         var taskWorkingPath = _gitWorkspaceManager.GetWorktreePath(workspace, taskId);
-        var hostWorkingPath = !string.IsNullOrWhiteSpace(taskWorkingPath) ? _pathResolver.ToHostPath(taskWorkingPath) : null;
+        var hostWorkingPath = !string.IsNullOrWhiteSpace(taskWorkingPath)
+            ? (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.ToHostPath(taskWorkingPath, workspace.WslDistribution)
+                : _pathResolver.ToHostPath(taskWorkingPath))
+            : null;
         if (string.IsNullOrWhiteSpace(hostWorkingPath))
         {
             hostWorkingPath = taskWorkingPath;
         }
 
-        var hostRepoPath = !string.IsNullOrWhiteSpace(workspace.RepositoryPath) ? _pathResolver.ToHostPath(workspace.RepositoryPath) : null;
+        var hostRepoPath = !string.IsNullOrWhiteSpace(workspace.RepositoryPath)
+            ? (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.ToHostPath(workspace.RepositoryPath, workspace.WslDistribution)
+                : _pathResolver.ToHostPath(workspace.RepositoryPath))
+            : null;
         if (string.IsNullOrWhiteSpace(hostRepoPath))
         {
             hostRepoPath = workspace.RepositoryPath;
@@ -348,7 +360,11 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
 
     public async Task SyncMarkdownTaskSafeAsync(Workspace workspace, ForgeTask task, CancellationToken cancellationToken = default)
     {
-        var hostRepoPath = !string.IsNullOrWhiteSpace(workspace.RepositoryPath) ? _pathResolver.ToHostPath(workspace.RepositoryPath) : null;
+        var hostRepoPath = !string.IsNullOrWhiteSpace(workspace.RepositoryPath)
+            ? (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.ToHostPath(workspace.RepositoryPath, workspace.WslDistribution)
+                : _pathResolver.ToHostPath(workspace.RepositoryPath))
+            : null;
         if (string.IsNullOrWhiteSpace(hostRepoPath))
         {
             hostRepoPath = workspace.RepositoryPath;
@@ -374,7 +390,9 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         {
             try
             {
-                await _gitMirrorSyncService.PushToHostAsync(workspace.Ext4MirrorPath, task.Id, cancellationToken);
+                await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? _gitMirrorSyncService.PushToHostAsync(workspace.Ext4MirrorPath, task.Id, workspace.WslDistribution, cancellationToken)
+                    : _gitMirrorSyncService.PushToHostAsync(workspace.Ext4MirrorPath, task.Id, cancellationToken));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -416,13 +434,20 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         {
             using (await _workspaceLockProvider.AcquireLockAsync(workspace.Id, cancellationToken))
             {
-                await _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, baseBranch, cancellationToken);
+                await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, baseBranch, workspace.WslDistribution, cancellationToken)
+                    : _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, baseBranch, cancellationToken));
             }
         }
     }
 
     public Task PullMirrorFromHostUnlockedAsync(string mirrorPath, string baseBranch, CancellationToken cancellationToken = default) =>
         _gitMirrorSyncService.PullFromHostAsync(mirrorPath, baseBranch, cancellationToken);
+
+    public Task PullMirrorFromHostUnlockedAsync(string mirrorPath, string baseBranch, string? wslDistribution, CancellationToken cancellationToken = default) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitMirrorSyncService.PullFromHostAsync(mirrorPath, baseBranch, wslDistribution, cancellationToken)
+            : _gitMirrorSyncService.PullFromHostAsync(mirrorPath, baseBranch, cancellationToken);
 
     public Task<string?> GetBranchShaAsync(Workspace workspace, string branchName, CancellationToken cancellationToken = default) =>
         _gitWorkspaceManager.GetBranchShaAsync(workspace, branchName, cancellationToken)!;
@@ -435,6 +460,11 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
 
     public Task<GitSyncResult> PushBaseBranchToHostAsync(string mirrorPath, string baseBranch, CancellationToken cancellationToken = default) =>
         _gitMirrorSyncService.PushBaseBranchToHostAsync(mirrorPath, baseBranch, cancellationToken);
+
+    public Task<GitSyncResult> PushBaseBranchToHostAsync(string mirrorPath, string baseBranch, string? wslDistribution, CancellationToken cancellationToken = default) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitMirrorSyncService.PushBaseBranchToHostAsync(mirrorPath, baseBranch, wslDistribution, cancellationToken)
+            : _gitMirrorSyncService.PushBaseBranchToHostAsync(mirrorPath, baseBranch, cancellationToken);
 
     public async Task RemoveWorktreeSafeAsync(Workspace workspace, int taskId, string contextDescription, CancellationToken cancellationToken = default)
     {

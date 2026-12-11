@@ -238,10 +238,19 @@ public class FakeGitCliRunner : IGitCliRunner
         string workingDirectory,
         IEnumerable<string> argumentsList,
         int? timeoutSeconds = null,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, null, null, cancellationToken);
+
+    public Task<GitCommandResult> ExecuteAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        int? timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
         CancellationToken cancellationToken = default)
     {
         var list = argumentsList.ToList();
-        ExecutedCommands.Add(new FakeGitExecutedCommand(workingDirectory, list));
+        ExecutedCommands.Add(new FakeGitExecutedCommand(workingDirectory, list, wslDistribution));
         if (ListHandler != null)
         {
             return Task.FromResult(ListHandler(workingDirectory, list));
@@ -259,9 +268,18 @@ public class FakeGitCliRunner : IGitCliRunner
         string workingDirectory,
         IEnumerable<string> argumentsList,
         int? timeoutSeconds = null,
+        CancellationToken cancellationToken = default) =>
+        await ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, null, null, cancellationToken);
+
+    public async Task<GitRawCommandResult> ExecuteRawAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        int? timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        string? wslDistribution,
         CancellationToken cancellationToken = default)
     {
-        var result = await ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, cancellationToken);
+        var result = await ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, environmentVariables, wslDistribution, cancellationToken);
         return new GitRawCommandResult(
             result.ExitCode,
             System.Text.Encoding.UTF8.GetBytes(result.StandardOutput),
@@ -270,7 +288,7 @@ public class FakeGitCliRunner : IGitCliRunner
     }
 }
 
-public record FakeGitExecutedCommand(string WorkingDirectory, IReadOnlyList<string> ArgumentsList)
+public record FakeGitExecutedCommand(string WorkingDirectory, IReadOnlyList<string> ArgumentsList, string? WslDistribution = null)
 {
     public string Arguments => string.Join(" ", ArgumentsList);
 

@@ -607,4 +607,46 @@ public class TaskWorkspacePreparerTests : IDisposable
         Assert.Null(context.DataBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
         Assert.Equal(["a.cs"], context.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles));
     }
+
+    [Fact]
+    public async Task EnsureWorkspacePreparedAsync_And_SyncMarkdownTaskSafeAsync_ForwardWslDistributionToPathResolver()
+    {
+        var sut = CreateSut();
+        var workspace = new Workspace
+        {
+            Id = 15,
+            Name = "Wsl Preparer WS",
+            RepositoryPath = "/home/dev/repo",
+            ExecutionMode = ExecutionMode.WslDirect,
+            WslDistribution = "Debian-Dev",
+            DefaultBaseBranch = "main"
+        };
+        var task = new ForgeTask
+        {
+            Id = 31,
+            WorkspaceId = workspace.Id,
+            BaseBranch = "main",
+            Status = TaskOverallStatus.Open
+        };
+
+        _pathResolverMock.Setup(p => p.GetAgentWorkingClonePath(15, "Debian-Dev"))
+            .Returns("/home/dev/.nightcodeforge/wks/15/clone");
+        _pathResolverMock.Setup(p => p.ToHostPath("/home/dev/repo", "Debian-Dev"))
+            .Returns(@"\\wsl.localhost\Debian-Dev\home\dev\repo");
+        _mirrorSyncMock.Setup(m => m.InitializeMirrorAsync(workspace, "/home/dev/.nightcodeforge/wks/15/clone", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("/home/dev/.nightcodeforge/wks/15/clone");
+        _gitManagerMock.Setup(g => g.ResolveEffectiveBaseBranchAsync(workspace, 31, "main", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("main");
+
+        await sut.PrepareTaskBranchAndMirrorAsync(
+            workspace,
+            task,
+            onBaseBranchResolved: (_, _, _) => Task.CompletedTask);
+        await sut.SyncMarkdownTaskSafeAsync(workspace, task);
+
+        _pathResolverMock.Verify(p => p.GetAgentWorkingClonePath(15, "Debian-Dev"), Times.Once);
+        _mirrorSyncMock.Verify(m => m.PullFromHostAsync("/home/dev/.nightcodeforge/wks/15/clone", "main", "Debian-Dev", It.IsAny<CancellationToken>()), Times.Once);
+        _pathResolverMock.Verify(p => p.ToHostPath("/home/dev/repo", "Debian-Dev"), Times.Once);
+        _markdownSyncMock.Verify(m => m.SyncTaskToDiskAsync(task, @"\\wsl.localhost\Debian-Dev\home\dev\repo", It.IsAny<IReadOnlyList<int>?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

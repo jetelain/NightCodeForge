@@ -177,8 +177,11 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
     {
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>())).Returns<int>(id => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>())).Returns<int, string?>((id, _) => $"~/.nightcodeforge/wks/{id}/memory");
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("wsluser");
+        pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("wsluser");
 
         var sdkMock = new Mock<IHostSdkDiscoveryService>();
         sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns([]);

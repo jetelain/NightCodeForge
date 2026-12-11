@@ -52,14 +52,16 @@ public class GitSyncService : IGitSyncService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    private bool IsDirectoryAccessible(string? path)
+    internal Func<string, bool> DirectoryExistsCheck { get; set; } = Directory.Exists;
+
+    private bool IsDirectoryAccessible(string? path, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             return false;
         }
 
-        if (Directory.Exists(path))
+        if (DirectoryExistsCheck(path))
         {
             return true;
         }
@@ -67,10 +69,14 @@ public class GitSyncService : IGitSyncService
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
             (path.StartsWith('/') || path.StartsWith('~') || WslPathConverter.IsWslUncPath(path)))
         {
-            var distro = _wslMetadataService.GetDefaultDistributionName();
-            var user = _wslMetadataService.GetDefaultUserName();
+            var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? wslDistribution.Trim()
+                : _wslMetadataService.GetDefaultDistributionName();
+            var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? _wslMetadataService.GetDefaultUserName(distro)
+                : _wslMetadataService.GetDefaultUserName();
             var uncPath = WslPathConverter.ToWslUncPath(path, distro, user);
-            return Directory.Exists(uncPath);
+            return DirectoryExistsCheck(uncPath);
         }
 
         return false;
@@ -107,20 +113,25 @@ public class GitSyncService : IGitSyncService
         }
 
         // 2. Inspect mirror repository
-        var inspectPath = !string.IsNullOrWhiteSpace(mirrorPath) && IsDirectoryAccessible(mirrorPath)
+        var inspectPath = !string.IsNullOrWhiteSpace(mirrorPath) && IsDirectoryAccessible(mirrorPath, workspace.WslDistribution)
             ? mirrorPath
             : workspace.RepositoryPath;
+        var inspectDistro = !string.IsNullOrWhiteSpace(workspace.WslDistribution) &&
+                            (string.Equals(inspectPath, mirrorPath, StringComparison.OrdinalIgnoreCase) || IsWslPathCandidate(inspectPath))
+            ? workspace.WslDistribution
+            : null;
 
-        if (!string.IsNullOrWhiteSpace(inspectPath) && IsDirectoryAccessible(inspectPath))
+        if (!string.IsNullOrWhiteSpace(inspectPath) && IsDirectoryAccessible(inspectPath, inspectDistro))
         {
             // First check what remotes exist safely using `git remote`
             var targetRemote = string.Empty;
             try
             {
-                var remotesResult = await _gitCliRunner.ExecuteAsync(
+                var remotesResult = await ExecuteGitAsync(
                     inspectPath,
                     ["remote"],
-                    cancellationToken: cancellationToken);
+                    inspectDistro,
+                    cancellationToken);
 
                 var remotes = remotesResult.StandardOutput
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -144,10 +155,11 @@ public class GitSyncService : IGitSyncService
                 // Try resolving target remote URL
                 try
                 {
-                    var remoteResult = await _gitCliRunner.ExecuteAsync(
+                    var remoteResult = await ExecuteGitAsync(
                         inspectPath,
                         ["remote", "get-url", targetRemote],
-                        cancellationToken: cancellationToken);
+                        inspectDistro,
+                        cancellationToken);
 
                     var resolvedRemote = remoteResult.StandardOutput.Trim();
                     if (!string.IsNullOrWhiteSpace(resolvedRemote))
@@ -165,10 +177,11 @@ public class GitSyncService : IGitSyncService
                 var branchExists = false;
                 try
                 {
-                    var branchCheck = await _gitCliRunner.ExecuteAsync(
+                    var branchCheck = await ExecuteGitAsync(
                         inspectPath,
                         ["branch", "-r", "--list", remoteBranchRef],
-                        cancellationToken: cancellationToken);
+                        inspectDistro,
+                        cancellationToken);
 
                     branchExists = branchCheck.StandardOutput
                         .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -184,10 +197,11 @@ public class GitSyncService : IGitSyncService
                     // Check divergence: commits ahead of remote tracking branch
                     try
                     {
-                        var aheadResult = await _gitCliRunner.ExecuteAsync(
+                        var aheadResult = await ExecuteGitAsync(
                             inspectPath,
                             ["rev-list", "--count", $"{remoteBranchRef}..HEAD"],
-                            cancellationToken: cancellationToken);
+                            inspectDistro,
+                            cancellationToken);
 
                         if (int.TryParse(aheadResult.StandardOutput.Trim(), out var ahead))
                         {
@@ -202,10 +216,11 @@ public class GitSyncService : IGitSyncService
                     // Check divergence: commits behind remote tracking branch
                     try
                     {
-                        var behindResult = await _gitCliRunner.ExecuteAsync(
+                        var behindResult = await ExecuteGitAsync(
                             inspectPath,
                             ["rev-list", "--count", $"HEAD..{remoteBranchRef}"],
-                            cancellationToken: cancellationToken);
+                            inspectDistro,
+                            cancellationToken);
 
                         if (int.TryParse(behindResult.StandardOutput.Trim(), out var behind))
                         {
@@ -240,7 +255,7 @@ public class GitSyncService : IGitSyncService
         ArgumentNullException.ThrowIfNull(workspace);
 
         var targetPath = ResolveWorktreeInspectPath(workspace);
-        if (string.IsNullOrWhiteSpace(targetPath) || !IsDirectoryAccessible(targetPath))
+        if (string.IsNullOrWhiteSpace(targetPath) || !IsDirectoryAccessible(targetPath, workspace.WslDistribution))
         {
             return new List<WorktreeSnapshot>();
         }
@@ -249,7 +264,7 @@ public class GitSyncService : IGitSyncService
     }
 
     private string? ResolveWorktreeInspectPath(Workspace workspace) =>
-        !string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) && IsDirectoryAccessible(workspace.Ext4MirrorPath)
+        !string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) && IsDirectoryAccessible(workspace.Ext4MirrorPath, workspace.WslDistribution)
             ? workspace.Ext4MirrorPath
             : workspace.RepositoryPath;
 
@@ -269,7 +284,7 @@ public class GitSyncService : IGitSyncService
                 {
                     using (wsLock)
                     {
-                        GitWorktreeMetadataSanitizer.Sanitize(targetPath, _pathResolver, _logger);
+                        GitWorktreeMetadataSanitizer.Sanitize(targetPath, _pathResolver, _logger, wslDistribution: workspace.WslDistribution);
                     }
                 }
                 else
@@ -278,10 +293,11 @@ public class GitSyncService : IGitSyncService
                 }
             }
 
-            var result = await _gitCliRunner.ExecuteAsync(
+            var result = await ExecuteGitAsync(
                 targetPath,
                 ["worktree", "list", "--porcelain"],
-                cancellationToken: cancellationToken);
+                workspace.WslDistribution,
+                cancellationToken);
 
             var lines = result.StandardOutput.Split('\n');
             string currentWorktreePath = string.Empty;
@@ -372,7 +388,7 @@ public class GitSyncService : IGitSyncService
         ArgumentNullException.ThrowIfNull(workspace);
 
         var targetPath = ResolveWorktreeInspectPath(workspace);
-        if (string.IsNullOrWhiteSpace(targetPath) || !IsDirectoryAccessible(targetPath))
+        if (string.IsNullOrWhiteSpace(targetPath) || !IsDirectoryAccessible(targetPath, workspace.WslDistribution))
         {
             return;
         }
@@ -381,11 +397,11 @@ public class GitSyncService : IGitSyncService
 
         using var wsLock = await _workspaceLockProvider.AcquireLockAsync(workspace.Id, cancellationToken);
 
-        GitWorktreeMetadataSanitizer.Sanitize(targetPath, _pathResolver, _logger);
+        GitWorktreeMetadataSanitizer.Sanitize(targetPath, _pathResolver, _logger, wslDistribution: workspace.WslDistribution);
 
         try
         {
-            await _gitCliRunner.ExecuteAsync(targetPath, ["worktree", "prune"], cancellationToken: cancellationToken);
+            await ExecuteGitAsync(targetPath, ["worktree", "prune"], workspace.WslDistribution, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -525,4 +541,26 @@ public class GitSyncService : IGitSyncService
     {
         LastFetchedTimes[workspaceId] = DateTime.UtcNow;
     }
+
+    private static bool IsWslPathCandidate(string? path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        (path.StartsWith('/') || path.StartsWith('~') || WslPathConverter.IsWslUncPath(path));
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds: null,
+                environmentVariables: null,
+                wslDistribution.Trim(),
+                cancellationToken)
+            : _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                cancellationToken: cancellationToken);
 }

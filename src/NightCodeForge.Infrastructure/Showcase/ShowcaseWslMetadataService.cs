@@ -9,7 +9,7 @@ public sealed class ShowcaseWslMetadataService : IWslMetadataService
 {
     public string GetDefaultDistributionName() => string.Empty;
 
-    public string GetDefaultUserName() => string.Empty;
+    public string GetDefaultUserName(string? distribution = null) => string.Empty;
 
     public void ClearCache()
     {

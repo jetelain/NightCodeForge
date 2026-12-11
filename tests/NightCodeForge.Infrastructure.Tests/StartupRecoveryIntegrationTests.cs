@@ -432,6 +432,8 @@ public class StartupRecoveryIntegrationTests : IDisposable
                 _processRunner,
                 gitManager,
                 containerFactory,
+                new Mock<IWslMetadataService>().Object,
+                new Mock<ICompanionToolInstaller>().Object,
                 NullLogger<ExecutionEnvironmentProvider>.Instance);
 
             var env = await envProvider.GetEnvironmentAsync(workspace, taskId: task.Id);

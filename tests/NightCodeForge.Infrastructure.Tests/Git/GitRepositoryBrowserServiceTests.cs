@@ -389,6 +389,81 @@ public class GitRepositoryBrowserServiceTests : IDisposable
         Assert.Equal(3, result.LineCount);
     }
 
+    [Fact]
+    public async Task BrowserMethods_WithWorkspaceWslDistribution_ForwardDistributionToGitCliRunner()
+    {
+        var mockGit = new Mock<IGitCliRunner>(MockBehavior.Strict);
+        mockGit.Setup(g => g.ExecuteAsync(
+                "/mirror/wks/19",
+                It.Is<IEnumerable<string>>(a => a.Contains("for-each-ref")),
+                null,
+                null,
+                "Debian-Dev",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, "main\n", string.Empty, TimeSpan.Zero));
+        mockGit.Setup(g => g.ExecuteAsync(
+                "/mirror/wks/19",
+                It.Is<IEnumerable<string>>(a => a.Contains("rev-parse")),
+                null,
+                null,
+                "Debian-Dev",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, "0123456789abcdef0123456789abcdef01234567\n", string.Empty, TimeSpan.Zero));
+        mockGit.Setup(g => g.ExecuteRawAsync(
+                "/mirror/wks/19",
+                It.Is<IEnumerable<string>>(a => a.Contains("ls-tree")),
+                null,
+                null,
+                "Debian-Dev",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitRawCommandResult(
+                0,
+                Encoding.UTF8.GetBytes("100644 blob aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 12\tREADME.md\0120000 blob bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 9\tlink.txt\0"),
+                string.Empty,
+                TimeSpan.Zero));
+        mockGit.Setup(g => g.ExecuteRawAsync(
+                "/mirror/wks/19",
+                It.Is<IEnumerable<string>>(a => a.Contains("show")),
+                null,
+                null,
+                "Debian-Dev",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitRawCommandResult(0, Encoding.UTF8.GetBytes("hello world\n"), string.Empty, TimeSpan.Zero));
+
+        var ws = await _workspaceRepo.CreateAsync(new Workspace
+        {
+            Id = 19,
+            Name = "Wsl Browser WS",
+            Ext4MirrorPath = "/mirror/wks/19",
+            RepositoryPath = "/host/repo",
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            WslDistribution = "  Debian-Dev  "
+        });
+
+        var browser = new GitRepositoryBrowserService(
+            _workspaceRepo,
+            _taskRepo,
+            mockGit.Object,
+            _pathResolver,
+            _wslMetadataMock.Object,
+            NullLogger<GitRepositoryBrowserService>.Instance)
+        {
+            DirectoryExistsCheck = path => path == "/mirror/wks/19"
+        };
+
+        var branches = await browser.ListBranchesAsync(ws.Id);
+        var listing = await browser.ListDirectoryAsync(ws.Id, "main", string.Empty);
+        var fileInspection = await browser.InspectPathAsync(ws.Id, "main", "README.md");
+        var symlinkInspection = await browser.InspectPathAsync(ws.Id, "main", "link.txt");
+
+        Assert.Single(branches);
+        Assert.Equal(2, listing.Entries.Count);
+        Assert.Equal(GitFileContentKind.Text, fileInspection.ContentKind);
+        Assert.Equal(GitFileContentKind.Symlink, symlinkInspection.ContentKind);
+        mockGit.VerifyAll();
+    }
+
     public void Dispose()
     {
         _repo.Dispose();

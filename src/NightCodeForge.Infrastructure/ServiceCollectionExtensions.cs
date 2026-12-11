@@ -199,7 +199,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IWorkspaceLockProvider, WorkspaceLockProvider>();
         services.AddGitInfrastructure();
 
-        services.AddOptions<Execution.ExecutionEnvironmentProviderOptions>();
+        services.BindConfigurationSectionAsDefault<Execution.ExecutionEnvironmentProviderOptions>(
+            Execution.ExecutionEnvironmentProviderOptions.SectionName);
         services.AddOptions<Execution.ContainerExecutorOptions>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Security.SecurityOptions>(
             NightCodeForge.Core.Security.SecurityOptions.SectionName);

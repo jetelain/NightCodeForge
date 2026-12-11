@@ -290,7 +290,7 @@ public class ContainerMountAndDriftBuilder
         if (options.MountHostSdks && options.SdkMountPaths != null)
         {
             var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
-            var containerHomeDotnet = $"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}";
+            var containerHomeDotnet = GetUserDotnetContainerPath(options);
             var hasMappedHomeDotnet = false;
             var userDotnetRoots = options.SdkMountPaths
                 .Where(p => !string.IsNullOrWhiteSpace(p))
@@ -362,9 +362,9 @@ public class ContainerMountAndDriftBuilder
 
                 if (isUserDotnetRoot)
                 {
-                    if (!options.IsRestrictedReadOnly && !hasMappedHomeDotnet)
+                    if (!hasMappedHomeDotnet)
                     {
-                        AddMount(resolvedHostSdk, containerHomeDotnet, isReadOnly: false);
+                        AddMount(resolvedHostSdk, containerHomeDotnet, isReadOnly: options.IsRestrictedReadOnly);
                         hasMappedHomeDotnet = true;
                     }
                     continue;
@@ -619,6 +619,21 @@ public class ContainerMountAndDriftBuilder
         if (envResult == null || envResult.ExitCode != 0)
         {
             return $"Failed to inspect environment of container (exit code {envResult?.ExitCode ?? -1}): {envResult?.StandardError}";
+        }
+
+        if (options.IsRestrictedReadOnly &&
+            mountedDotnetRoots.Any(r => r.Equals(
+                ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath,
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            var dotnetRootDrift = EvaluateRequiredEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.DotNetRootEnvVarName,
+                ResolveDotnetRootPath(options));
+            if (dotnetRootDrift != null)
+            {
+                return dotnetRootDrift;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(expectedRustupHome))
@@ -1129,7 +1144,9 @@ public class ContainerMountAndDriftBuilder
         foreach (var mount in mounts)
         {
             var normPath = NormalizeContainerPath(mount.ContainerPath);
-            if (normPath.EndsWith(DotnetDirectorySuffix, StringComparison.OrdinalIgnoreCase) && seen.Add(normPath))
+            if ((normPath.EndsWith(DotnetDirectorySuffix, StringComparison.OrdinalIgnoreCase) ||
+                 normPath.Equals(ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath, StringComparison.OrdinalIgnoreCase)) &&
+                seen.Add(normPath))
             {
                 roots.Add(normPath);
             }
@@ -1137,6 +1154,11 @@ public class ContainerMountAndDriftBuilder
 
         return roots;
     }
+
+    private static string GetUserDotnetContainerPath(ContainerExecutorOptions options) =>
+        options.IsRestrictedReadOnly
+            ? ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath
+            : $"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}";
 
     public static bool IsNonRootUserDotnetRoot(string trimmedPath)
     {
@@ -1321,7 +1343,7 @@ public class ContainerMountAndDriftBuilder
 
         if (options.MountHostSdks && options.SdkMountPaths != null)
         {
-            var containerHomeDotnet = $"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}";
+            var containerHomeDotnet = GetUserDotnetContainerPath(options);
             var userDotnetRoots = options.SdkMountPaths
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .Select(p =>
@@ -1369,10 +1391,7 @@ public class ContainerMountAndDriftBuilder
                     var parentDotnet = trimmedSdk[..^DotnetToolsSubdirectorySuffix.Length];
                     if (userDotnetRoots.Contains(parentDotnet))
                     {
-                        if (!options.IsRestrictedReadOnly)
-                        {
-                            pathEntries.Add($"{containerHomeDotnet}{DotnetToolsSubdirectorySuffix}");
-                        }
+                        pathEntries.Add($"{containerHomeDotnet}{DotnetToolsSubdirectorySuffix}");
                         continue;
                     }
 
@@ -1386,14 +1405,11 @@ public class ContainerMountAndDriftBuilder
                 {
                     if (userDotnetRoots.Contains(trimmedSdk))
                     {
-                        if (!options.IsRestrictedReadOnly)
+                        if (options.MountHostDotnetTools)
                         {
-                            if (options.MountHostDotnetTools)
-                            {
-                                pathEntries.Add($"{containerHomeDotnet}{DotnetToolsSubdirectorySuffix}");
-                            }
-                            pathEntries.Add(containerHomeDotnet);
+                            pathEntries.Add($"{containerHomeDotnet}{DotnetToolsSubdirectorySuffix}");
                         }
+                        pathEntries.Add(containerHomeDotnet);
                     }
                     else
                     {
@@ -1568,6 +1584,30 @@ public class ContainerMountAndDriftBuilder
         trimmedPath.EndsWith("/.rustup", StringComparison.OrdinalIgnoreCase) ||
         trimmedPath.EndsWith("/rustup", StringComparison.OrdinalIgnoreCase);
 
+    public static string ResolveDotnetRootPath(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var resolvedSdkPaths = options.MountHostSdks && options.SdkMountPaths != null
+            ? options.SdkMountPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => ResolveContainerSdkPath(p, options))
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Cast<string>()
+                .ToList()
+            : [];
+        return resolvedSdkPaths
+            .FirstOrDefault(p => p.Equals("/usr/lib/dotnet", StringComparison.OrdinalIgnoreCase))
+            ?? resolvedSdkPaths
+                .FirstOrDefault(p => p.Equals("/usr/share/dotnet", StringComparison.OrdinalIgnoreCase) ||
+                                     (p.EndsWith("/dotnet", StringComparison.OrdinalIgnoreCase) && !IsNonRootUserDotnetRoot(p)))
+            ?? (options.MountHostSdks && options.SdkMountPaths != null &&
+                options.SdkMountPaths.Any(p => !string.IsNullOrWhiteSpace(p) && IsNonRootUserDotnetRoot(ResolveContainerSdkPath(p, options) ?? p.Trim().TrimEnd('/', '\\')))
+                ? GetUserDotnetContainerPath(options)
+                : null)
+            ?? "/usr/share/dotnet";
+    }
+
     public static List<string> BuildDockerRunArgs(ContainerExecutorOptions options)
     {
         var args = new List<string> { "run", "-d" };
@@ -1595,25 +1635,7 @@ public class ContainerMountAndDriftBuilder
         args.AddRange(["-e", $"LANG={containerLocale}"]);
         args.AddRange(["-e", $"LC_ALL={containerLocale}"]);
 
-        var resolvedSdkPaths = options.MountHostSdks && options.SdkMountPaths != null
-            ? options.SdkMountPaths
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p => ResolveContainerSdkPath(p, options))
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Cast<string>()
-                .ToList()
-            : [];
-        var dotnetSdkPath = resolvedSdkPaths
-            .FirstOrDefault(p => p.Equals("/usr/lib/dotnet", StringComparison.OrdinalIgnoreCase))
-            ?? resolvedSdkPaths
-                .FirstOrDefault(p => p.EndsWith("/dotnet", StringComparison.OrdinalIgnoreCase) ||
-                                     p.Equals("/usr/share/dotnet", StringComparison.OrdinalIgnoreCase))
-            ?? (options.MountHostSdks && !options.IsRestrictedReadOnly && options.SdkMountPaths != null &&
-                options.SdkMountPaths.Any(p => !string.IsNullOrWhiteSpace(p) && IsNonRootUserDotnetRoot(ResolveContainerSdkPath(p, options) ?? p.Trim().TrimEnd('/', '\\')))
-                ? $"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}"
-                : null)
-            ?? "/usr/share/dotnet";
-        args.AddRange(["-e", $"DOTNET_ROOT={dotnetSdkPath}"]);
+        args.AddRange(["-e", $"{ContainerExecutorOptions.DotNetRootEnvVarName}={ResolveDotnetRootPath(options)}"]);
 
         var rustupHome = ResolveRustupHomePath(options);
         if (!string.IsNullOrWhiteSpace(rustupHome))

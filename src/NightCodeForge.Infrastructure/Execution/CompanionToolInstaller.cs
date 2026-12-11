@@ -39,6 +39,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
 
     private readonly IProcessRunner _processRunner;
     private readonly IOptions<SecurityOptions> _securityOptions;
+    private readonly IWslMetadataService _wslMetadataService;
     private readonly ILogger<CompanionToolInstaller> _logger;
     private readonly ConcurrentDictionary<string, bool> _ensuredEnvironments = new(StringComparer.OrdinalIgnoreCase);
 
@@ -52,10 +53,12 @@ public class CompanionToolInstaller : ICompanionToolInstaller
     public CompanionToolInstaller(
         IProcessRunner processRunner,
         IOptions<SecurityOptions> securityOptions,
+        IWslMetadataService wslMetadataService,
         ILogger<CompanionToolInstaller> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
+        _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -66,7 +69,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
-        var normalizedDistro = useWsl ? ValidateWslDistribution(wslDistribution) : null;
+        var normalizedDistro = useWsl ? ResolveEffectiveWslDistribution(wslDistribution) : null;
 
         ProcessStartSpec spec;
         if (useWsl)
@@ -78,7 +81,11 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                 argsList.Add(normalizedDistro);
             }
 
-            argsList.Add("dotnet");
+            argsList.Add("--exec");
+            argsList.Add("bash");
+            argsList.Add("-c");
+            argsList.Add($"{WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\"");
+            argsList.Add("_");
             argsList.Add("tool");
             argsList.Add("list");
             argsList.Add("-g");
@@ -154,7 +161,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         string? wslDistribution = null,
         CancellationToken ct = default)
     {
-        var normalizedDistro = useWsl ? ValidateWslDistribution(wslDistribution) : null;
+        var normalizedDistro = useWsl ? ResolveEffectiveWslDistribution(wslDistribution) : null;
         var normalizedStack = CodeStack.NormalizeStack(stack);
         var cacheKey = $"{normalizedStack}:{useWsl}:{normalizedDistro ?? "default"}";
         if (_ensuredEnvironments.ContainsKey(cacheKey))
@@ -198,7 +205,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
-        var normalizedDistro = useWsl ? ValidateWslDistribution(wslDistribution) : null;
+        var normalizedDistro = useWsl ? ResolveEffectiveWslDistribution(wslDistribution) : null;
 
         var tool = DefaultKnownTools.FirstOrDefault(t =>
             string.Equals(t.ToolCommand, command.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -304,7 +311,11 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                 argsList.Add(wslDistribution);
             }
 
-            argsList.Add("dotnet");
+            argsList.Add("--exec");
+            argsList.Add("bash");
+            argsList.Add("-c");
+            argsList.Add($"{WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\"");
+            argsList.Add("_");
             argsList.Add("tool");
             argsList.Add("install");
             argsList.Add("-g");
@@ -356,6 +367,17 @@ public class CompanionToolInstaller : ICompanionToolInstaller
 
     private static string BuildSingleToolCacheKey(string command, bool useWsl, string? normalizedDistro) =>
         $"tool:{command}:{useWsl}:{normalizedDistro ?? "default"}";
+
+    private string? ResolveEffectiveWslDistribution(string? wslDistribution)
+    {
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            return ValidateWslDistribution(wslDistribution);
+        }
+
+        var defaultDistro = _wslMetadataService.GetDefaultDistributionName();
+        return string.IsNullOrWhiteSpace(defaultDistro) ? null : ValidateWslDistribution(defaultDistro);
+    }
 
     private static string? ValidateWslDistribution(string? wslDistribution)
     {

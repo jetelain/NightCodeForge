@@ -136,84 +136,103 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
             "Fetching remote base branch '{BaseBranch}' from GitHub for workspace #{WorkspaceId}",
             baseBranch, workspace.Id);
 
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             canonicalPath,
             [..authArgs, "fetch", remoteUrl, baseBranch],
+            workspace.WslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var headBranchResult = await _gitCliRunner.ExecuteAsync(
+        var headBranchResult = await ExecuteGitAsync(
             canonicalPath,
             ["rev-parse", "--abbrev-ref", "HEAD"],
+            workspace.WslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var currentBranch = headBranchResult.StandardOutput.Trim();
 
         if (string.Equals(currentBranch, baseBranch, StringComparison.Ordinal))
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 canonicalPath,
                 ["merge", "--ff-only", "FETCH_HEAD"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 canonicalPath,
                 ["fetch", ".", $"FETCH_HEAD:{baseBranch}"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) &&
             string.Equals(canonicalPath, workspace.Ext4MirrorPath, StringComparison.OrdinalIgnoreCase))
         {
-            await _mirrorSyncService.PushBaseBranchToHostAsync(workspace.Ext4MirrorPath, baseBranch, cancellationToken).ConfigureAwait(false);
+            await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _mirrorSyncService.PushBaseBranchToHostAsync(workspace.Ext4MirrorPath, baseBranch, workspace.WslDistribution.Trim(), cancellationToken)
+                : _mirrorSyncService.PushBaseBranchToHostAsync(workspace.Ext4MirrorPath, baseBranch, cancellationToken)).ConfigureAwait(false);
         }
     }
 
-    public async Task StripTaskMarkdownDeliverablesFromBranchAsync(
+    public Task StripTaskMarkdownDeliverablesFromBranchAsync(
         string workingDirectory,
         string baseBranch,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        StripTaskMarkdownDeliverablesFromBranchCoreAsync(workingDirectory, baseBranch, wslDistribution: null, cancellationToken);
+
+    private async Task StripTaskMarkdownDeliverablesFromBranchCoreAsync(
+        string workingDirectory,
+        string baseBranch,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseBranch);
 
         // 1. Remove any NCF-managed docs/tasks files from index and working tree, including untracked files
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             workingDirectory,
             ["rm", "-rf", "--ignore-unmatch", "--", "docs/tasks"],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             workingDirectory,
             ["clean", "-fd", "--", "docs/tasks"],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         // 2. Restore any docs/tasks files that legitimately existed on the base branch
-        var lsTree = await _gitCliRunner.ExecuteAsync(
+        var lsTree = await ExecuteGitAsync(
             workingDirectory,
             ["ls-tree", baseBranch, "--", "docs/tasks"],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(lsTree.StandardOutput))
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 workingDirectory,
                 ["checkout", baseBranch, "--", "docs/tasks"],
+                wslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         // 3. Commit only if staged index entries under docs/tasks actually differ from HEAD
         // (ignores untracked files in docs/tasks so `git commit` never fails with "nothing added to commit").
-        var stagedDiff = await _gitCliRunner.ExecuteAsync(
+        var stagedDiff = await ExecuteGitAsync(
             workingDirectory,
             ["diff", "--cached", "--name-only", "--", "docs/tasks"],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(stagedDiff.StandardOutput))
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 workingDirectory,
                 ["commit", "-m", StripMarkdownCommitMessage, "--no-verify", "--", "docs/tasks"],
+                wslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
@@ -222,19 +241,22 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
         string repoDirectory,
         string localBranch,
         string baseBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         var branchRef = $"refs/heads/{localBranch}";
         var hasBranchTasks = !string.IsNullOrWhiteSpace(
-            (await _gitCliRunner.ExecuteAsync(
+            (await ExecuteGitAsync(
                 repoDirectory,
                 ["ls-tree", branchRef, "--", "docs/tasks"],
+                wslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput);
 
         var hasBaseTasks = !string.IsNullOrWhiteSpace(
-            (await _gitCliRunner.ExecuteAsync(
+            (await ExecuteGitAsync(
                 repoDirectory,
                 ["ls-tree", baseBranch, "--", "docs/tasks"],
+                wslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput);
 
         if (!hasBranchTasks && !hasBaseTasks)
@@ -254,54 +276,56 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
 
         try
         {
-            var oldTree = (await _gitCliRunner.ExecuteAsync(
+            var oldTree = (await ExecuteGitAsync(
                 repoDirectory,
                 ["rev-parse", $"{branchRef}^{{tree}}"],
+                wslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput.Trim();
 
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 repoDirectory,
                 ["read-tree", branchRef],
-                timeoutSeconds: null,
+                wslDistribution,
                 environmentVariables: indexEnv,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 repoDirectory,
                 ["rm", "-r", "--cached", "--ignore-unmatch", "--", "docs/tasks"],
-                timeoutSeconds: null,
+                wslDistribution,
                 environmentVariables: indexEnv,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (hasBaseTasks)
             {
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     repoDirectory,
                     ["read-tree", "--prefix=docs/tasks/", $"{baseBranch}:docs/tasks"],
-                    timeoutSeconds: null,
+                    wslDistribution,
                     environmentVariables: indexEnv,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
-            var newTree = (await _gitCliRunner.ExecuteAsync(
+            var newTree = (await ExecuteGitAsync(
                 repoDirectory,
                 ["write-tree"],
-                timeoutSeconds: null,
+                wslDistribution,
                 environmentVariables: indexEnv,
                 cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput.Trim();
 
             if (!string.Equals(newTree, oldTree, StringComparison.OrdinalIgnoreCase))
             {
-                var newCommit = (await _gitCliRunner.ExecuteAsync(
+                var newCommit = (await ExecuteGitAsync(
                     repoDirectory,
                     ["commit-tree", newTree, "-p", branchRef, "-m", StripMarkdownCommitMessage],
-                    timeoutSeconds: null,
+                    wslDistribution,
                     environmentVariables: indexEnv,
                     cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput.Trim();
 
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     repoDirectory,
                     ["update-ref", branchRef, newCommit],
+                    wslDistribution,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             }
         }
@@ -321,13 +345,30 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
         }
     }
 
-    public async Task<string> PushTaskBranchWithLeaseAsync(
+    public Task<string> PushTaskBranchWithLeaseAsync(
         string repoDirectory,
         string remoteUrl,
         string localBranch,
         string remoteBranchName,
         string? accessToken = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PushTaskBranchWithLeaseCoreAsync(
+            repoDirectory,
+            remoteUrl,
+            localBranch,
+            remoteBranchName,
+            accessToken,
+            wslDistribution: null,
+            cancellationToken);
+
+    private async Task<string> PushTaskBranchWithLeaseCoreAsync(
+        string repoDirectory,
+        string remoteUrl,
+        string localBranch,
+        string remoteBranchName,
+        string? accessToken,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(remoteUrl);
@@ -338,15 +379,16 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
         var remoteRef = $"refs/heads/{remoteBranchName}";
 
         // 1. Query current remote branch tip via ls-remote
-        var lsRemote = await _gitCliRunner.ExecuteAsync(
+        var lsRemote = await ExecuteGitAsync(
             repoDirectory,
             [..authArgs, "ls-remote", "--refs", remoteUrl, remoteRef],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var expectedSha = ExtractFirstRefSha(lsRemote.StandardOutput);
 
         // 2. Push with explicit expected SHA lease
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             repoDirectory,
             [
                 ..authArgs,
@@ -355,11 +397,13 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
                 remoteUrl,
                 $"{localBranch}:{remoteRef}"
             ],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var revParse = await _gitCliRunner.ExecuteAsync(
+        var revParse = await ExecuteGitAsync(
             repoDirectory,
             ["rev-parse", localBranch],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return revParse.StandardOutput.Trim();
@@ -400,37 +444,41 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
 
         if (hasWorktree)
         {
-            var worktreeHead = (await _gitCliRunner.ExecuteAsync(
+            var worktreeHead = (await ExecuteGitAsync(
                 worktreePath!,
                 ["rev-parse", "--abbrev-ref", "HEAD"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput.Trim();
             if (!string.IsNullOrWhiteSpace(worktreeHead) && !string.Equals(worktreeHead, "HEAD", StringComparison.Ordinal))
             {
                 localBranch = worktreeHead;
             }
 
-            await StripTaskMarkdownDeliverablesFromBranchAsync(worktreePath!, baseBranch, cancellationToken).ConfigureAwait(false);
+            await StripTaskMarkdownDeliverablesFromBranchCoreAsync(worktreePath!, baseBranch, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         }
         else if (hasCanonical)
         {
-            localBranch = await ResolveExistingLocalBranchAsync(canonicalPath!, localBranch, defaultBranch, cancellationToken).ConfigureAwait(false);
-            var headResult = await _gitCliRunner.ExecuteAsync(
+            localBranch = await ResolveExistingLocalBranchAsync(canonicalPath!, localBranch, defaultBranch, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
+            var headResult = await ExecuteGitAsync(
                 canonicalPath!,
                 ["rev-parse", "--abbrev-ref", "HEAD"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             if (string.Equals(headResult.StandardOutput.Trim(), localBranch, StringComparison.Ordinal))
             {
-                await StripTaskMarkdownDeliverablesFromBranchAsync(canonicalPath!, baseBranch, cancellationToken).ConfigureAwait(false);
+                await StripTaskMarkdownDeliverablesFromBranchCoreAsync(canonicalPath!, baseBranch, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                await StripTaskMarkdownDeliverablesFromRefPlumbingAsync(canonicalPath!, localBranch, baseBranch, cancellationToken).ConfigureAwait(false);
+                await StripTaskMarkdownDeliverablesFromRefPlumbingAsync(canonicalPath!, localBranch, baseBranch, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
             }
         }
 
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) && WorkspaceDirectoryExists(workspace.Ext4MirrorPath, workspace))
         {
-            await _mirrorSyncService.PushToHostAsync(workspace.Ext4MirrorPath, task.Id, cancellationToken).ConfigureAwait(false);
+            await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _mirrorSyncService.PushToHostAsync(workspace.Ext4MirrorPath, task.Id, workspace.WslDistribution.Trim(), cancellationToken)
+                : _mirrorSyncService.PushToHostAsync(workspace.Ext4MirrorPath, task.Id, cancellationToken)).ConfigureAwait(false);
         }
 
         var pushRepoDir = hasCanonical
@@ -442,19 +490,20 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
             throw new InvalidOperationException($"Repository directory not found for workspace #{workspace.Id} while delivering Pull Request for task #{task.Id}.");
         }
 
-        localBranch = await ResolveExistingLocalBranchAsync(pushRepoDir, localBranch, defaultBranch, cancellationToken).ConfigureAwait(false);
+        localBranch = await ResolveExistingLocalBranchAsync(pushRepoDir, localBranch, defaultBranch, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
 
         var accessToken = await _authService.GetValidAccessTokenAsync(cancellationToken).ConfigureAwait(false);
         var login = await ResolveAuthenticatedLoginAsync(cancellationToken).ConfigureAwait(false);
         var remoteBranchName = BuildRemoteBranchName(login, task.Id);
         var remoteUrl = ResolveRemoteUrl(settings);
 
-        await PushTaskBranchWithLeaseAsync(
+        await PushTaskBranchWithLeaseCoreAsync(
             pushRepoDir,
             remoteUrl,
             localBranch,
             remoteBranchName,
             accessToken,
+            workspace.WslDistribution,
             cancellationToken).ConfigureAwait(false);
 
         var title = BuildPullRequestTitle(task);
@@ -556,16 +605,17 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
         string repoDirectory,
         string preferredBranch,
         string fallbackBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
-        if (await LocalBranchExistsAsync(repoDirectory, preferredBranch, cancellationToken).ConfigureAwait(false))
+        if (await LocalBranchExistsAsync(repoDirectory, preferredBranch, wslDistribution, cancellationToken).ConfigureAwait(false))
         {
             return preferredBranch;
         }
 
         if (!string.IsNullOrWhiteSpace(fallbackBranch) &&
             !string.Equals(fallbackBranch, preferredBranch, StringComparison.Ordinal) &&
-            await LocalBranchExistsAsync(repoDirectory, fallbackBranch, cancellationToken).ConfigureAwait(false))
+            await LocalBranchExistsAsync(repoDirectory, fallbackBranch, wslDistribution, cancellationToken).ConfigureAwait(false))
         {
             _logger.LogInformation(
                 "Configured feature branch '{PreferredBranch}' does not exist locally in '{RepoDirectory}'; falling back to '{FallbackBranch}'.",
@@ -581,6 +631,7 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
     private async Task<bool> LocalBranchExistsAsync(
         string repoDirectory,
         string branchName,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(branchName))
@@ -588,12 +639,44 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
             return false;
         }
 
-        var result = await _gitCliRunner.ExecuteAsync(
+        var result = await ExecuteGitAsync(
             repoDirectory,
             ["for-each-ref", "--format=%(refname:short)", $"refs/heads/{branchName}"],
+            wslDistribution,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return !string.IsNullOrWhiteSpace(result.StandardOutput);
+    }
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        IReadOnlyDictionary<string, string>? environmentVariables = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            return _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds: null,
+                environmentVariables,
+                wslDistribution.Trim(),
+                cancellationToken);
+        }
+
+        return environmentVariables != null
+            ? _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds: null,
+                environmentVariables,
+                cancellationToken)
+            : _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                cancellationToken: cancellationToken);
     }
 
     private async Task<GitHubPullRequest> CreatePullRequestAsync(

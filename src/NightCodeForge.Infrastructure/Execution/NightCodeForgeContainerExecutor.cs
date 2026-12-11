@@ -57,6 +57,8 @@ public class ContainerExecutorOptions
     public const string NpmConfigOfflineEnvVarName = "npm_config_offline";
     public const string NpmConfigOfflineUpperEnvVarName = "NPM_CONFIG_OFFLINE";
     public const string OfflineTrueValue = "true";
+    public const string RestrictedReadOnlyUserDotnetContainerPath = "/opt/ncf-dotnet";
+    public const string DotNetRootEnvVarName = "DOTNET_ROOT";
     public const string HostDotnetToolsContainerPath = "/opt/ncf-dotnet-tools";
     public const string HostAgyContainerDirectory = "/opt/ncf-acp";
     public const string HostAgyContainerBinaryPath = "/opt/ncf-acp/agy";
@@ -95,7 +97,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && locale-gen en_US.UTF-8 fr_FR.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /cache/nuget /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet-tools \
+RUN mkdir -p /cache/nuget /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet /opt/ncf-dotnet-tools \
     && chmod -R 777 /cache /ncf-home
 
 ENV HOME=/ncf-home

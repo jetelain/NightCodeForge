@@ -558,7 +558,7 @@ public class DevSkimSastIntegrationTests : IDisposable
     {
         var wslMetadata = new Mock<IWslMetadataService>();
         wslMetadata.Setup(m => m.GetDefaultDistributionName()).Returns("Ubuntu-Default");
-        wslMetadata.Setup(m => m.GetDefaultUserName()).Returns("alice");
+        wslMetadata.Setup(m => m.GetDefaultUserName(It.IsAny<string?>())).Returns("alice");
 
         var pathResolver = new WorkspacePathResolver(wslMetadata.Object, Options.Create(new ExecutionEnvironmentProviderOptions()));
         var runner = new DevSkimSastRunner(

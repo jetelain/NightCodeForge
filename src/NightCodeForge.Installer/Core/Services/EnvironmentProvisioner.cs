@@ -21,6 +21,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
     private const string StepDockerRuntime = ProvisioningStepNames.DockerRuntime;
     private const string WslProbeCommand =
         "if [ -f /etc/profile.d/dotnet.sh ]; then . /etc/profile.d/dotnet.sh >/dev/null 2>&1 || true; fi; " +
+        "if [ -x \"$HOME/.dotnet/dotnet\" ]; then export DOTNET_ROOT=\"$HOME/.dotnet\"; export PATH=\"$HOME/.dotnet:$HOME/.dotnet/tools:$PATH\"; fi; " +
         "echo \"DOTNET=$(dotnet --list-sdks 2>/dev/null | grep -c '^10\\.' || true)\"; " +
         "echo \"DOCKER=$((command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1) && echo 1 || echo 0)\"; " +
         "echo \"RG=$(command -v rg >/dev/null 2>&1 && echo 1 || echo 0)\"";
@@ -293,6 +294,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
     {
         foreach (var candidate in installedDistros)
         {
+            if (IsDockerDesktopHelperDistro(candidate))
+            {
+                continue;
+            }
+
             if (string.Equals(candidate, requestedDistro, StringComparison.OrdinalIgnoreCase))
             {
                 return candidate;
@@ -301,6 +307,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         foreach (var candidate in installedDistros)
         {
+            if (IsDockerDesktopHelperDistro(candidate))
+            {
+                continue;
+            }
+
             if (candidate.StartsWith(requestedDistro, StringComparison.OrdinalIgnoreCase))
             {
                 return candidate;
@@ -309,6 +320,10 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         return null;
     }
+
+    private static bool IsDockerDesktopHelperDistro(string distroName) =>
+        string.Equals(distroName, InstallerConstants.DockerDesktopWslDistro, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(distroName, InstallerConstants.DockerDesktopDataWslDistro, StringComparison.OrdinalIgnoreCase);
 
     private async Task<ProvisioningStatus?> ProvisionWindowsAsync(
         ProvisioningOptions options,
@@ -936,7 +951,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             foreach (var rawLine in cleaned.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 var line = rawLine.Trim();
-                if (!string.IsNullOrWhiteSpace(line))
+                if (!string.IsNullOrWhiteSpace(line) && !IsDockerDesktopHelperDistro(line))
                 {
                     distros.Add(line);
                 }

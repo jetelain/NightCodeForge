@@ -301,15 +301,67 @@ public class GitSyncServiceTests
         }
     }
 
+    [Fact]
+    public async Task GetMirrorStatusAsync_WhenExt4MirrorMissingAndRepositoryPathIsWslPosix_ForwardsWslDistribution()
+    {
+        var wslMetadataMock = new Mock<IWslMetadataService>();
+        wslMetadataMock.Setup(w => w.GetDefaultUserName("Debian-Dev")).Returns("devuser");
+        var gitRunner = new MockGitCliRunner();
+        var service = new GitSyncService(
+            gitRunner,
+            _gitWorkspaceManager,
+            _mirrorSyncService,
+            _taskRepository,
+            new Mock<IWorkspacePathResolver>().Object,
+            wslMetadataMock.Object,
+            new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
+            _lockProvider,
+            NullLogger<GitSyncService>.Instance)
+        {
+            DirectoryExistsCheck = path =>
+                string.Equals(path, "/home/devuser/repo", StringComparison.Ordinal) ||
+                path.Contains("Debian-Dev", StringComparison.OrdinalIgnoreCase)
+        };
+
+        var ws = new Workspace
+        {
+            Id = 22,
+            Name = "Posix Repo WS",
+            RepositoryPath = "/home/devuser/repo",
+            Ext4MirrorPath = null,
+            DefaultBaseBranch = "main",
+            WslDistribution = "  Debian-Dev  "
+        };
+
+        gitRunner.Outputs[("remote", "get-url")] = "/mnt/c/host/repo";
+        gitRunner.Outputs[("rev-list", "ahead")] = "1\n";
+        gitRunner.Outputs[("rev-list", "behind")] = "0\n";
+
+        var snapshot = await service.GetMirrorStatusAsync(ws);
+
+        Assert.Equal(1, snapshot.CommitsAhead);
+        Assert.NotEmpty(gitRunner.ExecutedCommands);
+        Assert.All(gitRunner.ExecutedCommands, cmd => Assert.Equal("Debian-Dev", cmd.WslDistribution));
+    }
+
     private class MockGitCliRunner : IGitCliRunner
     {
-        public List<(string WorkingDirectory, List<string> Args)> ExecutedCommands { get; } = new();
+        public List<(string WorkingDirectory, List<string> Args, string? WslDistribution)> ExecutedCommands { get; } = new();
         public Dictionary<(string, string), string> Outputs { get; } = new();
 
-        public Task<GitCommandResult> ExecuteAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds = null, CancellationToken cancellationToken = default)
+        public Task<GitCommandResult> ExecuteAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds = null, CancellationToken cancellationToken = default) =>
+            ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, null, null, cancellationToken);
+
+        public Task<GitCommandResult> ExecuteAsync(
+            string workingDirectory,
+            IEnumerable<string> argumentsList,
+            int? timeoutSeconds,
+            IReadOnlyDictionary<string, string>? environmentVariables,
+            string? wslDistribution,
+            CancellationToken cancellationToken = default)
         {
             var arguments = argumentsList.ToList();
-            ExecutedCommands.Add((workingDirectory, arguments));
+            ExecutedCommands.Add((workingDirectory, arguments, wslDistribution));
 
             var stdout = "";
 

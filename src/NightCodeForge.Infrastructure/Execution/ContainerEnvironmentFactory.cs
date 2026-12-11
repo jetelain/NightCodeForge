@@ -64,7 +64,12 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         _containerLogger = containerLogger ?? throw new ArgumentNullException(nameof(containerLogger));
     }
 
-    public string? DefaultWslDistribution => _options.DefaultWslDistribution;
+    public string? DefaultWslDistribution =>
+        !string.IsNullOrWhiteSpace(_options.DefaultWslDistribution)
+            ? _options.DefaultWslDistribution.Trim()
+            : (!string.IsNullOrWhiteSpace(_pathResolver.GetWslDistributionName())
+                ? _pathResolver.GetWslDistributionName().Trim()
+                : null);
 
     public SandboxScopeDescriptor BuildWorkspaceScope(
         Workspace workspace,
@@ -75,16 +80,19 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
         var normalizedTaskId = effectiveTaskId is > 0 ? effectiveTaskId : null;
         var isReadOnly = securityTier == SandboxSecurityTier.RestrictedReadOnly;
+        var wslDistribution = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
         var (rawPath, hostWorkspacePath, canonicalClonePath) = ResolveWorkspaceHostPaths(workspace);
         var hostSkillsDir = EnsureHostSkillsDirectory();
 
         string? rawTmpDir = null;
         if (!string.IsNullOrWhiteSpace(hostWorkspacePath))
         {
-            rawTmpDir = EnsureHostTmpDirectory(hostWorkspacePath);
+            rawTmpDir = EnsureHostTmpDirectory(hostWorkspacePath, wslDistribution);
         }
 
-        var rawAttachmentsDir = EnsureHostAttachmentsDirectory(workspace.Id, hostWorkspacePath);
+        var rawAttachmentsDir = EnsureHostAttachmentsDirectory(workspace.Id, hostWorkspacePath, wslDistribution);
 
         string? rawTaskWorktreePath = null;
         if (normalizedTaskId.HasValue && !string.IsNullOrWhiteSpace(hostWorkspacePath))
@@ -106,12 +114,12 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             additionalEntries.Add(new VirtualMountEntry(
                 virtualSubPath: "skills",
                 virtualMountPath: $"{SandboxMountTable.WorkspaceVirtualRoot}/skills",
-                hostDirectoryPath: ResolveHostAccessiblePath(hostSkillsDir),
+                hostDirectoryPath: ResolveHostAccessiblePath(hostSkillsDir, wslDistribution),
                 wslTargetDirectoryPath: Git.WslPathConverter.ToWslPath(hostSkillsDir),
                 isReadOnly: true));
         }
 
-        var rawMemoryDir = EnsureHostMemoryDirectory(workspace.Id);
+        var rawMemoryDir = EnsureHostMemoryDirectory(workspace.Id, wslDistribution);
         if (!string.IsNullOrWhiteSpace(rawMemoryDir))
         {
             // Local workspace memory is writable even in RestrictedReadOnly (Ideation) scopes; Stage 0 Triage and
@@ -119,23 +127,23 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             additionalEntries.Add(new VirtualMountEntry(
                 virtualSubPath: AgentMemoryConstants.LocalMemoryDirectoryName,
                 virtualMountPath: AgentMemoryConstants.VirtualLocalMemoryPath,
-                hostDirectoryPath: ResolveHostAccessiblePath(rawMemoryDir),
+                hostDirectoryPath: ResolveHostAccessiblePath(rawMemoryDir, wslDistribution),
                 wslTargetDirectoryPath: Git.WslPathConverter.ToWslPath(rawMemoryDir),
                 isReadOnly: false,
                 allowWriteInReadOnlyScope: true));
         }
 
         var mountTable = SandboxMountTable.ForWorkspace(
-            hostWorkingDirectory: ResolveHostAccessiblePath(rawWorkingDir),
+            hostWorkingDirectory: ResolveHostAccessiblePath(rawWorkingDir, wslDistribution),
             wslWorkingDirectory: Git.WslPathConverter.ToWslPath(rawWorkingDir),
             isReadOnly: isReadOnly,
             taskId: normalizedTaskId,
-            hostCloneDirectory: !string.IsNullOrWhiteSpace(canonicalClonePath) ? ResolveHostAccessiblePath(canonicalClonePath) : null,
+            hostCloneDirectory: !string.IsNullOrWhiteSpace(canonicalClonePath) ? ResolveHostAccessiblePath(canonicalClonePath, wslDistribution) : null,
             wslCloneDirectory: !string.IsNullOrWhiteSpace(canonicalClonePath) ? Git.WslPathConverter.ToWslPath(canonicalClonePath) : null,
-            hostTmpDirectory: !string.IsNullOrWhiteSpace(rawTmpDir) ? ResolveHostAccessiblePath(rawTmpDir) : null,
+            hostTmpDirectory: !string.IsNullOrWhiteSpace(rawTmpDir) ? ResolveHostAccessiblePath(rawTmpDir, wslDistribution) : null,
             wslTmpDirectory: !string.IsNullOrWhiteSpace(rawTmpDir) ? Git.WslPathConverter.ToWslPath(rawTmpDir) : null,
             additionalEntries: additionalEntries,
-            hostAttachmentsDirectory: !string.IsNullOrWhiteSpace(rawAttachmentsDir) ? ResolveHostAccessiblePath(rawAttachmentsDir) : null,
+            hostAttachmentsDirectory: !string.IsNullOrWhiteSpace(rawAttachmentsDir) ? ResolveHostAccessiblePath(rawAttachmentsDir, wslDistribution) : null,
             wslAttachmentsDirectory: !string.IsNullOrWhiteSpace(rawAttachmentsDir) ? Git.WslPathConverter.ToWslPath(rawAttachmentsDir) : null);
 
         var defaultWorkDir = normalizedTaskId.HasValue
@@ -163,7 +171,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         ArgumentNullException.ThrowIfNull(scope);
 
         var useWsl = ShouldUseWslForScope(scope);
-        var targetDistro = scope.WslDistribution ?? _options.DefaultWslDistribution;
+        var targetDistro = ResolveTargetWslDistribution(scope.WslDistribution, useWsl);
         var containerName = ContainerMountAndDriftBuilder.ResolveContainerName(scope);
 
         // Docker would auto-create a missing bind source as root:root; pre-create the memory directory for any
@@ -172,7 +180,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             scope.MountTable.Entries.Any(e => string.Equals(
                 e.VirtualMountPath, AgentMemoryConstants.VirtualLocalMemoryPath, StringComparison.OrdinalIgnoreCase)))
         {
-            EnsureHostMemoryDirectory(scope.WorkspaceId.Value);
+            EnsureHostMemoryDirectory(scope.WorkspaceId.Value, targetDistro ?? scope.WslDistribution);
         }
         var sdkDetails = _sdkDiscoveryService.DiscoverSdkDetails(useWsl ? targetDistro : null);
         var sdkMountPaths = sdkDetails?.MountPaths ?? Array.Empty<string>();
@@ -290,7 +298,9 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             UseWsl = useWsl,
             WslDistribution = targetDistro,
             WslExecutable = _options.WslExecutable,
-            WslUserName = _pathResolver.GetWslUserName(),
+            WslUserName = (!string.IsNullOrWhiteSpace(targetDistro)
+                ? _pathResolver.GetWslUserName(targetDistro)
+                : null) ?? _pathResolver.GetWslUserName(),
             ExpandTildeInMounts = true,
             ProtectCloneWorkingTree = scope.ProtectCloneWorkingTree && scope.ScopeKind != SandboxScopeKind.SystemNightwatch,
             DisableNetwork = scope.DisableNetwork,
@@ -323,10 +333,11 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var containerName = ContainerMountAndDriftBuilder.ResolveContainerName(scope);
+        var useWsl = ShouldUseWslForScope(scope);
         var targetOptions = new ContainerExecutorOptions
         {
-            UseWsl = ShouldUseWslForScope(scope),
-            WslDistribution = scope.WslDistribution ?? _options.DefaultWslDistribution,
+            UseWsl = useWsl,
+            WslDistribution = ResolveTargetWslDistribution(scope.WslDistribution, useWsl),
             WslExecutable = _options.WslExecutable
         };
 
@@ -542,18 +553,27 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
     private (string? RawPath, string? HostWorkspacePath, string? CanonicalClonePath) ResolveWorkspaceHostPaths(Workspace workspace)
     {
+        var wslDistribution = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
         var rawPath = !string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath)
             ? workspace.Ext4MirrorPath
             : (!string.IsNullOrWhiteSpace(workspace.RepositoryPath)
                 ? workspace.RepositoryPath
-                : _pathResolver.GetAgentWorkspaceRootPath(workspace.Id));
+                : (!string.IsNullOrWhiteSpace(wslDistribution)
+                    ? _pathResolver.GetAgentWorkspaceRootPath(workspace.Id, wslDistribution)
+                    : _pathResolver.GetAgentWorkspaceRootPath(workspace.Id)));
 
         if (string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath) && workspace.Id > 0)
         {
-            var resolvedClone = _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty);
+            var resolvedClone = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty, null, wslDistribution)
+                : _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty);
             if (!string.IsNullOrWhiteSpace(resolvedClone) && Directory.Exists(resolvedClone))
             {
-                rawPath = _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                rawPath = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, wslDistribution)
+                    : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
             }
         }
 
@@ -599,14 +619,16 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         return (rawPath, hostWorkspacePath, canonicalClonePath);
     }
 
-    private string ResolveHostAccessiblePath(string path)
+    private string ResolveHostAccessiblePath(string path, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             return string.Empty;
         }
 
-        var resolved = _pathResolver.ToHostPath(path);
+        var resolved = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _pathResolver.ToHostPath(path, wslDistribution)
+            : _pathResolver.ToHostPath(path);
         return !string.IsNullOrWhiteSpace(resolved) ? resolved : path;
     }
 
@@ -628,13 +650,13 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         return hostSkillsDir;
     }
 
-    private string EnsureHostTmpDirectory(string hostWorkspacePath)
+    private string EnsureHostTmpDirectory(string hostWorkspacePath, string? wslDistribution = null)
     {
         var hostTmpDir = $"{hostWorkspacePath.TrimEnd('/', '\\').Replace('\\', '/')}/tmp";
-        var hostAccessibleWorkspaceDir = _pathResolver.ToHostPath(hostWorkspacePath);
+        var hostAccessibleWorkspaceDir = ResolveHostPath(hostWorkspacePath, wslDistribution);
         if (!string.IsNullOrWhiteSpace(hostAccessibleWorkspaceDir) && Directory.Exists(hostAccessibleWorkspaceDir))
         {
-            var hostAccessibleTmpDir = _pathResolver.ToHostPath(hostTmpDir);
+            var hostAccessibleTmpDir = ResolveHostPath(hostTmpDir, wslDistribution);
             if (!string.IsNullOrWhiteSpace(hostAccessibleTmpDir) && !Directory.Exists(hostAccessibleTmpDir))
             {
                 try
@@ -655,15 +677,23 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     /// Always pre-creates <c>~/.nightcodeforge/wks/{workspaceId}/memory/</c> (never inside the repository path),
     /// so Docker never auto-creates a root-owned directory. Returns the raw (resolver) path, or null when the workspace is not persisted.
     /// </summary>
-    private string? EnsureHostMemoryDirectory(int workspaceId)
+    private string? EnsureHostMemoryDirectory(int workspaceId, string? wslDistribution = null)
     {
         if (workspaceId <= 0)
         {
             return null;
         }
 
-        var rawMemoryDir = _pathResolver.GetWorkspaceMemoryPath(workspaceId).TrimEnd('/', '\\').Replace('\\', '/');
-        var hostAccessibleMemoryDir = _pathResolver.ToHostPath(rawMemoryDir);
+        var rawMemoryDir = ((!string.IsNullOrWhiteSpace(wslDistribution)
+            ? _pathResolver.GetWorkspaceMemoryPath(workspaceId, wslDistribution)
+            : null) ?? _pathResolver.GetWorkspaceMemoryPath(workspaceId) ?? string.Empty)
+            .TrimEnd('/', '\\')
+            .Replace('\\', '/');
+        if (string.IsNullOrWhiteSpace(rawMemoryDir))
+        {
+            return null;
+        }
+        var hostAccessibleMemoryDir = ResolveHostPath(rawMemoryDir, wslDistribution);
         if (string.IsNullOrWhiteSpace(hostAccessibleMemoryDir))
         {
             hostAccessibleMemoryDir = rawMemoryDir;
@@ -976,12 +1006,16 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             : entry.HostDirectoryPath;
         return !string.IsNullOrWhiteSpace(entryPath)
             ? entryPath
-            : EnsureHostAttachmentsDirectory(scope.WorkspaceId ?? 0, scope.HostWorkspacePath);
+            : EnsureHostAttachmentsDirectory(scope.WorkspaceId ?? 0, scope.HostWorkspacePath, scope.WslDistribution);
     }
 
-    private string? EnsureHostAttachmentsDirectory(int workspaceId, string? hostWorkspacePath)
+    private string? EnsureHostAttachmentsDirectory(int workspaceId, string? hostWorkspacePath, string? wslDistribution = null)
     {
-        var resolvedFromResolver = workspaceId > 0 ? _pathResolver.GetAttachmentsPath(workspaceId) : null;
+        var resolvedFromResolver = workspaceId > 0
+            ? (!string.IsNullOrWhiteSpace(wslDistribution)
+                ? _pathResolver.GetAttachmentsPath(workspaceId, wslDistribution)
+                : _pathResolver.GetAttachmentsPath(workspaceId))
+            : null;
         string? rawAttachmentsDir;
         if (!string.IsNullOrWhiteSpace(resolvedFromResolver))
         {
@@ -997,9 +1031,9 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var hostAccessibleWorkspaceDir = !string.IsNullOrWhiteSpace(hostWorkspacePath)
-            ? _pathResolver.ToHostPath(hostWorkspacePath)
+            ? ResolveHostPath(hostWorkspacePath, wslDistribution)
             : null;
-        var hostAccessibleAttachmentsDir = _pathResolver.ToHostPath(rawAttachmentsDir);
+        var hostAccessibleAttachmentsDir = ResolveHostPath(rawAttachmentsDir, wslDistribution);
         if (string.IsNullOrWhiteSpace(hostAccessibleAttachmentsDir))
         {
             hostAccessibleAttachmentsDir = rawAttachmentsDir;
@@ -1082,12 +1116,42 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     private static string TaskContainerName(string baseContainerName, int taskId) =>
         $"{baseContainerName}{TaskContainerInfix}{taskId}";
 
-    private ContainerExecutorOptions BuildDockerTargetOptions(Workspace workspace) => new()
+    private string? ResolveTargetWslDistribution(string? explicitDistribution, bool useWsl)
     {
-        UseWsl = ShouldUseWslForContainers(workspace),
-        WslDistribution = workspace.WslDistribution ?? _options.DefaultWslDistribution,
-        WslExecutable = _options.WslExecutable
-    };
+        if (!useWsl)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(explicitDistribution))
+        {
+            return explicitDistribution.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(_options.DefaultWslDistribution))
+        {
+            return _options.DefaultWslDistribution.Trim();
+        }
+
+        var resolved = _pathResolver.GetWslDistributionName();
+        return !string.IsNullOrWhiteSpace(resolved) ? resolved.Trim() : null;
+    }
+
+    private string ResolveHostPath(string path, string? wslDistribution) =>
+        (!string.IsNullOrWhiteSpace(wslDistribution)
+            ? _pathResolver.ToHostPath(path, wslDistribution)
+            : null) ?? _pathResolver.ToHostPath(path);
+
+    private ContainerExecutorOptions BuildDockerTargetOptions(Workspace workspace)
+    {
+        var useWsl = ShouldUseWslForContainers(workspace);
+        return new()
+        {
+            UseWsl = useWsl,
+            WslDistribution = ResolveTargetWslDistribution(workspace.WslDistribution, useWsl),
+            WslExecutable = _options.WslExecutable
+        };
+    }
 
     private Task RemoveContainerAsync(Workspace workspace, string containerName, CancellationToken cancellationToken) =>
         RemoveContainerByTargetOptionsAsync(BuildDockerTargetOptions(workspace), containerName, cancellationToken);

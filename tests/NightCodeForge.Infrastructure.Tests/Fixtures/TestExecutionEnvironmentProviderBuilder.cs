@@ -11,6 +11,7 @@ namespace NightCodeForge.Infrastructure.Tests.Fixtures;
 
 public class TestExecutionEnvironmentProviderBuilder
 {
+    public IWslMetadataService WslMetadataService { get; set; } = new Mock<IWslMetadataService>().Object;
     public IProcessRunner ProcessRunner { get; set; } = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
     public IWorkspacePathResolver PathResolver { get; set; } = new WorkspacePathResolver(
         new Mock<IWslMetadataService>().Object,
@@ -47,6 +48,8 @@ public class TestExecutionEnvironmentProviderBuilder
             ProcessRunner,
             GitWorkspaceManager,
             containerFactory,
+            WslMetadataService,
+            CompanionToolInstaller,
             ProviderLogger);
     }
 }

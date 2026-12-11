@@ -54,8 +54,8 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         // 1. Purge stale .git/*.lock files on base repos (clone and host) and sanitize worktree metadata
         foreach (var path in basePaths)
         {
-            PurgeStaleGitLocks(path, workspace.Id);
-            GitWorktreeMetadataSanitizer.Sanitize(path, _pathResolver, _logger);
+            PurgeStaleGitLocksCore(path, workspace.Id, workspace.WslDistribution);
+            GitWorktreeMetadataSanitizer.Sanitize(path, _pathResolver, _logger, wslDistribution: workspace.WslDistribution);
         }
 
         // 2. Align Ext4 mirror with host-origin base branch so Ideation and Triage work on up-to-date code
@@ -69,8 +69,8 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         var taskIdsToNormalize = new HashSet<int>();
         foreach (var worktreePath in worktreesToRescue)
         {
-            PurgeStaleGitLocks(worktreePath, workspace.Id);
-            await RescueUncommittedChangesAsync(worktreePath, cancellationToken);
+            PurgeStaleGitLocksCore(worktreePath, workspace.Id, workspace.WslDistribution);
+            await RescueUncommittedChangesCoreAsync(worktreePath, workspace.WslDistribution, cancellationToken);
 
             if (TryParseTaskIdFromWorktreePath(worktreePath, out var rescuedTaskId))
             {
@@ -104,9 +104,12 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         }
     }
 
-    public void PurgeStaleGitLocks(string repoPath, int workspaceId)
+    public void PurgeStaleGitLocks(string repoPath, int workspaceId) =>
+        PurgeStaleGitLocksCore(repoPath, workspaceId, wslDistribution: null);
+
+    private void PurgeStaleGitLocksCore(string repoPath, int workspaceId, string? wslDistribution)
     {
-        GitLockPurgeHelper.PurgeDanglingLocks(repoPath, workspaceId, _pathResolver, _logger);
+        GitLockPurgeHelper.PurgeDanglingLocks(repoPath, workspaceId, _pathResolver, _logger, wslDistribution);
     }
 
     public async Task<IReadOnlyList<string>> GetWorktreesToRescueAsync(Workspace workspace, CancellationToken cancellationToken = default)
@@ -124,9 +127,10 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         {
             try
             {
-                var result = await _gitCliRunner.ExecuteAsync(
+                var result = await ExecuteGitAsync(
                     inspectRepo,
                     ["worktree", "list", "--porcelain"],
+                    workspace.WslDistribution,
                     cancellationToken: cancellationToken);
 
                 var lines = result.StandardOutput.Split('\n');
@@ -168,7 +172,9 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
                                                            t.Status == TaskOverallStatus.Reviewed ||
                                                            t.Status == TaskOverallStatus.Implemented))
                 {
-                    var taskWorktree = _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id);
+                    var taskWorktree = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                        ? _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id, workspace.WslDistribution)
+                        : _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id);
                     if (!string.IsNullOrWhiteSpace(taskWorktree) && !worktrees.Contains(taskWorktree, StringComparer.OrdinalIgnoreCase))
                     {
                         worktrees.Add(taskWorktree);
@@ -212,33 +218,37 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
 
             if (sanitizeMetadata)
             {
-                GitWorktreeMetadataSanitizer.Sanitize(mirrorPath, _pathResolver, _logger);
+                GitWorktreeMetadataSanitizer.Sanitize(mirrorPath, _pathResolver, _logger, wslDistribution: workspace.WslDistribution);
             }
 
             // Fetch latest commits from host-origin
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 mirrorPath,
                 ["fetch", "host-origin", baseBranch],
+                workspace.WslDistribution,
                 timeoutSeconds: 120,
                 cancellationToken: cancellationToken);
 
             // Checkout base branch
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 mirrorPath,
                 ["checkout", baseBranch],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
 
             // Fast-forward merge or reset hard
-            var mergeResult = await _gitCliRunner.ExecuteAsync(
+            var mergeResult = await ExecuteGitAsync(
                 mirrorPath,
                 ["merge", "--ff-only", $"host-origin/{baseBranch}"],
+                workspace.WslDistribution,
                 cancellationToken: cancellationToken);
 
             if (mergeResult.ExitCode != 0)
             {
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     mirrorPath,
                     ["reset", "--hard", $"host-origin/{baseBranch}"],
+                    workspace.WslDistribution,
                     cancellationToken: cancellationToken);
             }
         }
@@ -248,18 +258,22 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         }
     }
 
-    public async Task RescueUncommittedChangesAsync(string repoPath, CancellationToken cancellationToken = default)
+    public Task RescueUncommittedChangesAsync(string repoPath, CancellationToken cancellationToken = default) =>
+        RescueUncommittedChangesCoreAsync(repoPath, wslDistribution: null, cancellationToken);
+
+    private async Task RescueUncommittedChangesCoreAsync(string repoPath, string? wslDistribution, CancellationToken cancellationToken)
     {
         try
         {
-            var statusResult = await _gitCliRunner.ExecuteAsync(repoPath, ["status", "--porcelain"], cancellationToken: cancellationToken);
+            var statusResult = await ExecuteGitAsync(repoPath, ["status", "--porcelain"], wslDistribution, cancellationToken: cancellationToken);
             if (!string.IsNullOrWhiteSpace(statusResult.StandardOutput))
             {
                 _logger.LogWarning("Dirty working tree detected in {RepoPath}. Creating rescue commit.", repoPath);
-                await _gitCliRunner.ExecuteAsync(repoPath, ["add", "-A"], cancellationToken: cancellationToken);
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(repoPath, ["add", "-A"], wslDistribution, cancellationToken: cancellationToken);
+                await ExecuteGitAsync(
                     repoPath,
                     ["commit", "-m", "WIP-RECOVERY: [Crash Recovery] Preserving uncommitted workspace changes", "--no-verify"],
+                    wslDistribution,
                     cancellationToken: cancellationToken);
             }
         }
@@ -268,6 +282,26 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
             _logger.LogWarning(ex, "Failed to rescue uncommitted changes in {RepoPath}", repoPath);
         }
     }
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        int? timeoutSeconds = null,
+        CancellationToken cancellationToken = default) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds,
+                environmentVariables: null,
+                wslDistribution.Trim(),
+                cancellationToken)
+            : _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds,
+                cancellationToken: cancellationToken);
 
     public void VerifyWslAvailability()
     {

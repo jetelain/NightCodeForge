@@ -86,8 +86,12 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
     private readonly IProcessRunner _processRunner;
     private readonly IGitWorkspaceManager _gitWorkspaceManager;
     private readonly IContainerEnvironmentFactory _containerEnvironmentFactory;
+    private readonly IWslMetadataService _wslMetadataService;
+    private readonly ICompanionToolInstaller _companionToolInstaller;
     private readonly ILogger<ExecutionEnvironmentProvider> _logger;
     private readonly ConcurrentDictionary<string, CachedEnvironmentEntry> _cachedEnvironments = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string Stack, bool UseWsl, string Distro), bool> _verifiedWslCompanionToolStacks = new();
+    private readonly SemaphoreSlim _wslCompanionToolLock = new(1, 1);
     private readonly object _keyLocksSync = new();
     private readonly Dictionary<string, RefCountedKeyLock> _keyLocks = new(StringComparer.Ordinal);
 
@@ -97,12 +101,16 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         IProcessRunner processRunner,
         IGitWorkspaceManager gitWorkspaceManager,
         IContainerEnvironmentFactory containerEnvironmentFactory,
+        IWslMetadataService wslMetadataService,
+        ICompanionToolInstaller companionToolInstaller,
         ILogger<ExecutionEnvironmentProvider> logger)
     {
         _bareHost = bareHost ?? throw new ArgumentNullException(nameof(bareHost));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _gitWorkspaceManager = gitWorkspaceManager ?? throw new ArgumentNullException(nameof(gitWorkspaceManager));
         _containerEnvironmentFactory = containerEnvironmentFactory ?? throw new ArgumentNullException(nameof(containerEnvironmentFactory));
+        _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
+        _companionToolInstaller = companionToolInstaller ?? throw new ArgumentNullException(nameof(companionToolInstaller));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -405,7 +413,10 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         }
     }
 
-    private WslExecutionEnvironment CreateWslEnvironmentForWorkspace(Workspace workspace, int? effectiveTaskId)
+    private WslExecutionEnvironment CreateWslEnvironmentForWorkspace(
+        Workspace workspace,
+        int? effectiveTaskId,
+        string? resolvedDistribution)
     {
         string defaultWorkingDir;
         if (effectiveTaskId.HasValue)
@@ -421,12 +432,14 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
         return new WslExecutionEnvironment(
             _processRunner,
-            distribution: workspace.WslDistribution ?? _containerEnvironmentFactory.DefaultWslDistribution,
+            distribution: resolvedDistribution,
             defaultWorkingDirectory: defaultWorkingDir,
             logger: _logger);
     }
 
-    private WslExecutionEnvironment CreateWslEnvironmentForScope(SandboxScopeDescriptor scope)
+    private WslExecutionEnvironment CreateWslEnvironmentForScope(
+        SandboxScopeDescriptor scope,
+        string? resolvedDistribution)
     {
         string defaultWorkingDir;
         if (scope.MountTable.TryMatchLongestPrefix(scope.DefaultWorkingDirectory, out var defaultMount, out var rem) &&
@@ -452,9 +465,84 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
         return new WslExecutionEnvironment(
             _processRunner,
-            distribution: scope.WslDistribution ?? _containerEnvironmentFactory.DefaultWslDistribution,
+            distribution: resolvedDistribution,
             defaultWorkingDirectory: defaultWorkingDir,
             logger: _logger);
+    }
+
+    private string? ResolveWslDistribution(string? explicitDistribution)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitDistribution))
+        {
+            return explicitDistribution.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(_containerEnvironmentFactory.DefaultWslDistribution))
+        {
+            return _containerEnvironmentFactory.DefaultWslDistribution.Trim();
+        }
+
+        var resolved = _wslMetadataService.GetDefaultDistributionName();
+        return !string.IsNullOrWhiteSpace(resolved) ? resolved.Trim() : null;
+    }
+
+    private static string DetectStackForWsl(string? hostWorkspacePath, string? ext4MirrorPath, string? repositoryPath)
+    {
+        foreach (var candidate in new[] { hostWorkspacePath, ext4MirrorPath, repositoryPath })
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var detected = CodeStackPresets.Detect(candidate);
+            if (detected != null)
+            {
+                return detected.Name;
+            }
+        }
+
+        return CodeStack.DotNet;
+    }
+
+    private async Task EnsureWslCompanionToolsOnceAsync(
+        string detectedStack,
+        bool useWsl,
+        string? targetDistro,
+        CancellationToken cancellationToken)
+    {
+        var key = (detectedStack.ToLowerInvariant(), useWsl, (targetDistro ?? string.Empty).ToLowerInvariant());
+        if (_verifiedWslCompanionToolStacks.ContainsKey(key))
+        {
+            return;
+        }
+
+        await _wslCompanionToolLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_verifiedWslCompanionToolStacks.ContainsKey(key))
+            {
+                return;
+            }
+
+            try
+            {
+                await _companionToolInstaller.EnsureToolsInstalledAsync(detectedStack, useWsl, targetDistro, cancellationToken);
+                _verifiedWslCompanionToolStacks[key] = true;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to auto-install companion tools for WSL stack {Stack}", detectedStack);
+            }
+        }
+        finally
+        {
+            _wslCompanionToolLock.Release();
+        }
     }
 
     private async Task<IExecutionEnvironment> CreateAndCacheScopeEnvironmentUnderLockAsync(
@@ -465,12 +553,26 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
     {
         await EnsureWorktreeNormalizedIfNeededAsync(scope.Workspace, scope.ExecutionMode, effectiveTaskId, cancellationToken);
 
-        IExecutionEnvironment created = scope.ExecutionMode switch
+        IExecutionEnvironment created;
+        if (scope.ExecutionMode == ExecutionMode.WslDirect)
         {
-            ExecutionMode.WslDirect => CreateWslEnvironmentForScope(scope),
-            ExecutionMode.ContainerSandbox => await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(scope, cancellationToken),
-            _ => _bareHost
-        };
+            var targetDistro = ResolveWslDistribution(scope.WslDistribution);
+            if (scope.MountHostDotnetTools)
+            {
+                var detectedStack = DetectStackForWsl(scope.HostWorkspacePath, scope.Ext4MirrorPath, scope.RepositoryPath);
+                await EnsureWslCompanionToolsOnceAsync(detectedStack, useWsl: true, targetDistro, cancellationToken);
+            }
+
+            created = CreateWslEnvironmentForScope(scope, targetDistro);
+        }
+        else if (scope.ExecutionMode == ExecutionMode.ContainerSandbox)
+        {
+            created = await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(scope, cancellationToken);
+        }
+        else
+        {
+            created = _bareHost;
+        }
 
         if (scope.ExecutionMode is ExecutionMode.WslDirect or ExecutionMode.ContainerSandbox)
         {
@@ -495,16 +597,26 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
     {
         await EnsureWorktreeNormalizedIfNeededAsync(workspace, workspace.ExecutionMode, effectiveTaskId, cancellationToken);
 
-        IExecutionEnvironment created = workspace.ExecutionMode switch
+        IExecutionEnvironment created;
+        if (workspace.ExecutionMode == ExecutionMode.WslDirect)
         {
-            ExecutionMode.WslDirect => CreateWslEnvironmentForWorkspace(workspace, effectiveTaskId),
-            ExecutionMode.ContainerSandbox => await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(
+            var targetDistro = ResolveWslDistribution(workspace.WslDistribution);
+            var detectedStack = DetectStackForWsl(null, workspace.Ext4MirrorPath, workspace.RepositoryPath);
+            await EnsureWslCompanionToolsOnceAsync(detectedStack, useWsl: true, targetDistro, cancellationToken);
+            created = CreateWslEnvironmentForWorkspace(workspace, effectiveTaskId, targetDistro);
+        }
+        else if (workspace.ExecutionMode == ExecutionMode.ContainerSandbox)
+        {
+            created = await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(
                 workspace,
                 securityTier,
                 effectiveTaskId,
-                cancellationToken),
-            _ => _bareHost
-        };
+                cancellationToken);
+        }
+        else
+        {
+            created = _bareHost;
+        }
 
         if (workspace.ExecutionMode is ExecutionMode.WslDirect or ExecutionMode.ContainerSandbox)
         {

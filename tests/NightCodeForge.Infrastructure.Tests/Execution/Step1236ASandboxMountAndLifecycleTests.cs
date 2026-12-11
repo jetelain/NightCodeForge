@@ -94,8 +94,11 @@ public class Step1236ASandboxMountAndLifecycleTests
         var runnerMock = new Mock<IProcessRunner>();
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>())).Returns<int>(id => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>())).Returns<int, string?>((id, _) => $"~/.nightcodeforge/wks/{id}/memory");
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("testuser");
+        pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("testuser");
 
         var sdkMock = new Mock<IHostSdkDiscoveryService>();
         sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/usr/share/dotnet"]);
@@ -177,6 +180,8 @@ public class Step1236ASandboxMountAndLifecycleTests
             runnerMock.Object,
             gitMock.Object,
             factoryMock.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var nwScope = SandboxScopeDescriptor.ForNightwatch(
@@ -299,6 +304,8 @@ public class Step1236ASandboxMountAndLifecycleTests
             runnerMock.Object,
             gitMock.Object,
             factoryMock.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var initial = await provider.GetEnvironmentAsync(ws, SandboxSecurityTier.RestrictedReadOnly);
@@ -330,7 +337,9 @@ public class Step1236ASandboxMountAndLifecycleTests
         var joinedArgs = string.Join(" ", capturedSpec!.ArgumentList ?? []);
         if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
         {
-            Assert.Contains("mkdir -p \"$HOME/.nightcodeforge/nightwatch-root\" && cd \"$HOME/.nightcodeforge/nightwatch-root\"", joinedArgs);
+            Assert.Contains(
+                $"mkdir -p \"$HOME\"/'.nightcodeforge/nightwatch-root' && cd \"$HOME\"/'.nightcodeforge/nightwatch-root' && {WslDotnetShellBootstrap.BootstrapSnippet}",
+                joinedArgs);
         }
         else
         {
@@ -420,11 +429,17 @@ public class Step1236ASandboxMountAndLifecycleTests
         var runnerMock = new Mock<IProcessRunner>();
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>())).Returns<int>(id => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>())).Returns<int, string?>((id, _) => $"~/.nightcodeforge/wks/{id}/memory");
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>()))
             .Returns<string>(p => p.StartsWith("/home/", StringComparison.Ordinal)
                 ? $@"\\wsl.localhost\Ubuntu\{p.TrimStart('/').Replace('/', '\\')}"
                 : p);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>()))
+            .Returns<string, string?>((p, distro) => p.StartsWith("/home/", StringComparison.Ordinal)
+                ? $@"\\wsl.localhost\{distro ?? "Ubuntu"}\{p.TrimStart('/').Replace('/', '\\')}"
+                : p);
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("testuser");
+        pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("testuser");
 
         var sdkMock = new Mock<IHostSdkDiscoveryService>();
         sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/usr/share/dotnet"]);
@@ -476,6 +491,8 @@ public class Step1236ASandboxMountAndLifecycleTests
             runnerMock.Object,
             gitMock.Object,
             factory,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var envFromScope = await provider.GetEnvironmentAsync(builtScope);
@@ -527,6 +544,8 @@ public class Step1236ASandboxMountAndLifecycleTests
             runnerMock.Object,
             gitMock.Object,
             factoryMock.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         Assert.Same(env1, await provider.GetEnvironmentAsync(nwScope));

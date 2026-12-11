@@ -26,7 +26,8 @@ public interface IReleaseManager
         string? targetInstallDirectory,
         bool createDesktopShortcut,
         IProgress<InstallerProgressEvent>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? wslDistribution = null);
 
     Task<ReleaseDeploymentResult> DeployOllamaRouterAsync(
         ComponentReleaseAsset asset,

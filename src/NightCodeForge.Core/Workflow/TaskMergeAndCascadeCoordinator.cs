@@ -406,10 +406,16 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             // If ext4 mirror is active, push the merged base branch back to host-origin so developer host repository is updated!
             if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
             {
-                var pushResult = await _workspacePreparer.PushBaseBranchToHostAsync(
-                    workspace.Ext4MirrorPath,
-                    task.BaseBranch,
-                    CancellationToken.None);
+                var pushResult = await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? _workspacePreparer.PushBaseBranchToHostAsync(
+                        workspace.Ext4MirrorPath,
+                        task.BaseBranch,
+                        workspace.WslDistribution,
+                        CancellationToken.None)
+                    : _workspacePreparer.PushBaseBranchToHostAsync(
+                        workspace.Ext4MirrorPath,
+                        task.BaseBranch,
+                        CancellationToken.None));
 
                 if (pushResult.IsNonFastForward)
                 {
@@ -423,7 +429,9 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                         {
                             await _workspacePreparer.ResetCanonicalBranchAsync(workspace, task.BaseBranch, preSquashSha, CancellationToken.None);
                         }
-                        await _workspacePreparer.PullMirrorFromHostUnlockedAsync(workspace.Ext4MirrorPath, task.BaseBranch, CancellationToken.None);
+                        await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                            ? _workspacePreparer.PullMirrorFromHostUnlockedAsync(workspace.Ext4MirrorPath, task.BaseBranch, workspace.WslDistribution, CancellationToken.None)
+                            : _workspacePreparer.PullMirrorFromHostUnlockedAsync(workspace.Ext4MirrorPath, task.BaseBranch, CancellationToken.None));
                         continue;
                     }
 

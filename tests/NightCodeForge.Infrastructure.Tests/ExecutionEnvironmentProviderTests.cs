@@ -188,6 +188,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var scope = new SandboxScopeDescriptor(
@@ -261,6 +263,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var scope = new SandboxScopeDescriptor(
@@ -343,6 +347,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -431,6 +437,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -492,6 +500,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -564,6 +574,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -636,6 +648,8 @@ public class ExecutionEnvironmentProviderTests
             processRunner.Object,
             new Mock<IGitWorkspaceManager>().Object,
             containerFactory.Object,
+            new Mock<IWslMetadataService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace

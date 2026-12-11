@@ -16,6 +16,7 @@ public class CompanionToolInstallerTests
         new(
             _processRunnerMock.Object,
             Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
+            new Mock<IWslMetadataService>().Object,
             NullLogger<CompanionToolInstaller>.Instance);
 
     private static string GetCommandArgs(ProcessStartSpec spec) =>
@@ -43,7 +44,19 @@ public class CompanionToolInstallerTests
             .Setup(p => p.RunAsync(It.Is<ProcessStartSpec>(s =>
                 s.FileName == "wsl.exe" &&
                 s.ArgumentList != null &&
-                s.ArgumentList.SequenceEqual(new[] { "-d", "Ubuntu-22.04", "dotnet", "tool", "list", "-g" })), It.IsAny<CancellationToken>()))
+                s.ArgumentList.SequenceEqual(new[]
+                {
+                    "-d",
+                    "Ubuntu-22.04",
+                    "--exec",
+                    "bash",
+                    "-c",
+                    $"{WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\"",
+                    "_",
+                    "tool",
+                    "list",
+                    "-g"
+                })), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "Package Id      Version      Commands\nmarkdownfetch   0.9.0        mdfetch\n", ""));
 
         var installer = CreateInstaller();
@@ -102,9 +115,9 @@ public class CompanionToolInstallerTests
 
         // node stack gets universal tools (Pmad.MarkdownFetch + Microsoft.CST.DevSkim.CLI + Pmad.DiffGuard)
         Assert.Equal(3, installCommands.Count);
-        Assert.Contains("-d Ubuntu dotnet tool install -g Pmad.MarkdownFetch", installCommands);
-        Assert.Contains("-d Ubuntu dotnet tool install -g Microsoft.CST.DevSkim.CLI", installCommands);
-        Assert.Contains("-d Ubuntu dotnet tool install -g Pmad.DiffGuard", installCommands);
+        Assert.Contains($"-d Ubuntu --exec bash -c {WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\" _ tool install -g Pmad.MarkdownFetch", installCommands);
+        Assert.Contains($"-d Ubuntu --exec bash -c {WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\" _ tool install -g Microsoft.CST.DevSkim.CLI", installCommands);
+        Assert.Contains($"-d Ubuntu --exec bash -c {WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\" _ tool install -g Pmad.DiffGuard", installCommands);
     }
 
     [Fact]
@@ -197,7 +210,7 @@ public class CompanionToolInstallerTests
         await online.EnsureToolInstalledAsync("diffguard", useWsl: true, wslDistribution: "Ubuntu");
 
         Assert.Equal(["tool install -g Pmad.DiffGuard"], hostInstalls);
-        Assert.Equal(["-d Ubuntu dotnet tool install -g Pmad.DiffGuard"], wslInstalls);
+        Assert.Equal([$" -d Ubuntu --exec bash -c {WslDotnetShellBootstrap.BootstrapSnippet} && exec dotnet \"$@\" _ tool install -g Pmad.DiffGuard".TrimStart()], wslInstalls);
     }
 
     [Fact]

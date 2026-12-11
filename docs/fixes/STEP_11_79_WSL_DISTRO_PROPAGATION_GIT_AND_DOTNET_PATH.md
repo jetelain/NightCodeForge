@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `C6`, `H5`, `M8`, `M9`  
 > *Target Release:* `v0.1.0` (Must Fix)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Installer`](../../src/NightCodeForge.Installer), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests), [`tests/NightCodeForge.Installer.Tests`](../../tests/NightCodeForge.Installer.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -71,8 +71,10 @@ On mainstream Windows (`WSL2`) machines—especially those with Docker Desktop i
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Installer.Tests`):**
-   - `C6`: Verify `ExecutionEnvironmentProviderOptions` binds from `config/config.json`, Installer Step 3 / upgrade persists `ExecutionEnvironment:DefaultWslDistribution`, `WslMetadataService` respects `NCF_WSL_DISTRIBUTION > DefaultWslDistribution > wsl.exe > Ubuntu` with localized headers (`NOM / ÉTAT / VERSION`) and `* docker-desktop` filtering, `GetDefaultUserName(distro)` passes `-d <distro>` with per-distro caching, and `GitCliRunner`/`GitMirrorSyncService`/`GitWorkspaceManager`/`ContainerEnvironmentFactory` propagate `workspace.WslDistribution` and `-c safe.directory=*`.
-   - `H5`: Verify `CompanionToolInstaller`, `DevSkimSastRunner`, and `DiffGuardCliRunner` include `$HOME/.dotnet`, `$HOME/.dotnet/tools`, and `DOTNET_ROOT` on WSL invocations, and that `ExecutionEnvironmentProvider` invokes companion tool installation for `WslDirect` (respecting `MountHostDotnetTools`).
-   - `M8`: Verify `WslExecutionEnvironment` safely quotes paths containing `$VAR`, backticks, spaces, and `"` on both Windows and Linux paths.
-   - `M9`: Verify `ContainerMountAndDriftBuilder` generates a `:ro` user `.dotnet` mount, `PATH`, `DOTNET_ROOT`, and drift detection when `IsRestrictedReadOnly == true`, and `PersistentContainerShellSession` keeps `HOME` writable (never redirecting into read-only `/tmp`).
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] `C6`: Verify `ExecutionEnvironmentProviderOptions` binds from `config/config.json`, Installer Step 3 / upgrade persists `ExecutionEnvironment:DefaultWslDistribution`, `WslMetadataService` respects `NCF_WSL_DISTRIBUTION > DefaultWslDistribution > wsl.exe > Ubuntu` with localized headers (`NOM / ÉTAT / VERSION`) and `* docker-desktop` filtering, `GetDefaultUserName(distro)` passes `-d <distro>` with per-distro caching, and `GitCliRunner`/`GitMirrorSyncService`/`GitWorkspaceManager`/`ContainerEnvironmentFactory` propagate `workspace.WslDistribution` and `-c safe.directory=*`.
+   - [x] `H5`: Verify `CompanionToolInstaller`, `DevSkimSastRunner`, and `DiffGuardCliRunner` include `$HOME/.dotnet`, `$HOME/.dotnet/tools`, and `DOTNET_ROOT` on WSL invocations, and that `ExecutionEnvironmentProvider` invokes companion tool installation for `WslDirect` (respecting `MountHostDotnetTools`).
+   - [x] `M8`: Verify `WslExecutionEnvironment` safely quotes paths containing `$VAR`, backticks, spaces, and `"` on both Windows and Linux paths.
+   - [x] `M9`: Verify `ContainerMountAndDriftBuilder` generates a `:ro` user `.dotnet` mount, `PATH`, `DOTNET_ROOT`, and drift detection when `IsRestrictedReadOnly == true`, and `PersistentContainerShellSession` keeps `HOME` writable (never redirecting into read-only `/tmp`).
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] Run full suite (including Acceptance/E2E) and confirm all tests pass.

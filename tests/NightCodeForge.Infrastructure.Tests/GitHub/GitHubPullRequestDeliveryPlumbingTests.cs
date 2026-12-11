@@ -1028,6 +1028,123 @@ public class GitHubPullRequestDeliveryPlumbingTests : IDisposable
         Assert.False(await deliveryService.IsPullRequestDeliveryAvailableAsync(workspaceMissingRepo));
     }
 
+    [Fact]
+    public async Task FetchAndDeliverPullRequest_WithWorkspaceWslDistribution_ForwardsDistributionToGitCliAndMirrorSync()
+    {
+        var mirrorDir = CreateTempDir("wsl-mirror");
+        var hostRepoDir = CreateTempDir("wsl-host");
+
+        var gitCliMock = new Mock<IGitCliRunner>(MockBehavior.Strict);
+        gitCliMock
+            .Setup(g => g.ExecuteAsync(
+                mirrorDir,
+                It.IsAny<IEnumerable<string>>(),
+                null,
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                "Debian-Dev",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<string> args, int? _, IReadOnlyDictionary<string, string>? _, string? _, CancellationToken _) =>
+            {
+                var argList = args.ToList();
+                if (argList.Contains("--abbrev-ref"))
+                {
+                    return new GitCommandResult(0, "main\n", string.Empty, TimeSpan.Zero);
+                }
+
+                if (argList.Contains("for-each-ref"))
+                {
+                    return new GitCommandResult(0, "feature/task-12\n", string.Empty, TimeSpan.Zero);
+                }
+
+                if (argList.Contains("rev-parse"))
+                {
+                    return new GitCommandResult(0, "0123456789abcdef0123456789abcdef01234567\n", string.Empty, TimeSpan.Zero);
+                }
+
+                return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero);
+            });
+
+        var gitManagerMock = new Mock<IGitWorkspaceManager>();
+        gitManagerMock.Setup(m => m.GetWorktreePath(It.IsAny<Workspace>(), 12)).Returns(Path.Combine(mirrorDir, "missing-wt"));
+        gitManagerMock.Setup(m => m.GenerateDiffStatAsync(It.IsAny<Workspace>(), 12, "main", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(string.Empty);
+
+        var mirrorSyncMock = new Mock<IGitMirrorSyncService>(MockBehavior.Strict);
+        mirrorSyncMock
+            .Setup(m => m.PushBaseBranchToHostAsync(mirrorDir, "main", "Debian-Dev", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitSyncResult(true, false, "main", null));
+        mirrorSyncMock
+            .Setup(m => m.PushToHostAsync(mirrorDir, 12, "Debian-Dev", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitSyncResult(true, false, "feature/task-12", null));
+
+        var authMock = new Mock<IGitHubDeviceAuthService>();
+        authMock.Setup(a => a.GetValidAccessTokenAsync(It.IsAny<CancellationToken>())).ReturnsAsync("gho_test");
+        var tokenStoreMock = new Mock<IGitHubTokenStore>();
+        tokenStoreMock.Setup(t => t.HasTokenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        tokenStoreMock.Setup(t => t.GetTokenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new GitHubOAuthTokenPayload
+        {
+            AccessToken = "gho_test",
+            AuthenticatedUserLogin = "alice",
+            AccessTokenExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1)
+        });
+
+        var ghClientMock = new Mock<IGitHubClientService>();
+        ghClientMock.Setup(c => c.CreatePullRequestAsync("acme", "demo", It.IsAny<CreateGitHubPullRequestRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitHubPullRequest { Number = 77, State = "open", HtmlUrl = "https://github.com/acme/demo/pull/77" });
+
+        var deliveryService = new GitHubPullRequestDeliveryService(
+            gitCliMock.Object,
+            gitManagerMock.Object,
+            mirrorSyncMock.Object,
+            authMock.Object,
+            tokenStoreMock.Object,
+            ghClientMock.Object,
+            new InMemoryTaskRepository(),
+            Options.Create(new SecurityOptions { AirGappedMode = false }),
+            NullLogger<GitHubPullRequestDeliveryService>.Instance);
+
+        var workspace = new Workspace
+        {
+            Id = 80,
+            Name = "Wsl Delivery WS",
+            RepositoryPath = hostRepoDir,
+            Ext4MirrorPath = mirrorDir,
+            DefaultBaseBranch = "main",
+            WslDistribution = "  Debian-Dev  ",
+            GitHubSettings = new GitHubIntegrationSettings
+            {
+                Enabled = true,
+                PullRequestDeliveryEnabled = true,
+                RepositoryOwner = "acme",
+                RepositoryName = "demo"
+            }
+        };
+
+        var task = new ForgeTask
+        {
+            Id = 12,
+            WorkspaceId = workspace.Id,
+            Title = "WSL PR Delivery",
+            BaseBranch = "main",
+            FeatureBranch = "feature/task-12"
+        };
+
+        await deliveryService.FetchAndFastForwardBaseBranchFromRemoteAsync(workspace, "main");
+        var pr = await deliveryService.DeliverPullRequestAsync(task, workspace);
+
+        Assert.Equal(77, pr.Number);
+        mirrorSyncMock.VerifyAll();
+        gitCliMock.Verify(
+            g => g.ExecuteAsync(
+                mirrorDir,
+                It.IsAny<IEnumerable<string>>(),
+                null,
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                "Debian-Dev",
+                It.IsAny<CancellationToken>()),
+            Times.AtLeast(6));
+    }
+
     public void Dispose()
     {
         foreach (var dir in _tempDirs)

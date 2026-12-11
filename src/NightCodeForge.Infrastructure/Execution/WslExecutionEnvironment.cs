@@ -56,6 +56,82 @@ public class WslExecutionEnvironment : IExecutionEnvironment
         _defaultWorkingDirectory = defaultWorkingDirectory;
     }
 
+    internal static ProcessStartSpec BuildProcessStartSpec(
+        string command,
+        string targetDir,
+        string? distribution,
+        int timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        bool isWindows,
+        ILogger? logger = null)
+    {
+        if (isWindows)
+        {
+            var wslTargetDir = WslPathConverter.ToWslPath(targetDir);
+            string wslCmd;
+            if (wslTargetDir == "~" || wslTargetDir.StartsWith("~/", StringComparison.Ordinal))
+            {
+                var homeSub = wslTargetDir.Length > 1 ? wslTargetDir[2..] : string.Empty;
+                var quotedHomeTarget = string.IsNullOrEmpty(homeSub)
+                    ? "\"$HOME\""
+                    : $"\"$HOME\"/{NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(homeSub)}";
+                wslCmd = $"mkdir -p {quotedHomeTarget} && cd {quotedHomeTarget} && {WslDotnetShellBootstrap.BootstrapSnippet} && {command}";
+            }
+            else
+            {
+                var quotedTargetDir = NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(wslTargetDir);
+                wslCmd = $"cd {quotedTargetDir} && {WslDotnetShellBootstrap.BootstrapSnippet} && {command}";
+            }
+
+            var args = new List<string>();
+            if (!string.IsNullOrWhiteSpace(distribution))
+            {
+                args.Add("-d");
+                args.Add(distribution);
+            }
+
+            args.Add("--");
+            args.Add("bash");
+            args.Add("-lc");
+            args.Add(wslCmd);
+
+            return new ProcessStartSpec
+            {
+                FileName = "wsl.exe",
+                ArgumentList = args,
+                TimeoutSeconds = timeoutSeconds,
+                EnvironmentVariables = environmentVariables
+            };
+        }
+
+        if (targetDir == "~" || targetDir.StartsWith("~/", StringComparison.Ordinal))
+        {
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(profile))
+            {
+                targetDir = targetDir.Length > 1 ? Path.Combine(profile, targetDir[2..]) : profile;
+                try
+                {
+                    Directory.CreateDirectory(targetDir);
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogDebug(ex, "Best-effort creation of WSL marker working directory '{TargetDir}' failed", targetDir);
+                }
+            }
+        }
+
+        var unixCmd = $"cd {NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(targetDir)} && {WslDotnetShellBootstrap.BootstrapSnippet} && {command}";
+        return new ProcessStartSpec
+        {
+            FileName = "/bin/bash",
+            ArgumentList = ["-lc", unixCmd],
+            WorkingDirectory = targetDir,
+            TimeoutSeconds = timeoutSeconds,
+            EnvironmentVariables = environmentVariables
+        };
+    }
+
     public async Task<NightCodeForge.Core.Interfaces.CommandResult> ExecuteAsync(
         string command,
         string? workingDirectory = null,
@@ -69,71 +145,14 @@ public class WslExecutionEnvironment : IExecutionEnvironment
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        ProcessStartSpec spec;
-
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            var wslTargetDir = WslPathConverter.ToWslPath(targetDir);
-            string wslCmd;
-            if (wslTargetDir == "~" || wslTargetDir.StartsWith("~/", StringComparison.Ordinal))
-            {
-                var homeSub = wslTargetDir.Length > 1 ? wslTargetDir[2..] : string.Empty;
-                var homeTarget = string.IsNullOrEmpty(homeSub) ? "$HOME" : $"$HOME/{homeSub}";
-                wslCmd = $"mkdir -p \"{homeTarget}\" && cd \"{homeTarget}\" && {command}";
-            }
-            else
-            {
-                wslCmd = $"cd \"{wslTargetDir}\" && {command}";
-            }
-
-            var args = new List<string>();
-            if (!string.IsNullOrWhiteSpace(_distribution))
-            {
-                args.Add("-d");
-                args.Add(_distribution);
-            }
-            args.Add("--");
-            args.Add("bash");
-            args.Add("-c");
-            args.Add(wslCmd);
-
-            spec = new ProcessStartSpec
-            {
-                FileName = "wsl.exe",
-                ArgumentList = args,
-                TimeoutSeconds = (int)timeout.TotalSeconds,
-                EnvironmentVariables = environmentVariables
-            };
-        }
-        else
-        {
-            if (targetDir == "~" || targetDir.StartsWith("~/", StringComparison.Ordinal))
-            {
-                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                if (!string.IsNullOrWhiteSpace(profile))
-                {
-                    targetDir = targetDir.Length > 1 ? Path.Combine(profile, targetDir[2..]) : profile;
-                    try
-                    {
-                        Directory.CreateDirectory(targetDir);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogDebug(ex, "Best-effort creation of WSL marker working directory '{TargetDir}' failed", targetDir);
-                    }
-                }
-            }
-
-            var unixCmd = $"cd \"{targetDir}\" && {command}";
-            spec = new ProcessStartSpec
-            {
-                FileName = "/bin/bash",
-                ArgumentList = ["-c", unixCmd],
-                WorkingDirectory = targetDir,
-                TimeoutSeconds = (int)timeout.TotalSeconds,
-                EnvironmentVariables = environmentVariables
-            };
-        }
+        var spec = BuildProcessStartSpec(
+            command,
+            targetDir,
+            _distribution,
+            (int)timeout.TotalSeconds,
+            environmentVariables,
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows),
+            _logger);
 
         var sw = Stopwatch.StartNew();
         try

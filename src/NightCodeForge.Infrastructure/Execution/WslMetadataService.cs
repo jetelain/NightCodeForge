@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,7 +11,7 @@ namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
 /// Discovers and caches WSL2 environment metadata (default distribution name and Linux username)
-/// by executing native WSL commands (wsl.exe --list --verbose and wsl.exe bash -c "echo $USER").
+/// by executing native WSL commands (wsl.exe --list --verbose and wsl.exe -d &lt;distro&gt; -- bash -c "echo $USER").
 /// </summary>
 public partial class WslMetadataService : IWslMetadataService
 {
@@ -18,8 +19,22 @@ public partial class WslMetadataService : IWslMetadataService
     private static partial Regex WhitespaceRegex();
 
     private const int WslDiscoveryTimeoutSeconds = 15;
+    private const string DefaultWslExecutable = "wsl.exe";
     private const string DefaultFallbackDistribution = "Ubuntu";
     private const string DefaultFallbackUser = "user";
+    private const string EnvWslDistribution = "NCF_WSL_DISTRIBUTION";
+    private const string EnvWslUser = "NCF_WSL_USER";
+    private const string EnvWslUtf8 = "WSL_UTF8";
+    private const string DockerDesktopDistribution = "docker-desktop";
+    private const string DockerDesktopDataDistribution = "docker-desktop-data";
+
+    private static readonly HashSet<string> KnownWslStates = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Running",
+        "Stopped",
+        "Installing",
+        "Converting"
+    };
 
     private readonly IProcessRunner _processRunner;
     private readonly ExecutionEnvironmentProviderOptions _options;
@@ -28,7 +43,7 @@ public partial class WslMetadataService : IWslMetadataService
 
     private readonly object _lock = new();
     private string? _cachedDistributionName;
-    private string? _cachedUserName;
+    private readonly Dictionary<string, string> _cachedUserNames = new(StringComparer.OrdinalIgnoreCase);
 
     [ActivatorUtilitiesConstructor]
     public WslMetadataService(
@@ -64,19 +79,36 @@ public partial class WslMetadataService : IWslMetadataService
             }
 
             // 1. Environment variable override
-            var envDistro = Environment.GetEnvironmentVariable("NCF_WSL_DISTRIBUTION");
+            var envDistro = Environment.GetEnvironmentVariable(EnvWslDistribution);
             if (!string.IsNullOrWhiteSpace(envDistro))
             {
                 _cachedDistributionName = envDistro.Trim();
                 return _cachedDistributionName;
             }
 
-            // 2. Discover via wsl.exe --list --verbose on Windows
+            // 2. Configured ExecutionEnvironment:DefaultWslDistribution
+            if (!string.IsNullOrWhiteSpace(_options.DefaultWslDistribution))
+            {
+                _cachedDistributionName = _options.DefaultWslDistribution.Trim();
+                return _cachedDistributionName;
+            }
+
+            // 3. Discover via wsl.exe --list --verbose on Windows
             if (IsWindows)
             {
                 try
                 {
-                    var result = _processRunner.Run("wsl.exe", ["--list", "--verbose"], timeoutSeconds: WslDiscoveryTimeoutSeconds);
+                    var spec = new ProcessStartSpec
+                    {
+                        FileName = ResolveWslExecutable(),
+                        ArgumentList = ["--list", "--verbose"],
+                        TimeoutSeconds = WslDiscoveryTimeoutSeconds,
+                        EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            [EnvWslUtf8] = "1"
+                        }
+                    };
+                    var result = _processRunner.Run(spec);
                     if (result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput))
                     {
                         var parsed = ParseDefaultDistribution(result.StandardOutput);
@@ -98,70 +130,81 @@ public partial class WslMetadataService : IWslMetadataService
                 }
 
                 // Do not cache fallback when WSL discovery failed transiently (e.g., cold start timeout)
-                return ResolveFallbackDistribution();
+                return DefaultFallbackDistribution;
             }
 
-            // 3. Fallback to configured option or Ubuntu default on non-Windows
-            _cachedDistributionName = ResolveFallbackDistribution();
+            // 4. Fallback to Ubuntu default on non-Windows
+            _cachedDistributionName = DefaultFallbackDistribution;
             return _cachedDistributionName;
         }
     }
 
-    private string ResolveFallbackDistribution() =>
-        !string.IsNullOrWhiteSpace(_options.DefaultWslDistribution)
-            ? _options.DefaultWslDistribution.Trim()
-            : DefaultFallbackDistribution;
-
-    public string GetDefaultUserName()
+    public string GetDefaultUserName(string? distribution = null)
     {
         lock (_lock)
         {
-            if (!string.IsNullOrWhiteSpace(_cachedUserName))
-            {
-                return _cachedUserName;
-            }
-
             // 1. Environment variable override
-            var envUser = Environment.GetEnvironmentVariable("NCF_WSL_USER");
+            var envUser = Environment.GetEnvironmentVariable(EnvWslUser);
             if (!string.IsNullOrWhiteSpace(envUser))
             {
-                _cachedUserName = envUser.Trim();
-                return _cachedUserName;
+                return envUser.Trim();
             }
 
-            // 2. Discover via wsl.exe bash -c "echo $USER" on Windows
+            var effectiveDistro = !string.IsNullOrWhiteSpace(distribution)
+                ? distribution.Trim()
+                : GetDefaultDistributionName();
+
+            if (_cachedUserNames.TryGetValue(effectiveDistro, out var cachedUser) &&
+                !string.IsNullOrWhiteSpace(cachedUser))
+            {
+                return cachedUser;
+            }
+
+            // 2. Discover via wsl.exe -d <distro> -- bash -c "echo $USER" on Windows
             if (IsWindows)
             {
                 try
                 {
-                    var result = _processRunner.Run("wsl.exe", ["bash", "-c", "echo $USER"], timeoutSeconds: WslDiscoveryTimeoutSeconds);
+                    var spec = new ProcessStartSpec
+                    {
+                        FileName = ResolveWslExecutable(),
+                        ArgumentList = ["-d", effectiveDistro, "--", "bash", "-c", "echo $USER"],
+                        TimeoutSeconds = WslDiscoveryTimeoutSeconds,
+                        EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            [EnvWslUtf8] = "1"
+                        }
+                    };
+                    var result = _processRunner.Run(spec);
                     if (result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput))
                     {
-                        var username = result.StandardOutput.Trim().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+                        var cleanedOut = StripBomAndNulls(result.StandardOutput);
+                        var username = cleanedOut.Trim().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
                         if (!string.IsNullOrWhiteSpace(username))
                         {
-                            _logger.LogInformation("Discovered WSL username '{UserName}' from wsl.exe bash -c \"echo $USER\"", username);
-                            _cachedUserName = username;
-                            return _cachedUserName;
+                            _logger.LogInformation("Discovered WSL username '{UserName}' for distribution '{DistroName}'", username, effectiveDistro);
+                            _cachedUserNames[effectiveDistro] = username;
+                            return username;
                         }
                     }
                     else
                     {
-                        _logger.LogWarning("wsl.exe bash -c \"echo $USER\" exited with code {Code}: {Error}", result.ExitCode, result.StandardError);
+                        _logger.LogWarning("wsl.exe -d {DistroName} -- bash -c \"echo $USER\" exited with code {Code}: {Error}", effectiveDistro, result.ExitCode, result.StandardError);
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to query wsl.exe bash -c \"echo $USER\"");
+                    _logger.LogWarning(ex, "Failed to query wsl.exe -d {DistroName} -- bash -c \"echo $USER\"", effectiveDistro);
                 }
 
                 // Do not cache fallback when WSL discovery failed transiently (e.g., cold start timeout)
                 return ResolveFallbackUserName();
             }
 
-            // 3. Fallback to Windows username or "user" on non-Windows
-            _cachedUserName = ResolveFallbackUserName();
-            return _cachedUserName;
+            // 3. Fallback to host username or "user" on non-Windows
+            var fallback = ResolveFallbackUserName();
+            _cachedUserNames[effectiveDistro] = fallback;
+            return fallback;
         }
     }
 
@@ -178,7 +221,7 @@ public partial class WslMetadataService : IWslMetadataService
         lock (_lock)
         {
             _cachedDistributionName = null;
-            _cachedUserName = null;
+            _cachedUserNames.Clear();
         }
     }
 
@@ -186,37 +229,68 @@ public partial class WslMetadataService : IWslMetadataService
     {
         if (string.IsNullOrWhiteSpace(output)) return null;
 
-        var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var cleaned = StripBomAndNulls(output);
+        var lines = cleaned.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         string? firstAvailableDistro = null;
 
-        foreach (var line in lines)
+        for (var i = 0; i < lines.Length; i++)
         {
-            // Skip table header
-            if (line.Contains("NAME", StringComparison.OrdinalIgnoreCase) && line.Contains("STATE", StringComparison.OrdinalIgnoreCase))
+            var trimmed = lines[i].Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+
+            // Check if marked with asterisk (*) as default
+            var isDefault = trimmed.StartsWith('*');
+            var cleanLine = isDefault ? trimmed.TrimStart('*').Trim() : trimmed;
+
+            var tokens = WhitespaceRegex().Split(cleanLine);
+            if (tokens.Length < 2 || string.IsNullOrWhiteSpace(tokens[0]))
             {
                 continue;
             }
 
-            var trimmed = line.Trim();
-            if (string.IsNullOrEmpty(trimmed)) continue;
-
-            // Check if marked with asterisk (*) as default
-            bool isDefault = trimmed.StartsWith('*');
-            var cleanLine = isDefault ? trimmed.TrimStart('*').Trim() : trimmed;
-
-            var tokens = WhitespaceRegex().Split(cleanLine);
-            if (tokens.Length > 0 && !string.IsNullOrWhiteSpace(tokens[0]))
+            // Skip header and informational prose rows locale-independently
+            // (e.g., "NAME STATE VERSION", "NOM ÉTAT VERSION", "NOM ÉTAT", or multi-line "no installed distributions" messages):
+            // WSL distro data rows end with an integer version (e.g., "2") when >= 3 columns,
+            // or a known WSL state token (or integer version) when 2 columns.
+            if (tokens.Length >= 3 && !int.TryParse(tokens[^1], NumberStyles.None, CultureInfo.InvariantCulture, out _))
             {
-                var distroName = tokens[0].Trim();
-                if (isDefault)
-                {
-                    return distroName;
-                }
-
-                firstAvailableDistro ??= distroName;
+                continue;
             }
+
+            if (tokens.Length == 2 &&
+                !int.TryParse(tokens[1], NumberStyles.None, CultureInfo.InvariantCulture, out _) &&
+                !KnownWslStates.Contains(tokens[1]))
+            {
+                continue;
+            }
+
+            var distroName = tokens[0].Trim();
+            if (distroName.Contains(':') || distroName.Contains('/') || IsExcludedDistribution(distroName))
+            {
+                continue;
+            }
+
+            if (isDefault)
+            {
+                return distroName;
+            }
+
+            firstAvailableDistro ??= distroName;
         }
 
         return firstAvailableDistro;
     }
+
+    private string ResolveWslExecutable() =>
+        !string.IsNullOrWhiteSpace(_options.WslExecutable) ? _options.WslExecutable : DefaultWslExecutable;
+
+    private static bool IsExcludedDistribution(string distroName) =>
+        string.Equals(distroName, DockerDesktopDistribution, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(distroName, DockerDesktopDataDistribution, StringComparison.OrdinalIgnoreCase);
+
+    private static string StripBomAndNulls(string text) =>
+        text
+            .Replace("\0", string.Empty, StringComparison.Ordinal)
+            .Replace("\uFEFF", string.Empty, StringComparison.Ordinal)
+            .Replace("\uFFFD", string.Empty, StringComparison.Ordinal);
 }

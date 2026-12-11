@@ -19,7 +19,8 @@ public static class GitLockPurgeHelper
         string repoPath,
         int workspaceId,
         IWorkspacePathResolver pathResolver,
-        ILogger logger)
+        ILogger logger,
+        string? wslDistribution = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoPath);
         ArgumentNullException.ThrowIfNull(pathResolver);
@@ -31,7 +32,12 @@ public static class GitLockPurgeHelper
             var effectivePath = repoPath;
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (repoPath.StartsWith('/') || repoPath.StartsWith('~')))
             {
-                effectivePath = pathResolver.ResolveCruciblePath(workspaceId, string.Empty);
+                var resolvedCrucible = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? pathResolver.ResolveCruciblePath(workspaceId, string.Empty, null, wslDistribution.Trim())
+                    : null;
+                effectivePath = !string.IsNullOrWhiteSpace(resolvedCrucible)
+                    ? resolvedCrucible
+                    : pathResolver.ResolveCruciblePath(workspaceId, string.Empty);
             }
 
             if (!Directory.Exists(effectivePath) && !File.Exists(effectivePath))

@@ -198,7 +198,9 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
         var targetMirrorDir = !string.IsNullOrWhiteSpace(mirrorDirectory)
             ? mirrorDirectory
-            : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+            : (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
+                : _pathResolver.GetAgentWorkingClonePath(workspace.Id));
 
         ArgumentException.ThrowIfNullOrWhiteSpace(targetMirrorDir);
 
@@ -210,6 +212,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         // 1. Configure receive.denyCurrentBranch updateInstead on host
         await ConfigureHostRepositoryAsync(workspace.RepositoryPath, cancellationToken);
 
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
         var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var isTargetWsl = isWindows && (targetMirrorDir.StartsWith('/') || targetMirrorDir.StartsWith('~'));
         var remoteUrl = isTargetWsl
@@ -219,21 +222,23 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         // 2. Clone repository into targetMirrorDir if not already initialized
         var isAlreadyInitialized = false;
         var checkPath = targetMirrorDir;
+        string? resolvedWslDistro = wslDistro;
+        string? resolvedWslUser = null;
         if (isTargetWsl)
         {
-            var distro = _wslMetadataService.GetDefaultDistributionName();
-            var user = _wslMetadataService.GetDefaultUserName();
-            checkPath = WslPathConverter.ToWslUncPath(targetMirrorDir, distro, user);
+            resolvedWslDistro ??= _wslMetadataService.GetDefaultDistributionName();
+            resolvedWslUser = _wslMetadataService.GetDefaultUserName(resolvedWslDistro);
+            checkPath = WslPathConverter.ToWslUncPath(targetMirrorDir, resolvedWslDistro, resolvedWslUser);
         }
 
         if (Directory.Exists(checkPath))
         {
             try
             {
-                var check = await _gitCliRunner.ExecuteAsync(targetMirrorDir, ["rev-parse", "--is-inside-work-tree"], cancellationToken: cancellationToken);
+                var check = await ExecuteGitAsync(targetMirrorDir, ["rev-parse", "--is-inside-work-tree"], wslDistro, cancellationToken: cancellationToken);
                 if (check.StandardOutput.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
                 {
-                    var remoteCheck = await _gitCliRunner.ExecuteAsync(targetMirrorDir, ["remote", "get-url", "host-origin"], cancellationToken: cancellationToken);
+                    var remoteCheck = await ExecuteGitAsync(targetMirrorDir, ["remote", "get-url", "host-origin"], wslDistro, cancellationToken: cancellationToken);
                     var currentRemote = remoteCheck.StandardOutput.Trim().Replace('\\', '/');
                     var expectedRemote = remoteUrl.Replace('\\', '/');
                     if (string.Equals(currentRemote, expectedRemote, StringComparison.OrdinalIgnoreCase))
@@ -267,8 +272,8 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
             if (isWindows && (targetMirrorDir.StartsWith('/') || targetMirrorDir.StartsWith('~')))
             {
-                var distro = _wslMetadataService.GetDefaultDistributionName();
-                var user = _wslMetadataService.GetDefaultUserName();
+                var distro = resolvedWslDistro ?? _wslMetadataService.GetDefaultDistributionName();
+                var user = resolvedWslUser ?? _wslMetadataService.GetDefaultUserName(distro);
                 var uncMirror = WslPathConverter.ToWslUncPath(targetMirrorDir, distro, user);
                 var parentUnc = Path.GetDirectoryName(uncMirror);
                 if (!string.IsNullOrEmpty(parentUnc))
@@ -285,9 +290,10 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     }
                 }
 
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     "/tmp",
                     ["clone", remoteUrl, targetMirrorDir],
+                    wslDistro,
                     timeoutSeconds: 120,
                     cancellationToken: cancellationToken);
             }
@@ -309,47 +315,52 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                 }
 
                 var cloneDir = Directory.Exists(parentDir) ? parentDir : workspace.RepositoryPath;
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     cloneDir,
                     ["clone", remoteUrl, targetMirrorDir],
+                    wslDistro,
                     timeoutSeconds: 120,
                     cancellationToken: cancellationToken);
             }
         }
 
         // 3. Ensure local remote 'host-origin' exists
-        var remoteResult = await _gitCliRunner.ExecuteAsync(targetMirrorDir, ["remote"], cancellationToken: cancellationToken);
+        var remoteResult = await ExecuteGitAsync(targetMirrorDir, ["remote"], wslDistro, cancellationToken: cancellationToken);
         var remotes = remoteResult.StandardOutput
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         if (!remotes.Contains("host-origin", StringComparer.OrdinalIgnoreCase))
         {
             _logger.LogInformation("Adding local remote 'host-origin' pointing to '{RemoteUrl}'", remoteUrl);
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 targetMirrorDir,
                 ["remote", "add", "host-origin", remoteUrl],
+                wslDistro,
                 cancellationToken: cancellationToken);
         }
         else
         {
             // Ensure host-origin url is up to date
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 targetMirrorDir,
                 ["remote", "set-url", "host-origin", remoteUrl],
+                wslDistro,
                 cancellationToken: cancellationToken);
         }
 
         // Configure default remote for checkouts to disambiguate branches when multiple remotes exist
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             targetMirrorDir,
             ["config", "checkout.defaultRemote", "host-origin"],
+            wslDistro,
             cancellationToken: cancellationToken);
 
         try
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 targetMirrorDir,
                 ["config", GitWorktreeMetadataSanitizer.WorktreePruneExpireConfigKey, GitWorktreeMetadataSanitizer.WorktreePruneExpireNeverValue],
+                wslDistro,
                 cancellationToken: cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -365,9 +376,17 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     }
 
     /// <inheritdoc />
+    public Task PullFromHostAsync(
+        string mirrorRepoPath,
+        string baseBranch,
+        CancellationToken cancellationToken = default) =>
+        PullFromHostAsync(mirrorRepoPath, baseBranch, wslDistribution: null, cancellationToken);
+
+    /// <inheritdoc />
     public async Task PullFromHostAsync(
         string mirrorRepoPath,
         string baseBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mirrorRepoPath);
@@ -376,35 +395,39 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         _logger.LogInformation("Pulling latest base branch '{BaseBranch}' from host-origin into mirror '{MirrorRepoPath}'",
             baseBranch, mirrorRepoPath);
 
-        GitWorktreeMetadataSanitizer.Sanitize(mirrorRepoPath, _pathResolver, _logger);
+        GitWorktreeMetadataSanitizer.Sanitize(mirrorRepoPath, _pathResolver, _logger, wslDistribution: wslDistribution);
 
         // 1. Fetch latest commits from host-origin
-        await _gitCliRunner.ExecuteAsync(
+        await ExecuteGitAsync(
             mirrorRepoPath,
             ["fetch", "host-origin", baseBranch],
+            wslDistribution,
             timeoutSeconds: 120,
             cancellationToken: cancellationToken);
 
         // 2. Fast-forward local base branch to host-origin so working tree stays 100% current for ideation and triage
         try
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 mirrorRepoPath,
                 ["checkout", baseBranch],
+                wslDistribution,
                 cancellationToken: cancellationToken);
 
-            var mergeResult = await _gitCliRunner.ExecuteAsync(
+            var mergeResult = await ExecuteGitAsync(
                 mirrorRepoPath,
                 ["merge", "--ff-only", $"host-origin/{baseBranch}"],
+                wslDistribution,
                 cancellationToken: cancellationToken);
 
             if (mergeResult.ExitCode != 0)
             {
-                if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, cancellationToken))
+                if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken))
                 {
-                    await _gitCliRunner.ExecuteAsync(
+                    await ExecuteGitAsync(
                         mirrorRepoPath,
                         ["reset", "--hard", $"host-origin/{baseBranch}"],
+                        wslDistribution,
                         cancellationToken: cancellationToken);
                 }
             }
@@ -416,11 +439,12 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
             try
             {
-                if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, cancellationToken))
+                if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken))
                 {
-                    await _gitCliRunner.ExecuteAsync(
+                    await ExecuteGitAsync(
                         mirrorRepoPath,
                         ["reset", "--hard", $"host-origin/{baseBranch}"],
+                        wslDistribution,
                         cancellationToken: cancellationToken);
                 }
                 else
@@ -441,13 +465,15 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     private async Task<bool> IsHostOriginAncestorOfHeadAsync(
         string mirrorRepoPath,
         string baseBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(
+            var result = await ExecuteGitAsync(
                 mirrorRepoPath,
                 ["merge-base", "--is-ancestor", $"host-origin/{baseBranch}", "HEAD"],
+                wslDistribution,
                 cancellationToken: cancellationToken);
             return result.ExitCode == 0;
         }
@@ -458,9 +484,17 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     }
 
     /// <inheritdoc />
+    public Task<GitSyncResult> PushToHostAsync(
+        string mirrorRepoPath,
+        int taskId,
+        CancellationToken cancellationToken = default) =>
+        PushToHostAsync(mirrorRepoPath, taskId, wslDistribution: null, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<GitSyncResult> PushToHostAsync(
         string mirrorRepoPath,
         int taskId,
+        string? wslDistribution,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mirrorRepoPath);
@@ -471,9 +505,10 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         try
         {
             // Primary sync push attempt to host-origin
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 mirrorRepoPath,
                 ["push", "host-origin", branchName],
+                wslDistribution,
                 timeoutSeconds: 60,
                 cancellationToken: cancellationToken);
 
@@ -494,9 +529,10 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             try
             {
                 // Fallback: push to dedicated -ncf ref on host
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     mirrorRepoPath,
                     ["push", "host-origin", $"{branchName}:refs/heads/{fallbackBranch}", "--force"],
+                    wslDistribution,
                     timeoutSeconds: 60,
                     cancellationToken: cancellationToken);
 
@@ -525,9 +561,17 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     }
 
     /// <inheritdoc />
+    public Task<GitSyncResult> PushBaseBranchToHostAsync(
+        string mirrorRepoPath,
+        string baseBranch,
+        CancellationToken cancellationToken = default) =>
+        PushBaseBranchToHostAsync(mirrorRepoPath, baseBranch, wslDistribution: null, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<GitSyncResult> PushBaseBranchToHostAsync(
         string mirrorRepoPath,
         string baseBranch,
+        string? wslDistribution,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mirrorRepoPath);
@@ -537,9 +581,10 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
         try
         {
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 mirrorRepoPath,
                 ["push", "host-origin", baseBranch],
+                wslDistribution,
                 timeoutSeconds: 60,
                 cancellationToken: cancellationToken);
 
@@ -574,9 +619,10 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
             try
             {
-                await _gitCliRunner.ExecuteAsync(
+                await ExecuteGitAsync(
                     mirrorRepoPath,
                     ["push", "host-origin", $"{baseBranch}:refs/heads/{fallbackBranch}", "--force"],
+                    wslDistribution,
                     timeoutSeconds: 60,
                     cancellationToken: cancellationToken);
 
@@ -603,4 +649,24 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             }
         }
     }
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        int? timeoutSeconds = null,
+        CancellationToken cancellationToken = default) =>
+        !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds,
+                environmentVariables: null,
+                wslDistribution.Trim(),
+                cancellationToken)
+            : _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds,
+                cancellationToken);
 }
