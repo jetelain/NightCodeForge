@@ -1,5 +1,8 @@
 # 🧪 Manual User Acceptance Test (UAT) Plan: Task Attachments, Task Difficulty + Antigravity ACP & GitHub Integrations
 
+> [!NOTE]
+> **Superseded by full `v0.1.0` UAT Plan:** This targeted plan has been incorporated into and expanded by [MANUAL_UAT_PLAN_V0_1.md](MANUAL_UAT_PLAN_V0_1.md), which covers all 10 `v0.1.0` user-journey tracks (Installer/OOBE, OllamaRouter & OpenAI-compatible Cloud providers, .NET Core templates/CLI, WSL2/ContainerSandbox, Ideation/Attachments, Backlog/DAG/Files, Pipeline/Review/Security/Crash Recovery, GitHub/Triage, Memory/Telemetry/Transcripts, and Handoff/Mobile/Tailscale/Air-Gapped).
+
 > **Scope:** Manual end-to-end verification of recently implemented Phase 12 features:
 > - **Part 1 — Task Attachments** ([Step 12.2A](archive/phase-12/STEP_12_2A_ATTACHMENTS_STORE_INTAKE_AND_MARKITDOWN.md), [Step 12.2B](archive/phase-12/STEP_12_2B_AGENT_ATTACHMENT_TOOLS_AND_PROMPT_DIGEST.md), [Step 12.2C](archive/phase-12/STEP_12_2C_ATTACHMENTS_WEB_UI_AND_TASK_PICKER.md))
 > - **Part 2 — Task Difficulty & Antigravity ACP Integration** ([Step 12.5A](archive/phase-12/STEP_12_5A_ACP_HARNESS_CATALOG_ANTIGRAVITY_AND_CONTAINER_REWORK.md), [Step 12.5B](archive/phase-12/STEP_12_5B_TASK_DIFFICULTY_AND_ROLE_ESCALATION_MATRIX.md))
