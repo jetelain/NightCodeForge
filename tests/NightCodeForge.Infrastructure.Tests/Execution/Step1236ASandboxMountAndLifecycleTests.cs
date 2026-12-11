@@ -113,7 +113,7 @@ public class Step1236ASandboxMountAndLifecycleTests
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
+            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = true, DefaultWslDistribution = "Ubuntu" }),
             Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
             pathResolverMock.Object,
             sdkMock.Object,
@@ -130,7 +130,7 @@ public class Step1236ASandboxMountAndLifecycleTests
 
         // Both workspaces resolve to the same (DotNet, UseWsl, Ubuntu) tuple -> EnsureToolsInstalledAsync is awaited only ONCE
         companionMock.Verify(
-            c => c.EnsureToolsInstalledAsync(It.IsAny<string>(), It.IsAny<bool>(), "Ubuntu", It.IsAny<CancellationToken>()),
+            c => c.EnsureToolsInstalledAsync(It.IsAny<string>(), true, "Ubuntu", It.IsAny<CancellationToken>()),
             Times.Once);
 
         // SystemNightwatch scope can be provisioned directly without any Workspace entity

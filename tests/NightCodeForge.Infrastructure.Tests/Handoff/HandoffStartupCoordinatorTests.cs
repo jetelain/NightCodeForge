@@ -235,7 +235,7 @@ public sealed class HandoffStartupCoordinatorTests : IDisposable
     }
 
     [Theory]
-    [InlineData(@"..\outside\escape.db")]
+    [InlineData("RELATIVE_ESCAPE")]
     [InlineData("ABSOLUTE_EXTERNAL")]
     public async Task ApplyAndFinalizePendingSwap_RejectsStagedDatabasePathOutsideStagingRoot(string pathKind)
     {
@@ -243,9 +243,10 @@ public sealed class HandoffStartupCoordinatorTests : IDisposable
         var stagingDir = HandoffStartupCoordinator.GetStagingDirectoryPath(contentRoot);
         Directory.CreateDirectory(stagingDir);
 
+        var relativeEscape = Path.Combine("..", "outside", "escape.db");
         var externalDb = pathKind == "ABSOLUTE_EXTERNAL"
             ? Path.Combine(_tempDir, "abs-outside", "escape.db")
-            : Path.GetFullPath(Path.Combine(stagingDir, pathKind));
+            : Path.GetFullPath(Path.Combine(stagingDir, relativeEscape));
         Directory.CreateDirectory(Path.GetDirectoryName(externalDb)!);
         var wsUid = Guid.NewGuid();
         await CreateSnapshotDatabaseAsync(externalDb, wsUid, @"D:\Desktop\Repo", withTaskAndStaleJobId: false);
@@ -260,7 +261,7 @@ public sealed class HandoffStartupCoordinatorTests : IDisposable
             BundleId = Guid.NewGuid(),
             StagedDatabasePath = pathKind == "ABSOLUTE_EXTERNAL"
                 ? externalDb
-                : Path.Combine(stagingDir, pathKind),
+                : Path.Combine(stagingDir, relativeEscape),
             KeepPaused = true,
             SourceMachineName = "DESKTOP",
             BundleCreatedAtUtc = DateTimeOffset.UtcNow,

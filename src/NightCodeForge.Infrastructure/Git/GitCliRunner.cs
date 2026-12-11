@@ -55,6 +55,8 @@ public class GitCliRunner : IGitCliRunner
 
     internal bool SkipDirectoryValidation { get; set; }
 
+    internal bool? IsWindowsOverride { get; set; }
+
     /// <inheritdoc />
     public Task<GitCommandResult> ExecuteAsync(
         string workingDirectory,
@@ -126,7 +128,7 @@ public class GitCliRunner : IGitCliRunner
 
         var argsArray = argumentsList as string[] ?? argumentsList.ToArray();
 
-        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         string distro = string.Empty;
         string linuxDir = workingDirectory;
         var isWslTarget = isWindows && TryResolveWslTarget(workingDirectory, wslDistribution, out distro, out linuxDir);

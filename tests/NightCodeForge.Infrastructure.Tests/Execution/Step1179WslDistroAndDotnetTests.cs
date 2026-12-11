@@ -152,7 +152,8 @@ public sealed class Step1179WslDistroAndDotnetTests
 
         var gitRunner = new GitCliRunner(processRunner.Object, pathResolver, wslMock.Object, NullLogger<GitCliRunner>.Instance)
         {
-            SkipDirectoryValidation = true
+            SkipDirectoryValidation = true,
+            IsWindowsOverride = true
         };
 
         await gitRunner.ExecuteAsync(
@@ -332,7 +333,15 @@ public sealed class Step1179WslDistroAndDotnetTests
 
             var devSkimSpec = Assert.Single(devSkimSpecs);
             var devSkimCmd = string.Join(' ', devSkimSpec.ArgumentList!);
-            Assert.Contains("-d Debian-Dev", devSkimCmd);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Equal("wsl.exe", devSkimSpec.FileName);
+                Assert.Contains("-d Debian-Dev", devSkimCmd);
+            }
+            else
+            {
+                Assert.Equal("bash", devSkimSpec.FileName);
+            }
             Assert.Contains("DOTNET_ROOT", devSkimCmd);
             Assert.Contains("$HOME/.dotnet:$HOME/.dotnet/tools", devSkimCmd);
         }
@@ -340,6 +349,17 @@ public sealed class Step1179WslDistroAndDotnetTests
         {
             tempScanDir.Delete(recursive: true);
         }
+
+        var devSkimWslSpec = DevSkimSastRunner.BuildProcessStartSpec(
+            ["analyze", "-I", "~/repo", "-O", "/tmp/out.sarif", "-f", "sarif"],
+            useWsl: true,
+            wslDistro: "Debian-Dev",
+            timeoutSeconds: 60);
+        Assert.Equal("wsl.exe", devSkimWslSpec.FileName);
+        var devSkimWslCmd = string.Join(' ', devSkimWslSpec.ArgumentList!);
+        Assert.Contains("-d Debian-Dev", devSkimWslCmd);
+        Assert.Contains("DOTNET_ROOT", devSkimWslCmd);
+        Assert.Contains("$HOME/.dotnet:$HOME/.dotnet/tools", devSkimWslCmd);
 
         var diffGuardSpec = DiffGuardCliRunner.BuildProcessStartSpec(
             "~/repo",

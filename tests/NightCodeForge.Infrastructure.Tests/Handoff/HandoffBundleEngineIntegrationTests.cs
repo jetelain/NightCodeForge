@@ -978,6 +978,12 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
     {
         var source = Track(new MachineHarness("nowsl-src"));
         var wslVerifierMock = new Mock<IHandoffWslPreflightVerifier>(MockBehavior.Strict);
+        if (!OperatingSystem.IsWindows())
+        {
+            wslVerifierMock
+                .Setup(v => v.VerifyWslDistributionAsync(null, It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+        }
         var target = Track(new MachineHarness("nowsl-dst", wslVerifier: wslVerifierMock.Object));
 
         var repo = Track(new TestGitRepository("main"));
@@ -1016,6 +1022,13 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
         Assert.True(result.DatabaseSwapped);
         if (OperatingSystem.IsWindows())
         {
+            wslVerifierMock.VerifyNoOtherCalls();
+        }
+        else
+        {
+            wslVerifierMock.Verify(
+                v => v.VerifyWslDistributionAsync(null, It.IsAny<CancellationToken>()),
+                Times.Once);
             wslVerifierMock.VerifyNoOtherCalls();
         }
     }
