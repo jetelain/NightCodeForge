@@ -1,5 +1,6 @@
 namespace NightCodeForge.Installer.Core.Services;
 
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using NightCodeForge.Installer.Core.Abstractions;
@@ -22,7 +23,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
     private const string WslProbeCommand =
         "if [ -f /etc/profile.d/dotnet.sh ]; then . /etc/profile.d/dotnet.sh >/dev/null 2>&1 || true; fi; " +
         "if [ -x \"$HOME/.dotnet/dotnet\" ]; then export DOTNET_ROOT=\"$HOME/.dotnet\"; export PATH=\"$HOME/.dotnet:$HOME/.dotnet/tools:$PATH\"; fi; " +
-        "echo \"DOTNET=$(dotnet --list-sdks 2>/dev/null | grep -c '^10\\.' || true)\"; " +
+        "echo \"DOTNET=$(dotnet --list-sdks 2>/dev/null | grep -cE '" + InstallerConstants.DotNet10PlusGrepPattern + "' || true)\"; " +
         "echo \"DOCKER=$((command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1) && echo 1 || echo 0)\"; " +
         "echo \"RG=$(command -v rg >/dev/null 2>&1 && echo 1 || echo 0)\"";
     private const string WslDockerReadyMarker = "DOCKER_READY=1";
@@ -94,7 +95,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             : wslDistroName.Trim();
         var notes = new List<string>();
 
-        var hostDotNet10 = await ProbeDotNet10Async(null, cancellationToken).ConfigureAwait(false);
+        var hostDotNet10 = await ProbeSupportedDotNetSdkAsync(null, cancellationToken).ConfigureAwait(false);
         var hostGit = await ProbeHostGitAsync(cancellationToken).ConfigureAwait(false);
         var hostRipgrep = await ProbeSimpleSuccessAsync(InstallerConstants.RipgrepExecutable, ["--version"], cancellationToken).ConfigureAwait(false);
 
@@ -150,7 +151,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         if (!hostDotNet10)
         {
-            notes.Add(".NET 10 SDK is not installed.");
+            notes.Add(".NET 10+ SDK is not installed.");
         }
 
         if (!hostRipgrep)
@@ -289,8 +290,9 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         sb.Append("echo \"--> Generating locales...\"\n");
         sb.Append("locale-gen en_US.UTF-8 || true\n");
         sb.Append("update-locale LANG=en_US.UTF-8 || true\n\n");
-        sb.Append("if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -q '^10\\.'; then\n");
-        sb.Append("    echo \"--> .NET 10 SDK is already installed.\"\n");
+        sb.Append("if [ -f /etc/profile.d/dotnet.sh ]; then . /etc/profile.d/dotnet.sh >/dev/null 2>&1 || true; fi\n");
+        sb.Append($"if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -qE '{InstallerConstants.DotNet10PlusGrepPattern}'; then\n");
+        sb.Append("    echo \"--> .NET 10+ SDK is already installed.\"\n");
         sb.Append("else\n");
         sb.Append("    echo \"--> Installing .NET 10 SDK via apt (dotnet-sdk-10.0)...\"\n");
         sb.Append("    if ! apt-get install -y --no-install-recommends dotnet-sdk-10.0; then\n");
@@ -675,7 +677,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         {
             if (initialProbe.HostDotNet10Installed)
             {
-                RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Verified, ".NET 10 SDK is already installed on Windows host.", InstallerLogLevel.Info, ProgressHostDotNetStart);
+                RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Verified, ".NET 10+ SDK is already installed on Windows host.", InstallerLogLevel.Info, ProgressHostDotNetStart);
             }
             else
             {
@@ -696,7 +698,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         }
         else
         {
-            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10 SDK provisioning skipped by options.", InstallerLogLevel.Info, null);
+            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10+ SDK provisioning skipped by options.", InstallerLogLevel.Info, null);
         }
 
         if (options.ProvisionHostGit)
@@ -758,7 +760,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             {
                 if (!toolchainReady)
                 {
-                    ReportItem(progress, StepToolchain, $"Provisioning .NET 10, ripgrep, and toolchain inside WSL2 '{activeDistro}'...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
+                    ReportItem(progress, StepToolchain, $"Provisioning .NET 10+ toolchain, ripgrep, and dependencies inside WSL2 '{activeDistro}'...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
                 }
 
                 if (dockerEnabled && !dockerReady)
@@ -905,7 +907,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         if (wingetResult.ExitCode == InstallerConstants.ExitCodeSuccess)
         {
             _platform.RefreshProcessPath();
-            if (await ProbeDotNet10Async(null, cancellationToken).ConfigureAwait(false))
+            if (await ProbeSupportedDotNetSdkAsync(null, cancellationToken).ConfigureAwait(false))
             {
                 return new ProvisioningStepResult(StepHostDotNet, ProvisioningStatus.Completed, "Installed .NET 10 SDK via winget.");
             }
@@ -1150,11 +1152,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         if (!options.ProvisionHostDotNet)
         {
-            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10 SDK provisioning skipped by options.", InstallerLogLevel.Info, null);
+            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10+ SDK provisioning skipped by options.", InstallerLogLevel.Info, null);
         }
         else if (!hostDotNetNeeded)
         {
-            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Verified, ".NET 10 SDK is already installed.", InstallerLogLevel.Info, ProgressHostDotNetStart);
+            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Verified, ".NET 10+ SDK is already installed.", InstallerLogLevel.Info, ProgressHostDotNetStart);
         }
 
         if (!options.ProvisionLinuxOrWslToolchain)
@@ -1293,15 +1295,15 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
     {
         if (!options.ProvisionHostDotNet)
         {
-            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10 SDK check skipped by options.", InstallerLogLevel.Info, null);
+            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Skipped, "Host .NET 10+ SDK check skipped by options.", InstallerLogLevel.Info, null);
         }
         else if (probe.HostDotNet10Installed)
         {
-            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Verified, ".NET 10 SDK is installed on macOS host.", InstallerLogLevel.Info, ProgressHostDotNetStart);
+            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Verified, ".NET 10+ SDK is installed on macOS host.", InstallerLogLevel.Info, ProgressHostDotNetStart);
         }
         else
         {
-            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Failed, "Missing macOS prerequisite: .NET 10 SDK.", InstallerLogLevel.Error, null);
+            RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Failed, "Missing macOS prerequisite: .NET 10+ SDK.", InstallerLogLevel.Error, null);
         }
 
         if (!options.ProvisionLinuxOrWslToolchain)
@@ -1495,7 +1497,28 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         return (hasDotNet, hasDocker, hasRipgrep);
     }
 
-    private async Task<bool> ProbeDotNet10Async(string? workingDirectory, CancellationToken cancellationToken)
+    internal static bool HasSupportedDotNetSdk(string listSdksOutput)
+    {
+        if (string.IsNullOrWhiteSpace(listSdksOutput))
+        {
+            return false;
+        }
+
+        foreach (var rawLine in listSdksOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var match = DotNetSdkVersionLineRegex().Match(rawLine);
+            if (match.Success &&
+                int.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var major) &&
+                major >= InstallerConstants.MinimumDotNetSdkMajorVersion)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task<bool> ProbeSupportedDotNetSdkAsync(string? workingDirectory, CancellationToken cancellationToken)
     {
         var result = await _processRunner.RunAsync(
             new ProcessRunRequest
@@ -1511,15 +1534,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             return false;
         }
 
-        foreach (var line in result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (line.TrimStart().StartsWith(InstallerConstants.DotNet10VersionPrefix, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return HasSupportedDotNetSdk(result.StandardOutput);
     }
 
     private async Task<bool> ProbeDockerRuntimeAsync(HostPlatformType platform, CancellationToken cancellationToken)
@@ -1634,4 +1649,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
     [GeneratedRegex(@"DOTNET=(\d+)")]
     private static partial Regex DotNetCountRegex();
+
+    [GeneratedRegex(@"^\s*(\d+)\.\d+")]
+    private static partial Regex DotNetSdkVersionLineRegex();
 }

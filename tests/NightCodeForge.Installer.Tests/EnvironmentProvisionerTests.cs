@@ -156,7 +156,7 @@ public sealed class EnvironmentProvisionerTests : IDisposable
 
         Assert.True(psFallbackCalled);
         Assert.Equal(ProvisioningStatus.Completed, report.OverallStatus);
-        Assert.Contains(report.Steps, s => s.StepName == "Host .NET 10 SDK" && s.Status == ProvisioningStatus.Completed);
+        Assert.Contains(report.Steps, s => s.StepName == ProvisioningStepNames.HostDotNet && s.Status == ProvisioningStatus.Completed);
     }
 
     [Fact]
@@ -992,6 +992,167 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         runner.Verify(
             r => r.RunAsync(It.Is<ProcessRunRequest>(req => req.FileName == InstallerConstants.WingetExecutable), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Theory]
+    [InlineData("10.0.100 [C:\\Program Files\\dotnet\\sdk]", true)]
+    [InlineData("11.0.100 [C:\\Program Files\\dotnet\\sdk]", true)]
+    [InlineData("11.0.100-preview.2.26159.112 [C:\\Program Files\\dotnet\\sdk]", true)]
+    [InlineData("12.0.100 [/usr/share/dotnet/sdk]", true)]
+    [InlineData("8.0.400 [C:\\Program Files\\dotnet\\sdk]\n11.0.100 [C:\\Program Files\\dotnet\\sdk]", true)]
+    [InlineData("  11.0.100 [C:\\Program Files\\dotnet\\sdk]", true)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("8.0.400 [C:\\Program Files\\dotnet\\sdk]", false)]
+    [InlineData("9.0.300 [C:\\Program Files\\dotnet\\sdk]", false)]
+    [InlineData("9.10.100 [C:\\Program Files\\dotnet\\sdk]", false)]
+    [InlineData("01.0.100 [C:\\Program Files\\dotnet\\sdk]", false)]
+    [InlineData("10 errors", false)]
+    public void HasSupportedDotNetSdk_DetectsDotNet10PlusSdks(string listSdksOutput, bool expected)
+    {
+        Assert.Equal(expected, EnvironmentProvisioner.HasSupportedDotNetSdk(listSdksOutput));
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_WhenDotNet11SdkInstalled_VerifiesWithoutInstallingDotNet10()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable && joined == "--list-sdks")
+                {
+                    return new ProcessExecutionResult(0, "11.0.100 [C:\\Program Files\\dotnet\\sdk]", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var probe = await sut.ProbeAsync(InstallerConstants.DefaultWslDistro);
+        Assert.True(probe.HostDotNet10Installed);
+
+        var report = await sut.ProvisionAsync(new ProvisioningOptions(
+            WslDistroName: InstallerConstants.DefaultWslDistro,
+            ProvisionWsl: false,
+            ProvisionHostDotNet: true,
+            ProvisionLinuxOrWslToolchain: false,
+            SkipDocker: true,
+            ProvisionHostGit: true));
+
+        Assert.Equal(ProvisioningStatus.Verified, report.OverallStatus);
+        Assert.Contains(report.Steps, s => s.StepName == ProvisioningStepNames.HostDotNet && s.Status == ProvisioningStatus.Verified);
+        runner.Verify(
+            r => r.RunAsync(It.Is<ProcessRunRequest>(req => req.FileName == InstallerConstants.WingetExecutable), It.IsAny<CancellationToken>()),
+            Times.Never);
+        runner.Verify(
+            r => r.RunAsync(It.Is<ProcessRunRequest>(req => req.FileName == InstallerConstants.PowerShellExecutable), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_WhenOnlyDotNet9SdkInstalled_InstallsDotNet10Sdk()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var wingetInstalledDotNet10 = false;
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable && joined == "--list-sdks")
+                {
+                    var output = wingetInstalledDotNet10
+                        ? "9.0.300 [C:\\Program Files\\dotnet\\sdk]\n10.0.100 [C:\\Program Files\\dotnet\\sdk]"
+                        : "9.0.300 [C:\\Program Files\\dotnet\\sdk]";
+                    return new ProcessExecutionResult(0, output, string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WingetExecutable && joined.Contains(InstallerConstants.WingetDotNet10PackageId, StringComparison.Ordinal))
+                {
+                    wingetInstalledDotNet10 = true;
+                    return new ProcessExecutionResult(0, "Installed", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var report = await sut.ProvisionAsync(new ProvisioningOptions(
+            WslDistroName: InstallerConstants.DefaultWslDistro,
+            ProvisionWsl: false,
+            ProvisionHostDotNet: true,
+            ProvisionLinuxOrWslToolchain: false,
+            SkipDocker: true,
+            ProvisionHostGit: true));
+
+        Assert.True(wingetInstalledDotNet10);
+        Assert.Equal(ProvisioningStatus.Completed, report.OverallStatus);
+        Assert.Contains(report.Steps, s => s.StepName == ProvisioningStepNames.HostDotNet && s.Status == ProvisioningStatus.Completed);
+        runner.Verify(
+            r => r.RunAsync(
+                It.Is<ProcessRunRequest>(req =>
+                    req.FileName == InstallerConstants.WingetExecutable &&
+                    req.Arguments.Contains(InstallerConstants.WingetDotNet10PackageId)),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task LinuxAndWslProbesAndScripts_CheckDotNet10PlusPatternAndInstallDotNet10WhenMissing()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        string? capturedProbeCommand = null;
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.WslExecutable && joined == "--status")
+                {
+                    return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable && joined == "-l -q")
+                {
+                    return new ProcessExecutionResult(0, "Ubuntu-24.04\r\n", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable && joined.Contains("bash -lc", StringComparison.Ordinal))
+                {
+                    capturedProbeCommand = joined;
+                    return new ProcessExecutionResult(0, "DOTNET=1\nDOCKER=1\nRG=1\n", string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        await sut.ProbeAsync(InstallerConstants.DefaultWslDistro);
+
+        Assert.NotNull(capturedProbeCommand);
+        Assert.Contains(InstallerConstants.DotNet10PlusGrepPattern, capturedProbeCommand, StringComparison.Ordinal);
+        Assert.DoesNotContain("^10\\.", capturedProbeCommand, StringComparison.Ordinal);
+
+        var script = EnvironmentProvisioner.BuildLinuxToolchainScript(isWsl: true, skipDocker: false);
+        Assert.Contains(InstallerConstants.DotNet10PlusGrepPattern, script, StringComparison.Ordinal);
+        Assert.DoesNotContain("^10\\.", script, StringComparison.Ordinal);
+        Assert.Contains("dotnet-sdk-10.0", script, StringComparison.Ordinal);
     }
 
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>

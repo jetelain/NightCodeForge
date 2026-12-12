@@ -68,7 +68,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Constants
-$Net10VersionPrefix = "10."
+$DotNet10PlusRegex = '^\s*[1-9][0-9]+\.[0-9]+'
 $DotNetInstallScriptUrl = "https://dot.net/v1/dotnet-install.ps1"
 $WindowsWingetPackageId = "Microsoft.DotNet.SDK.10"
 $ExitCodeRebootRequired = 3010
@@ -252,7 +252,7 @@ function Test-HostDotNet10Installed {
     if (-not $dotnetCmd) { return $false }
     try {
         $sdks = & dotnet --list-sdks 2>$null
-        return (($sdks | Where-Object { $_ -match "^$Net10VersionPrefix" }) -ne $null)
+        return (($sdks | Where-Object { $_ -match $DotNet10PlusRegex }) -ne $null)
     } catch {
         return $false
     }
@@ -411,18 +411,18 @@ if ($SkipWsl) {
 }
 
 # -------------------------------------------------------------
-# STEP 4: Check and Install .NET 10 SDK on Windows Host
+# STEP 4: Check and Install .NET 10+ SDK on Windows Host
 # -------------------------------------------------------------
-Write-Host "`n[4/6] Checking .NET 10 SDK on Windows host..." -ForegroundColor Gray
+Write-Host "`n[4/6] Checking .NET 10+ SDK on Windows host..." -ForegroundColor Gray
 if ($SkipDotNetHost) {
-    Write-Host "Skipping host .NET 10 SDK check (-SkipDotNetHost specified)." -ForegroundColor Yellow
+    Write-Host "Skipping host .NET 10+ SDK check (-SkipDotNetHost specified)." -ForegroundColor Yellow
 } else {
     $hasDotNet10 = Test-HostDotNet10Installed
     if ($hasDotNet10) {
-        $sdkVersions = (& dotnet --list-sdks 2>$null | Where-Object { $_ -match "^$Net10VersionPrefix" }) -join ", "
-        Write-Host ".NET 10 SDK is installed on Windows host: $sdkVersions" -ForegroundColor Green
+        $sdkVersions = (& dotnet --list-sdks 2>$null | Where-Object { $_ -match $DotNet10PlusRegex }) -join ", "
+        Write-Host ".NET 10+ SDK is installed on Windows host: $sdkVersions" -ForegroundColor Green
     } else {
-        Write-Host ".NET 10 SDK not found on Windows host. Installing..." -ForegroundColor Cyan
+        Write-Host ".NET 10+ SDK not found on Windows host. Installing .NET 10 SDK..." -ForegroundColor Cyan
 
         $installed = $false
         $wingetCmd = Get-Command "winget" -ErrorAction SilentlyContinue
@@ -511,9 +511,12 @@ echo "--> Generating locales..."
 locale-gen en_US.UTF-8 || true
 update-locale LANG=en_US.UTF-8 || true
 
-# 1. Install .NET 10 SDK via apt
-if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
-    echo "--> .NET 10 SDK is already installed in WSL."
+# 1. Install .NET 10 SDK via apt if no .NET 10+ SDK is present
+if [ -f /etc/profile.d/dotnet.sh ]; then
+    . /etc/profile.d/dotnet.sh >/dev/null 2>&1 || true
+fi
+if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -qE '^[[:space:]]*[1-9][0-9]+\.[0-9]+'; then
+    echo "--> .NET 10+ SDK is already installed in WSL."
 else
     echo "--> Installing .NET 10 SDK via apt (dotnet-sdk-10.0)..."
     if ! apt-get install -y --no-install-recommends dotnet-sdk-10.0; then

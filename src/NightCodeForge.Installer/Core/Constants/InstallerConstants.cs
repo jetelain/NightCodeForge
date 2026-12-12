@@ -218,7 +218,8 @@ public static class InstallerConstants
     public const string DefaultWslDistributionKey = "DefaultWslDistribution";
     public const string DockerDesktopWslDistro = "docker-desktop";
     public const string DockerDesktopDataWslDistro = "docker-desktop-data";
-    public const string DotNet10VersionPrefix = "10.";
+    public const int MinimumDotNetSdkMajorVersion = 10;
+    public const string DotNet10PlusGrepPattern = "^[[:space:]]*[1-9][0-9]+\\.[0-9]+";
     public const string DotNet10Channel = "10.0";
     public const string WingetDotNet10PackageId = "Microsoft.DotNet.SDK.10";
     public const string WingetGitPackageId = "Git.Git";
@@ -362,7 +363,7 @@ public static class ProvisioningStepNames
 {
     public const string Wsl2 = "WSL2";
     public const string Wsl2Distro = "WSL2 Distro";
-    public const string HostDotNet = "Host .NET 10 SDK";
+    public const string HostDotNet = "Host .NET 10+ SDK";
     public const string SubsystemToolchain = "Subsystem Toolchain";
     public const string DockerEngine = "Docker Engine";
     public const string Git = "Git";

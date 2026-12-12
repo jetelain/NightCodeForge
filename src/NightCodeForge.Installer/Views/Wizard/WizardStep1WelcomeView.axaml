@@ -84,7 +84,7 @@
             <TextBlock Grid.Row="1" Grid.Column="0" Text="Docker Engine:" Foreground="{DynamicResource SemiColorText2}" />
             <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DockerStatusText}" TextWrapping="Wrap" />
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text=".NET 10 SDK:" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Text=".NET 10+ SDK:" Foreground="{DynamicResource SemiColorText2}" />
             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DotNetStatusText}" TextWrapping="Wrap" />
 
             <TextBlock Grid.Row="3" Grid.Column="0" Text="Git:" Foreground="{DynamicResource SemiColorText2}" />
@@ -101,12 +101,12 @@
             <CheckBox Content="Provision WSL2 &amp; Ubuntu distribution (Windows hosts)"
                       IsChecked="{Binding ProvisionWsl}"
                       IsVisible="{Binding IsWindowsHost}" />
-            <CheckBox Content="Verify / install .NET 10 SDK on Host"
+            <CheckBox Content="Verify / install .NET 10+ SDK on Host"
                       IsChecked="{Binding ProvisionHostDotNet}" />
             <CheckBox Content="Verify / install Git for Windows on Host"
                       IsChecked="{Binding ProvisionHostGit}"
                       IsVisible="{Binding IsWindowsHost}" />
-            <CheckBox Content="Provision Linux / WSL2 toolchain (.NET 10 SDK, ripgrep, git, ICU, locales)"
+            <CheckBox Content="Provision Linux / WSL2 toolchain (.NET 10+ SDK, ripgrep, git, ICU, locales)"
                       IsChecked="{Binding ProvisionLinuxOrWslToolchain}" />
             <CheckBox Content="Include Docker Engine inside WSL2 / Linux"
                       IsChecked="{Binding IncludeDocker}" />

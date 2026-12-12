@@ -469,8 +469,8 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         DotNetStatusText = probe.Platform == HostPlatformType.Windows
             ? $"Host: {(probe.HostDotNet10Installed ? "Ready" : "Missing")} | WSL2: {(probe.WslDotNet10Installed ? "Ready" : "Missing")}"
             : probe.HostDotNet10Installed
-                ? ".NET 10 SDK Ready"
-                : ".NET 10 SDK Missing";
+                ? ".NET 10+ SDK Ready"
+                : ".NET 10+ SDK Missing";
 
         GitStatusText = probe.HostGitInstalled
             ? "Installed"

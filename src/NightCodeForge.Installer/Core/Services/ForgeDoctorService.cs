@@ -139,11 +139,11 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 InstallerConstants.DoctorCheckWsl2,
                 DoctorCheckStatus.Pass,
                 $"WSL2 active ({activeDistro}).",
-                ".NET 10 SDK present inside WSL2.")
+                ".NET 10+ SDK present inside WSL2.")
             : new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckWsl2,
                 DoctorCheckStatus.Warning,
-                $"WSL2 active ({activeDistro}), .NET 10 SDK missing.",
+                $"WSL2 active ({activeDistro}), .NET 10+ SDK missing.",
                 "Run Setup Wizard Step 2 to install .NET 10 SDK inside WSL2.");
     }
 

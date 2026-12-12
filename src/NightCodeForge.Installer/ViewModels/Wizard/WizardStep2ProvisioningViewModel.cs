@@ -241,11 +241,11 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
                 "WSL2 distribution provisioning skipped by options.");
             AddPlannedStep(
                 ProvisioningStepNames.HostDotNet,
-                "Host .NET 10 SDK",
+                ProvisioningStepNames.HostDotNet,
                 options.ProvisionHostDotNet,
                 markSatisfiedImmediately,
-                ".NET 10 SDK is installed on Windows host.",
-                "Host .NET 10 SDK provisioning skipped by options.");
+                ".NET 10+ SDK is installed on Windows host.",
+                "Host .NET 10+ SDK provisioning skipped by options.");
             AddPlannedStep(
                 ProvisioningStepNames.Git,
                 "Git for Windows",
@@ -258,7 +258,7 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
                 $"WSL2 Toolchain ({distroLabel})",
                 options.ProvisionLinuxOrWslToolchain,
                 markSatisfiedImmediately,
-                $".NET 10 SDK and ripgrep are installed inside '{distroLabel}'.",
+                $".NET 10+ SDK and ripgrep are installed inside '{distroLabel}'.",
                 "WSL2 toolchain provisioning skipped by options.");
             AddPlannedStep(
                 ProvisioningStepNames.DockerEngine,
@@ -274,11 +274,11 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
         {
             AddPlannedStep(
                 ProvisioningStepNames.HostDotNet,
-                "Host .NET 10 SDK",
+                ProvisioningStepNames.HostDotNet,
                 options.ProvisionHostDotNet,
                 markSatisfiedImmediately,
-                ".NET 10 SDK is installed on macOS host.",
-                "Host .NET 10 SDK check skipped by options.");
+                ".NET 10+ SDK is installed on macOS host.",
+                "Host .NET 10+ SDK check skipped by options.");
             AddPlannedStep(
                 ProvisioningStepNames.Git,
                 "Git",
@@ -305,11 +305,11 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
 
         AddPlannedStep(
             ProvisioningStepNames.HostDotNet,
-            "Host .NET 10 SDK",
+            ProvisioningStepNames.HostDotNet,
             options.ProvisionHostDotNet,
             markSatisfiedImmediately,
-            ".NET 10 SDK is installed.",
-            "Host .NET 10 SDK provisioning skipped by options.");
+            ".NET 10+ SDK is installed.",
+            "Host .NET 10+ SDK provisioning skipped by options.");
         AddPlannedStep(
             ProvisioningStepNames.SubsystemToolchain,
             "Linux Toolchain (git, ripgrep, ICU, locales)",
