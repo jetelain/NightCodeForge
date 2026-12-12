@@ -115,29 +115,25 @@ public class SystemProcessRunner : IProcessRunner
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Failed to kill timed-out process '{FileName}'", spec.FileName);
-                }
+                TryKillProcessTree(process, spec.FileName, "timed-out process");
+                await DrainTasksSafelyAsync(stdoutTask, stderrTask).ConfigureAwait(false);
 
-                return new ProcessExecutionResult(124, string.Empty, $"Process timed out after {spec.TimeoutSeconds}s.");
+                return new ProcessExecutionResult(
+                    WorkflowDefaults.ProcessTimeoutExitCode,
+                    string.Empty,
+                    $"Process timed out after {spec.TimeoutSeconds}s.");
             }
-
-            try
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected when process times out or is cancelled; readers are aborted cleanly.
+                TryKillProcessTree(process, spec.FileName, "cancelled process");
+                await DrainTasksSafelyAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+                throw;
             }
 
-            var stdout = Sanitize(await stdoutTask);
-            var stderr = Sanitize(await stderrTask);
+            await DrainTasksSafelyAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+
+            var stdout = Sanitize(stdoutTask.IsCompletedSuccessfully ? await stdoutTask : string.Empty);
+            var stderr = Sanitize(stderrTask.IsCompletedSuccessfully ? await stderrTask : string.Empty);
 
             return new ProcessExecutionResult(process.ExitCode, stdout, stderr);
         }

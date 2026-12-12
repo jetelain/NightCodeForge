@@ -104,6 +104,31 @@ function Stop-NightCodeForgeProcesses {
     }
 }
 
+function Test-PreservedInstallItem {
+    param(
+        [Parameter(Mandatory = $true)][string]$ItemPath,
+        [Parameter(Mandatory = $true)][string]$ItemName,
+        [Parameter(Mandatory = $true)][string[]]$PreservedPaths,
+        [Parameter(Mandatory = $true)][string[]]$PreservedNames
+    )
+
+    $normalizedPath = $ItemPath.TrimEnd('\', '/')
+    foreach ($preservedPath in $PreservedPaths) {
+        if (-not [string]::IsNullOrWhiteSpace($preservedPath) -and
+            [string]::Equals($normalizedPath, $preservedPath.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+
+    foreach ($preservedName in $PreservedNames) {
+        if ([string]::Equals($ItemName, $preservedName, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
 # 1. Uninstall path
 if ($Uninstall) {
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -119,14 +144,11 @@ if ($Uninstall) {
                 Write-Host "Preserving user databases in:     $DataDir" -ForegroundColor Cyan
                 Write-Host "Preserving user logs in:          $LogsDir" -ForegroundColor Cyan
 
-                # Remove everything except ConfigDir, DataDir and LogsDir
+                $keepDataPaths = @($ConfigDir, $DataDir, $LogsDir)
+                $keepDataNames = @("config", "data", "logs", "wks", "launcher.conf", ".handoff-staging", "exports")
                 Get-ChildItem -Path $InstallDir -Force | ForEach-Object {
-                    $itemPath = $_.FullName
-                    $isConfig = [string]::Equals($itemPath.TrimEnd('\/'), $ConfigDir.TrimEnd('\/'), [System.StringComparison]::OrdinalIgnoreCase)
-                    $isData = [string]::Equals($itemPath.TrimEnd('\/'), $DataDir.TrimEnd('\/'), [System.StringComparison]::OrdinalIgnoreCase)
-                    $isLogs = [string]::Equals($itemPath.TrimEnd('\/'), $LogsDir.TrimEnd('\/'), [System.StringComparison]::OrdinalIgnoreCase)
-                    if (-not $isConfig -and -not $isData -and -not $isLogs) {
-                        Remove-Item -Path $itemPath -Recurse -Force -ErrorAction SilentlyContinue
+                    if (-not (Test-PreservedInstallItem -ItemPath $_.FullName -ItemName $_.Name -PreservedPaths $keepDataPaths -PreservedNames $keepDataNames)) {
+                        Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
                     }
                 }
                 Write-Host "Cleaned NightCodeForge binaries while keeping config, data & logs." -ForegroundColor Green
@@ -233,26 +255,60 @@ if (-not (Test-Path $BinDir)) {
     New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 }
 
-# 5. Publish NightCodeForge.Web
+# 5. Publish NightCodeForge.Web into staging directory, then clean stale binaries before deploying
 Write-Host "`nPublishing NightCodeForge.Web..." -ForegroundColor Yellow
 
-$publishArgs = @(
-    "publish", $webProjectPath,
-    "-c", $Configuration,
-    "-r", $Runtime,
-    "-p:DebugType=none",
-    "-p:Version=$version",
-    "-o", $InstallDir
-)
-if ($SelfContained) {
-    $publishArgs += @("--self-contained", "true")
-} else {
-    $publishArgs += @("--no-self-contained")
-}
+$webStagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ncf-web-publish-" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $webStagingDir -Force | Out-Null
 
-& dotnet @publishArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE."
+try {
+    $publishArgs = @(
+        "publish", $webProjectPath,
+        "-c", $Configuration,
+        "-r", $Runtime,
+        "-p:DebugType=none",
+        "-p:Version=$version",
+        "-o", $webStagingDir
+    )
+    if ($SelfContained) {
+        $publishArgs += @("--self-contained", "true")
+    } else {
+        $publishArgs += @("--no-self-contained")
+    }
+
+    & dotnet @publishArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish failed with exit code $LASTEXITCODE."
+    }
+
+    Stop-NightCodeForgeProcesses
+
+    $preservedInstallPaths = @($ConfigDir, $DataDir, $LogsDir, $BinDir)
+    $preservedInstallNames = @(
+        "config",
+        "data",
+        "logs",
+        "wks",
+        "bin",
+        "installer",
+        ".handoff-staging",
+        "exports",
+        "launcher.conf",
+        "uninstall-manifest.json",
+        "appsettings.Production.json"
+    )
+    Get-ChildItem -Path $InstallDir -Force | ForEach-Object {
+        if (-not (Test-PreservedInstallItem -ItemPath $_.FullName -ItemName $_.Name -PreservedPaths $preservedInstallPaths -PreservedNames $preservedInstallNames)) {
+            Remove-Item -Path $_.FullName -Recurse -Force
+        }
+    }
+
+    Copy-Item -Path (Join-Path $webStagingDir "*") -Destination $InstallDir -Recurse -Force
+}
+finally {
+    if (Test-Path $webStagingDir) {
+        Remove-Item -Path $webStagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # 6. Normalize the binary name and record installed version

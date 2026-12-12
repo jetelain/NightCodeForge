@@ -29,6 +29,10 @@ public sealed class HandoffGitWorkspaceEngine
     private readonly IWslMetadataService _wslMetadataService;
     private readonly ILogger<HandoffGitWorkspaceEngine> _logger;
 
+    internal bool? IsWindowsOverride { get; set; }
+
+    internal Func<string, string, (string HostStagingPath, string GitCliArgPath)>? WslStagingPathFactoryOverride { get; set; }
+
     public HandoffGitWorkspaceEngine(
         IGitCliRunner gitCliRunner,
         IWorkspacePathResolver pathResolver,
@@ -236,21 +240,29 @@ public sealed class HandoffGitWorkspaceEngine
                 await _gitCliRunner.ExecuteAsync(targetRepoPath, ["checkout", "--detach", "HEAD"], cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
-            var bundleArg = ResolveGitCliArgumentPath(targetRepoPath, hostBundlePath);
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteWithStagedInputFileAsync(
                 targetRepoPath,
-                ["fetch", bundleArg, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                hostBundlePath,
+                async bundleArg =>
+                {
+                    await _gitCliRunner.ExecuteAsync(
+                        targetRepoPath,
+                        ["fetch", "--update-head-ok", bundleArg, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
+                        timeoutSeconds: HandoffConstants.GitBundleOperationTimeoutSeconds,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            if (string.IsNullOrWhiteSpace(wsManifest.HostHeadRef) &&
-                !string.IsNullOrWhiteSpace(wsManifest.HostHeadCommit) &&
-                !await CommitExistsAsync(targetRepoPath, wsManifest.HostHeadCommit, cancellationToken).ConfigureAwait(false))
-            {
-                await _gitCliRunner.ExecuteAsync(
-                    targetRepoPath,
-                    ["fetch", bundleArg, "HEAD"],
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+                    if (string.IsNullOrWhiteSpace(wsManifest.HostHeadRef) &&
+                        !string.IsNullOrWhiteSpace(wsManifest.HostHeadCommit) &&
+                        !await CommitExistsAsync(targetRepoPath, wsManifest.HostHeadCommit, cancellationToken).ConfigureAwait(false))
+                    {
+                        await _gitCliRunner.ExecuteAsync(
+                            targetRepoPath,
+                            ["fetch", bundleArg, "HEAD"],
+                            timeoutSeconds: HandoffConstants.GitBundleOperationTimeoutSeconds,
+                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         if (wsManifest.HasHostGitBundle || (repoExists && await HasHeadCommitAsync(targetRepoPath, cancellationToken).ConfigureAwait(false)))
@@ -312,7 +324,8 @@ public sealed class HandoffGitWorkspaceEngine
         if (wsManifest.HasCloneGitBundle && File.Exists(cloneBundlePath))
         {
             var cloneExists = Directory.Exists(hostClonePath) &&
-                              await IsGitWorkTreeAsync(hostClonePath, cancellationToken).ConfigureAwait(false);
+                              await IsGitWorkTreeAsync(hostClonePath, cancellationToken).ConfigureAwait(false) &&
+                              await HasAnyRefsOrHeadAsync(hostClonePath, cancellationToken).ConfigureAwait(false);
 
             if (!cloneExists)
             {
@@ -343,11 +356,15 @@ public sealed class HandoffGitWorkspaceEngine
                 }
             }
 
-            var bundleArg = ResolveGitCliArgumentPath(hostClonePath, cloneBundlePath);
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteWithStagedInputFileAsync(
                 hostClonePath,
-                ["fetch", bundleArg, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cloneBundlePath,
+                bundleArg => _gitCliRunner.ExecuteAsync(
+                    hostClonePath,
+                    ["fetch", "--update-head-ok", bundleArg, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
+                    timeoutSeconds: HandoffConstants.GitBundleOperationTimeoutSeconds,
+                    cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
 
             await _gitCliRunner.ExecuteAsync(hostClonePath, ["config", "--local", "core.autocrlf", "false"], cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
@@ -633,17 +650,21 @@ public sealed class HandoffGitWorkspaceEngine
         var stagedPatchPath = Path.Combine(dirtyDir, HandoffConstants.StagedPatchFileName);
         if (File.Exists(stagedPatchPath) && new FileInfo(stagedPatchPath).Length > 0)
         {
-            var arg = ResolveGitCliArgumentPath(targetRepoPath, stagedPatchPath);
-            await _gitCliRunner.ExecuteAsync(targetRepoPath, ["apply", "--index", "--binary", arg], cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            await ExecuteWithStagedInputFileAsync(
+                targetRepoPath,
+                stagedPatchPath,
+                arg => _gitCliRunner.ExecuteAsync(targetRepoPath, ["apply", "--index", "--binary", arg], cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
 
         var unstagedPatchPath = Path.Combine(dirtyDir, HandoffConstants.UnstagedPatchFileName);
         if (File.Exists(unstagedPatchPath) && new FileInfo(unstagedPatchPath).Length > 0)
         {
-            var arg = ResolveGitCliArgumentPath(targetRepoPath, unstagedPatchPath);
-            await _gitCliRunner.ExecuteAsync(targetRepoPath, ["apply", "--binary", arg], cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            await ExecuteWithStagedInputFileAsync(
+                targetRepoPath,
+                unstagedPatchPath,
+                arg => _gitCliRunner.ExecuteAsync(targetRepoPath, ["apply", "--binary", arg], cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
 
         var untrackedDir = Path.Combine(dirtyDir, HandoffConstants.UntrackedDirectoryName);
@@ -889,7 +910,7 @@ public sealed class HandoffGitWorkspaceEngine
         return count;
     }
 
-    private async Task<bool> TryCreateGitBundleAsync(
+    internal async Task<bool> TryCreateGitBundleAsync(
         string repoPath,
         string bundleOutputPath,
         IReadOnlySet<string>? knownCommits,
@@ -901,10 +922,10 @@ public sealed class HandoffGitWorkspaceEngine
             return false;
         }
 
-        var bundleArgs = new List<string> { "bundle", "create", ResolveGitCliArgumentPath(repoPath, bundleOutputPath), "--all" };
+        var trailingBundleArgs = new List<string> { "--all" };
         if (hasHead)
         {
-            bundleArgs.Add("HEAD");
+            trailingBundleArgs.Add("HEAD");
         }
 
         if (knownCommits is { Count: > 0 })
@@ -942,13 +963,31 @@ public sealed class HandoffGitWorkspaceEngine
 
                 foreach (var known in verifiedKnown)
                 {
-                    bundleArgs.Add($"^{known}");
+                    trailingBundleArgs.Add($"^{known}");
                 }
             }
         }
 
-        await _gitCliRunner.ExecuteAsync(repoPath, bundleArgs, timeoutSeconds: 120, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        await ExecuteWithStagedOutputFileAsync(
+            repoPath,
+            bundleOutputPath,
+            bundleArg =>
+            {
+                var bundleArgs = new List<string>(2 + trailingBundleArgs.Count + 1)
+                {
+                    "bundle",
+                    "create",
+                    bundleArg
+                };
+                bundleArgs.AddRange(trailingBundleArgs);
+                return _gitCliRunner.ExecuteAsync(
+                    repoPath,
+                    bundleArgs,
+                    timeoutSeconds: HandoffConstants.GitBundleOperationTimeoutSeconds,
+                    cancellationToken: cancellationToken);
+            },
+            cancellationToken).ConfigureAwait(false);
+
         return File.Exists(bundleOutputPath);
     }
 
@@ -1258,14 +1297,159 @@ public sealed class HandoffGitWorkspaceEngine
         }
     }
 
-    private static string ResolveGitCliArgumentPath(string targetWorkingDir, string hostFilePath)
+    private string ResolveGitCliArgumentPath(string targetWorkingDir, string hostFilePath)
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && WslPathConverter.IsWslPath(targetWorkingDir))
+        if ((IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) &&
+            WslPathConverter.IsWslPath(targetWorkingDir))
         {
             return WslPathConverter.ToWslPath(hostFilePath);
         }
 
         return hostFilePath;
+    }
+
+    internal bool ShouldStageInWsl(string repoPath, string hostFilePath) =>
+        (IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) &&
+        WslPathConverter.IsWslPath(repoPath) &&
+        !WslPathConverter.IsWslPath(hostFilePath);
+
+    internal (string HostStagingPath, string GitCliArgPath) ResolveWslStagingPaths(string repoPath, string hostFilePath)
+    {
+        if (WslStagingPathFactoryOverride is not null)
+        {
+            return WslStagingPathFactoryOverride(repoPath, hostFilePath);
+        }
+
+        string? distro = null;
+        if (WslPathConverter.TryExtractWslUnc(repoPath, out var extractedDistro, out _) &&
+            !string.IsNullOrWhiteSpace(extractedDistro))
+        {
+            distro = extractedDistro;
+        }
+        else
+        {
+            distro = _wslMetadataService.GetDefaultDistributionName();
+        }
+
+        var uncRoot = repoPath.Replace('/', '\\').StartsWith(@"\\wsl$\", StringComparison.OrdinalIgnoreCase)
+            ? @"\\wsl$\"
+            : @"\\wsl.localhost\";
+
+        var fileName = $"{HandoffConstants.WslStagingFilePrefix}{Guid.NewGuid():N}{Path.GetExtension(hostFilePath)}";
+        return (
+            HostStagingPath: $@"{uncRoot}{distro}\tmp\{fileName}",
+            GitCliArgPath: $"{HandoffConstants.WslTempDirectory}/{fileName}");
+    }
+
+    internal async Task ExecuteWithStagedInputFileAsync(
+        string repoPath,
+        string hostInputFilePath,
+        Func<string, Task> action,
+        CancellationToken cancellationToken)
+    {
+        if (!ShouldStageInWsl(repoPath, hostInputFilePath))
+        {
+            await action(ResolveGitCliArgumentPath(repoPath, hostInputFilePath)).ConfigureAwait(false);
+            return;
+        }
+
+        var (hostStagingPath, gitArgPath) = ResolveWslStagingPaths(repoPath, hostInputFilePath);
+        if (WslStagingPathFactoryOverride is not null)
+        {
+            var stagingDir = Path.GetDirectoryName(hostStagingPath);
+            if (!string.IsNullOrWhiteSpace(stagingDir))
+            {
+                Directory.CreateDirectory(stagingDir);
+            }
+        }
+
+        try
+        {
+            await CopyFileAsync(hostInputFilePath, hostStagingPath, cancellationToken).ConfigureAwait(false);
+            await action(gitArgPath).ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDeleteStagingFile(hostStagingPath);
+        }
+    }
+
+    internal async Task ExecuteWithStagedOutputFileAsync(
+        string repoPath,
+        string hostOutputFilePath,
+        Func<string, Task> action,
+        CancellationToken cancellationToken)
+    {
+        if (!ShouldStageInWsl(repoPath, hostOutputFilePath))
+        {
+            await action(ResolveGitCliArgumentPath(repoPath, hostOutputFilePath)).ConfigureAwait(false);
+            return;
+        }
+
+        var (hostStagingPath, gitArgPath) = ResolveWslStagingPaths(repoPath, hostOutputFilePath);
+        if (WslStagingPathFactoryOverride is not null)
+        {
+            var stagingDir = Path.GetDirectoryName(hostStagingPath);
+            if (!string.IsNullOrWhiteSpace(stagingDir))
+            {
+                Directory.CreateDirectory(stagingDir);
+            }
+        }
+
+        try
+        {
+            await action(gitArgPath).ConfigureAwait(false);
+            if (File.Exists(hostStagingPath))
+            {
+                var outDir = Path.GetDirectoryName(hostOutputFilePath);
+                if (!string.IsNullOrWhiteSpace(outDir))
+                {
+                    Directory.CreateDirectory(outDir);
+                }
+
+                await CopyFileAsync(hostStagingPath, hostOutputFilePath, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            TryDeleteStagingFile(hostStagingPath);
+        }
+    }
+
+    private static async Task CopyFileAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken)
+    {
+        await using var sourceStream = new FileStream(
+            sourcePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            HandoffConstants.FileCopyBufferSizeBytes,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var destStream = new FileStream(
+            destinationPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            HandoffConstants.FileCopyBufferSizeBytes,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await sourceStream.CopyToAsync(destStream, HandoffConstants.FileCopyBufferSizeBytes, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private void TryDeleteStagingFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "Best-effort cleanup failed for staged WSL handoff file '{Path}'.", path);
+        }
     }
 
     private static async Task<int> CopyDirectoryValidatedAsync(

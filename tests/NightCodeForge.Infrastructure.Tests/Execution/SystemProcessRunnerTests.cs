@@ -101,6 +101,30 @@ public class SystemProcessRunnerTests
     }
 
     [Fact]
+    public async Task RunAsync_WhenCancelledMidFlight_ThrowsOperationCanceledExceptionAndKillsProcess()
+    {
+        var isWindows = OperatingSystem.IsWindows();
+        var fileName = isWindows ? "powershell.exe" : "sleep";
+        var args = isWindows ? new[] { "-NoProfile", "-Command", "Start-Sleep -Seconds 30" } : new[] { "30" };
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _runner.RunAsync(
+                new ProcessStartSpec
+                {
+                    FileName = fileName,
+                    ArgumentList = args,
+                    TimeoutSeconds = 30
+                },
+                cts.Token));
+
+        sw.Stop();
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"Expected quick cancellation cleanup, took {sw.Elapsed}.");
+    }
+
+    [Fact]
     public async Task RunStreamingAsync_WhenProcessNotFound_YieldsErrorAndExit()
     {
         var chunks = new List<ProcessStreamChunk>();

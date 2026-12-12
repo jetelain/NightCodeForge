@@ -55,4 +55,9 @@ public static class HandoffConstants
     public const string TaildropIncomingDirectoryName = "taildrop-incoming";
     public const string UploadsDirectoryName = "uploads";
     public const string ExportsDirectoryName = "exports";
+
+    public const int GitBundleOperationTimeoutSeconds = 600;
+    public const string WslTempDirectory = "/tmp";
+    public const string WslStagingFilePrefix = "ncf-handoff-";
+    public const int FileCopyBufferSizeBytes = 131_072;
 }
