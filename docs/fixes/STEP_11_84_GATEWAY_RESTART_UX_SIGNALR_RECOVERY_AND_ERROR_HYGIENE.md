@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `H4`, `H12`, `L4`, `L5`, `L7` (Web subset)  
 > *Target Release:* `v0.1.0` (OOBE Readiness)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -61,7 +61,8 @@ Web UI runtime changes, disconnect handling, and core/UI error handling exhibit 
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit, Component & Guardrail Tests (`NightCodeForge.Core.Tests`, `NightCodeForge.Web.Tests`):**
-   - `H4`: bUnit test verifying `OllamaRouterGatewayCard` flags restart-required and enables **Restart Now** (only when `IsSupervisedByLauncher == true`, showing manual guidance when standalone) when `Endpoint`, `DefaultModelId`, `OrganizationId`, or `SyncRecommendedModelsAsync` changes without changing `ProviderType`; verify `HostConfigurationSources` preserves `UserConfigLoadStatus.Absent`.
-   - `H12`: Verify `ActiveOperationsHero` disables Resume in Standby; verify `Home` and `Ideation` render a gateway/API-key warning banner when offline/unconfigured (including `OpenAiCompatible` missing key / empty allowlist); verify `layout.css` styles `.components-reconnect-rejected` and enables `pointer-events: auto` on failed/rejected states.
-   - `L4`/`L5`/`L7`: Verify zero bare `catch` blocks in targeted files, `OperationsControlService.InitializeAsync()` runs before `StartupRecoveryService` without blocking, single write on Gateway save, and no `Failed to determine the https port for redirect` warning on default HTTP launch.
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] `H4`: bUnit test verifying `OllamaRouterGatewayCard` flags restart-required and enables **Restart Now** (only when `IsSupervisedByLauncher == true`, showing manual guidance when standalone) when `Endpoint`, `DefaultModelId`, `OrganizationId`, or `SyncRecommendedModelsAsync` changes without changing `ProviderType`; verify `HostConfigurationSources` preserves `UserConfigLoadStatus.Absent`.
+   - [x] `H12`: Verify `ActiveOperationsHero` disables Resume in Standby; verify `Home` and `Ideation` render a gateway/API-key warning banner when offline/unconfigured (including `OpenAiCompatible` missing key / empty allowlist); verify `layout.css` styles `.components-reconnect-rejected` and enables `pointer-events: auto` on failed/rejected states.
+   - [x] `L4`/`L5`/`L7`: Verify zero bare `catch` blocks in targeted files, `OperationsControlService.InitializeAsync()` runs before `StartupRecoveryService` without blocking, single write on Gateway save, and no `Failed to determine the https port for redirect` warning on default HTTP launch.
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

@@ -24,6 +24,11 @@ public interface IOperationsControlService
     string? LastReclaimError { get; }
 
     /// <summary>
+    /// Hydrates operations pause state from persistent storage and enforces Standby pause invariants at startup.
+    /// </summary>
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Suspends background operations, checkpointing in-flight tasks and unloading GPU VRAM.
     /// </summary>
     Task<bool> PauseOperationsAsync(string reason = "User initiated pause (Gamer / Dedicated Workload Mode)", CancellationToken cancellationToken = default);

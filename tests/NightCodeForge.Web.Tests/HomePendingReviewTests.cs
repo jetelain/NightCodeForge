@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
@@ -157,6 +158,8 @@ public class HomePendingReviewTests : BunitContext
         Services.AddSingleton(workerState);
         Services.AddSingleton(new OperationsTelemetryUiService(hubConnection, telemetryServiceMock.Object));
         Services.AddSingleton(TestServices.CreateOperationsControlService());
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        Services.AddSingleton(TestServices.CreateGatewayReadinessUiService());
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(NullLogger<Home>.Instance);

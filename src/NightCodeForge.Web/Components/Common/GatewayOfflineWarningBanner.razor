@@ -1,0 +1,61 @@
+@namespace NightCodeForge.Web.Components.Common
+@implements IDisposable
+@inject IGatewayReadinessUiService GatewayReadiness
+@inject ILogger<GatewayOfflineWarningBanner> Logger
+
+@if (_warning is not null)
+{
+    <div id="gateway-offline-warning-banner" class="alert alert-warning gw-offline-banner" role="alert">
+        <div class="gw-offline-banner-left">
+            <span class="gw-offline-banner-icon" aria-hidden="true">⚠️</span>
+            <div>
+                <strong class="gw-offline-banner-title">@_warning.Title</strong>
+                <div class="gw-offline-banner-desc">@_warning.Message</div>
+            </div>
+        </div>
+        <a id="gateway-offline-settings-link"
+           href="@_warning.ActionHref"
+           class="forge-btn forge-btn-warning forge-btn-sm gw-offline-banner-link">
+            @_warning.ActionLabel
+        </a>
+    </div>
+}
+
+@code {
+    private GatewayReadinessWarning? _warning;
+    private CancellationTokenSource? _cts;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        try
+        {
+            var result = await GatewayReadiness.CheckReadinessAsync(token);
+            if (!_disposed)
+            {
+                _warning = result;
+            }
+        }
+        catch (OperationCanceledException) when (_disposed || token.IsCancellationRequested)
+        {
+            // Navigation or component disposal canceled the readiness check.
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to evaluate gateway readiness banner.");
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        if (_cts is not null)
+        {
+            _cts.Cancel();
+            _cts.Dispose();
+            _cts = null;
+        }
+    }
+}

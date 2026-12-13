@@ -22,8 +22,20 @@
     }
 
     <div id="components-reconnect-modal" role="status" aria-live="polite" data-nosnippet>
-        <span class="reconnect-banner-spinner" aria-hidden="true"></span>
-        <span>Reconnecting to Forge...</span>
+        <div class="reconnect-state-attempting">
+            <span class="reconnect-banner-spinner" aria-hidden="true"></span>
+            <span>Reconnecting to Forge...</span>
+        </div>
+        <div class="reconnect-state-failed">
+            <span class="reconnect-banner-icon" aria-hidden="true">⚠️</span>
+            <span>Connection to Forge lost.</span>
+            <button type="button"
+                    id="reconnect-reload-btn"
+                    class="forge-btn forge-btn-warning forge-btn-xs reconnect-reload-btn"
+                    onclick="window.location.reload()">
+                🔄 Reload Page
+            </button>
+        </div>
     </div>
 
     <main class="forge-main-content">

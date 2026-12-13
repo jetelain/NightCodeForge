@@ -95,6 +95,8 @@
         </div>
     </div>
 
+    <GatewayOfflineWarningBanner />
+
     @if (_showTranscriptModal)
     {
         <div class="transcript-modal-overlay" @onclick="() => _showTranscriptModal = false">

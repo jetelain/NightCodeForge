@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 
 namespace NightCodeForge.Agents.Mcp;
 
@@ -32,6 +33,13 @@ public interface IMcpClientManager
 
 public class McpClientManager : IMcpClientManager
 {
+    private readonly ILogger<McpClientManager> _logger;
+
+    public McpClientManager(ILogger<McpClientManager> logger)
+    {
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
     public async Task<IReadOnlyDictionary<string, McpServerDefinition>> GetConfiguredServersAsync(string workspaceRoot, CancellationToken cancellationToken = default)
     {
         var candidates = new[]
@@ -54,9 +62,9 @@ public class McpClientManager : IMcpClientManager
                         return config.McpServers;
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
                 {
-                    // Ignore parse error and proceed
+                    _logger.LogWarning(ex, "Failed to load MCP configuration from '{ConfigPath}'; ignoring and checking remaining candidates.", path);
                 }
             }
         }

@@ -5,6 +5,7 @@
 @using NightCodeForge.Web.Services
 @inject OperationsTelemetryUiService TelemetryUi
 @inject NightCodeForge.Core.Interfaces.IOperationsControlService OperationsControl
+@inject NightCodeForge.Core.Handoff.IInstanceOwnershipStore OwnershipStore
 @inject NightCodeForge.Core.Interfaces.ILlmGatewayService GatewayService
 @inject ToastService ToastService
 @inject Microsoft.Extensions.Logging.ILogger<ActiveOperationsHero> Logger
@@ -41,8 +42,16 @@
                         }
                     </div>
                 </div>
-                <button type="button" class="forge-btn forge-btn-warning forge-btn-sm hero-alert-btn" id="btn-hero-resume-operations" @onclick="ResumeOperationsAsync">
-                    ▶️ Resume Operations
+                @{
+                    var isStandby = OwnershipStore.IsStandby;
+                }
+                <button type="button"
+                        class="forge-btn forge-btn-warning forge-btn-sm hero-alert-btn"
+                        id="btn-hero-resume-operations"
+                        disabled="@isStandby"
+                        title="@(isStandby ? "Instance is in Standby mode. Import a return bundle or reclaim ownership before resuming." : "Resume global operations")"
+                        @onclick="ResumeOperationsAsync">
+                    @(isStandby ? "🧳 Standby (Locked)" : "▶️ Resume Operations")
                 </button>
             </div>
         </div>
@@ -68,7 +77,12 @@
                         </p>
                     </div>
                 </div>
-                <button type="button" class="forge-btn forge-btn-warning forge-btn-sm hero-alert-btn" id="btn-hero-retry-deferred" @onclick="ResumeOperationsAsync">
+                <button type="button"
+                        class="forge-btn forge-btn-warning forge-btn-sm hero-alert-btn"
+                        id="btn-hero-retry-deferred"
+                        disabled="@OwnershipStore.IsStandby"
+                        title="@(OwnershipStore.IsStandby ? "Instance is in Standby mode. Import a return bundle or reclaim ownership before resuming." : "Retry dispatching deferred tasks")"
+                        @onclick="ResumeOperationsAsync">
                     🔄 Retry Dispatch (@_deferredTaskCount)
                 </button>
             </div>
@@ -308,8 +322,22 @@
     {
         TelemetryUi.OnChange += HandleChange;
         OperationsControl.OnOperationsStateChanged += HandleOperationsChanged;
+        OwnershipStore.OwnershipChanged += HandleOwnershipChanged;
         StartLiveTimer();
         await RefreshDeferredCountAsync();
+    }
+
+    private void HandleOwnershipChanged(NightCodeForge.Core.Handoff.InstanceOwnershipRecord record)
+    {
+        if (_isDisposed) return;
+        try
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected if component was disposed immediately before event handling
+        }
     }
 
     private async void HandleOperationsChanged(bool isPaused)
@@ -325,14 +353,28 @@
         {
             _deferredTaskCount = await OperationsControl.GetDeferredTaskCountAsync();
         }
-        catch
+        catch (OperationCanceledException)
         {
-            // Best effort state hydration
+            // Expected on cancellation or disposal
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected if scope is disposed during teardown
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to refresh deferred task count in ActiveOperationsHero.");
         }
     }
 
     private async Task ResumeOperationsAsync()
     {
+        if (OwnershipStore.IsStandby)
+        {
+            ToastService.Show("Instance in Standby", "Import a return bundle or reclaim ownership before resuming operations.", ToastLevel.Warning);
+            return;
+        }
+
         try
         {
             await OperationsControl.ResumeOperationsAsync();
@@ -398,6 +440,7 @@
         _isDisposed = true;
         TelemetryUi.OnChange -= HandleChange;
         OperationsControl.OnOperationsStateChanged -= HandleOperationsChanged;
+        OwnershipStore.OwnershipChanged -= HandleOwnershipChanged;
         if (_timerCts != null)
         {
             _timerCts.Cancel();

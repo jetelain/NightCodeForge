@@ -62,10 +62,12 @@ public class OpenAiAllowedModel
 /// </summary>
 public class OpenAiCompatibleOptions
 {
+    public const string DefaultEndpoint = "https://api.openai.com/v1";
+
     /// <summary>
     /// Base URL of the OpenAI-compatible API (e.g. "http://localhost:1234/v1", "https://openrouter.ai/api/v1", "https://api.openai.com/v1").
     /// </summary>
-    public string Endpoint { get; set; } = "https://api.openai.com/v1";
+    public string Endpoint { get; set; } = DefaultEndpoint;
 
     /// <summary>
     /// Optional organization identifier for multi-tenant OpenAI accounts.

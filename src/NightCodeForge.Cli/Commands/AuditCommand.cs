@@ -331,14 +331,24 @@ public class AuditCommand
         var unmockedNetworkRegex = new Regex(@"(?:new\s+HttpClient\s*\(\)|new\s+TcpClient\s*\(\)|https?://(?!localhost|127\.0\.0\.1|example\.com)[a-zA-Z0-9\-\.]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         var findings = new List<string>();
+        var accessIssues = new List<string>();
 
         try
         {
-            ScanDirectory(targetDir, targetDir, sourceExtensions, ignoredDirs, machinePathRegex, unmockedNetworkRegex, findings);
+            ScanDirectory(targetDir, targetDir, sourceExtensions, ignoredDirs, machinePathRegex, unmockedNetworkRegex, findings, accessIssues);
         }
         catch (Exception ex)
         {
             details.Add($"Heuristic scan encountered access issue: {ex.Message}");
+        }
+
+        if (accessIssues.Count > 0)
+        {
+            details.Add($"Skipped {accessIssues.Count} unreadable file(s) during isolation scan:");
+            foreach (var issue in accessIssues.Take(5))
+            {
+                details.Add($"  - {issue}");
+            }
         }
 
         if (findings.Count > 0)
@@ -366,7 +376,8 @@ public class AuditCommand
         HashSet<string> ignoredDirs,
         Regex machinePathRegex,
         Regex unmockedNetworkRegex,
-        List<string> findings)
+        List<string> findings,
+        List<string> accessIssues)
     {
         foreach (var file in Directory.EnumerateFiles(currentDir))
         {
@@ -438,9 +449,9 @@ public class AuditCommand
                     }
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {
-                // Skip unreadable files
+                accessIssues.Add($"{relativePath}: {ex.Message}");
             }
         }
 
@@ -449,8 +460,9 @@ public class AuditCommand
         {
             subDirs = Directory.EnumerateDirectories(currentDir);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
+            accessIssues.Add($"{Path.GetRelativePath(rootDir, currentDir)}: {ex.Message}");
             return;
         }
 
@@ -459,7 +471,7 @@ public class AuditCommand
             var dirName = Path.GetFileName(subDir);
             if (ignoredDirs.Contains(dirName) || dirName.StartsWith('.')) continue;
 
-            ScanDirectory(rootDir, subDir, extensions, ignoredDirs, machinePathRegex, unmockedNetworkRegex, findings);
+            ScanDirectory(rootDir, subDir, extensions, ignoredDirs, machinePathRegex, unmockedNetworkRegex, findings, accessIssues);
         }
     }
 

@@ -2,6 +2,7 @@ using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
@@ -75,6 +76,7 @@ public class MonitoringPageTests : BunitContext
         Services.AddSingleton(_uiService);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton<IOperationsControlService>(_mockOperationsControlService.Object);
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
     }
 
     [Fact]

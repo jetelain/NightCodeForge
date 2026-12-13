@@ -493,3 +493,43 @@
     padding: 1.15rem 1.25rem;
     color: var(--text-muted);
 }
+
+.gw-restart-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 1rem 1.25rem;
+    margin-bottom: 1.5rem;
+}
+
+.gw-restart-banner-content {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    flex: 1 1 280px;
+}
+
+.gw-restart-banner-title {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+    margin-bottom: 0.2rem;
+}
+
+.gw-restart-banner-desc {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.gw-restart-now-btn {
+    white-space: nowrap;
+}
+
+.gw-manual-restart-text {
+    font-size: 0.82rem;
+    color: var(--text-amber-soft);
+    font-weight: 600;
+}

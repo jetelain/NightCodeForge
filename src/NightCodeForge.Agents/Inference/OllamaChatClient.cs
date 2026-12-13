@@ -200,9 +200,9 @@ public class OllamaChatClient : IChatClient
             {
                 chunk = JsonSerializer.Deserialize<OllamaStreamChunk>(line);
             }
-            catch
+            catch (JsonException ex)
             {
-                // ignore malformed chunk
+                _logger.LogWarning(ex, "Ignoring malformed Ollama streaming chunk for model {Model}.", model);
             }
 
             if (chunk == null) continue;

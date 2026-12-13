@@ -15,6 +15,7 @@
 @inject ILlmConfigurationWriter ConfigurationWriter
 @inject IOptions<LlmProviderOptions> LlmOptions
 @inject IApiKeySettingsUiService ApiKeySettingsUi
+@inject IHandoffHostRestartService HostRestartService
 @inject ToastService ToastService
 @inject ILogger<OllamaRouterGatewayCard> Logger
 
@@ -96,7 +97,7 @@
                     ⚠️ Restart required after saving to activate @_selectedProvider
                 </span>
             }
-            else if (_maxConcurrentTasks != _initialMaxConcurrentTasks)
+            else if (HasPendingRestartRequiringChanges())
             {
                 <span class="forge-badge badge-amber gw-restart-badge">
                     ⚠️ Restart required after saving changes
@@ -104,6 +105,37 @@
             }
         </div>
     </div>
+
+    @if (_restartRequiredAfterSave)
+    {
+        <div id="gw-restart-required-banner" class="alert alert-warning gw-restart-banner" role="alert">
+            <div class="gw-restart-banner-content">
+                <span aria-hidden="true">🔄</span>
+                <div>
+                    <div class="gw-restart-banner-title">Restart Required to Apply Gateway Changes</div>
+                    <div class="gw-restart-banner-desc">
+                        Updated LLM gateway settings were saved to <code>config/config.json</code>. Active chat clients and background workers continue using startup settings until NightCodeForge restarts.
+                    </div>
+                </div>
+            </div>
+            @if (HostRestartService.IsSupervisedByLauncher)
+            {
+                <button type="button"
+                        id="btn-gw-restart-now"
+                        class="forge-btn forge-btn-warning forge-btn-sm gw-restart-now-btn"
+                        @onclick="RestartNow"
+                        disabled="@_isRestarting">
+                    @(_isRestarting ? "Restarting..." : "🔄 Restart Now")
+                </button>
+            }
+            else
+            {
+                <span id="gw-manual-restart-guidance" class="gw-manual-restart-text">
+                    Running standalone (unsupervised). Stop and restart NightCodeForge manually to apply changes.
+                </span>
+            }
+        </div>
+    }
 
     <!-- Provider Content Section -->
     @if (_selectedProvider == LlmProviderType.OpenAiCompatible)
@@ -578,7 +610,7 @@
 
     private LlmProviderType _selectedProvider;
     private string _ollamaEndpoint = LlmProviderOptions.DefaultEndpoint;
-    private string _openAiEndpoint = "https://api.openai.com/v1";
+    private string _openAiEndpoint = OpenAiCompatibleOptions.DefaultEndpoint;
     private string _openAiApiKeyInput = string.Empty;
     private ApiKeyCredentialBadgeViewModel? _openAiCredentialStatus;
     private string _openAiOrgId = "";
@@ -587,7 +619,11 @@
     private string _coderModelId = "";
     private string _architectModelId = "";
     private int _maxConcurrentTasks = 1;
-    private int _initialMaxConcurrentTasks = 1;
+    private int _contextWindowTokens = LlmProviderOptions.DefaultContextWindowTokens;
+    private GatewayRuntimeConfigSnapshot? _startupSnapshot;
+    private GatewayRuntimeConfigSnapshot? _savedSnapshot;
+    private bool _restartRequiredAfterSave;
+    private bool _isRestarting;
 
     private bool _isLoading;
     private bool _isReclaiming;
@@ -634,15 +670,17 @@
         var opts = LlmOptions.Value;
         _selectedProvider = opts.ProviderType;
         _maxConcurrentTasks = Math.Clamp(opts.MaxConcurrentInferenceTasks, LlmProviderOptions.MinConcurrentInferenceTasks, LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
-        _initialMaxConcurrentTasks = _maxConcurrentTasks;
+        _contextWindowTokens = opts.ContextWindowTokens;
         _ollamaEndpoint = !string.IsNullOrWhiteSpace(opts.Endpoint) ? opts.Endpoint : LlmProviderOptions.DefaultEndpoint;
-        _openAiEndpoint = !string.IsNullOrWhiteSpace(opts.OpenAiCompatible?.Endpoint) ? opts.OpenAiCompatible.Endpoint : "https://api.openai.com/v1";
+        _openAiEndpoint = !string.IsNullOrWhiteSpace(opts.OpenAiCompatible?.Endpoint) ? opts.OpenAiCompatible.Endpoint : OpenAiCompatibleOptions.DefaultEndpoint;
         _openAiApiKeyInput = string.Empty;
         _openAiOrgId = opts.OpenAiCompatible?.OrganizationId ?? "";
         _defaultModelId = opts.DefaultModelId ?? "";
         _coderModelId = opts.CoderModelId ?? "";
         _architectModelId = opts.ArchitectModelId ?? "";
         _differentiateRoles = !string.IsNullOrWhiteSpace(_coderModelId) || !string.IsNullOrWhiteSpace(_architectModelId);
+        _startupSnapshot = GatewayRuntimeConfigSnapshot.FromStartupOptions(opts, GatewayService.ProviderType);
+        _savedSnapshot = _startupSnapshot;
 
         if (_selectedProvider == LlmProviderType.OpenAiCompatible)
         {
@@ -889,15 +927,30 @@
             _architectModelId = mapped.ArchitectModelId ?? string.Empty;
             _coderModelId = mapped.CoderModelId ?? string.Empty;
             _differentiateRoles = mapped.ShouldDifferentiateRoles;
+            _contextWindowTokens = mapped.ContextWindowTokens;
             if (endpointOverride is not null)
             {
                 _ollamaEndpoint = endpointOverride;
             }
 
-            ToastService.Show(
-                "Recommended Models Synced",
-                OllamaRouterGatewayUiHelper.FormatSyncedModelsSummary(mapped),
-                ToastLevel.Success);
+            _savedSnapshot = (_savedSnapshot ?? _startupSnapshot)?.WithSyncedRouterRecommendations(mapped, endpointOverride);
+            var requiresRestart = OllamaRouterGatewayUiHelper.HasRuntimeRestartChanges(_startupSnapshot, _savedSnapshot);
+            _restartRequiredAfterSave = requiresRestart;
+            var summary = OllamaRouterGatewayUiHelper.FormatSyncedModelsSummary(mapped);
+            if (requiresRestart)
+            {
+                ToastService.Show(
+                    "Recommended Models Synced",
+                    $"{summary} Restart NightCodeForge to apply these changes.",
+                    ToastLevel.Warning);
+            }
+            else
+            {
+                ToastService.Show(
+                    "Recommended Models Synced",
+                    summary,
+                    ToastLevel.Success);
+            }
         }
         catch (Exception ex)
         {
@@ -1167,8 +1220,6 @@
 
             if (_selectedProvider == LlmProviderType.OpenAiCompatible)
             {
-                await ConfigurationWriter.SaveAllowedModelsAsync(_allowedModels);
-
                 if (OllamaRouterGatewayUiHelper.MatchesActiveOpenAiEndpoint(
                         GatewayService.ProviderType,
                         LlmOptions.Value.EffectiveEndpoint,
@@ -1178,13 +1229,18 @@
                 }
             }
 
+            var currentDraft = BuildCurrentDraftSnapshot();
+            _savedSnapshot = (_savedSnapshot ?? _startupSnapshot)?.WithSavedFormSettings(currentDraft) ?? currentDraft;
+            var requiresRestart = OllamaRouterGatewayUiHelper.HasRuntimeRestartChanges(_startupSnapshot, _savedSnapshot);
+            _restartRequiredAfterSave = requiresRestart;
+
             if (_selectedProvider != GatewayService.ProviderType)
             {
-                ToastService.Show("Settings Saved", "LLM settings saved to config/config.json. Please restart NightCodeForge to activate the new provider.", ToastLevel.Warning);
+                ToastService.Show("Settings Saved — Restart Required", "LLM settings saved to config/config.json. Restart NightCodeForge to activate the new provider.", ToastLevel.Warning);
             }
-            else if (_maxConcurrentTasks != _initialMaxConcurrentTasks)
+            else if (requiresRestart)
             {
-                ToastService.Show("Settings Saved", "LLM settings saved to config/config.json. Please restart NightCodeForge to activate changes.", ToastLevel.Warning);
+                ToastService.Show("Settings Saved — Restart Required", "LLM settings saved to config/config.json. Restart NightCodeForge to apply the updated gateway configuration.", ToastLevel.Warning);
             }
             else
             {
@@ -1199,6 +1255,35 @@
         {
             _isSaving = false;
         }
+    }
+
+    private bool HasPendingRestartRequiringChanges() =>
+        OllamaRouterGatewayUiHelper.HasRuntimeRestartChanges(_startupSnapshot, BuildCurrentDraftSnapshot());
+
+    private GatewayRuntimeConfigSnapshot BuildCurrentDraftSnapshot() =>
+        GatewayRuntimeConfigSnapshot.FromDraft(
+            selectedProvider: _selectedProvider,
+            maxConcurrentTasks: _maxConcurrentTasks,
+            ollamaEndpoint: _ollamaEndpoint,
+            openAiEndpoint: _openAiEndpoint,
+            openAiOrganizationId: _openAiOrgId,
+            defaultModelId: _defaultModelId,
+            differentiateRoles: _differentiateRoles,
+            coderModelId: _coderModelId,
+            architectModelId: _architectModelId,
+            contextWindowTokens: _contextWindowTokens,
+            allowedModels: _allowedModels);
+
+    private void RestartNow()
+    {
+        if (_isRestarting || !HostRestartService.IsSupervisedByLauncher)
+        {
+            return;
+        }
+
+        _isRestarting = true;
+        ToastService.Show("Restarting NightCodeForge", "Restarting host to apply updated LLM gateway settings...", ToastLevel.Info);
+        HostRestartService.RequestRestartSwap();
     }
 
     private void TrySyncAllowlistCacheForActiveEndpoint(

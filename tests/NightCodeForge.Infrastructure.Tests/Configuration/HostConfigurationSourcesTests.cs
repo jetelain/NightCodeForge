@@ -1,6 +1,7 @@
 namespace NightCodeForge.Infrastructure.Tests.Configuration;
 
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using NightCodeForge.Infrastructure.Configuration;
@@ -47,8 +48,78 @@ public class HostConfigurationSourcesTests : IDisposable
         Assert.Equal(UserConfigLoadStatus.Absent, status);
 
         var config = builder.Build();
+        using var configLifetime = config as IDisposable;
         Assert.Equal("http://factory-default:11434", config["LlmProvider:Endpoint"]);
         Assert.Equal("factory-model", config["LlmProvider:ModelId"]);
+    }
+
+    [Fact]
+    public async Task AddUserConfiguration_WhenAbsentAtStartup_AndCreatedLaterWithReloadOnChange_ReloadsNewValues()
+    {
+        var builder = new ConfigurationBuilder();
+        builder.SetBasePath(_tempDirectory);
+        builder.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LlmProvider:Endpoint"] = "http://factory-default:11434"
+        });
+
+        var status = HostConfigurationSources.AddUserConfiguration(builder, _tempDirectory, environment: null, logger: null);
+        Assert.Equal(UserConfigLoadStatus.Absent, status);
+
+        var config = builder.Build();
+        using var configLifetime = config as IDisposable;
+        Assert.Equal("http://factory-default:11434", config["LlmProvider:Endpoint"]);
+
+        var reloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = ChangeToken.OnChange(config.GetReloadToken, () =>
+        {
+            if (string.Equals(config["LlmProvider:Endpoint"], "http://created-later:11434", StringComparison.Ordinal))
+            {
+                reloaded.TrySetResult();
+            }
+        });
+
+        var configDir = Path.Combine(_tempDirectory, "config");
+        Directory.CreateDirectory(configDir);
+        var configFile = Path.Combine(configDir, "config.json");
+        await WriteAtomicallyAsync(configFile, """{ "LlmProvider": { "Endpoint": "http://created-later:11434" } }""");
+
+        await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("http://created-later:11434", config["LlmProvider:Endpoint"]);
+    }
+
+    [Fact]
+    public void AddUserConfiguration_WhenAbsentAtStartup_WithReloadOnChangeFalse_RegistersOptionalSourceWithoutReloading()
+    {
+        var builder = new ConfigurationBuilder();
+        builder.SetBasePath(_tempDirectory);
+
+        var status = HostConfigurationSources.AddUserConfiguration(
+            builder,
+            _tempDirectory,
+            environment: null,
+            logger: null,
+            reloadOnChange: false);
+
+        Assert.Equal(UserConfigLoadStatus.Absent, status);
+        var source = Assert.Single(builder.Sources.OfType<JsonConfigurationSource>());
+        Assert.True(source.Optional);
+        Assert.False(source.ReloadOnChange);
+    }
+
+    [Fact]
+    public void AddUserConfiguration_WhenAbsentAtStartup_CalledTwice_DoesNotDuplicateSourceAndReturnsAbsent()
+    {
+        var builder = new ConfigurationBuilder();
+        builder.SetBasePath(_tempDirectory);
+
+        var status1 = HostConfigurationSources.AddUserConfiguration(builder, _tempDirectory, environment: null, logger: null, reloadOnChange: false);
+        var initialCount = builder.Sources.Count;
+        var status2 = HostConfigurationSources.AddUserConfiguration(builder, _tempDirectory, environment: null, logger: null, reloadOnChange: false);
+
+        Assert.Equal(UserConfigLoadStatus.Absent, status1);
+        Assert.Equal(UserConfigLoadStatus.Absent, status2);
+        Assert.Equal(initialCount, builder.Sources.Count);
     }
 
     [Fact]
@@ -113,6 +184,7 @@ public class HostConfigurationSourcesTests : IDisposable
 
         // Fail-open: builder.Build() must not throw and factory defaults must remain in effect
         var config = builder.Build();
+        using var configLifetime = config as IDisposable;
         Assert.Equal("http://factory-default:11434", config["LlmProvider:Endpoint"]);
         Assert.Equal("factory-model", config["LlmProvider:ModelId"]);
     }

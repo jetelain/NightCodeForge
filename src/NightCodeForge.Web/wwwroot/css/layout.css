@@ -452,8 +452,42 @@
 #components-reconnect-modal.components-reconnect-show,
 #components-reconnect-modal.components-reconnect-retrying,
 #components-reconnect-modal.components-reconnect-failed,
+#components-reconnect-modal.components-reconnect-rejected,
 #components-reconnect-modal.components-reconnect-paused {
     display: inline-flex;
+}
+
+#components-reconnect-modal.components-reconnect-failed,
+#components-reconnect-modal.components-reconnect-rejected {
+    pointer-events: auto;
+    border-color: var(--border-crimson);
+    color: var(--text-primary);
+}
+
+#components-reconnect-modal .reconnect-state-attempting,
+#components-reconnect-modal .reconnect-state-failed {
+    display: none;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+#components-reconnect-modal.components-reconnect-show .reconnect-state-attempting,
+#components-reconnect-modal.components-reconnect-retrying .reconnect-state-attempting,
+#components-reconnect-modal.components-reconnect-paused .reconnect-state-attempting {
+    display: inline-flex;
+}
+
+#components-reconnect-modal.components-reconnect-failed .reconnect-state-failed,
+#components-reconnect-modal.components-reconnect-rejected .reconnect-state-failed {
+    display: inline-flex;
+}
+
+.reconnect-banner-icon {
+    line-height: 1;
+}
+
+.reconnect-reload-btn {
+    white-space: nowrap;
 }
 
 .reconnect-banner-spinner {

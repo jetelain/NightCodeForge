@@ -2408,6 +2408,8 @@ public class IdeationConversationCoordinatorTests
         public string? LastReclaimError => null;
         public event Action<bool>? OnOperationsStateChanged;
 
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
         public void SetPaused(bool paused)
         {
             IsPaused = paused;
@@ -3182,6 +3184,7 @@ public class IdeationConversationCoordinatorTests
                 allowlistCache.Object,
                 new OpenAiDefaultModelSelector(),
                 sessionStore,
+                Mock.Of<IApiKeySecretStore>(),
                 NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
         }
         else

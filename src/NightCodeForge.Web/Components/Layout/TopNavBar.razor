@@ -343,9 +343,17 @@
         {
             _deferredTaskCount = await OperationsControl.GetDeferredTaskCountAsync();
         }
-        catch
+        catch (OperationCanceledException)
         {
-            // Best-effort state hydration
+            // Expected on cancellation or disposal
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected if scope is disposed during teardown
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to refresh deferred task count in TopNavBar.");
         }
     }
 

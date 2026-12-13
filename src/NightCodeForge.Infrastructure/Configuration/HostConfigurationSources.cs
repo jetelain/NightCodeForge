@@ -12,8 +12,9 @@ using Microsoft.Extensions.Logging;
 public enum UserConfigLoadStatus
 {
     /// <summary>
-    /// The user configuration file does not exist. This is a valid, silent state:
-    /// factory defaults from <c>appsettings.json</c> are in effect and no provider is registered.
+    /// The user configuration file does not exist at startup. This is a valid, silent state:
+    /// factory defaults from <c>appsettings.json</c> are in effect, and an optional provider
+    /// is still registered (honoring <c>reloadOnChange</c>) so creating the file later triggers reload.
     /// </summary>
     Absent = 0,
 
@@ -123,16 +124,28 @@ public static class HostConfigurationSources
 
         var fullPath = GetFullPath(contentRootPath);
 
-        // Absent user file: valid, silent state. Never register a provider for a missing file.
+        // Idempotency: a source for the same relative path (case-insensitive) was already registered.
+        var alreadyRegistered = configuration.Sources.Any(s =>
+            s is JsonConfigurationSource { Path: var p } &&
+            string.Equals(p, UserConfigRelativePath, StringComparison.OrdinalIgnoreCase));
+
+        // Absent user file: valid, silent state. Still register an optional source so hot-reload
+        // activates if config/config.json is created at runtime while respecting reloadOnChange.
         if (!File.Exists(fullPath))
         {
+            if (!alreadyRegistered)
+            {
+                AddOrInsertAfterAppsettingsAnchor(
+                    configuration,
+                    CreateResilientSource(fullPath, logger, loggerAccessor, reloadOnChange),
+                    environment);
+            }
+
             logger?.LogInformation(AbsentMessageTemplate, fullPath);
             return UserConfigLoadStatus.Absent;
         }
 
-        // Idempotency: a source for the same relative path (case-insensitive) was already registered.
-        if (configuration.Sources.Any(s => s is JsonConfigurationSource { Path: var p } &&
-            string.Equals(p, UserConfigRelativePath, StringComparison.OrdinalIgnoreCase)))
+        if (alreadyRegistered)
         {
             return UserConfigLoadStatus.Loaded;
         }
@@ -148,10 +161,23 @@ public static class HostConfigurationSources
         // AddJsonFile("appsettings.json", ...): in a Web host the base path is the content root,
         // so the provider resolves "config/config.json" next to the executable. (Unit tests
         // must therefore SetBasePath to their isolated content root, as Web hosts do.)
-        var source = new ResilientJsonConfigurationSource
+        var source = CreateResilientSource(fullPath, logger, loggerAccessor, reloadOnChange);
+        AddOrInsertAfterAppsettingsAnchor(configuration, source, environment);
+
+        logger?.LogInformation(LoadedMessageTemplate, fullPath);
+        return UserConfigLoadStatus.Loaded;
+    }
+
+    private static ResilientJsonConfigurationSource CreateResilientSource(
+        string fullPath,
+        ILogger? logger,
+        Func<ILogger?>? loggerAccessor,
+        bool reloadOnChange)
+    {
+        return new ResilientJsonConfigurationSource
         {
             Path = UserConfigRelativePath,
-            Optional = false,
+            Optional = true,
             ReloadOnChange = reloadOnChange,
             // An invalid hot edit must not crash the process, and must keep the previous valid
             // settings in memory while logging the error prominently.
@@ -163,10 +189,6 @@ public static class HostConfigurationSources
                 ReportFailure(ReloadFailedMessageTemplate, fullPath, logger, loggerAccessor, context.Exception);
             }
         };
-        AddOrInsertAfterAppsettingsAnchor(configuration, source, environment);
-
-        logger?.LogInformation(LoadedMessageTemplate, fullPath);
-        return UserConfigLoadStatus.Loaded;
     }
 
     /// <summary>

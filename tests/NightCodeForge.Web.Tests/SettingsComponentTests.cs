@@ -53,6 +53,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
     private readonly OpenAiModelAllowlistCache _allowlistCache;
     private readonly Dictionary<string, string?> _fakeEnvVars = new(StringComparer.Ordinal);
     private readonly ApiKeySettingsUiService _apiKeyUiService;
+    private readonly Mock<IHandoffHostRestartService> _hostRestartServiceMock;
 
     public SettingsComponentTests()
     {
@@ -92,6 +93,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         _apiKeyUiService = new ApiKeySettingsUiService(
             _secretStore,
             name => _fakeEnvVars.TryGetValue(name, out var val) ? val : null);
+        _hostRestartServiceMock = new Mock<IHandoffHostRestartService>();
 
         _tailscaleOptionsMonitor.SetupGet(m => m.CurrentValue).Returns(new TailscaleOptions());
         _tailscaleServeService.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
@@ -139,6 +141,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<IOptionsMonitor<TailscaleOptions>>(_tailscaleOptionsMonitor.Object);
         Services.AddSingleton<IApiKeySecretStore>(_secretStore);
         Services.AddSingleton<IApiKeySettingsUiService>(_apiKeyUiService);
+        Services.AddSingleton<IHandoffHostRestartService>(_hostRestartServiceMock.Object);
         Services.AddSingleton<ISecuritySettingsService, InMemorySecuritySettingsService>();
 
         var mockNotificationService = new Mock<IWebNotificationService>();
@@ -484,7 +487,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
         saveBtn.Click();
 
         Assert.True(_configWriter.SaveProviderCalled);
-        Assert.True(_configWriter.SaveAllowedModelsCalled);
+        Assert.Equal(1, _configWriter.SaveProviderCallCount);
+        Assert.False(_configWriter.SaveAllowedModelsCalled);
         Assert.Equal(LlmProviderType.OpenAiCompatible, _configWriter.LastSavedOptions.ProviderType);
     }
 
@@ -503,7 +507,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
         cut.Find("#btn-save-settings").Click();
 
         Assert.True(_configWriter.SaveProviderCalled);
-        Assert.True(_configWriter.SaveAllowedModelsCalled);
+        Assert.Equal(1, _configWriter.SaveProviderCallCount);
+        Assert.False(_configWriter.SaveAllowedModelsCalled);
         Assert.Equal(LlmProviderType.OpenAiCompatible, _configWriter.LastSavedOptions.ProviderType);
     }
 
@@ -1256,10 +1261,12 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         Assert.Contains(
             _toastService.Toasts,
-            t => t.Level == ToastLevel.Success &&
+            t => t.Level == ToastLevel.Warning &&
                  t.Title == "Recommended Models Synced" &&
                  t.Message.Contains("qwen3.8:27b") &&
-                 t.Message.Contains("qwen3.6:35b-a3b"));
+                 t.Message.Contains("qwen3.6:35b-a3b") &&
+                 t.Message.Contains("Restart NightCodeForge"));
+        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
     }
 
     [Fact]
@@ -1391,7 +1398,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         Assert.True(_configWriter.SaveProviderCalled);
         Assert.Equal("http://localhost:11434", _configWriter.LastSavedOptions.Endpoint);
-        Assert.Contains(_toastService.Toasts, t => t.Level == ToastLevel.Success && t.Title == "Recommended Models Synced");
+        Assert.Contains(_toastService.Toasts, t => t.Level == ToastLevel.Warning && t.Title == "Recommended Models Synced" && t.Message.Contains("Restart NightCodeForge"));
+        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
     }
 
     [Fact]
@@ -1481,8 +1489,9 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var cut = Render<OllamaRouterGatewayCard>();
         cut.Find("#btn-save-settings").Click();
 
-        Assert.True(_configWriter.SaveAllowedModelsCalled);
-        var saved = Assert.Single(_configWriter.LastSavedAllowedModels);
+        Assert.Equal(1, _configWriter.SaveProviderCallCount);
+        Assert.False(_configWriter.SaveAllowedModelsCalled);
+        var saved = Assert.Single(_configWriter.LastSavedOptions.OpenAiCompatible.AllowedModels);
         Assert.Equal("anthropic/claude-sonnet-4", saved.ModelId);
         Assert.Equal(3.0m, saved.PromptCostPerMillion);
         Assert.Equal(15.0m, saved.CompletionCostPerMillion);
@@ -1657,6 +1666,156 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         Assert.True(_allowlistCache.IsModelAllowed("saved/fresh-model"));
         Assert.False(_allowlistCache.IsModelAllowed("stale/probe-model"));
+    }
+
+    [Theory]
+    [InlineData("endpoint")]
+    [InlineData("org")]
+    [InlineData("defaultModel")]
+    public void OllamaRouterGatewayCard_OpenAiRuntimeChangeWithoutProviderSwitch_FlagsRestart_AndGuardsRestartButton(string fieldToChange)
+    {
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _llmOptions.OpenAiCompatible.OrganizationId = "org-initial";
+        _llmOptions.DefaultModelId = "openai/gpt-4o-mini";
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+        _hostRestartServiceMock.SetupGet(r => r.IsSupervisedByLauncher).Returns(false);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
+
+        switch (fieldToChange)
+        {
+            case "endpoint":
+                cut.Find("#openai-endpoint-input").Change("https://api.openai.com/v1");
+                break;
+            case "org":
+                cut.Find("#openai-orgid-input").Change("org-updated");
+                break;
+            case "defaultModel":
+                cut.Find("#select-default-model").Change("openai/gpt-4o");
+                break;
+        }
+
+        Assert.Contains("Restart required after saving changes", cut.Markup);
+        cut.Find("#btn-save-settings").Click();
+
+        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
+        Assert.NotNull(cut.Find("#gw-manual-restart-guidance"));
+        Assert.Empty(cut.FindAll("#btn-gw-restart-now"));
+        Assert.Contains(_toastService.Toasts, t => t.Level == ToastLevel.Warning && t.Title == "Settings Saved — Restart Required");
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_SyncRecommendedModels_WhenSupervised_EnablesRestartNowAndRequestsSwap()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.Recommendations = new RouterRecommendationsDto(
+            GeneratedAt: DateTimeOffset.UtcNow,
+            Roles: new Dictionary<string, RouterRoleRecommendationDto>
+            {
+                [OllamaRouterRoleNames.AgenticChat] = new("agentic_chat", "qwen3.8:27b", 262144, "Ideation", [])
+            });
+        _hostRestartServiceMock.SetupGet(r => r.IsSupervisedByLauncher).Returns(true);
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        cut.Find("#btn-sync-recommended-models").Click();
+
+        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
+        Assert.Empty(cut.FindAll("#gw-manual-restart-guidance"));
+        var restartBtn = cut.Find("#btn-gw-restart-now");
+        restartBtn.Click();
+
+        _hostRestartServiceMock.Verify(r => r.RequestRestartSwap(), Times.Once);
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_SaveWithoutRuntimeChanges_ShowsSuccessToastWithoutRestartBanner()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _llmOptions.Endpoint = "http://localhost:11434";
+        _llmOptions.DefaultModelId = "qwen2.5-coder:32b";
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        cut.Find("#btn-save-settings-ollama").Click();
+
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
+        Assert.Contains(_toastService.Toasts, t => t.Level == ToastLevel.Success && t.Title == "Settings Saved");
+    }
+
+    [Theory]
+    [InlineData(LlmProviderType.OllamaRouter)]
+    [InlineData(LlmProviderType.OpenAiCompatible)]
+    public void OllamaRouterGatewayCard_BlankStartupEndpoints_DoNotShowFalsePositiveRestartBadge(LlmProviderType providerType)
+    {
+        _llmOptions.ProviderType = providerType;
+        _llmOptions.Endpoint = "";
+        _llmOptions.OpenAiCompatible.Endpoint = "";
+        _gatewayService.ProviderType = providerType;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.DoesNotContain("Restart required after saving changes", cut.Markup);
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_SyncRecommendedModels_TracksSavedSnapshotIndependentlyFromUnsavedFormEdits()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _llmOptions.Endpoint = "http://localhost:11434";
+        _llmOptions.DefaultModelId = "qwen3.8:27b";
+        _llmOptions.ArchitectModelId = "qwen3.8:27b";
+        _llmOptions.CoderModelId = "qwen3.8:27b";
+        _llmOptions.ContextWindowTokens = 262144;
+        _llmOptions.MaxConcurrentInferenceTasks = 1;
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.Recommendations = new RouterRecommendationsDto(
+            GeneratedAt: DateTimeOffset.UtcNow,
+            Roles: new Dictionary<string, RouterRoleRecommendationDto>
+            {
+                [OllamaRouterRoleNames.AgenticChat] = new("agentic_chat", "qwen3.8:27b", 262144, "Ideation", []),
+                [OllamaRouterRoleNames.SoftwareArchitect] = new("software_architect", "qwen3.8:27b", 262144, "Architect", []),
+                [OllamaRouterRoleNames.SeniorDeveloper] = new("senior_developer", "qwen3.8:27b", 262144, "Coder", [])
+            });
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        // 1. Unsaved MaxConcurrentTasks edit does NOT cause SyncRecommendedModels to falsely flag restart banner
+        cut.Find("#input-max-concurrent-tasks").Change("3");
+        Assert.Contains("Restart required after saving changes", cut.Markup);
+        cut.Find("#btn-sync-recommended-models").Click();
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
+
+        // 2. Saving persists MaxConcurrentTasks=3 and shows the restart banner
+        cut.Find("#btn-save-settings-ollama").Click();
+        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
+
+        // 3. Reverting the input without saving and syncing identical recommendations keeps the restart banner visible
+        cut.Find("#input-max-concurrent-tasks").Change("1");
+        cut.Find("#btn-sync-recommended-models").Click();
+        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_RoleModelChange_FlagsRestartAndUsesValidAlertClasses()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _llmOptions.Endpoint = "http://localhost:11434";
+        _llmOptions.DefaultModelId = "qwen2.5-coder:32b";
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+        cut.Find("#chk-differentiate-roles").Change(true);
+        cut.Find("#select-coder-model").Change("qwen3.8:27b");
+        cut.Find("#btn-save-settings-ollama").Click();
+
+        var banner = cut.Find("#gw-restart-required-banner");
+        Assert.True(banner.ClassList.Contains("alert"));
+        Assert.True(banner.ClassList.Contains("alert-warning"));
+        Assert.False(banner.ClassList.Contains("forge-alert-amber"));
     }
 
     #endregion
@@ -2395,7 +2554,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
     private class MockLlmConfigurationWriter : ILlmConfigurationWriter
     {
-        public bool SaveProviderCalled { get; private set; }
+        public bool SaveProviderCalled => SaveProviderCallCount > 0;
+        public int SaveProviderCallCount { get; private set; }
         public bool SaveAllowedModelsCalled { get; private set; }
         public Exception? ThrowOnSaveProvider { get; set; }
         public LlmProviderOptions LastSavedOptions { get; private set; } = new();
@@ -2408,7 +2568,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
                 throw ThrowOnSaveProvider;
             }
 
-            SaveProviderCalled = true;
+            SaveProviderCallCount++;
             updateAction(LastSavedOptions);
             return Task.CompletedTask;
         }

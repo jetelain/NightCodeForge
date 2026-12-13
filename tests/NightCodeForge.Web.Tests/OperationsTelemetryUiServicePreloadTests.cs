@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Web.Components.Monitoring;
 using NightCodeForge.Web.Services;
@@ -110,6 +111,7 @@ public class OperationsTelemetryUiServicePreloadTests : BunitContext
         Services.AddSingleton(workerState);
         Services.AddSingleton(uiService);
         Services.AddSingleton(opsControlMock.Object);
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(NullLogger<ActiveOperationsHero>.Instance);
@@ -165,6 +167,7 @@ public class OperationsTelemetryUiServicePreloadTests : BunitContext
         Services.AddSingleton(workerState);
         Services.AddSingleton(uiService);
         Services.AddSingleton(opsControlMock.Object);
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(NullLogger<ActiveOperationsHero>.Instance);

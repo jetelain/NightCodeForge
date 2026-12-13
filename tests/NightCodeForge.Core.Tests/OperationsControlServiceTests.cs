@@ -65,6 +65,7 @@ public class OperationsControlServiceTests
         _workerStateMock.Setup(w => w.ActiveTaskId).Returns((int?)null);
 
         var service = CreateService();
+        await service.InitializeAsync();
 
         var observedStatuses = new List<OperationsReclaimStatus>();
         bool? stateChangedEventValue = null;
@@ -94,6 +95,7 @@ public class OperationsControlServiceTests
         _workerStateMock.Setup(w => w.ActiveTaskId).Returns((int?)null);
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         bool? stateChangedEventValue = null;
         service.OnOperationsStateChanged += val => stateChangedEventValue = val;
@@ -129,6 +131,7 @@ public class OperationsControlServiceTests
         _gatewayMock.Setup(g => g.ReclaimVramAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         var result = await service.PauseOperationsAsync();
 
@@ -144,6 +147,7 @@ public class OperationsControlServiceTests
         _workerStateMock.Setup(w => w.ActiveTaskId).Returns((int?)null);
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         var result = await service.PauseOperationsAsync();
 
@@ -162,6 +166,7 @@ public class OperationsControlServiceTests
         _workerStateMock.Setup(w => w.ActiveTaskId).Returns((int?)null);
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         var result = await service.PauseOperationsAsync();
 
@@ -237,6 +242,7 @@ public class OperationsControlServiceTests
         _stateStoreMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var service = CreateService();
+        await service.InitializeAsync();
 
         bool? stateChangedEventValue = null;
         service.OnOperationsStateChanged += val => stateChangedEventValue = val;
@@ -292,13 +298,29 @@ public class OperationsControlServiceTests
     }
 
     [Fact]
-    public void OperationsControlService_Constructor_WhenStateStoreThrows_FailsFast()
+    public async Task OperationsControlService_Constructor_DoesNotBlockOnStateStore_AndInitializeAsyncHydratesState()
+    {
+        var service = CreateService();
+
+        _stateStoreMock.Verify(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _stateStoreMock.Verify(s => s.SetIsPausedAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await service.InitializeAsync();
+
+        _stateStoreMock.Verify(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(service.IsPaused);
+    }
+
+    [Fact]
+    public async Task OperationsControlService_InitializeAsync_WhenStateStoreThrows_FailsFast()
     {
         var storeMock = new Mock<IOperationsStateStore>();
         storeMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB unavailable"));
 
-        Assert.Throws<InvalidOperationException>(() => CreateService(stateStore: storeMock.Object));
+        var service = CreateService(stateStore: storeMock.Object);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.InitializeAsync());
     }
 
     [Fact]
@@ -309,6 +331,7 @@ public class OperationsControlServiceTests
             .ThrowsAsync(new InvalidOperationException("DB write failure"));
 
         var service = CreateService();
+        await service.InitializeAsync();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PauseOperationsAsync());
         Assert.Contains("Failed persisting operations pause state", ex.Message);
@@ -330,6 +353,7 @@ public class OperationsControlServiceTests
             .ThrowsAsync(new InvalidOperationException("DB write failure"));
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ResumeOperationsAsync());
         Assert.Contains("Failed persisting operations resume state", ex.Message);
@@ -385,6 +409,7 @@ public class OperationsControlServiceTests
         _stateStoreMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var service = CreateService();
+        await service.InitializeAsync();
 
         var aggEx = await Assert.ThrowsAsync<AggregateException>(() => service.ResumeOperationsAsync());
         Assert.Single(aggEx.InnerExceptions);
@@ -433,6 +458,7 @@ public class OperationsControlServiceTests
         _stateStoreMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         var service = CreateService();
+        await service.InitializeAsync();
 
         Assert.False(service.IsPaused);
 
@@ -459,6 +485,7 @@ public class OperationsControlServiceTests
             });
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         // Start pause in background (it will await tcs.Task while holding lock)
         var pauseTask = service.PauseOperationsAsync();
@@ -497,6 +524,7 @@ public class OperationsControlServiceTests
         _gatewayMock.Setup(g => g.ReclaimVramAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var service = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await service.InitializeAsync();
 
         var result = await service.PauseOperationsAsync();
 
@@ -560,15 +588,17 @@ public class OperationsControlServiceTests
     }
 
     [Fact]
-    public void OperationsControlService_Constructor_WhenPausedAtStartup_SetsReclaimStatusBasedOnOptions()
+    public async Task OperationsControlService_InitializeAsync_WhenPausedAtStartup_SetsReclaimStatusBasedOnOptions()
     {
         _stateStoreMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         var defaultService = CreateService(new OperationsControlOptions { ReclaimVramOnPause = false });
+        await defaultService.InitializeAsync();
         Assert.True(defaultService.IsPaused);
         Assert.Equal(OperationsReclaimStatus.Idle, defaultService.ReclaimStatus);
 
         var reclaimService = CreateService(new OperationsControlOptions { ReclaimVramOnPause = true });
+        await reclaimService.InitializeAsync();
         Assert.True(reclaimService.IsPaused);
         Assert.Equal(OperationsReclaimStatus.Evicted, reclaimService.ReclaimStatus);
     }

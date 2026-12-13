@@ -25,6 +25,8 @@ public sealed class ShowcaseOperationsControlService : IOperationsControlService
     public event Action<bool>? OnOperationsStateChanged;
 #pragma warning restore CS0067
 
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     public Task<bool> PauseOperationsAsync(
         string reason = "User initiated pause (Gamer / Dedicated Workload Mode)",
         CancellationToken cancellationToken = default)

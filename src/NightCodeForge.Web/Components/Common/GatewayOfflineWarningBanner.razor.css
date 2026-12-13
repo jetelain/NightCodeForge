@@ -1,0 +1,40 @@
+.gw-offline-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: 0.9rem 1.25rem;
+    flex-shrink: 0;
+}
+
+.gw-offline-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+    flex: 1 1 280px;
+}
+
+.gw-offline-banner-icon {
+    font-size: 1.35rem;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.gw-offline-banner-title {
+    display: block;
+    color: var(--accent-amber);
+    font-size: 0.94rem;
+}
+
+.gw-offline-banner-desc {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.gw-offline-banner-link {
+    text-decoration: none;
+    white-space: nowrap;
+}

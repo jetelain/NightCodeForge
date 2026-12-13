@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Agents.Mcp;
 
 namespace NightCodeForge.Agents.Tests;
@@ -24,7 +25,7 @@ public class McpClientManagerTests
 }";
             await File.WriteAllTextAsync(Path.Combine(tempDir, "mcp_config.json"), configContent);
 
-            var manager = new McpClientManager();
+            var manager = new McpClientManager(NullLogger<McpClientManager>.Instance);
             var acpServers = await manager.GetAcpMcpServersAsync(1, tempDir);
 
             Assert.NotNull(acpServers);

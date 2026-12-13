@@ -28,6 +28,13 @@ public static class TestServices
     public static ToastService CreateToastService() =>
         new(new BackgroundTaskRunner(NullLogger<BackgroundTaskRunner>.Instance));
 
+    public static IGatewayReadinessUiService CreateGatewayReadinessUiService(GatewayReadinessWarning? warning = null)
+    {
+        var mock = new Mock<IGatewayReadinessUiService>();
+        mock.Setup(s => s.CheckReadinessAsync(It.IsAny<CancellationToken>())).ReturnsAsync(warning);
+        return mock.Object;
+    }
+
     public static IOperationsControlService CreateOperationsControlService(bool isPaused = false)
     {
         var mock = new Mock<IOperationsControlService>();
@@ -196,6 +203,8 @@ public static class TestServices
             sp.GetRequiredService<ITaskMarkdownSyncService>(),
             NullLogger<TaskReviewService>.Instance));
         services.TryAddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        services.TryAddSingleton<IHandoffHostRestartService>(_ => Mock.Of<IHandoffHostRestartService>());
+        services.TryAddSingleton<IGatewayReadinessUiService>(_ => CreateGatewayReadinessUiService());
         services.TryAddSingleton<IHandoffWebService>(_ => new Mock<IHandoffWebService>().Object);
         services.TryAddSingleton<IHandoffReadinessChecklistService>(_ => new Mock<IHandoffReadinessChecklistService>().Object);
         services.TryAddSingleton<ITaskCreationUiService>(sp => new TaskCreationUiService(

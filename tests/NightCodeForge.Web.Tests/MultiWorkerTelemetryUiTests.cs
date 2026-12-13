@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Configuration;
@@ -195,6 +196,7 @@ public class MultiWorkerTelemetryUiTests : BunitContext
         Services.AddSingleton(workerState);
         Services.AddSingleton(uiService);
         Services.AddSingleton(opsControlMock.Object);
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(NullLogger<ActiveOperationsHero>.Instance);
@@ -341,6 +343,7 @@ public class MultiWorkerTelemetryUiTests : BunitContext
         Services.AddSingleton<IOptions<LlmProviderOptions>>(Options.Create(initialOptions));
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());
         Services.AddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
+        Services.AddSingleton(Mock.Of<IHandoffHostRestartService>());
         Services.AddSingleton(TestServices.CreateToastService());
 
         var cut = Render<OllamaRouterGatewayCard>();

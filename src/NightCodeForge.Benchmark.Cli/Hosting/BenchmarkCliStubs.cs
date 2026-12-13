@@ -109,6 +109,8 @@ public sealed class NoOpBenchmarkOperationsControlService : IOperationsControlSe
         remove { }
     }
 
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     public Task<bool> PauseOperationsAsync(
         string reason = "User initiated pause (Gamer / Dedicated Workload Mode)",
         CancellationToken cancellationToken = default) => Task.FromResult(false);

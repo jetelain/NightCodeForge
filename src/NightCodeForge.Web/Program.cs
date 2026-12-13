@@ -139,6 +139,7 @@ try
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<GitHubSettingsUiService>();
     builder.Services.AddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
+    builder.Services.AddScoped<IGatewayReadinessUiService, GatewayReadinessUiService>();
     builder.Services.AddSingleton<HandoffDownloadRegistry>();
     builder.Services.AddSingleton<IHandoffHostRestartService, HandoffHostRestartService>();
     builder.Services.AddScoped<HandoffReadinessProbeContext>();
@@ -298,6 +299,9 @@ try
             await dbContext.EnsureDatabaseCreatedAndWalAsync();
         }
 
+        var operationsControl = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IOperationsControlService>();
+        await operationsControl.InitializeAsync();
+
         var globalOptSettings = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IGlobalOptimizationSettingsService>();
         await globalOptSettings.LoadFlagsAsync();
 
@@ -379,7 +383,10 @@ try
         app.UseHsts();
     }
     app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-    app.UseHttpsRedirection();
+    if (HttpsRedirectionConfiguration.ShouldEnableHttpsRedirection(builder.Configuration))
+    {
+        app.UseHttpsRedirection();
+    }
 
     app.UseContentSecurityPolicy();
 

@@ -57,34 +57,97 @@ public class OperationsControlService : IOperationsControlService, IDisposable
         _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-        // Fail fast if database cannot be queried at startup: no synthetic un-paused state
-        _isPaused = _stateStore.GetIsPausedAsync().GetAwaiter().GetResult();
-        if (_ownershipStore.IsStandby && !_isPaused)
-        {
-            _logger.LogWarning("Local instance ownership is Standby; enforcing Operations.IsPaused = true on startup.");
-            _stateStore.SetIsPausedAsync(true).GetAwaiter().GetResult();
-            _isPaused = true;
-        }
-
+        _isPaused = _ownershipStore.IsStandby;
         _reclaimStatus = _isPaused && _options.Value.ShouldReclaimVramOnPause ? OperationsReclaimStatus.Evicted : OperationsReclaimStatus.Idle;
         _ownershipStore.OwnershipChanged += OnOwnershipChanged;
     }
 
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        await _operationsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Fail fast if database cannot be queried at startup: no synthetic un-paused state
+            var isPaused = await _stateStore.GetIsPausedAsync(cancellationToken).ConfigureAwait(false);
+            if (_ownershipStore.IsStandby && !isPaused)
+            {
+                _logger.LogWarning("Local instance ownership is Standby; enforcing Operations.IsPaused = true on startup.");
+                await _stateStore.SetIsPausedAsync(true, cancellationToken).ConfigureAwait(false);
+                isPaused = true;
+            }
+
+            _isPaused = isPaused;
+            ReclaimStatus = _isPaused && _options.Value.ShouldReclaimVramOnPause
+                ? OperationsReclaimStatus.Evicted
+                : OperationsReclaimStatus.Idle;
+            LastReclaimError = null;
+        }
+        finally
+        {
+            _operationsLock.Release();
+        }
+    }
+
     private void OnOwnershipChanged(InstanceOwnershipRecord record)
     {
-        if (record.State == InstanceOwnershipState.Standby && !_isPaused)
+        if (record.State == InstanceOwnershipState.Standby)
+        {
+            var wasPaused = _isPaused;
+            _isPaused = true;
+            if (!wasPaused)
+            {
+                OnOperationsStateChanged?.Invoke(true);
+            }
+
+            _ = PersistStandbyPauseAsync();
+        }
+    }
+
+    private async Task PersistStandbyPauseAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _operationsLock.WaitAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0 || !_ownershipStore.IsStandby)
+            {
+                return;
+            }
+
+            var wasPaused = _isPaused;
+            _isPaused = true;
+            await _stateStore.SetIsPausedAsync(true).ConfigureAwait(false);
+            if (!wasPaused)
+            {
+                OnOperationsStateChanged?.Invoke(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed persisting Operations.IsPaused = true when instance entered Standby mode.");
+        }
+        finally
         {
             try
             {
-                _stateStore.SetIsPausedAsync(true).GetAwaiter().GetResult();
+                _operationsLock.Release();
             }
-            catch (Exception ex)
+            catch (ObjectDisposedException)
             {
-                _logger.LogError(ex, "Failed persisting Operations.IsPaused = true when instance entered Standby mode.");
+                // Service was disposed concurrently.
             }
-
-            _isPaused = true;
-            OnOperationsStateChanged?.Invoke(true);
         }
     }
 
@@ -283,6 +346,13 @@ public class OperationsControlService : IOperationsControlService, IDisposable
                     return true;
                 }
 
+                ownership = _ownershipStore.GetCurrent();
+                if (ownership.State == InstanceOwnershipState.Standby)
+                {
+                    _isPaused = true;
+                    throw new InstanceStandbyException(ownership.TargetPeerLabel, ownership.HandedOffAtUtc);
+                }
+
                 _logger.LogInformation(
                     "Global operations are active, but {Count} deferred task(s) remain; proceeding with reconciliation retry.",
                     deferredCandidates.Count);
@@ -299,6 +369,22 @@ public class OperationsControlService : IOperationsControlService, IDisposable
                 {
                     _logger.LogError(ex, "Failed persisting IsPaused state to storage during resume.");
                     throw new InvalidOperationException("Failed persisting operations resume state to storage.", ex);
+                }
+
+                ownership = _ownershipStore.GetCurrent();
+                if (ownership.State == InstanceOwnershipState.Standby)
+                {
+                    _isPaused = true;
+                    try
+                    {
+                        await _stateStore.SetIsPausedAsync(true, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Failed restoring Operations.IsPaused = true after concurrent Standby transition during resume.");
+                    }
+
+                    throw new InstanceStandbyException(ownership.TargetPeerLabel, ownership.HandedOffAtUtc);
                 }
 
                 _isPaused = false;

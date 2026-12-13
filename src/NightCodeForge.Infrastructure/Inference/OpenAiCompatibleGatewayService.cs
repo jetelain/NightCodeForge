@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
@@ -19,6 +20,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly IDefaultModelSelector _defaultModelSelector;
     private readonly IOpenAiSessionUsageStore _sessionUsageStore;
+    private readonly IApiKeySecretStore _secretStore;
     private readonly ILogger<OpenAiCompatibleGatewayService> _logger;
 
     public OpenAiCompatibleGatewayService(
@@ -27,6 +29,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         IOpenAiModelAllowlistCache allowlistCache,
         IDefaultModelSelector defaultModelSelector,
         IOpenAiSessionUsageStore sessionUsageStore,
+        IApiKeySecretStore secretStore,
         ILogger<OpenAiCompatibleGatewayService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
@@ -34,6 +37,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         _allowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
         _defaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
         _sessionUsageStore = sessionUsageStore ?? throw new ArgumentNullException(nameof(sessionUsageStore));
+        _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -44,24 +48,44 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
 
     public Task<GatewayStatusReport> GetGatewayStatusAsync(CancellationToken cancellationToken = default)
     {
-        var endpoint = _options.Value.EffectiveEndpoint;
-        var authority = "openai-compatible";
-        if (Uri.TryCreate(endpoint, UriKind.Absolute, out var uri))
+        var endpoint = _options.Value.OpenAiCompatible?.Endpoint?.Trim() ?? string.Empty;
+        var hasValidEndpoint = Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) &&
+                               (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+                               !string.IsNullOrWhiteSpace(uri.Host);
+        var authority = hasValidEndpoint ? uri!.Authority : "openai-compatible";
+
+        var hasMissingRequiredApiKey = false;
+        if (hasValidEndpoint && !uri!.IsLoopback)
         {
-            authority = uri.Authority;
+            try
+            {
+                hasMissingRequiredApiKey = string.IsNullOrWhiteSpace(_secretStore.ResolveEffectiveOpenAiApiKey(endpoint));
+            }
+            catch (SecretStoreException ex)
+            {
+                _logger.LogWarning(ex, "Failed to resolve OpenAI-compatible API key for {Endpoint} during gateway status check.", endpoint);
+                hasMissingRequiredApiKey = true;
+            }
         }
+
+        var hasManualAllowedModels = _options.Value.OpenAiCompatible?.AllowedModels?
+            .Any(m => m != null && !string.IsNullOrWhiteSpace(m.ModelId)) == true;
+        var hasDiscoveredModels = _allowlistCache.GetDiscoveredModels().Count > 0;
+
+        var isConnected = hasValidEndpoint && !hasMissingRequiredApiKey && (hasManualAllowedModels || hasDiscoveredModels);
 
         var target = new FleetTargetStatus(
             Name: authority,
             Url: endpoint,
             Enabled: true,
-            Liveness: FleetLiveness.Online,
+            Liveness: isConnected ? FleetLiveness.Online : FleetLiveness.Offline,
             LatencyMs: null,
             Hardware: new FleetTargetHardware(null, "Cloud / External Gateway", [], null, null),
             Execution: new FleetTargetExecution(0, null, null));
 
         var report = new GatewayStatusReport(
-            IsConnected: true,
+            IsConnected: isConnected,
             ProviderType: ProviderType,
             BaseUrl: endpoint,
             Version: "v1",

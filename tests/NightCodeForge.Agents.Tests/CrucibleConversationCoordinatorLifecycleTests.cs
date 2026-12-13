@@ -663,6 +663,7 @@ public class CrucibleConversationCoordinatorLifecycleTests
                 allowlistCache.Object,
                 new OpenAiDefaultModelSelector(),
                 sessionStore,
+                Mock.Of<IApiKeySecretStore>(),
                 NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
             var openAiCoordinator = new CrucibleConversationCoordinator(

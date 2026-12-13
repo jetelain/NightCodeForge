@@ -111,6 +111,8 @@ public class StandbyModeGuardTests : IDisposable
             ownershipStore,
             NullLogger<OperationsControlService>.Instance);
 
+        await ops.InitializeAsync();
+
         Assert.True(ops.IsPaused);
         Assert.True(persistedPaused);
 
@@ -173,10 +175,11 @@ public class StandbyModeGuardTests : IDisposable
     }
 
     [Fact]
-    public void OperationsControlService_TransitionToStandbyAtRuntime_PersistsPausedToStateStore_AndDisposeUnsubscribes()
+    public async Task OperationsControlService_TransitionToStandbyAtRuntime_PersistsPausedToStateStore_AndDisposeUnsubscribes()
     {
         var ownershipStore = new FakeOwnershipStore();
         var persistedPaused = false;
+        var persistedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var setCalls = 0;
         var stateStoreMock = new Mock<IOperationsStateStore>();
         stateStoreMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => persistedPaused);
@@ -185,6 +188,7 @@ public class StandbyModeGuardTests : IDisposable
             {
                 persistedPaused = val;
                 setCalls++;
+                persistedTcs.TrySetResult();
             })
             .Returns(Task.CompletedTask);
 
@@ -201,6 +205,8 @@ public class StandbyModeGuardTests : IDisposable
             ownershipStore,
             NullLogger<OperationsControlService>.Instance);
 
+        await ops.InitializeAsync();
+
         var stateChangedEvents = new List<bool>();
         ops.OnOperationsStateChanged += paused => stateChangedEvents.Add(paused);
 
@@ -208,14 +214,66 @@ public class StandbyModeGuardTests : IDisposable
         ownershipStore.TransitionToStandby(Guid.NewGuid(), DateTimeOffset.UtcNow, "laptop", "desktop");
 
         Assert.True(ops.IsPaused);
+        Assert.Equal([true], stateChangedEvents);
+
+        await persistedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(persistedPaused);
         Assert.Equal(1, setCalls);
-        Assert.Equal([true], stateChangedEvents);
 
         // Dispose unsubscribes from OwnershipChanged
         ops.Dispose();
         ownershipStore.ReclaimOwnership();
         ownershipStore.TransitionToStandby(Guid.NewGuid(), DateTimeOffset.UtcNow, "laptop", "desktop");
         Assert.Equal(1, setCalls);
+    }
+
+    [Fact]
+    public async Task OperationsControlService_ResumeRacingWithStandbyTransition_ThrowsStandbyExceptionAndRestoresPausedState()
+    {
+        var ownershipStore = new FakeOwnershipStore();
+        var persistedPaused = true;
+        var resumeWriteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowResumeWriteToFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stateStoreMock = new Mock<IOperationsStateStore>();
+        stateStoreMock.Setup(s => s.GetIsPausedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => persistedPaused);
+        stateStoreMock.Setup(s => s.SetIsPausedAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns<bool, CancellationToken>(async (val, _) =>
+            {
+                if (!val)
+                {
+                    resumeWriteStarted.TrySetResult();
+                    await allowResumeWriteToFinish.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+
+                persistedPaused = val;
+            });
+
+        var jobQueueMock = new Mock<ITaskJobQueue>();
+        var services = new ServiceCollection();
+        services.AddSingleton(jobQueueMock.Object);
+        using var sp = services.BuildServiceProvider();
+
+        using var ops = new OperationsControlService(
+            stateStoreMock.Object,
+            new Mock<ILlmGatewayService>().Object,
+            new Mock<IWorkerStateService>().Object,
+            new Mock<ITaskCancellationManager>().Object,
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new OperationsControlOptions()),
+            ownershipStore,
+            NullLogger<OperationsControlService>.Instance);
+
+        await ops.InitializeAsync();
+
+        var resumeTask = ops.ResumeOperationsAsync();
+        await resumeWriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        ownershipStore.TransitionToStandby(Guid.NewGuid(), DateTimeOffset.UtcNow, "laptop", "desktop");
+        allowResumeWriteToFinish.SetResult();
+
+        await Assert.ThrowsAsync<InstanceStandbyException>(() => resumeTask);
+        Assert.True(ops.IsPaused);
+        Assert.True(persistedPaused);
+        jobQueueMock.Verify(q => q.EnqueueStage(It.IsAny<int>(), It.IsAny<StageQueueTier>(), It.IsAny<int>()), Times.Never);
     }
 }

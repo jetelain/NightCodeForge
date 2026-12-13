@@ -331,6 +331,7 @@ public class HarnessAgentFactoryTests
                 cache,
                 new OpenAiDefaultModelSelector(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                Mock.Of<IApiKeySecretStore>(),
                 NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance),
             new OpenAiCapabilityResolver(options, cache, EmptyLlmContextWindowCache.Instance),
             new Mock<IGlobalOptimizationSettingsService>().Object,
@@ -452,6 +453,7 @@ public class HarnessAgentFactoryTests
             cache,
             new OpenAiDefaultModelSelector(),
             Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+            Mock.Of<IApiKeySecretStore>(),
             NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
 
         var factory = new HarnessAgentFactory(

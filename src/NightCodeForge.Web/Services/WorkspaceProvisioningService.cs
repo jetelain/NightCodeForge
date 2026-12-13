@@ -91,8 +91,9 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             var dirInfo = new DirectoryInfo(trimmedPath);
             suggestedName = dirInfo.Name;
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentException or PathTooLongException or NotSupportedException or UnauthorizedAccessException or System.Security.SecurityException)
         {
+            _logger.LogWarning(ex, "Failed to resolve suggested workspace name from '{DirectoryPath}'.", trimmedPath);
             suggestedName = "workspace";
         }
 
@@ -572,15 +573,16 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         }
     }
 
-    private static bool CheckIfGitRepository(string directoryPath)
+    private bool CheckIfGitRepository(string directoryPath)
     {
         try
         {
             var gitDir = Path.Combine(directoryPath, ".git");
             return Directory.Exists(gitDir) || File.Exists(gitDir);
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
         {
+            _logger.LogDebug(ex, "Failed to inspect .git directory at '{DirectoryPath}'.", directoryPath);
             return false;
         }
     }
@@ -641,7 +643,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         return detected?.DisplayName ?? detected?.Name ?? "General / Polyglot";
     }
 
-    private static bool CheckHasAgentGuidelines(string directoryPath)
+    private bool CheckHasAgentGuidelines(string directoryPath)
     {
         try
         {
@@ -649,8 +651,9 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                    File.Exists(Path.Combine(directoryPath, ".agents", "AGENTS.md")) ||
                    File.Exists(Path.Combine(directoryPath, "CLAUDE.md"));
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
         {
+            _logger.LogDebug(ex, "Failed to inspect agent guideline files in '{DirectoryPath}'.", directoryPath);
             return false;
         }
     }
