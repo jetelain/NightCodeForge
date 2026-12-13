@@ -6,6 +6,7 @@ using NightCodeForge.Infrastructure.Execution;
 
 namespace NightCodeForge.Infrastructure.Tests.Execution;
 
+[Collection("WslEnvironment")]
 public class WslMetadataServiceTests
 {
     private static WslMetadataService CreateService(

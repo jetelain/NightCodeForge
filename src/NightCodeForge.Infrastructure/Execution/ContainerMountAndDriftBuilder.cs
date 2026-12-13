@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
@@ -6,6 +7,49 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 
 namespace NightCodeForge.Infrastructure.Execution;
+
+public enum ContainerImageInspectionStatus
+{
+    Fresh,
+    Expired,
+    Missing,
+    DockerUnavailable
+}
+
+public readonly record struct ContainerImageInspectionResult(
+    ContainerImageInspectionStatus Status,
+    DateTime? CreatedUtc = null,
+    string? DiagnosticOutput = null,
+    int? ExitCode = null);
+
+public sealed class DockerUnavailableException : InvalidOperationException
+{
+    public DockerUnavailableException(string message) : base(message) { }
+    public DockerUnavailableException(string message, Exception innerException) : base(message, innerException) { }
+}
+
+public sealed class ContainerImageBuildException : InvalidOperationException
+{
+    public string ImageName { get; }
+    public int ExitCode { get; }
+    public string DiagnosticOutput { get; }
+
+    public ContainerImageBuildException(string imageName, int exitCode, string diagnosticOutput, string message)
+        : base(message)
+    {
+        ImageName = imageName;
+        ExitCode = exitCode;
+        DiagnosticOutput = diagnosticOutput;
+    }
+
+    public ContainerImageBuildException(string imageName, int exitCode, string diagnosticOutput, string message, Exception innerException)
+        : base(message, innerException)
+    {
+        ImageName = imageName;
+        ExitCode = exitCode;
+        DiagnosticOutput = diagnosticOutput;
+    }
+}
 
 /// <summary>
 /// Builds Docker volume bind mounts, container run arguments, synthesized PATH values, and container drift inspections
@@ -32,6 +76,10 @@ public class ContainerMountAndDriftBuilder
     private const string DotnetDirectorySuffix = "/.dotnet";
     private const string DotnetToolsSubdirectorySuffix = "/tools";
     private const string DotnetToolsDirectorySuffix = DotnetDirectorySuffix + DotnetToolsSubdirectorySuffix;
+    private const int PosixCommandNotFoundExitCode = 127;
+    private const int ImageRefreshMaxAgeDays = 30;
+    private const int DockerBuildTimeoutSeconds = 600;
+    private static readonly TimeSpan ImageClockSkewTolerance = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Appends the '-ro' suffix to a container name when the security tier is <see cref="SandboxSecurityTier.RestrictedReadOnly"/>.
@@ -250,6 +298,14 @@ public class ContainerMountAndDriftBuilder
                 AddMount(ResolveHostPath(options.NugetPackageCachePath, options), "/cache/nuget", isReadOnly: false);
             }
 
+            if (ShouldMountNuGetFallbackPackages(options))
+            {
+                AddMount(
+                    ResolveHostPath(options.NugetFallbackPackagesPath!, options),
+                    ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath,
+                    isReadOnly: true);
+            }
+
             if (!string.IsNullOrWhiteSpace(options.NpmCachePath) &&
                 !options.IsRestrictedReadOnly &&
                 !options.DisableNetwork)
@@ -393,6 +449,15 @@ public class ContainerMountAndDriftBuilder
                     customMount.ContainerPath,
                     isReadOnly: customMount.IsReadOnly);
             }
+        }
+
+        // 5. NuGet.Config mount (read-only, excluded from RestrictedReadOnly and SystemNightwatch scopes)
+        if (ShouldMountNuGetConfig(options))
+        {
+            AddMount(
+                ResolveHostPath(options.NugetConfigPath!, options),
+                ResolveNuGetConfigContainerPath(options),
+                isReadOnly: true);
         }
 
         return mounts;
@@ -735,6 +800,29 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
+        if (ShouldMountNuGetFallbackPackages(options))
+        {
+            var nugetFallbackEnvDrift = EvaluateRequiredEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName,
+                ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath);
+            if (nugetFallbackEnvDrift != null)
+            {
+                return nugetFallbackEnvDrift;
+            }
+        }
+        else
+        {
+            var staleNugetFallbackEnvDrift = EvaluateForbiddenEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName,
+                ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath);
+            if (staleNugetFallbackEnvDrift != null)
+            {
+                return staleNugetFallbackEnvDrift;
+            }
+        }
+
         return null;
     }
 
@@ -929,6 +1017,55 @@ public class ContainerMountAndDriftBuilder
                     problems.Add($"{dest} (expected absent)");
                 }
             }
+        }
+
+        var nugetConfigDest = NormalizeContainerPath(ResolveNuGetConfigContainerPath(options));
+        if (ShouldMountNuGetConfig(options))
+        {
+            if (actual.TryGetValue(nugetConfigDest, out var actualNugetConfig))
+            {
+                var expectedNugetConfigSource = NormalizeMountSourcePath(ResolveHostPath(options.NugetConfigPath!, options));
+                if (!string.Equals(actualNugetConfig.Source, expectedNugetConfigSource, StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"{nugetConfigDest} (source '{actualNugetConfig.Source}' vs '{expectedNugetConfigSource}')");
+                }
+            }
+        }
+        else
+        {
+            var possibleNugetConfigDests = new[]
+            {
+                nugetConfigDest,
+                NormalizeContainerPath($"{ContainerExecutorOptions.ContainerHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"),
+                NormalizeContainerPath($"{ContainerExecutorOptions.CustomImageDefaultHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}")
+            }.Distinct(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var candidateDest in possibleNugetConfigDests)
+            {
+                if (actual.TryGetValue(candidateDest, out var staleNugetConfig) &&
+                    !string.IsNullOrEmpty(staleNugetConfig.Source))
+                {
+                    problems.Add($"{candidateDest} (expected absent)");
+                }
+            }
+        }
+
+        var nugetFallbackDest = NormalizeContainerPath(ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath);
+        if (ShouldMountNuGetFallbackPackages(options))
+        {
+            if (actual.TryGetValue(nugetFallbackDest, out var actualFallbackMount))
+            {
+                var expectedFallbackSource = NormalizeMountSourcePath(ResolveHostPath(options.NugetFallbackPackagesPath!, options));
+                if (!string.Equals(actualFallbackMount.Source, expectedFallbackSource, StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"{nugetFallbackDest} (source '{actualFallbackMount.Source}' vs '{expectedFallbackSource}')");
+                }
+            }
+        }
+        else if (actual.TryGetValue(nugetFallbackDest, out var staleFallbackMount) &&
+                 !string.IsNullOrEmpty(staleFallbackMount.Source))
+        {
+            problems.Add($"{nugetFallbackDest} (expected absent)");
         }
 
         if (problems.Count > 0)
@@ -1618,9 +1755,7 @@ public class ContainerMountAndDriftBuilder
         }
 
         var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
-        var containerHome = isManagedBaseImage
-            ? ContainerExecutorOptions.ContainerHomePath
-            : ContainerExecutorOptions.CustomImageDefaultHomePath;
+        var containerHome = ResolveContainerHomePath(options);
         var containerLocale = isManagedBaseImage
             ? ContainerExecutorOptions.ManagedBaseImageLocale
             : ContainerExecutorOptions.CustomImageFallbackLocale;
@@ -1659,6 +1794,14 @@ public class ContainerMountAndDriftBuilder
                     : value;
 
                 args.AddRange(["-e", $"{name}={effectiveValue}"]);
+            }
+
+            if (ShouldMountNuGetFallbackPackages(options))
+            {
+                args.AddRange([
+                    "-e",
+                    $"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}={ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}"
+                ]);
             }
         }
 
@@ -1849,6 +1992,45 @@ public class ContainerMountAndDriftBuilder
     }
 
     /// <summary>
+    /// Returns the container <c>HOME</c> path for the configured image.
+    /// </summary>
+    public static string ResolveContainerHomePath(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return IsManagedBaseImage(options.ContainerImage)
+            ? ContainerExecutorOptions.ContainerHomePath
+            : ContainerExecutorOptions.CustomImageDefaultHomePath;
+    }
+
+    /// <summary>
+    /// Returns the container path where <c>NuGet.Config</c> is mounted for the configured image.
+    /// </summary>
+    public static string ResolveNuGetConfigContainerPath(ContainerExecutorOptions options) =>
+        $"{ResolveContainerHomePath(options)}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}";
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <c>NuGet.Config</c> should be bind-mounted into the container.
+    /// </summary>
+    public static bool ShouldMountNuGetConfig(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return !string.IsNullOrWhiteSpace(options.NugetConfigPath) &&
+               !options.IsRestrictedReadOnly &&
+               options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the host NuGet fallback package cache should be mounted and exposed via <c>NUGET_FALLBACK_PACKAGES</c>.
+    /// </summary>
+    public static bool ShouldMountNuGetFallbackPackages(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.MountPackageCaches &&
+               !string.IsNullOrWhiteSpace(options.NugetFallbackPackagesPath) &&
+               options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;
+    }
+
+    /// <summary>
     /// Returns <see langword="true"/> when the configured image is a managed NightCodeForge base image (<c>ncf-agent-base*</c> or <c>nightcodeforge-agent*</c>).
     /// </summary>
     public static bool IsManagedBaseImage(string? containerImage)
@@ -1859,6 +2041,135 @@ public class ContainerMountAndDriftBuilder
 
         return image.StartsWith("ncf-agent-base", StringComparison.OrdinalIgnoreCase) ||
                image.StartsWith("nightcodeforge-agent", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Builds an actionable diagnostic message when launching the Docker CLI executable itself fails.
+    /// </summary>
+    public static string BuildMissingDockerExecutableMessage(ContainerExecutorOptions options, string? underlyingError = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var distroLabel = !string.IsNullOrWhiteSpace(options.WslDistribution)
+            ? options.WslDistribution.Trim()
+            : "default";
+
+        var baseMsg = options.UseWsl
+            ? $"Docker CLI '{options.ShellExecutable}' could not be launched in WSL distro '{distroLabel}'. " +
+              $"Enable WSL Integration for '{distroLabel}' in Docker Desktop (Settings -> Resources -> WSL Integration) " +
+              "or install/start Docker Engine inside that WSL distribution."
+            : $"Docker CLI executable '{options.ShellExecutable}' could not be found or launched. " +
+              "Install Docker (or Docker Desktop) and ensure it is available on PATH.";
+
+        return string.IsNullOrWhiteSpace(underlyingError)
+            ? baseMsg
+            : $"{baseMsg} Details: {underlyingError.Trim()}";
+    }
+
+    /// <summary>
+    /// Classifies Docker CLI/daemon availability failures across WSL integration missing/disabled stubs,
+    /// <c>/var/run/docker.sock</c> permission denied, and stopped/unreachable Docker daemon.
+    /// </summary>
+    public static bool TryDiagnoseDockerAvailabilityFailure(
+        int exitCode,
+        string? standardOutput,
+        string? standardError,
+        ContainerExecutorOptions options,
+        out string diagnosticMessage)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (exitCode == 0)
+        {
+            diagnosticMessage = string.Empty;
+            return false;
+        }
+
+        var combined = $"{standardError ?? string.Empty}\n{standardOutput ?? string.Empty}".Trim();
+        var distroLabel = !string.IsNullOrWhiteSpace(options.WslDistribution)
+            ? options.WslDistribution.Trim()
+            : "default";
+
+        var hasDaemonOrBuildResponse =
+            combined.Contains("error response from daemon", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("oci runtime", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("did not complete successfully", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("executor failed running", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("failed to solve", StringComparison.OrdinalIgnoreCase);
+
+        // 1. Permission denied on /var/run/docker.sock (check BEFORE generic daemon-connect messages,
+        //    because Docker's permission denied message also mentions "connect" and "docker daemon").
+        var hasPermissionDenied = combined.Contains("permission denied", StringComparison.OrdinalIgnoreCase);
+        if (hasPermissionDenied &&
+            (combined.Contains("docker.sock", StringComparison.OrdinalIgnoreCase) ||
+             combined.Contains("docker daemon", StringComparison.OrdinalIgnoreCase) ||
+             combined.Contains("docker socket", StringComparison.OrdinalIgnoreCase) ||
+             (combined.Contains("unix://", StringComparison.OrdinalIgnoreCase) &&
+              combined.Contains("docker", StringComparison.OrdinalIgnoreCase))))
+        {
+            diagnosticMessage = options.UseWsl
+                ? $"Permission denied accessing the Docker socket (/var/run/docker.sock) in WSL distro '{distroLabel}'. " +
+                  "Add your user to the 'docker' group (`sudo usermod -aG docker $USER`) and restart the WSL distro (`wsl --terminate " +
+                  $"{distroLabel}`)." +
+                  (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}")
+                : "Permission denied accessing the Docker socket (/var/run/docker.sock). " +
+                  "Add your user to the 'docker' group (`sudo usermod -aG docker $USER`) and start a new login session (or run `newgrp docker`)." +
+                  (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}");
+            return true;
+        }
+
+        // 2. Docker CLI missing or Docker Desktop WSL integration disabled stub.
+        var isMissingCliOrWslIntegration =
+            (exitCode == PosixCommandNotFoundExitCode && !hasDaemonOrBuildResponse) ||
+            combined.Contains("could not be found in this wsl", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("wsl integration", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("docker desktop settings", StringComparison.OrdinalIgnoreCase) ||
+            (combined.Contains("execvpe(", StringComparison.OrdinalIgnoreCase) &&
+             combined.Contains("docker", StringComparison.OrdinalIgnoreCase)) ||
+            combined.Contains("docker: not found", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("docker: command not found", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("command not found: docker", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("'docker' is not recognized", StringComparison.OrdinalIgnoreCase);
+
+        if (isMissingCliOrWslIntegration)
+        {
+            diagnosticMessage = options.UseWsl
+                ? $"Docker CLI is unavailable or Docker Desktop WSL Integration is disabled for WSL distro '{distroLabel}'. " +
+                  $"Enable WSL Integration for '{distroLabel}' in Docker Desktop (Settings -> Resources -> WSL Integration) " +
+                  "or install and run native Docker Engine inside WSL." +
+                  (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}")
+                : $"Docker CLI '{options.ShellExecutable}' was not found on PATH. " +
+                  "Install Docker (or Docker Desktop) and ensure 'docker' is available." +
+                  (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}");
+            return true;
+        }
+
+        // 3. Docker daemon unreachable / stopped.
+        var isDaemonStopped =
+            combined.Contains("cannot connect to the docker daemon", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("is the docker daemon running", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("error during connect", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("failed to connect to the docker api", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("docker_engine", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("dockerdesktoplinuxengine", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("daemon is not running", StringComparison.OrdinalIgnoreCase) ||
+            (combined.Contains("docker.sock", StringComparison.OrdinalIgnoreCase) &&
+             (combined.Contains("no such file or directory", StringComparison.OrdinalIgnoreCase) ||
+              combined.Contains("connection refused", StringComparison.OrdinalIgnoreCase) ||
+              combined.Contains("cannot connect", StringComparison.OrdinalIgnoreCase)));
+
+        if (isDaemonStopped)
+        {
+            diagnosticMessage = options.UseWsl
+                ? $"Docker daemon is unreachable or stopped for WSL distro '{distroLabel}'. " +
+                  "Start Docker Desktop on Windows or start the Docker Engine service inside WSL (`sudo service docker start` or `sudo systemctl start docker`)." +
+                  (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}")
+                : "Docker daemon is unreachable or stopped. Start Docker Desktop or the Docker Engine service." +
+                  (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}");
+            return true;
+        }
+
+        diagnosticMessage = string.Empty;
+        return false;
     }
 
     public static void EnsureImageReady(
@@ -1877,24 +2188,110 @@ public class ContainerMountAndDriftBuilder
 
         try
         {
-            if (IsImageFresh(processRunner, image, options, TimeSpan.FromDays(30), logger))
+            var maxAge = TimeSpan.FromDays(ImageRefreshMaxAgeDays);
+            var primaryState = InspectImage(processRunner, image, options, maxAge, logger);
+
+            if (primaryState.Status == ContainerImageInspectionStatus.DockerUnavailable)
+            {
+                throw new DockerUnavailableException(primaryState.DiagnosticOutput!);
+            }
+
+            if (primaryState.Status == ContainerImageInspectionStatus.Fresh)
             {
                 return;
             }
 
+            if (primaryState.Status == ContainerImageInspectionStatus.Expired)
+            {
+                if (options.AirGappedMode)
+                {
+                    logger.LogInformation(
+                        "AirGappedMode is enabled; preserving existing local base image {Image} (created {CreatedUtc:O}) without online rebuild.",
+                        image,
+                        primaryState.CreatedUtc);
+                    return;
+                }
+
+                try
+                {
+                    BuildLocalAgentBaseImage(processRunner, image, options, logger);
+                }
+                catch (ContainerImageBuildException ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Refresh build for expired base image {Image} failed (exit code {ExitCode}); preserving existing local image (created {CreatedUtc:O}). Details: {Details}",
+                        image,
+                        ex.ExitCode,
+                        primaryState.CreatedUtc,
+                        ex.DiagnosticOutput);
+                }
+
+                return;
+            }
+
+            // Primary image is missing; check alternate base image tag before building.
             var altImage = image.StartsWith("nightcodeforge-agent", StringComparison.OrdinalIgnoreCase)
                 ? ContainerExecutorOptions.DefaultAgentBaseImage
                 : ContainerExecutorOptions.AlternateAgentBaseImage;
 
-            if (IsImageFresh(processRunner, altImage, options, TimeSpan.FromDays(30), logger))
+            var altState = InspectImage(processRunner, altImage, options, maxAge, logger);
+            if (altState.Status == ContainerImageInspectionStatus.DockerUnavailable)
             {
-                var tagSpec = BuildDockerProcessSpec(options, ["tag", altImage, image], timeoutSeconds: 10);
-                var tagResult = processRunner.Run(tagSpec);
-                if (tagResult.ExitCode == 0)
+                throw new DockerUnavailableException(altState.DiagnosticOutput!);
+            }
+
+            if (altState.Status == ContainerImageInspectionStatus.Fresh)
+            {
+                if (TryTagExistingImage(processRunner, altImage, image, options, logger))
                 {
-                    logger.LogInformation("Tagged existing image {AltImage} as {Image}", altImage, image);
                     return;
                 }
+            }
+            else if (altState.Status == ContainerImageInspectionStatus.Expired)
+            {
+                if (options.AirGappedMode)
+                {
+                    if (TryTagExistingImage(processRunner, altImage, image, options, logger))
+                    {
+                        logger.LogInformation(
+                            "AirGappedMode is enabled; preserved existing local alternate base image {AltImage} as {Image} without online rebuild.",
+                            altImage,
+                            image);
+                        return;
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        BuildLocalAgentBaseImage(processRunner, image, options, logger);
+                        return;
+                    }
+                    catch (ContainerImageBuildException ex)
+                    {
+                        if (TryTagExistingImage(processRunner, altImage, image, options, logger))
+                        {
+                            logger.LogWarning(
+                                ex,
+                                "Online build for {Image} failed (exit code {ExitCode}); fell back to tagging existing local image {AltImage}. Details: {Details}",
+                                image,
+                                ex.ExitCode,
+                                altImage,
+                                ex.DiagnosticOutput);
+                            return;
+                        }
+
+                        throw;
+                    }
+                }
+            }
+
+            if (options.AirGappedMode)
+            {
+                throw new InvalidOperationException(
+                    $"AirGappedMode is enabled and local base container image '{image}' is not present. " +
+                    $"Pre-load or build '{image}' before running in air-gapped mode.");
             }
 
             BuildLocalAgentBaseImage(processRunner, image, options, logger);
@@ -1903,10 +2300,121 @@ public class ContainerMountAndDriftBuilder
         {
             // Unit test mock runner did not implement Run - ignore
         }
-        catch (Exception ex)
+    }
+
+    private static bool TryTagExistingImage(
+        IProcessRunner processRunner,
+        string sourceImage,
+        string targetImage,
+        ContainerExecutorOptions options,
+        ILogger logger)
+    {
+        var tagSpec = BuildDockerProcessSpec(options, ["tag", sourceImage, targetImage], timeoutSeconds: 10);
+        var tagResult = processRunner.Run(tagSpec);
+        if (tagResult != null && tagResult.ExitCode == 0)
         {
-            logger.LogWarning(ex, "Failed to ensure container image {Image} is ready; attempting to proceed", image);
+            logger.LogInformation("Tagged existing image {AltImage} as {Image}", sourceImage, targetImage);
+            return true;
         }
+
+        if (tagResult != null && tagResult.ExitCode != 0)
+        {
+            if (TryDiagnoseDockerAvailabilityFailure(
+                    tagResult.ExitCode,
+                    tagResult.StandardOutput,
+                    tagResult.StandardError,
+                    options,
+                    out var dockerDiagnostic))
+            {
+                throw new DockerUnavailableException(dockerDiagnostic);
+            }
+
+            var details = !string.IsNullOrWhiteSpace(tagResult.StandardError)
+                ? tagResult.StandardError.Trim()
+                : tagResult.StandardOutput.Trim();
+            logger.LogWarning(
+                "Failed to tag existing image {AltImage} as {Image} (exit code {ExitCode}): {Details}",
+                sourceImage,
+                targetImage,
+                tagResult.ExitCode,
+                details);
+        }
+
+        return false;
+    }
+
+    public static ContainerImageInspectionResult InspectImage(
+        IProcessRunner processRunner,
+        string imageName,
+        ContainerExecutorOptions options,
+        TimeSpan maxAge,
+        ILogger? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(processRunner);
+        ArgumentException.ThrowIfNullOrWhiteSpace(imageName);
+        ArgumentNullException.ThrowIfNull(options);
+
+        ProcessExecutionResult? inspectResult;
+        try
+        {
+            var inspectSpec = BuildDockerProcessSpec(
+                options,
+                ["image", "inspect", "-f", "{{.Created}}", imageName],
+                timeoutSeconds: InspectTimeoutSeconds);
+
+            inspectResult = processRunner.Run(inspectSpec);
+        }
+        catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
+        {
+            var message = BuildMissingDockerExecutableMessage(options, ex.Message);
+            logger?.LogWarning(ex, "{DockerUnavailableMessage}", message);
+            return new ContainerImageInspectionResult(
+                ContainerImageInspectionStatus.DockerUnavailable,
+                DiagnosticOutput: message);
+        }
+
+        if (inspectResult == null)
+        {
+            return new ContainerImageInspectionResult(ContainerImageInspectionStatus.Missing);
+        }
+
+        if (inspectResult.ExitCode == 0)
+        {
+            var createdStr = inspectResult.StandardOutput.Trim();
+            if (DateTime.TryParse(createdStr, null, DateTimeStyles.RoundtripKind, out var createdDate))
+            {
+                var createdUtc = createdDate.ToUniversalTime();
+                var age = DateTime.UtcNow - createdUtc;
+                var status = age >= -ImageClockSkewTolerance && age < maxAge
+                    ? ContainerImageInspectionStatus.Fresh
+                    : ContainerImageInspectionStatus.Expired;
+                return new ContainerImageInspectionResult(status, CreatedUtc: createdUtc, ExitCode: 0);
+            }
+
+            return new ContainerImageInspectionResult(
+                ContainerImageInspectionStatus.Expired,
+                DiagnosticOutput: createdStr,
+                ExitCode: 0);
+        }
+
+        if (TryDiagnoseDockerAvailabilityFailure(
+                inspectResult.ExitCode,
+                inspectResult.StandardOutput,
+                inspectResult.StandardError,
+                options,
+                out var dockerDiagnostic))
+        {
+            return new ContainerImageInspectionResult(
+                ContainerImageInspectionStatus.DockerUnavailable,
+                DiagnosticOutput: dockerDiagnostic,
+                ExitCode: inspectResult.ExitCode);
+        }
+
+        var combinedOutput = $"{inspectResult.StandardError}\n{inspectResult.StandardOutput}".Trim();
+        return new ContainerImageInspectionResult(
+            ContainerImageInspectionStatus.Missing,
+            DiagnosticOutput: combinedOutput,
+            ExitCode: inspectResult.ExitCode);
     }
 
     public static bool IsImageFresh(
@@ -1918,32 +2426,19 @@ public class ContainerMountAndDriftBuilder
     {
         try
         {
-            var inspectSpec = BuildDockerProcessSpec(
-                options,
-                ["image", "inspect", "-f", "{{.Created}}", imageName],
-                timeoutSeconds: 5);
-
-            var inspectResult = processRunner.Run(inspectSpec);
-            if (inspectResult.ExitCode == 0)
-            {
-                var createdStr = inspectResult.StandardOutput.Trim();
-                if (DateTime.TryParse(createdStr, null, DateTimeStyles.RoundtripKind, out var createdDate))
-                {
-                    var age = DateTime.UtcNow - createdDate.ToUniversalTime();
-                    return age >= TimeSpan.Zero && age < maxAge;
-                }
-            }
+            var inspection = InspectImage(processRunner, imageName, options, maxAge, logger);
+            return inspection.Status == ContainerImageInspectionStatus.Fresh;
         }
         catch (NotImplementedException)
         {
             // Unit test mock runner did not implement synchronous Run; treat image as not verified fresh.
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger?.LogDebug(ex, "Docker image freshness inspection failed for {ImageName}", imageName);
+            return false;
         }
-
-        return false;
     }
 
     public static void BuildLocalAgentBaseImage(
@@ -1952,6 +2447,11 @@ public class ContainerMountAndDriftBuilder
         ContainerExecutorOptions options,
         ILogger logger)
     {
+        ArgumentNullException.ThrowIfNull(processRunner);
+        ArgumentException.ThrowIfNullOrWhiteSpace(imageName);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
+
         string? tempDir = null;
         try
         {
@@ -1967,24 +2467,58 @@ public class ContainerMountAndDriftBuilder
             var buildSpec = BuildDockerProcessSpec(
                 options,
                 ["build", "-t", imageName, buildContext],
-                timeoutSeconds: 600);
+                timeoutSeconds: DockerBuildTimeoutSeconds);
 
             logger.LogInformation("Building local base container image {Image} with git, ripgrep, python3, and nodejs...", imageName);
             var buildResult = processRunner.Run(buildSpec);
 
+            if (buildResult == null)
+            {
+                throw new ContainerImageBuildException(
+                    imageName,
+                    -1,
+                    "Docker build process runner returned null.",
+                    $"Failed to build local base container image '{imageName}': process runner returned null.");
+            }
+
             if (buildResult.ExitCode != 0)
             {
-                logger.LogWarning("Failed to build local base image {Image} (exit code {ExitCode}): {Error}",
-                    imageName, buildResult.ExitCode, buildResult.StandardError);
+                if (TryDiagnoseDockerAvailabilityFailure(
+                        buildResult.ExitCode,
+                        buildResult.StandardOutput,
+                        buildResult.StandardError,
+                        options,
+                        out var dockerDiagnostic))
+                {
+                    logger.LogError(
+                        "Docker is unavailable while building local base image {Image}: {Diagnostic}",
+                        imageName,
+                        dockerDiagnostic);
+                    throw new DockerUnavailableException(dockerDiagnostic);
+                }
+
+                var details = !string.IsNullOrWhiteSpace(buildResult.StandardError)
+                    ? buildResult.StandardError.Trim()
+                    : buildResult.StandardOutput.Trim();
+                logger.LogError(
+                    "Failed to build local base image {Image} (exit code {ExitCode}): {Error}",
+                    imageName,
+                    buildResult.ExitCode,
+                    details);
+                throw new ContainerImageBuildException(
+                    imageName,
+                    buildResult.ExitCode,
+                    details,
+                    $"Failed to build local base container image '{imageName}' (exit code {buildResult.ExitCode}): {details}");
             }
-            else
-            {
-                logger.LogInformation("Successfully built local base image {Image}.", imageName);
-            }
+
+            logger.LogInformation("Successfully built local base image {Image}.", imageName);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
         {
-            logger.LogWarning(ex, "Exception while building local base container image {Image}", imageName);
+            var message = BuildMissingDockerExecutableMessage(options, ex.Message);
+            logger.LogError(ex, "{DockerUnavailableMessage}", message);
+            throw new DockerUnavailableException(message, ex);
         }
         finally
         {

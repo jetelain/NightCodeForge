@@ -13,6 +13,7 @@ using Xunit;
 
 namespace NightCodeForge.Infrastructure.Tests.Execution;
 
+[Collection("WslEnvironment")]
 [Trait("Category", "Acceptance")]
 public class DevSkimLiveCliAcceptanceTests : IDisposable
 {

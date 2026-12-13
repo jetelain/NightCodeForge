@@ -172,16 +172,19 @@ public class MonitoringPageTests : BunitContext
         var cut = Render<Monitoring>();
 
         // Default tab is LLM
+        cut.WaitForState(() => cut.FindAll("#llm-calls-history").Count == 1);
         Assert.NotNull(cut.Find("#llm-calls-history"));
         Assert.Empty(cut.FindAll("#shell-commands-history"));
 
         // Switch to Shell
         cut.Find("#tab-shell-ops").Click();
+        cut.WaitForState(() => cut.FindAll("#shell-commands-history").Count == 1 && cut.FindAll("#llm-calls-history").Count == 0);
         Assert.NotNull(cut.Find("#shell-commands-history"));
         Assert.Empty(cut.FindAll("#llm-calls-history"));
 
         // Switch back to LLM
         cut.Find("#tab-llm-calls").Click();
+        cut.WaitForState(() => cut.FindAll("#llm-calls-history").Count == 1 && cut.FindAll("#shell-commands-history").Count == 0);
         Assert.NotNull(cut.Find("#llm-calls-history"));
     }
 

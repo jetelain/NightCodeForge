@@ -1,0 +1,1174 @@
+using System.ComponentModel;
+using System.Text;
+using System.Xml.Linq;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Moq;
+using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
+using NightCodeForge.Infrastructure.Execution;
+
+namespace NightCodeForge.Infrastructure.Tests.Execution;
+
+public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public Step1183DockerDiagnosticsAndNuGetConfigTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), $"ncf-step1183-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempDir))
+        {
+            Directory.Delete(_tempDir, recursive: true);
+        }
+    }
+
+    private static ContainerEnvironmentFactory CreateFactory(
+        IProcessRunner processRunner,
+        bool useWsl = true,
+        bool airGappedMode = false)
+    {
+        var pathResolverMock = new Mock<IWorkspacePathResolver>();
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>()))
+            .Returns<int>(id => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>()))
+            .Returns<int, string?>((id, _) => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
+        pathResolverMock.Setup(p => p.GetWslUserName()).Returns("wsluser");
+        pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("wsluser");
+
+        var sdkMock = new Mock<IHostSdkDiscoveryService>();
+        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns([]);
+        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
+            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
+
+        var identityMock = new Mock<IHostUserIdentityResolver>();
+        identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>()))
+            .Returns("1000:1000");
+
+        return new ContainerEnvironmentFactory(
+            processRunner,
+            Options.Create(new ExecutionEnvironmentProviderOptions
+            {
+                UseWslForContainers = useWsl,
+                DefaultWslDistribution = useWsl ? "Ubuntu-24.04" : null,
+                WslExecutable = "wsl.exe"
+            }),
+            Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
+            pathResolverMock.Object,
+            sdkMock.Object,
+            identityMock.Object,
+            new Mock<IOperationsTelemetryService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
+            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+    }
+
+    private static NightCodeForgeContainerExecutor CreateExecutor(ContainerExecutorOptions options, IProcessRunner runner) =>
+        new(
+            options,
+            runner,
+            NullLogger<NightCodeForgeContainerExecutor>.Instance,
+            new Mock<IHostUserIdentityResolver>().Object,
+            new Mock<IOperationsTelemetryService>().Object);
+
+    private static SandboxScopeDescriptor CreateWorkspaceScope(
+        string hostPath,
+        SandboxSecurityTier tier = SandboxSecurityTier.Standard,
+        bool useWsl = true) =>
+        new(
+            scopeKind: SandboxScopeKind.WorkspaceClone,
+            executionMode: ExecutionMode.ContainerSandbox,
+            securityTier: tier,
+            mountTable: SandboxMountTable.ForWorkspace(hostPath, isReadOnly: tier == SandboxSecurityTier.RestrictedReadOnly),
+            workspaceId: 83,
+            taskId: null,
+            containerImage: ContainerExecutorOptions.DefaultAgentBaseImage,
+            containerName: "ncf-step1183-test",
+            repositoryPath: hostPath,
+            virtualRootPath: "/workspace",
+            defaultWorkingDirectory: "/workspace",
+            scopeCacheKey: $"step1183-{tier}-{Guid.NewGuid():N}",
+            hostWorkspacePath: hostPath,
+            mountHostDotnetTools: false,
+            useWslForContainers: useWsl,
+            wslDistribution: useWsl ? "Ubuntu-24.04" : null,
+            mountAcpHostPaths: false);
+
+    private static string BuildMountsInspectOutput(ContainerExecutorOptions options) =>
+        string.Concat(ContainerMountAndDriftBuilder.BuildVolumeMounts(options)
+            .Select(m => $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
+
+    private static Mock<IProcessRunner> CreateDriftRunner(
+        string mountsOut,
+        string envOut,
+        string image = ContainerExecutorOptions.DefaultAgentBaseImage,
+        bool readonlyRootfs = false,
+        string networkMode = "bridge")
+    {
+        var runner = new Mock<IProcessRunner>();
+
+        void SetupInspect(string token, ProcessExecutionResult result)
+        {
+            runner.Setup(r => r.RunAsync(
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains(token)),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(result);
+            runner.Setup(r => r.Run(
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains(token))))
+                .Returns(result);
+        }
+
+        SetupInspect("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}",
+            new ProcessExecutionResult(0, mountsOut, string.Empty));
+        SetupInspect("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}",
+            new ProcessExecutionResult(0, string.Empty, string.Empty));
+        SetupInspect("{{.Config.Image}}",
+            new ProcessExecutionResult(0, image + "\n", string.Empty));
+        SetupInspect("{{.HostConfig.ReadonlyRootfs}}",
+            new ProcessExecutionResult(0, readonlyRootfs.ToString().ToLowerInvariant() + "\n", string.Empty));
+        SetupInspect("{{.HostConfig.NetworkMode}}",
+            new ProcessExecutionResult(0, networkMode + "\n", string.Empty));
+        SetupInspect("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}",
+            new ProcessExecutionResult(0, string.Empty, string.Empty));
+        SetupInspect("{{range .Config.Env}}{{.}}\n{{end}}",
+            new ProcessExecutionResult(0, envOut, string.Empty));
+
+        return runner;
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
+    }
+
+    // ==================== H7: AirGappedMode Propagation, Image Freshness & Docker Diagnostics ====================
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ContainerEnvironmentFactory_PropagatesAirGappedModeToExecutorOptions(bool airGappedMode)
+    {
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, string.Empty));
+
+        var factory = CreateFactory(runnerMock.Object, useWsl: true, airGappedMode: airGappedMode);
+        factory.IsWindowsOverride = false;
+
+        var scope = CreateWorkspaceScope("/home/wsluser/wks/83", useWsl: true);
+        await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory.CreateContainerEnvironmentAsync(scope));
+
+        Assert.Equal(airGappedMode, executor.Options.AirGappedMode);
+    }
+
+    [Fact]
+    public void InspectImage_DistinguishesFreshExpiredMissingAndDockerUnavailable()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            UseWsl = true,
+            WslDistribution = "Ubuntu-24.04"
+        };
+
+        var freshRunner = new Mock<IProcessRunner>();
+        freshRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(0, DateTime.UtcNow.AddDays(-2).ToString("O"), string.Empty));
+        Assert.Equal(
+            ContainerImageInspectionStatus.Fresh,
+            NightCodeForgeContainerExecutor.InspectImage(freshRunner.Object, ContainerExecutorOptions.DefaultAgentBaseImage, options, TimeSpan.FromDays(30)).Status);
+
+        var expiredRunner = new Mock<IProcessRunner>();
+        expiredRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(0, DateTime.UtcNow.AddDays(-45).ToString("O"), string.Empty));
+        var expiredResult = NightCodeForgeContainerExecutor.InspectImage(
+            expiredRunner.Object, ContainerExecutorOptions.DefaultAgentBaseImage, options, TimeSpan.FromDays(30));
+        Assert.Equal(ContainerImageInspectionStatus.Expired, expiredResult.Status);
+        Assert.NotNull(expiredResult.CreatedUtc);
+
+        var missingRunner = new Mock<IProcessRunner>();
+        missingRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(1, string.Empty, "Error: No such image: ncf-agent-base:v6"));
+        Assert.Equal(
+            ContainerImageInspectionStatus.Missing,
+            NightCodeForgeContainerExecutor.InspectImage(missingRunner.Object, ContainerExecutorOptions.DefaultAgentBaseImage, options, TimeSpan.FromDays(30)).Status);
+
+        var daemonDownRunner = new Mock<IProcessRunner>();
+        daemonDownRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(1, string.Empty, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"));
+        Assert.Equal(
+            ContainerImageInspectionStatus.DockerUnavailable,
+            NightCodeForgeContainerExecutor.InspectImage(daemonDownRunner.Object, ContainerExecutorOptions.DefaultAgentBaseImage, options, TimeSpan.FromDays(30)).Status);
+
+        var win32Runner = new Mock<IProcessRunner>();
+        win32Runner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Throws(new Win32Exception(2, "The system cannot find the file specified"));
+        var win32Result = NightCodeForgeContainerExecutor.InspectImage(
+            win32Runner.Object, ContainerExecutorOptions.DefaultAgentBaseImage, options, TimeSpan.FromDays(30));
+        Assert.Equal(ContainerImageInspectionStatus.DockerUnavailable, win32Result.Status);
+        Assert.Contains("Ubuntu-24.04", win32Result.DiagnosticOutput);
+    }
+
+    [Fact]
+    public void EnsureImageReady_AirGappedMode_SkipsRebuildForExpiredImage_TagsExpiredAlternate_AndFailsFastWhenAbsent()
+    {
+        var oldTime = DateTime.UtcNow.AddDays(-45).ToString("O");
+
+        // 1. Expired primary image + AirGappedMode = true -> skips docker build
+        var expiredPrimaryCalls = new List<string>();
+        var expiredPrimaryRunner = new Mock<IProcessRunner>();
+        expiredPrimaryRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Callback<ProcessStartSpec>(s => expiredPrimaryCalls.Add(string.Join(' ', s.ArgumentList ?? [])))
+            .Returns(new ProcessExecutionResult(0, oldTime, string.Empty));
+
+        var airGappedOptions = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            AirGappedMode = true
+        };
+        ContainerMountAndDriftBuilder.EnsureImageReady(expiredPrimaryRunner.Object, airGappedOptions, NullLogger.Instance);
+        Assert.DoesNotContain(expiredPrimaryCalls, c => c.Contains("build"));
+
+        // 2. Primary missing + expired altImage + AirGappedMode = true -> tags altImage without docker build
+        var altCalls = new List<string>();
+        var altRunner = new Mock<IProcessRunner>();
+        altRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Callback<ProcessStartSpec>(s => altCalls.Add(string.Join(' ', s.ArgumentList ?? [])))
+            .Returns<ProcessStartSpec>(s =>
+            {
+                var args = string.Join(' ', s.ArgumentList ?? []);
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.DefaultAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Error: No such image");
+                }
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.AlternateAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(0, oldTime, string.Empty);
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        ContainerMountAndDriftBuilder.EnsureImageReady(altRunner.Object, airGappedOptions, NullLogger.Instance);
+        Assert.Contains(altCalls, c => c.Contains($"tag {ContainerExecutorOptions.AlternateAgentBaseImage} {ContainerExecutorOptions.DefaultAgentBaseImage}"));
+        Assert.DoesNotContain(altCalls, c => c.Contains("build"));
+
+        // 3. Both primary and alt missing + AirGappedMode = true -> fails fast without running docker build
+        var missingCalls = new List<string>();
+        var missingRunner = new Mock<IProcessRunner>();
+        missingRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Callback<ProcessStartSpec>(s => missingCalls.Add(string.Join(' ', s.ArgumentList ?? [])))
+            .Returns(new ProcessExecutionResult(1, string.Empty, "Error: No such image"));
+
+        var airEx = Assert.Throws<InvalidOperationException>(() =>
+            ContainerMountAndDriftBuilder.EnsureImageReady(missingRunner.Object, airGappedOptions, NullLogger.Instance));
+        Assert.Contains("AirGappedMode", airEx.Message);
+        Assert.DoesNotContain(missingCalls, c => c.Contains("build"));
+    }
+
+    [Fact]
+    public void EnsureImageReady_OutsideAirGappedMode_PreservesExpiredLocalImageWhenOfflineRebuildFails()
+    {
+        var oldTime = DateTime.UtcNow.AddDays(-60).ToString("O");
+        var logger = new CapturingLogger<NightCodeForgeContainerExecutor>();
+        var buildAttempted = false;
+
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(s =>
+            {
+                var args = string.Join(' ', s.ArgumentList ?? []);
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.DefaultAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(0, oldTime, string.Empty);
+                }
+                if (args.Contains("build"))
+                {
+                    buildAttempted = true;
+                    return new ProcessExecutionResult(100, string.Empty, "E: Failed to fetch http://archive.ubuntu.com Temporary failure resolving 'archive.ubuntu.com'");
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            AirGappedMode = false
+        };
+
+        ContainerMountAndDriftBuilder.EnsureImageReady(runner.Object, options, logger);
+
+        Assert.True(buildAttempted);
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("preserving existing local image", StringComparison.OrdinalIgnoreCase) &&
+            e.Message.Contains("archive.ubuntu.com", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void EnsureContainerRunning_WhenNoLocalImageExistsAndBuildFails_PropagatesBuildStderrWithoutCallingDockerRun()
+    {
+        var executed = new List<string>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Callback<ProcessStartSpec>(s => executed.Add(string.Join(' ', s.ArgumentList ?? [])))
+            .Returns<ProcessStartSpec>(s =>
+            {
+                var args = string.Join(' ', s.ArgumentList ?? []);
+                if (args.Contains("image inspect"))
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Error: No such image");
+                }
+                if (args.Contains("build"))
+                {
+                    return new ProcessExecutionResult(100, string.Empty, "apt-get failed: Temporary failure resolving 'archive.ubuntu.com'");
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            AutoStartContainer = true,
+            ContainerNameOrId = "ncf-build-fail",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage
+        };
+
+        var ex = Assert.Throws<ContainerImageBuildException>(() => CreateExecutor(options, runner.Object).EnsureContainerRunning());
+        Assert.Equal(100, ex.ExitCode);
+        Assert.Equal(ContainerExecutorOptions.DefaultAgentBaseImage, ex.ImageName);
+        Assert.Contains("Temporary failure resolving 'archive.ubuntu.com'", ex.Message);
+        Assert.DoesNotContain(executed, c => c.Contains(" run ") || c.StartsWith("run ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(
+        1,
+        "The command 'docker' could not be found in this WSL 2 distro.\nWe recommend to activate the WSL integration in Docker Desktop settings.",
+        "",
+        "WSL Integration",
+        "Ubuntu-24.04")]
+    [InlineData(
+        1,
+        "",
+        "execvpe(docker) failed: No such file or directory",
+        "WSL Integration",
+        "Ubuntu-24.04")]
+    [InlineData(
+        127,
+        "",
+        "bash: docker: command not found",
+        "WSL Integration",
+        "Ubuntu-24.04")]
+    [InlineData(
+        1,
+        "",
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+        "unreachable or stopped",
+        "service docker start")]
+    [InlineData(
+        1,
+        "",
+        "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get \"http://%2Fvar%2Frun%2Fdocker.sock/v1.45/images/ncf-agent-base:v6/json\": dial unix /var/run/docker.sock: connect: permission denied",
+        "Permission denied accessing the Docker socket",
+        "usermod -aG docker")]
+    public void EnsureContainerRunning_DiagnosesWslIntegrationStoppedDaemonAndSocketPermissionsWithoutCallingDockerRun(
+        int exitCode,
+        string stdout,
+        string stderr,
+        string expectedDiagnosticPart1,
+        string expectedDiagnosticPart2)
+    {
+        var executed = new List<string>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Callback<ProcessStartSpec>(s => executed.Add(string.Join(' ', s.ArgumentList ?? [])))
+            .Returns(new ProcessExecutionResult(exitCode, stdout, stderr));
+
+        // 1. Managed base image (fails during EnsureImageReady -> InspectImage)
+        var managedOptions = new ContainerExecutorOptions
+        {
+            AutoStartContainer = true,
+            UseWsl = true,
+            WslDistribution = "Ubuntu-24.04",
+            ContainerNameOrId = "ncf-wsl-diag-managed",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage
+        };
+
+        var managedEx = Assert.Throws<DockerUnavailableException>(() =>
+            CreateExecutor(managedOptions, runner.Object).EnsureContainerRunning());
+        Assert.Contains(expectedDiagnosticPart1, managedEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedDiagnosticPart2, managedEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(executed, c => c.Contains(" run ") || c.StartsWith("run ", StringComparison.Ordinal));
+
+        // 2. Non-managed image (fails during container inspect before docker run)
+        executed.Clear();
+        var customOptions = new ContainerExecutorOptions
+        {
+            AutoStartContainer = true,
+            UseWsl = true,
+            WslDistribution = "Ubuntu-24.04",
+            ContainerNameOrId = "ncf-wsl-diag-custom",
+            ContainerImage = "alpine:latest"
+        };
+
+        var customEx = Assert.Throws<DockerUnavailableException>(() =>
+            CreateExecutor(customOptions, runner.Object).EnsureContainerRunning());
+        Assert.Contains(expectedDiagnosticPart1, customEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedDiagnosticPart2, customEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(executed, c => c.Contains(" run ") || c.StartsWith("run ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void NotImplementedExceptionMockRunner_RemainsNonThrowingInEnsureContainerRunningAndEnsureImageReady()
+    {
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>())).Throws(new NotImplementedException());
+
+        var options = new ContainerExecutorOptions
+        {
+            AutoStartContainer = true,
+            ContainerNameOrId = "ncf-not-implemented",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage
+        };
+
+        var executor = CreateExecutor(options, runner.Object);
+        executor.EnsureImageReady();
+        executor.EnsureContainerRunning();
+        Assert.False(NightCodeForgeContainerExecutor.IsImageFresh(runner.Object, options.ContainerImage!, options, TimeSpan.FromDays(30)));
+    }
+
+    // ==================== H8: NuGet.Config Sanitization, Conditional Cache & Drift ====================
+
+    [Fact]
+    public void DefaultAgentBaseDockerfile_PreCreatesNuGetDirsWithNonRootOwnershipAndFallbackDir()
+    {
+        var dockerfile = ContainerExecutorOptions.DefaultAgentBaseDockerfile;
+        var mkdirLine = dockerfile
+            .Split('\n')
+            .Single(l => l.TrimStart().StartsWith("RUN mkdir -p ", StringComparison.Ordinal));
+
+        Assert.Contains("/ncf-home/.nuget/NuGet", mkdirLine);
+        Assert.Contains("/cache/nuget-fallback", mkdirLine);
+        Assert.Contains("chown -R 1000:1000 /ncf-home/.nuget", dockerfile);
+        Assert.Contains("chmod -R 777 /cache /ncf-home", dockerfile);
+    }
+
+    [Fact]
+    public void NuGetConfigSanitizer_RetainsHttpsSourcesMappingsAndClearTextCreds_StripsWindowsPathsAndWarnsOnDpapi()
+    {
+        const string rawWindowsConfig = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+              <packageSources>
+                <clear />
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+                <add key="CorpFeed" value="https://pkgs.corp.example/v3/index.json" />
+                <add key="CorpWithDpapi" value="https://dpapi.corp.example/v3/index.json" />
+                <add key="LocalDrive" value="C:\dev\local-packages" />
+                <add key="UncShare" value="\\fileserver\nuget\packages" />
+                <add key="FileUri" value="file:///D:/packages" />
+              </packageSources>
+              <disabledPackageSources>
+                <add key="LegacyDisabled" value="true" />
+              </disabledPackageSources>
+              <packageSourceMapping>
+                <packageSource key="nuget.org">
+                  <package pattern="*" />
+                </packageSource>
+                <packageSource key="CorpFeed">
+                  <package pattern="Corp.*" />
+                </packageSource>
+                <packageSource key="LocalDrive">
+                  <package pattern="Local.*" />
+                </packageSource>
+              </packageSourceMapping>
+              <fallbackPackageFolders>
+                <add key="Microsoft Visual Studio Offline Packages" value="C:\Program Files (x86)\Microsoft SDKs\NuGetPackages\" />
+                <add key="LinuxShared" value="/usr/share/nuget/fallback" />
+              </fallbackPackageFolders>
+              <config>
+                <add key="globalPackagesFolder" value="D:\NuGetCache\packages" />
+                <add key="maxHttpRequestsPerSource" value="16" />
+              </config>
+              <packageSourceCredentials>
+                <CorpFeed>
+                  <add key="Username" value="ci-reader" />
+                  <add key="ClearTextPassword" value="pat-token-123" />
+                </CorpFeed>
+                <CorpWithDpapi>
+                  <add key="Username" value="corp-user" />
+                  <add key="Password" value="AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA..." />
+                </CorpWithDpapi>
+                <LocalDrive>
+                  <add key="Username" value="unused" />
+                  <add key="ClearTextPassword" value="unused" />
+                </LocalDrive>
+              </packageSourceCredentials>
+            </configuration>
+            """;
+
+        var logger = new CapturingLogger<ContainerEnvironmentFactory>();
+        var result = NuGetConfigSanitizer.SanitizeXml(rawWindowsConfig, logger);
+
+        Assert.Contains("https://api.nuget.org/v3/index.json", result.SanitizedXml);
+        Assert.Contains("https://pkgs.corp.example/v3/index.json", result.SanitizedXml);
+        Assert.Contains("LegacyDisabled", result.SanitizedXml);
+        Assert.Contains("<package pattern=\"Corp.*\" />", result.SanitizedXml);
+        Assert.Contains("ClearTextPassword", result.SanitizedXml);
+        Assert.Contains("pat-token-123", result.SanitizedXml);
+        Assert.Contains("/usr/share/nuget/fallback", result.SanitizedXml);
+        Assert.Contains("maxHttpRequestsPerSource", result.SanitizedXml);
+
+        Assert.DoesNotContain(@"C:\dev\local-packages", result.SanitizedXml);
+        Assert.DoesNotContain(@"\\fileserver\nuget\packages", result.SanitizedXml);
+        Assert.DoesNotContain("file:///D:/packages", result.SanitizedXml);
+        Assert.DoesNotContain(@"Microsoft SDKs\NuGetPackages", result.SanitizedXml);
+        Assert.DoesNotContain(@"D:\NuGetCache\packages", result.SanitizedXml);
+        Assert.DoesNotContain("AQAAANCMnd8BFdERjHoAwE", result.SanitizedXml);
+        Assert.DoesNotContain("LocalDrive", result.SanitizedXml);
+
+        Assert.Equal(["LocalDrive", "UncShare", "FileUri"], result.StrippedPackageSources);
+        Assert.Single(result.StrippedFallbackFolders);
+        Assert.Equal(["CorpWithDpapi"], result.StrippedDpapiCredentialSources);
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("CorpWithDpapi") &&
+            e.Message.Contains("DPAPI", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ContainerEnvironmentFactory_ResolvesWslNuGetConfigFirst_FallsBackToSanitizedWindowsConfig_AndGuardsFallbackCache()
+    {
+        var winAppData = Path.Combine(_tempDir, "AppData", "Roaming");
+        var winNuGetDir = Path.Combine(winAppData, "NuGet");
+        var winUserProfile = Path.Combine(_tempDir, "UserProfile");
+        var sanitizedDir = Path.Combine(_tempDir, "SanitizedOut");
+        Directory.CreateDirectory(winNuGetDir);
+        Directory.CreateDirectory(winUserProfile);
+
+        var winConfigPath = Path.Combine(winNuGetDir, "NuGet.Config");
+        await File.WriteAllTextAsync(winConfigPath, """
+            <configuration>
+              <packageSources>
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+                <add key="WinOnly" value="C:\win-local" />
+              </packageSources>
+            </configuration>
+            """);
+
+        // 1. Native WSL ~/.nuget/NuGet/NuGet.Config exists -> prefers ~/.nuget/NuGet/NuGet.Config; Windows fallback packages absent -> null
+        var wslPresentRunner = new Mock<IProcessRunner>();
+        wslPresentRunner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("test -f ~/.nuget/NuGet/NuGet.Config"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+        wslPresentRunner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("--exec")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+
+        var factory1 = CreateFactory(wslPresentRunner.Object, useWsl: true);
+        factory1.IsWindowsOverride = true;
+        factory1.WindowsAppDataDirectoryOverride = winAppData;
+        factory1.WindowsUserProfileDirectoryOverride = winUserProfile;
+        factory1.SanitizedNuGetConfigDirectoryOverride = sanitizedDir;
+
+        var scope1 = CreateWorkspaceScope("/home/wsluser/wks/83", useWsl: true);
+        await using var exec1 = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory1.CreateContainerEnvironmentAsync(scope1));
+
+        Assert.Equal("~/.nuget/NuGet/NuGet.Config", exec1.Options.NugetConfigPath);
+        Assert.Null(exec1.Options.NugetFallbackPackagesPath);
+
+        // 2. Native WSL config absent + Windows %USERPROFILE%\.nuget\packages exists -> sanitized copy + fallback mount
+        var winNuGetPackages = Path.Combine(winUserProfile, ".nuget", "packages");
+        Directory.CreateDirectory(winNuGetPackages);
+
+        var wslCacheScripts = new List<string>();
+        var wslAbsentRunner = new Mock<IProcessRunner>();
+        wslAbsentRunner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("test -f ~/.nuget/NuGet/NuGet.Config"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, string.Empty));
+        wslAbsentRunner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("--exec")),
+                It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => wslCacheScripts.Add(spec.ArgumentList!.Last()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+
+        var factory2 = CreateFactory(wslAbsentRunner.Object, useWsl: true);
+        factory2.IsWindowsOverride = true;
+        factory2.WindowsAppDataDirectoryOverride = winAppData;
+        factory2.WindowsUserProfileDirectoryOverride = winUserProfile;
+        factory2.SanitizedNuGetConfigDirectoryOverride = sanitizedDir;
+
+        await using var exec2 = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory2.CreateContainerEnvironmentAsync(scope1));
+
+        var expectedSanitizedPath = Path.Combine(sanitizedDir, "NuGet.Config");
+        Assert.Equal(expectedSanitizedPath, exec2.Options.NugetConfigPath);
+        Assert.True(File.Exists(expectedSanitizedPath));
+        var sanitizedText = await File.ReadAllTextAsync(expectedSanitizedPath);
+        Assert.Contains("https://api.nuget.org/v3/index.json", sanitizedText);
+        Assert.DoesNotContain(@"C:\win-local", sanitizedText);
+        Assert.Equal(winNuGetPackages, exec2.Options.NugetFallbackPackagesPath);
+
+        // EnsureHostPackageCacheDirectoriesOnceAsync must NEVER run mkdir/chmod on the :ro Windows host cache path
+        Assert.All(wslCacheScripts, script => Assert.DoesNotContain("UserProfile", script));
+
+        // 3. RestrictedReadOnly & SystemNightwatch omit NuGet.Config
+        var roScope = CreateWorkspaceScope("/home/wsluser/wks/83", SandboxSecurityTier.RestrictedReadOnly, useWsl: true);
+        await using var roExec = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory2.CreateContainerEnvironmentAsync(roScope));
+        Assert.Null(roExec.Options.NugetConfigPath);
+
+        var nwScope = SandboxScopeDescriptor.ForNightwatch("/logs", "/logs", "/skills", "/skills") with
+        {
+            UseWslForContainers = true,
+            WslDistribution = "Ubuntu-24.04"
+        };
+        await using var nwExec = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory2.CreateContainerEnvironmentAsync(nwScope));
+        Assert.Null(nwExec.Options.NugetConfigPath);
+        Assert.Null(nwExec.Options.NugetFallbackPackagesPath);
+    }
+
+    [Fact]
+    public async Task BuildVolumeMounts_DockerRunArgs_AndShellPreamble_TargetContainerHomeExcludeRoAndGuardFallbackEnv()
+    {
+        var customOptions = new ContainerExecutorOptions
+        {
+            ContainerImage = "mcr.microsoft.com/dotnet/sdk:10.0",
+            HostWorkspacePath = "/home/wsluser/wks/1",
+            UseWsl = true,
+            WslUserName = "wsluser",
+            ExpandTildeInMounts = true,
+            MountPackageCaches = true,
+            NugetConfigPath = "~/.nuget/NuGet/NuGet.Config",
+            NugetFallbackPackagesPath = @"C:\Users\dev\.nuget\packages"
+        };
+
+        var customMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(customOptions);
+        var customConfigMount = Assert.Single(customMounts, m => m.ContainerPath == "/tmp/.nuget/NuGet/NuGet.Config");
+        Assert.Equal("/home/wsluser/.nuget/NuGet/NuGet.Config", customConfigMount.HostPath);
+        Assert.True(customConfigMount.IsReadOnly);
+
+        var fallbackMount = Assert.Single(customMounts, m => m.ContainerPath == ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath);
+        Assert.Equal("/mnt/c/Users/dev/.nuget/packages", fallbackMount.HostPath);
+        Assert.True(fallbackMount.IsReadOnly);
+
+        var customArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(customOptions);
+        Assert.Contains($"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}={ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}", customArgs);
+
+        var managedOptions = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/home/wsluser/wks/1",
+            UseWsl = true,
+            WslUserName = "wsluser",
+            ExpandTildeInMounts = true,
+            MountPackageCaches = true,
+            NugetConfigPath = "~/.nuget/NuGet/NuGet.Config",
+            NugetFallbackPackagesPath = null
+        };
+        var managedMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(managedOptions);
+        Assert.Contains(managedMounts, m => m.ContainerPath == "/ncf-home/.nuget/NuGet/NuGet.Config" && m.IsReadOnly);
+        Assert.DoesNotContain(managedMounts, m => m.ContainerPath == ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath);
+        var managedArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(managedOptions);
+        Assert.DoesNotContain(managedArgs, a => a.StartsWith($"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}=", StringComparison.Ordinal));
+
+        // RestrictedReadOnly excludes NuGet.Config even if NugetConfigPath is set
+        var roOptions = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/home/wsluser/wks/1",
+            IsRestrictedReadOnly = true,
+            NugetConfigPath = "/tmp/sanitized/NuGet.Config"
+        };
+        var roMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(roOptions);
+        Assert.DoesNotContain(roMounts, m => m.ContainerPath.EndsWith("NuGet.Config", StringComparison.OrdinalIgnoreCase));
+
+        // Shell preamble exports NUGET_FALLBACK_PACKAGES only when NugetFallbackPackagesPath is present
+        var preambleWithFallback = await CapturePreambleAsync(customOptions);
+        Assert.Contains("export NUGET_FALLBACK_PACKAGES=\"/cache/nuget-fallback\"", preambleWithFallback);
+
+        var preambleWithoutFallback = await CapturePreambleAsync(managedOptions);
+        Assert.DoesNotContain("NUGET_FALLBACK_PACKAGES", preambleWithoutFallback);
+    }
+
+    [Fact]
+    public async Task DetectContainerDrift_EnforcesSymmetricChecksForNuGetConfigAndFallbackPackages()
+    {
+        var baseOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-nuget-drift",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/home/wsluser/wks/1",
+            MountPackageCaches = true,
+            MountHostSdks = false,
+            UseWsl = true,
+            WslUserName = "wsluser",
+            ExpandTildeInMounts = true,
+            NugetConfigPath = "/home/wsluser/.nuget/NuGet/NuGet.Config",
+            NugetFallbackPackagesPath = "/mnt/c/Users/dev/.nuget/packages"
+        };
+
+        var expectedMountsOut = BuildMountsInspectOutput(baseOptions);
+        var validEnv =
+            $"CARGO_HOME=/cache/cargo\n" +
+            $"{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n" +
+            $"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}={ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}\n";
+
+        // 1. Clean match
+        var cleanRunner = CreateDriftRunner(expectedMountsOut, validEnv);
+        Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(cleanRunner.Object, baseOptions));
+        Assert.Null(ContainerMountAndDriftBuilder.DetectContainerDrift(cleanRunner.Object, baseOptions));
+
+        // 2. NuGet.Config source changed (e.g. switched from sanitized Windows file to native WSL file)
+        var changedConfigSourceMounts = expectedMountsOut.Replace(
+            "/home/wsluser/.nuget/NuGet/NuGet.Config",
+            "/mnt/c/Users/dev/.nightcodeforge/nuget/NuGet.Config",
+            StringComparison.Ordinal);
+        var configSourceDriftRunner = CreateDriftRunner(changedConfigSourceMounts, validEnv);
+        var configSourceDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(configSourceDriftRunner.Object, baseOptions);
+        Assert.NotNull(configSourceDrift);
+        Assert.Contains("/ncf-home/.nuget/NuGet/NuGet.Config", configSourceDrift);
+
+        // 3. NuGet.Config became stale when NugetConfigPath is null (or RestrictedReadOnly)
+        var noConfigOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-nuget-drift",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/home/wsluser/wks/1",
+            MountPackageCaches = true,
+            MountHostSdks = false,
+            UseWsl = true,
+            WslUserName = "wsluser",
+            ExpandTildeInMounts = true,
+            NugetConfigPath = null,
+            NugetFallbackPackagesPath = "/mnt/c/Users/dev/.nuget/packages"
+        };
+        var staleConfigRunner = CreateDriftRunner(expectedMountsOut, validEnv);
+        var staleConfigDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleConfigRunner.Object, noConfigOptions);
+        Assert.NotNull(staleConfigDrift);
+        Assert.Contains("/ncf-home/.nuget/NuGet/NuGet.Config (expected absent)", staleConfigDrift);
+
+        // 4. Fallback package cache source mismatch
+        var changedFallbackSourceMounts = expectedMountsOut.Replace(
+            "/mnt/c/Users/dev/.nuget/packages",
+            "/mnt/c/Users/other/.nuget/packages",
+            StringComparison.Ordinal);
+        var fallbackSourceRunner = CreateDriftRunner(changedFallbackSourceMounts, validEnv);
+        var fallbackSourceDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(fallbackSourceRunner.Object, baseOptions);
+        Assert.NotNull(fallbackSourceDrift);
+        Assert.Contains(ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath, fallbackSourceDrift);
+
+        // 5. Missing NUGET_FALLBACK_PACKAGES env var
+        var missingFallbackEnvRunner = CreateDriftRunner(
+            expectedMountsOut,
+            $"CARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n");
+        var missingFallbackEnvDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(missingFallbackEnvRunner.Object, baseOptions);
+        Assert.NotNull(missingFallbackEnvDrift);
+        Assert.Contains("NUGET_FALLBACK_PACKAGES='/cache/nuget-fallback'", missingFallbackEnvDrift);
+
+        // 6. Stale fallback mount and env var when NugetFallbackPackagesPath becomes null
+        var noFallbackOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-nuget-drift",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/home/wsluser/wks/1",
+            MountPackageCaches = true,
+            MountHostSdks = false,
+            UseWsl = true,
+            WslUserName = "wsluser",
+            ExpandTildeInMounts = true,
+            NugetConfigPath = "/home/wsluser/.nuget/NuGet/NuGet.Config",
+            NugetFallbackPackagesPath = null
+        };
+        var staleFallbackMountRunner = CreateDriftRunner(expectedMountsOut, validEnv);
+        var staleFallbackMountDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleFallbackMountRunner.Object, noFallbackOptions);
+        Assert.NotNull(staleFallbackMountDrift);
+        Assert.Contains("/cache/nuget-fallback (expected absent)", staleFallbackMountDrift);
+
+        var cleanNoFallbackMounts = BuildMountsInspectOutput(noFallbackOptions);
+        var staleFallbackEnvRunner = CreateDriftRunner(cleanNoFallbackMounts, validEnv);
+        var staleFallbackEnvDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleFallbackEnvRunner.Object, noFallbackOptions);
+        Assert.NotNull(staleFallbackEnvDrift);
+        Assert.Contains("stale NUGET_FALLBACK_PACKAGES='/cache/nuget-fallback'", staleFallbackEnvDrift);
+    }
+
+    private static async Task<string> CapturePreambleAsync(ContainerExecutorOptions options)
+    {
+        var memoryStream = new MemoryStream();
+        var writer = new StreamWriter(memoryStream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+        var stdout = new StreamReader(new MemoryStream());
+        var sessionMock = new Mock<IProcessStreamSession>();
+        sessionMock.SetupGet(s => s.StandardInput).Returns(writer);
+        sessionMock.SetupGet(s => s.StandardOutput).Returns(stdout);
+
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock.Setup(r => r.StartSession(It.IsAny<ProcessStartSpec>())).Returns(sessionMock.Object);
+
+        using var shell = new PersistentContainerShellSession(
+            options,
+            runnerMock.Object,
+            new Mock<IOperationsTelemetryService>().Object,
+            NullLogger.Instance);
+        shell.Start();
+
+        await shell.WriteEnvironmentPreambleAsync(environmentVariables: null);
+        await writer.FlushAsync();
+        return Encoding.UTF8.GetString(memoryStream.ToArray());
+    }
+
+    // ==================== Review Findings Coverage ====================
+
+    [Fact]
+    public void TryDiagnoseDockerAvailabilityFailure_ZeroExitCode_NativeLinuxSocket_BuildRefused_AndDaemonExit127()
+    {
+        var wslOptions = new ContainerExecutorOptions { UseWsl = true, WslDistribution = "Ubuntu-24.04" };
+        var linuxOptions = new ContainerExecutorOptions { UseWsl = false };
+
+        // 1. ExitCode == 0 never triggers a diagnostic even when output mentions error phrases.
+        Assert.False(ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+            0,
+            "Cannot connect to the Docker daemon",
+            "permission denied on docker.sock",
+            wslOptions,
+            out var zeroExitDiagnostic));
+        Assert.Empty(zeroExitDiagnostic);
+
+        // 2. Native Linux (UseWsl = false) permission denied on docker.sock omits WSL / wsl --terminate guidance.
+        Assert.True(ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+            1,
+            string.Empty,
+            "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
+            linuxOptions,
+            out var linuxPermDiagnostic));
+        Assert.Contains("newgrp docker", linuxPermDiagnostic);
+        Assert.DoesNotContain("wsl", linuxPermDiagnostic, StringComparison.OrdinalIgnoreCase);
+
+        // 3. Generic TCP connection refused during docker build (proxy/registry) is NOT misclassified as daemon unavailable.
+        Assert.False(ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+            1,
+            string.Empty,
+            "ERROR: failed to solve: dial tcp 127.0.0.1:8080: connect: connection refused",
+            wslOptions,
+            out _));
+
+        // 4. Exit code 127 returned from daemon / BuildKit is NOT misclassified as missing docker CLI.
+        Assert.False(ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+            127,
+            string.Empty,
+            "docker: Error response from daemon: failed to create task for container: OCI runtime create failed",
+            wslOptions,
+            out _));
+        Assert.False(ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+            127,
+            string.Empty,
+            "ERROR: failed to solve: process \"/bin/sh -c missing-tool\" did not complete successfully: exit code: 127",
+            wslOptions,
+            out _));
+    }
+
+    [Fact]
+    public void EnsureImageReady_WhenExpiredImageRefreshFailsWithProxyConnectionRefused_PreservesExistingImageAndLogsWarning()
+    {
+        var oldTime = DateTime.UtcNow.AddDays(-60).ToString("O");
+        var logger = new CapturingLogger<NightCodeForgeContainerExecutor>();
+
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(s =>
+            {
+                var args = string.Join(' ', s.ArgumentList ?? []);
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.DefaultAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(0, oldTime, string.Empty);
+                }
+
+                if (args.Contains("build"))
+                {
+                    return new ProcessExecutionResult(
+                        1,
+                        string.Empty,
+                        "ERROR: failed to solve: dial tcp 127.0.0.1:8080: connect: connection refused");
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            AirGappedMode = false
+        };
+
+        ContainerMountAndDriftBuilder.EnsureImageReady(runner.Object, options, logger);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("preserving existing local image", StringComparison.OrdinalIgnoreCase) &&
+            e.Message.Contains("127.0.0.1:8080", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void InspectImage_ToleratesSmallFutureClockSkewAsFresh_AndMarksFarFutureAsExpired()
+    {
+        var options = new ContainerExecutorOptions();
+
+        var smallFutureRunner = new Mock<IProcessRunner>();
+        smallFutureRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(0, DateTime.UtcNow.AddSeconds(30).ToString("O"), string.Empty));
+        Assert.Equal(
+            ContainerImageInspectionStatus.Fresh,
+            NightCodeForgeContainerExecutor.InspectImage(
+                smallFutureRunner.Object,
+                ContainerExecutorOptions.DefaultAgentBaseImage,
+                options,
+                TimeSpan.FromDays(30)).Status);
+
+        var farFutureRunner = new Mock<IProcessRunner>();
+        farFutureRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(0, DateTime.UtcNow.AddHours(1).ToString("O"), string.Empty));
+        Assert.Equal(
+            ContainerImageInspectionStatus.Expired,
+            NightCodeForgeContainerExecutor.InspectImage(
+                farFutureRunner.Object,
+                ContainerExecutorOptions.DefaultAgentBaseImage,
+                options,
+                TimeSpan.FromDays(30)).Status);
+    }
+
+    [Fact]
+    public void EnsureImageReady_WhenTaggingAlternateFails_ThrowsOnDockerUnavailableAndLogsWarningOnOtherFailure()
+    {
+        var freshTime = DateTime.UtcNow.AddDays(-1).ToString("O");
+
+        var unavailableRunner = new Mock<IProcessRunner>();
+        unavailableRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(s =>
+            {
+                var args = string.Join(' ', s.ArgumentList ?? []);
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.DefaultAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Error: No such image");
+                }
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.AlternateAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(0, freshTime, string.Empty);
+                }
+                if (s.ArgumentList?.Contains("tag") == true)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock");
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var options = new ContainerExecutorOptions { ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage };
+        Assert.Throws<DockerUnavailableException>(() =>
+            ContainerMountAndDriftBuilder.EnsureImageReady(unavailableRunner.Object, options, NullLogger.Instance));
+
+        var logger = new CapturingLogger<NightCodeForgeContainerExecutor>();
+        var nonAvailabilityFailRunner = new Mock<IProcessRunner>();
+        nonAvailabilityFailRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(s =>
+            {
+                var args = string.Join(' ', s.ArgumentList ?? []);
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.DefaultAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Error: No such image");
+                }
+                if (args.Contains("image inspect") && args.Contains(ContainerExecutorOptions.AlternateAgentBaseImage))
+                {
+                    return new ProcessExecutionResult(0, freshTime, string.Empty);
+                }
+                if (s.ArgumentList?.Contains("tag") == true)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Error response from daemon: tag denied");
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        ContainerMountAndDriftBuilder.EnsureImageReady(nonAvailabilityFailRunner.Object, options, logger);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains("Failed to tag existing image", StringComparison.OrdinalIgnoreCase) &&
+            e.Message.Contains("tag denied", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ShouldMountNuGetFallbackPackages_ExcludesSystemNightwatchScope()
+    {
+        var nwScope = SandboxScopeDescriptor.ForNightwatch("/logs", "/logs", "/skills", "/skills");
+        var options = new ContainerExecutorOptions
+        {
+            Scope = nwScope,
+            MountPackageCaches = true,
+            NugetFallbackPackagesPath = @"C:\Users\dev\.nuget\packages"
+        };
+
+        Assert.False(ContainerMountAndDriftBuilder.ShouldMountNuGetFallbackPackages(options));
+        Assert.DoesNotContain(
+            ContainerMountAndDriftBuilder.BuildVolumeMounts(options),
+            m => m.ContainerPath == ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath);
+        Assert.DoesNotContain(
+            ContainerMountAndDriftBuilder.BuildDockerRunArgs(options),
+            a => a.StartsWith($"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task NuGetConfigSanitizer_NormalizesEncoding_StripsFileDriveUri_HandlesClearElements_AndIsThreadSafe()
+    {
+        // 1. UTF-16 declaration is normalized to UTF-8 and writes UTF-8 bytes parseable via XDocument.Load
+        const string utf16DeclaredXml = """
+            <?xml version="1.0" encoding="utf-16"?>
+            <configuration>
+              <packageSources>
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+              </packageSources>
+              <config>
+                <add key="repositoryPath" value="file:///D:/packages" />
+              </config>
+            </configuration>
+            """;
+
+        Assert.True(NuGetConfigSanitizer.IsWindowsRootedPath("file:///D:/packages"));
+        var sanitized = NuGetConfigSanitizer.SanitizeXml(utf16DeclaredXml);
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n", sanitized.SanitizedXml, StringComparison.Ordinal);
+        Assert.DoesNotContain("utf-16", sanitized.SanitizedXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("file:///D:/packages", sanitized.SanitizedXml, StringComparison.OrdinalIgnoreCase);
+
+        var sourcePath = Path.Combine(_tempDir, "win-NuGet.Config");
+        var destPath = Path.Combine(_tempDir, "out", "NuGet.Config");
+        await File.WriteAllTextAsync(sourcePath, utf16DeclaredXml, Encoding.UTF8);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 16)
+            .Select(_ => Task.Run(() =>
+                NuGetConfigSanitizer.TryGenerateSanitizedConfigFile(sourcePath, destPath, NullLogger.Instance))));
+        Assert.All(results, Assert.True);
+
+        await using (var fs = File.OpenRead(destPath))
+        {
+            var reloaded = XDocument.Load(fs);
+            Assert.Equal("utf-8", reloaded.Declaration?.Encoding);
+        }
+
+        // 2. Deliberate <packageSources><clear /></packageSources> without stripped entries is preserved
+        const string deliberateClearXml = """
+            <configuration>
+              <packageSources>
+                <clear />
+              </packageSources>
+            </configuration>
+            """;
+        var deliberateResult = NuGetConfigSanitizer.SanitizeXml(deliberateClearXml);
+        Assert.Contains("<clear />", deliberateResult.SanitizedXml);
+
+        // 3. Orphaned <clear /> alongside only stripped entries is removed in packageSources, fallbackPackageFolders, and packageSourceMapping
+        const string strippedWithClearXml = """
+            <configuration>
+              <packageSources>
+                <clear />
+                <add key="WinOnly" value="C:\local-feed" />
+              </packageSources>
+              <fallbackPackageFolders>
+                <clear />
+                <add key="WinFallback" value="C:\Program Files\dotnet\sdk\NuGetFallbackFolder" />
+              </fallbackPackageFolders>
+              <packageSourceMapping>
+                <clear />
+                <packageSource key="WinOnly">
+                  <package pattern="*" />
+                </packageSource>
+              </packageSourceMapping>
+            </configuration>
+            """;
+        var strippedClearResult = NuGetConfigSanitizer.SanitizeXml(strippedWithClearXml);
+        Assert.DoesNotContain("<clear", strippedClearResult.SanitizedXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("fallbackPackageFolders", strippedClearResult.SanitizedXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("packageSourceMapping", strippedClearResult.SanitizedXml, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("root", "/root/.nuget/NuGet/NuGet.Config")]
+    [InlineData(null, "/home/customuser/.nuget/NuGet/NuGet.Config")]
+    public async Task ContainerEnvironmentFactory_ResolveNuGetConfigPath_UsesExactWslResolvedHomePathWhenReturnedByProbe(
+        string? wslUserName,
+        string expectedResolvedPath)
+    {
+        var pathResolverMock = new Mock<IWorkspacePathResolver>();
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>()))
+            .Returns<int>(id => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(m => m.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>()))
+            .Returns<int, string?>((id, _) => $"~/.nightcodeforge/wks/{id}/memory");
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
+        pathResolverMock.Setup(p => p.GetWslUserName()).Returns(wslUserName!);
+        pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns(wslUserName!);
+
+        var sdkMock = new Mock<IHostSdkDiscoveryService>();
+        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns([]);
+        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
+            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
+
+        var identityMock = new Mock<IHostUserIdentityResolver>();
+        identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>()))
+            .Returns("0:0");
+
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("test -f ~/.nuget/NuGet/NuGet.Config"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, expectedResolvedPath + "\n", string.Empty));
+        runnerMock.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("--exec")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+
+        var factory = new ContainerEnvironmentFactory(
+            runnerMock.Object,
+            Options.Create(new ExecutionEnvironmentProviderOptions
+            {
+                UseWslForContainers = true,
+                DefaultWslDistribution = "Ubuntu-24.04",
+                WslExecutable = "wsl.exe"
+            }),
+            Options.Create(new SecurityOptions()),
+            pathResolverMock.Object,
+            sdkMock.Object,
+            identityMock.Object,
+            new Mock<IOperationsTelemetryService>().Object,
+            new Mock<ICompanionToolInstaller>().Object,
+            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+        factory.IsWindowsOverride = true;
+
+        var scope = CreateWorkspaceScope("/root/wks/83", useWsl: true);
+        await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory.CreateContainerEnvironmentAsync(scope));
+
+        Assert.Equal(expectedResolvedPath, executor.Options.NugetConfigPath);
+        var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(executor.Options);
+        var configMount = Assert.Single(mounts, m => m.ContainerPath == "/ncf-home/.nuget/NuGet/NuGet.Config");
+        Assert.Equal(expectedResolvedPath, configMount.HostPath);
+    }
+}

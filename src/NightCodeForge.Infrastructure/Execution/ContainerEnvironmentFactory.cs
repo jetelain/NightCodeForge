@@ -19,6 +19,10 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     private const string DockerNoSuchContainerMessage = "No such container";
     private const string WslAgyBinaryPath = "~/.local/bin/agy";
     private const string WslGeminiConfigDir = "~/.gemini";
+    private const string WslNuGetConfigPath = "~/.nuget/NuGet/NuGet.Config";
+    private const string NuGetDirectoryName = "NuGet";
+    private const string NuGetConfigFileName = "NuGet.Config";
+    private const string NuGetPackagesDirectoryName = "packages";
     private const string NightCodeForgeCachePrefix = "ncf-";
     private const int AcpHostProbeTimeoutSeconds = 5;
     private const int PackageCacheSetupTimeoutSeconds = 15;
@@ -63,6 +67,11 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         _companionToolInstaller = companionToolInstaller ?? throw new ArgumentNullException(nameof(companionToolInstaller));
         _containerLogger = containerLogger ?? throw new ArgumentNullException(nameof(containerLogger));
     }
+
+    internal bool? IsWindowsOverride { get; set; }
+    internal string? WindowsAppDataDirectoryOverride { get; set; }
+    internal string? WindowsUserProfileDirectoryOverride { get; set; }
+    internal string? SanitizedNuGetConfigDirectoryOverride { get; set; }
 
     public string? DefaultWslDistribution =>
         !string.IsNullOrWhiteSpace(_options.DefaultWslDistribution)
@@ -315,6 +324,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var attachmentsPath = ResolveContainerAttachmentsPath(scope);
+        var nugetConfigPath = await ResolveNuGetConfigPathAsync(scope, useWsl, targetDistro, cancellationToken);
+        var nugetFallbackPackagesPath = ResolveNuGetFallbackPackagesPath(scope, useWsl);
 
         var options = new ContainerExecutorOptions
         {
@@ -328,6 +339,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             ContainerWorkspacePath = scope.VirtualRootPath,
             DefaultWorkingDirectory = scope.DefaultWorkingDirectory,
             MountPackageCaches = true,
+            NugetConfigPath = nugetConfigPath,
+            NugetFallbackPackagesPath = nugetFallbackPackagesPath,
             MountHostSdks = true,
             MountHostDotnetTools = scope.MountHostDotnetTools,
             SdkMountPaths = sdkMountPaths?.ToList() ?? new List<string>(),
@@ -344,6 +357,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             ExpandTildeInMounts = true,
             ProtectCloneWorkingTree = scope.ProtectCloneWorkingTree && scope.ScopeKind != SandboxScopeKind.SystemNightwatch,
             DisableNetwork = scope.DisableNetwork,
+            AirGappedMode = _securityOptions.AirGappedMode,
             BlockedHosts = scope.BlockedHosts?.ToList() ?? new List<string>(),
             UserUidGid = _userIdentityResolver.ResolveUserIdentity(useWsl, targetDistro, _options.WslExecutable)
         };
@@ -562,6 +576,15 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         string shellTestCommand,
         CancellationToken cancellationToken)
     {
+        var (exists, _) = await ProbeWslFilePathAsync(targetDistro, shellTestCommand, cancellationToken);
+        return exists;
+    }
+
+    private async Task<(bool Exists, string? ResolvedPath)> ProbeWslFilePathAsync(
+        string? targetDistro,
+        string shellProbeCommand,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var args = new List<string>();
@@ -569,7 +592,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             {
                 args.AddRange(["-d", targetDistro]);
             }
-            args.AddRange(["--", "sh", "-c", shellTestCommand]);
+            args.AddRange(["--", "sh", "-c", shellProbeCommand]);
 
             var result = await _processRunner.RunAsync(new ProcessStartSpec
             {
@@ -578,7 +601,13 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 TimeoutSeconds = AcpHostProbeTimeoutSeconds
             }, cancellationToken);
 
-            return result is { ExitCode: 0 };
+            if (result is not { ExitCode: 0 })
+            {
+                return (false, null);
+            }
+
+            var trimmed = result.StandardOutput?.Trim();
+            return (true, string.IsNullOrWhiteSpace(trimmed) ? null : trimmed);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -586,9 +615,113 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
         catch (Exception ex)
         {
-            _containerLogger.LogDebug(ex, "Failed to probe WSL ACP host path with command '{Command}'", shellTestCommand);
-            return false;
+            _containerLogger.LogDebug(ex, "Failed to probe WSL host path with command '{Command}'", shellProbeCommand);
+            return (false, null);
         }
+    }
+
+    private async Task<string?> ResolveNuGetConfigPathAsync(
+        SandboxScopeDescriptor scope,
+        bool useWsl,
+        string? targetDistro,
+        CancellationToken cancellationToken)
+    {
+        if (scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly ||
+            scope.ScopeKind == SandboxScopeKind.SystemNightwatch)
+        {
+            return null;
+        }
+
+        if (useWsl)
+        {
+            var (hasWslNuGetConfig, resolvedWslPath) = await ProbeWslFilePathAsync(
+                targetDistro,
+                $"test -f {WslNuGetConfigPath} && printf '%s' \"$HOME/.nuget/{NuGetDirectoryName}/{NuGetConfigFileName}\"",
+                cancellationToken);
+            if (hasWslNuGetConfig)
+            {
+                if (!string.IsNullOrWhiteSpace(resolvedWslPath) &&
+                    resolvedWslPath.StartsWith('/') &&
+                    !resolvedWslPath.Contains('\r') &&
+                    !resolvedWslPath.Contains('\n'))
+                {
+                    return resolvedWslPath;
+                }
+
+                return WslNuGetConfigPath;
+            }
+        }
+
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (isWindows)
+        {
+            var appDataDir = WindowsAppDataDirectoryOverride ??
+                             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!string.IsNullOrWhiteSpace(appDataDir))
+            {
+                var windowsConfigPath = Path.Combine(appDataDir, NuGetDirectoryName, NuGetConfigFileName);
+                if (File.Exists(windowsConfigPath))
+                {
+                    var userProfileDir = WindowsUserProfileDirectoryOverride ??
+                                         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    var sanitizedDir = SanitizedNuGetConfigDirectoryOverride ??
+                                       (!string.IsNullOrWhiteSpace(userProfileDir)
+                                           ? Path.Combine(userProfileDir, ".nightcodeforge", "nuget")
+                                           : Path.Combine(Path.GetTempPath(), "nightcodeforge-nuget"));
+                    var sanitizedConfigPath = Path.Combine(sanitizedDir, NuGetConfigFileName);
+
+                    if (NuGetConfigSanitizer.TryGenerateSanitizedConfigFile(
+                            windowsConfigPath,
+                            sanitizedConfigPath,
+                            _containerLogger))
+                    {
+                        return sanitizedConfigPath;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        if (!useWsl)
+        {
+            var homeDir = WindowsUserProfileDirectoryOverride ??
+                          Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(homeDir))
+            {
+                var nativeConfigPath = Path.Combine(homeDir, ".nuget", NuGetDirectoryName, NuGetConfigFileName);
+                if (File.Exists(nativeConfigPath))
+                {
+                    return nativeConfigPath;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveNuGetFallbackPackagesPath(SandboxScopeDescriptor scope, bool useWsl)
+    {
+        if (!useWsl || scope.ScopeKind == SandboxScopeKind.SystemNightwatch)
+        {
+            return null;
+        }
+
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (!isWindows)
+        {
+            return null;
+        }
+
+        var userProfileDir = WindowsUserProfileDirectoryOverride ??
+                             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(userProfileDir))
+        {
+            return null;
+        }
+
+        var windowsPackagesDir = Path.Combine(userProfileDir, ".nuget", NuGetPackagesDirectoryName);
+        return Directory.Exists(windowsPackagesDir) ? windowsPackagesDir : null;
     }
 
     private (string? RawPath, string? HostWorkspacePath, string? CanonicalClonePath) ResolveWorkspaceHostPaths(Workspace workspace)

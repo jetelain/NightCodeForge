@@ -67,6 +67,9 @@ public class ContainerExecutorOptions
     public const string VsTestArtifactsBaseDirectoryEnvVar = "VSTEST_ARTIFACTS_BASE_DIRECTORY";
     public const string VsTestArtifactsSubDirectoryName = ".vstest-artifacts";
     public const string ContainerVsTestArtifactsBaseDirectory = $"{ContainerHomePath}/{VsTestArtifactsSubDirectoryName}";
+    public const string NuGetConfigRelativeContainerPath = ".nuget/NuGet/NuGet.Config";
+    public const string ContainerNuGetFallbackPackagesPath = "/cache/nuget-fallback";
+    public const string NuGetFallbackPackagesEnvVarName = "NUGET_FALLBACK_PACKAGES";
 
     public const string DefaultAgentBaseDockerfile = """
 FROM ubuntu:24.04
@@ -98,7 +101,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && locale-gen en_US.UTF-8 fr_FR.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /cache/nuget /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet /opt/ncf-dotnet-tools \
+RUN mkdir -p /cache/nuget /cache/nuget-fallback /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.nuget/NuGet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet /opt/ncf-dotnet-tools \
+    && chown -R 1000:1000 /ncf-home/.nuget \
     && chmod -R 777 /cache /ncf-home
 
 ENV HOME=/ncf-home
@@ -214,6 +218,8 @@ ENV CARGO_HOME=/cache/cargo
     ];
 
     public string? NugetPackageCachePath { get; set; } = "~/.nuget/packages";
+    public string? NugetConfigPath { get; set; }
+    public string? NugetFallbackPackagesPath { get; set; }
     public string? NpmCachePath { get; set; } = "~/.npm";
     public string? PnpmCachePath { get; set; } = "~/.local/share/pnpm/store";
     public string? UvCachePath { get; set; } = "~/.cache/uv";
@@ -243,6 +249,7 @@ ENV CARGO_HOME=/cache/cargo
     public bool AutoStartContainer { get; set; } = false;
     public bool ProtectCloneWorkingTree { get; set; } = true;
     public bool DisableNetwork { get; set; } = false;
+    public bool AirGappedMode { get; set; } = false;
     public IList<string> BlockedHosts { get; set; } = new List<string>();
 }
 
@@ -662,8 +669,20 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
                 timeoutSeconds: 5);
 
             var inspectResult = _processRunner.Run(inspectSpec);
-            var stdout = inspectResult.StandardOutput.Trim();
-            if (inspectResult.ExitCode == 0)
+            if (inspectResult != null &&
+                inspectResult.ExitCode != 0 &&
+                ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                    inspectResult.ExitCode,
+                    inspectResult.StandardOutput,
+                    inspectResult.StandardError,
+                    _options,
+                    out var inspectDockerDiagnostic))
+            {
+                throw new DockerUnavailableException(inspectDockerDiagnostic);
+            }
+
+            var stdout = inspectResult?.StandardOutput.Trim() ?? string.Empty;
+            if (inspectResult?.ExitCode == 0)
             {
                 var isRunning = stdout.Equals("true", StringComparison.OrdinalIgnoreCase);
 
@@ -710,6 +729,16 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
                     var startResult = _processRunner.Run(startSpec);
                     if (startResult.ExitCode != 0)
                     {
+                        if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                                startResult.ExitCode,
+                                startResult.StandardOutput,
+                                startResult.StandardError,
+                                _options,
+                                out var startDockerDiagnostic))
+                        {
+                            throw new DockerUnavailableException(startDockerDiagnostic);
+                        }
+
                         _logger.LogError("Failed to start stopped container {Container} (exit code {ExitCode}): {Error}",
                             _options.ContainerNameOrId, startResult.ExitCode, startResult.StandardError);
                         throw new InvalidOperationException($"Failed to start container '{_options.ContainerNameOrId}': {startResult.StandardError}");
@@ -723,6 +752,16 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
             var runResult = _processRunner.Run(runSpec);
             if (runResult.ExitCode != 0)
             {
+                if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                        runResult.ExitCode,
+                        runResult.StandardOutput,
+                        runResult.StandardError,
+                        _options,
+                        out var runDockerDiagnostic))
+                {
+                    throw new DockerUnavailableException(runDockerDiagnostic);
+                }
+
                 if (runResult.ExitCode == 125 ||
                     (runResult.StandardError?.Contains("Conflict", StringComparison.OrdinalIgnoreCase) == true &&
                      runResult.StandardError?.Contains("already in use", StringComparison.OrdinalIgnoreCase) == true))
@@ -735,6 +774,16 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
 
                 if (runResult.ExitCode != 0)
                 {
+                    if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                            runResult.ExitCode,
+                            runResult.StandardOutput,
+                            runResult.StandardError,
+                            _options,
+                            out var retryDockerDiagnostic))
+                    {
+                        throw new DockerUnavailableException(retryDockerDiagnostic);
+                    }
+
                     _logger.LogError("Failed to spawn container {Container} (exit code {ExitCode}): {Error}",
                         _options.ContainerNameOrId, runResult.ExitCode, runResult.StandardError);
                     throw new InvalidOperationException(
@@ -745,6 +794,12 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
         catch (NotImplementedException)
         {
             // Unit test mock runner did not implement Run - ignore
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FileNotFoundException)
+        {
+            var dockerExeMessage = ContainerMountAndDriftBuilder.BuildMissingDockerExecutableMessage(_options, ex.Message);
+            _logger.LogError(ex, "{DockerUnavailableMessage}", dockerExeMessage);
+            throw new DockerUnavailableException(dockerExeMessage, ex);
         }
         catch (Exception ex)
         {
@@ -781,6 +836,14 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
 
     public void EnsureImageReady() =>
         ContainerMountAndDriftBuilder.EnsureImageReady(_processRunner, _options, _logger);
+
+    public static ContainerImageInspectionResult InspectImage(
+        IProcessRunner processRunner,
+        string imageName,
+        ContainerExecutorOptions options,
+        TimeSpan maxAge,
+        ILogger? logger = null) =>
+        ContainerMountAndDriftBuilder.InspectImage(processRunner, imageName, options, maxAge, logger);
 
     public static bool IsImageFresh(
         IProcessRunner processRunner,

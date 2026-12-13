@@ -248,9 +248,16 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
         return (new AgentMemoryWriteNotifier(monitor, streamer, TimeProvider.System, NullLogger<AgentMemoryWriteNotifier>.Instance), monitor, streamer);
     }
 
-    private static async Task<List<AgentActivityEvent>> DrainAsync(InMemoryAgentActivityStreamer streamer, Func<Task> act)
+    private static async Task<List<AgentActivityEvent>> DrainAsync(
+        InMemoryAgentActivityStreamer streamer,
+        Func<Task> act,
+        int expectedCount = 0)
     {
         var events = new List<AgentActivityEvent>();
+        var sync = new object();
+        TaskCompletionSource<bool>? expectedReached = expectedCount > 0
+            ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+            : null;
         using var cts = new CancellationTokenSource();
         await using var enumerator = streamer.SubscribeAsync(cancellationToken: cts.Token).GetAsyncEnumerator(cts.Token);
         var nextTask = enumerator.MoveNextAsync().AsTask();
@@ -260,7 +267,15 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
             {
                 while (await nextTask.ConfigureAwait(false))
                 {
-                    events.Add(enumerator.Current);
+                    lock (sync)
+                    {
+                        events.Add(enumerator.Current);
+                        if (expectedReached != null && events.Count >= expectedCount)
+                        {
+                            expectedReached.TrySetResult(true);
+                        }
+                    }
+
                     nextTask = enumerator.MoveNextAsync().AsTask();
                 }
             }
@@ -270,10 +285,21 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
             }
         });
         await act();
-        await Task.Delay(150);
+        if (expectedReached != null)
+        {
+            await Task.WhenAny(expectedReached.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+            await Task.Delay(100);
+        }
+        else
+        {
+            await Task.Delay(150);
+        }
         await cts.CancelAsync();
         await reader;
-        return events;
+        lock (sync)
+        {
+            return events.ToList();
+        }
     }
 
     [Fact]
@@ -288,7 +314,7 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
         {
             Assert.True(await notifier.NotifyWriteAsync(WorkspaceId, 0, StandardStageIds.Ideation, "sess", write, CancellationToken.None));
             Assert.False(await notifier.NotifyWriteAsync(WorkspaceId, 0, StandardStageIds.Ideation, "sess", write, CancellationToken.None));
-        });
+        }, expectedCount: 1);
 
         var evt = Assert.Single(events);
         Assert.Equal(AgentActivityKind.Notice, evt.Kind);
@@ -308,7 +334,7 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
         File.WriteAllText(file, "x");
         var write = new AgentMemoryWriteEvent("/workspace/task-42/.agents/memory/arch.md", file, AgentMemoryScope.SharedRepository, AgentMemoryChangeKind.Updated);
 
-        var events = await DrainAsync(streamer, () => notifier.NotifyWriteAsync(WorkspaceId, 42, "stage-2", "sess", write, CancellationToken.None));
+        var events = await DrainAsync(streamer, () => notifier.NotifyWriteAsync(WorkspaceId, 42, "stage-2", "sess", write, CancellationToken.None), expectedCount: 1);
 
         var evt = Assert.Single(events);
         Assert.Equal("Task #42 (stage-2) updated .agents/memory/arch.md", evt.Content);
@@ -332,7 +358,7 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
             Assert.True(await notifier.NotifyWriteAsync(WorkspaceId, 42, "stage-2", "sess", first, CancellationToken.None));
             Assert.False(await notifier.NotifyWriteAsync(WorkspaceId, 42, "stage-2", "sess", duplicate, CancellationToken.None));
             Assert.True(await notifier.NotifyWriteAsync(WorkspaceId, 42, "stage-2", "sess", agentsRules, CancellationToken.None));
-        });
+        }, expectedCount: 2);
 
         Assert.Equal(2, events.Count);
         Assert.Equal("AGENTS.md", events[0].Metadata![AgentActivityMetadataKeys.MemoryRelativePath]);
@@ -391,7 +417,7 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
             await tracker.NotifyWriteAsync(WorkspaceId, 42, "stage-2", "sess",
                 new AgentMemoryWriteEvent("/workspace/memory/from-tool.md", ownFile, AgentMemoryScope.LocalWorkspace, AgentMemoryChangeKind.Created), CancellationToken.None);
             published = await tracker.PublishChangesAsync(before, null, 42, "stage-2", "sess", CancellationToken.None);
-        });
+        }, expectedCount: 2);
 
         var change = Assert.Single(published);
         Assert.Equal("/workspace/memory/from-bash.md", change.RelativePath);

@@ -18,7 +18,7 @@ public partial class WslMetadataService : IWslMetadataService
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
 
-    private const int WslDiscoveryTimeoutSeconds = 15;
+    private const int WslDiscoveryTimeoutSeconds = 30;
     private const string DefaultWslExecutable = "wsl.exe";
     private const string DefaultFallbackDistribution = "Ubuntu";
     private const string DefaultFallbackUser = "user";

@@ -13,6 +13,9 @@ namespace NightCodeForge.Infrastructure.Execution;
 /// </summary>
 public class CompanionToolInstaller : ICompanionToolInstaller
 {
+    private const int ToolProbeTimeoutSeconds = 30;
+    private const int ToolsDirectorySetupTimeoutSeconds = 20;
+
     private static readonly IReadOnlyList<CompanionToolSpec> DefaultKnownTools = new List<CompanionToolSpec>
     {
         new(
@@ -94,7 +97,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             {
                 FileName = "wsl.exe",
                 ArgumentList = argsList,
-                TimeoutSeconds = 15
+                TimeoutSeconds = ToolProbeTimeoutSeconds
             };
         }
         else
@@ -103,7 +106,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             {
                 FileName = "dotnet",
                 ArgumentList = ["tool", "list", "-g"],
-                TimeoutSeconds = 15
+                TimeoutSeconds = ToolProbeTimeoutSeconds
             };
         }
 
@@ -260,7 +263,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
                 {
                     FileName = "wsl.exe",
                     ArgumentList = argsList,
-                    TimeoutSeconds = 10
+                    TimeoutSeconds = ToolsDirectorySetupTimeoutSeconds
                 }, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

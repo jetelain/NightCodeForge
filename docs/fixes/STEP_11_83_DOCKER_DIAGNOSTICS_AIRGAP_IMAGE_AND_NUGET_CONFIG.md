@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `H7`, `H8`  
 > *Target Release:* `v0.1.0` (OOBE Readiness)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -65,6 +65,7 @@
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Infrastructure.Tests`):**
-   - `H7`: Verify `EnsureImageReady` honors `ContainerExecutorOptions.AirGappedMode` (skipping online rebuild when a local image exists), preserves stale local images on offline rebuild failures, surfaces `BuildLocalAgentBaseImage` stderr instead of falling through to `docker run` `pull access denied`, and diagnoses missing `docker`/WSL integration, stopped daemon, and `docker.sock` permission denied (without breaking `NotImplementedException` mock tests).
-   - `H8`: Verify `NuGet.Config` mounting uses native WSL config `:ro` or a sanitized Linux copy of Windows `%APPDATA%\NuGet\NuGet.Config` (stripping `C:\...` sources/fallback folders and warning on DPAPI passwords), targets `{containerHome}/.nuget/NuGet/NuGet.Config`, excludes `IsRestrictedReadOnly`, guards `NUGET_FALLBACK_PACKAGES` on host cache existence, and enforces symmetric drift checking for both mounts and env vars.
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] `H7`: Verify `EnsureImageReady` honors `ContainerExecutorOptions.AirGappedMode` (skipping online rebuild when a local image exists), preserves stale local images on offline rebuild failures, surfaces `BuildLocalAgentBaseImage` stderr instead of falling through to `docker run` `pull access denied`, and diagnoses missing `docker`/WSL integration, stopped daemon, and `docker.sock` permission denied (without breaking `NotImplementedException` mock tests).
+   - [x] `H8`: Verify `NuGet.Config` mounting uses native WSL config `:ro` or a sanitized Linux copy of Windows `%APPDATA%\NuGet\NuGet.Config` (stripping `C:\...` sources/fallback folders and warning on DPAPI passwords), targets `{containerHome}/.nuget/NuGet/NuGet.Config`, excludes `IsRestrictedReadOnly`, guards `NUGET_FALLBACK_PACKAGES` on host cache existence, and enforces symmetric drift checking for both mounts and env vars.
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

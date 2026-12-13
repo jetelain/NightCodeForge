@@ -269,6 +269,14 @@ public sealed partial class PersistentContainerShellSession : IDisposable
                     await _stdin.WriteLineAsync($"export {name}=\"{value}\"");
                 }
             }
+
+            if (ContainerMountAndDriftBuilder.ShouldMountNuGetFallbackPackages(_options) &&
+                (environmentVariables == null ||
+                 !environmentVariables.ContainsKey(ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName)))
+            {
+                await _stdin.WriteLineAsync(
+                    $"export {ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}=\"{ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}\"");
+            }
         }
 
         if (isOffline)

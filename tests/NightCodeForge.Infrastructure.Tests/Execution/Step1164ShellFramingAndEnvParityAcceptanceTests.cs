@@ -12,6 +12,7 @@ using Xunit.Abstractions;
 
 namespace NightCodeForge.Infrastructure.Tests.Execution;
 
+[Collection("WslEnvironment")]
 [Trait("Category", "Acceptance")]
 public sealed class Step1164ShellFramingAndEnvParityAcceptanceTests : IDisposable
 {

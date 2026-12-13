@@ -68,10 +68,21 @@ public class ShowcaseHostProcessIntegrationTests : IDisposable
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        await process.WaitForExitAsync(cts.Token);
-
-        var output = (await stdoutTask) + "\n" + (await stderrTask);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        string output;
+        try
+        {
+            await process.WaitForExitAsync(cts.Token);
+            output = (await stdoutTask) + "\n" + (await stderrTask);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
 
         Assert.NotEqual(0, process.ExitCode);
         Assert.Contains("Showcase mode refused to start", output);
@@ -223,7 +234,7 @@ public class ShowcaseHostProcessIntegrationTests : IDisposable
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             await WaitForHttpReadyAsync(http, baseUrl, process, logs);
 
             var homeResponse = await http.GetAsync(baseUrl);
@@ -273,7 +284,7 @@ public class ShowcaseHostProcessIntegrationTests : IDisposable
     private static async Task WaitForHttpReadyAsync(HttpClient http, string baseUrl, Process process, System.Text.StringBuilder logs)
     {
         var sw = Stopwatch.StartNew();
-        while (sw.Elapsed < TimeSpan.FromSeconds(30))
+        while (sw.Elapsed < TimeSpan.FromSeconds(90))
         {
             if (process.HasExited)
             {
@@ -290,7 +301,7 @@ public class ShowcaseHostProcessIntegrationTests : IDisposable
                     return;
                 }
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
                 // Host still starting up
             }

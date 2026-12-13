@@ -16,6 +16,7 @@ using NightCodeForge.Infrastructure.Tests.Fixtures;
 
 namespace NightCodeForge.Infrastructure.Tests.Execution;
 
+[Collection("WslEnvironment")]
 public sealed class Step1179WslDistroAndDotnetTests
 {
     [Fact]
