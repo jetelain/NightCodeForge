@@ -427,6 +427,302 @@ public class WorkspaceProvisioningServiceTests : IDisposable
         Assert.Contains((workspace.Id, "Debian-Dev"), _pathResolver.ClonePathCalls);
     }
 
+    [Fact]
+    public void WorkspaceCreationModel_ConfigureCrossPlatformHygiene_DefaultsToFalse()
+    {
+        var model = new WorkspaceCreationModel();
+        Assert.False(model.ConfigureCrossPlatformHygiene);
+    }
+
+    [Fact]
+    public async Task ProvisionWorkspaceAsync_WhenHygieneOptOut_SkipsApplyHostHygieneAndDoesNotMutateGitIgnore()
+    {
+        var repoDir = Path.Combine(_tempDir, "hygiene-optout-repo");
+        Directory.CreateDirectory(repoDir);
+
+        var model = new WorkspaceCreationModel
+        {
+            Name = "OptOutApp",
+            RepositoryPath = repoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            ConfigureCrossPlatformHygiene = false
+        };
+
+        await _service.ProvisionWorkspaceAsync(model);
+
+        Assert.Equal(0, _gitMirrorSyncService.ApplyHygieneCallCount);
+        Assert.False(File.Exists(Path.Combine(repoDir, ".gitignore")));
+    }
+
+    [Fact]
+    public async Task ProvisionWorkspaceAsync_WhenHygieneOptIn_CallsApplyHostHygieneAndForwardsWarnings()
+    {
+        var repoDir = Path.Combine(_tempDir, "hygiene-optin-repo");
+        Directory.CreateDirectory(repoDir);
+        _gitMirrorSyncService.HygieneResultToReturn = new HostGitHygieneResult(
+            AutoCrlfConfigured: true,
+            ModifiedFiles: [".gitignore", ".gitattributes", ".editorconfig"],
+            CommitCreated: false,
+            WarningMessage: "Skipped auto-commit because staged changes exist.");
+
+        var progressMessages = new List<string>();
+        var model = new WorkspaceCreationModel
+        {
+            Name = "OptInApp",
+            RepositoryPath = repoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            ConfigureCrossPlatformHygiene = true
+        };
+
+        await _service.ProvisionWorkspaceAsync(model, new SynchronousProgress<string>(m => progressMessages.Add(m)));
+
+        Assert.Equal(1, _gitMirrorSyncService.ApplyHygieneCallCount);
+        Assert.Contains(progressMessages, m => m.Contains("Skipped auto-commit", StringComparison.OrdinalIgnoreCase));
+        Assert.True(File.Exists(Path.Combine(repoDir, ".gitignore")));
+    }
+
+    [Fact]
+    public async Task ProvisionWorkspaceAsync_BareHost_SkipsMirrorInitialization()
+    {
+        var repoDir = Path.Combine(_tempDir, "barehost-repo");
+        Directory.CreateDirectory(repoDir);
+
+        var model = new WorkspaceCreationModel
+        {
+            Name = "BareHostApp",
+            RepositoryPath = repoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.BareHost
+        };
+
+        var workspace = await _service.ProvisionWorkspaceAsync(model);
+
+        Assert.False(_gitMirrorSyncService.InitializeMirrorCalled);
+        Assert.Null(workspace.Ext4MirrorPath);
+    }
+
+    [Fact]
+    public async Task ProvisionWorkspaceAsync_WhenMirrorInitializationFails_ThrowsAndRollsBackDbRowWithoutDuplicatesOnRetry()
+    {
+        var repoDir = Path.Combine(_tempDir, "mirror-fail-repo");
+        Directory.CreateDirectory(repoDir);
+        _gitMirrorSyncService.ExceptionToThrow = new InvalidOperationException("wsl.exe clone timed out");
+
+        var model = new WorkspaceCreationModel
+        {
+            Name = "MirrorFailApp",
+            RepositoryPath = repoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ProvisionWorkspaceAsync(model));
+        Assert.Contains("wsl.exe clone timed out", ex.Message);
+        Assert.Empty(await _workspaceRepository.GetAllAsync());
+
+        // Retry succeeds cleanly with a single DB record
+        _gitMirrorSyncService.ExceptionToThrow = null;
+        var retried = await _service.ProvisionWorkspaceAsync(model);
+        var allWorkspaces = await _workspaceRepository.GetAllAsync();
+        Assert.Single(allWorkspaces);
+        Assert.Equal(retried.Id, allWorkspaces[0].Id);
+        Assert.NotNull(retried.Ext4MirrorPath);
+    }
+
+    [Fact]
+    public async Task ProbeAndProvision_UnbornHeadRepository_ReportsActionableErrorWithoutPersistingWorkspace()
+    {
+        var repoDir = Path.Combine(_tempDir, "unborn-head-repo");
+        Directory.CreateDirectory(repoDir);
+        Directory.CreateDirectory(Path.Combine(repoDir, ".git"));
+
+        _gitCliRunner.ExecuteHandler = (_, args) =>
+        {
+            if (args.Contains("rev-parse") && args.Contains("HEAD"))
+            {
+                throw new GitCommandException(repoDir, args, 128, string.Empty, "fatal: Needed a single revision");
+            }
+            if (args.Contains("rev-parse"))
+            {
+                return new GitCommandResult(0, "true", string.Empty, TimeSpan.Zero);
+            }
+            return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero);
+        };
+
+        var probe = await _service.ProbeRepositoryAsync(repoDir);
+        Assert.True(probe.IsGitRepository);
+        Assert.True(probe.HasUnbornHead);
+        Assert.Contains("unborn HEAD", probe.WarningMessage, StringComparison.OrdinalIgnoreCase);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _service.ProvisionWorkspaceAsync(new WorkspaceCreationModel
+            {
+                Name = "UnbornApp",
+                RepositoryPath = repoDir,
+                DefaultBaseBranch = "main",
+                ExecutionMode = ExecutionMode.BareHost
+            }));
+        Assert.Contains("unborn HEAD", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await _workspaceRepository.GetAllAsync());
+    }
+
+    [Fact]
+    public async Task InitializeGitRepositoryAsync_CreatesEmptyInitialCommitWithNightCodeForgeIdentity_WithoutStagingUntrackedSecrets()
+    {
+        var repoDir = Path.Combine(_tempDir, "real-init-repo");
+        Directory.CreateDirectory(repoDir);
+        var secretFile = Path.Combine(repoDir, ".env.secret");
+        await File.WriteAllTextAsync(secretFile, "API_KEY=secret\n");
+
+        var realRunner = new NightCodeForge.Infrastructure.Git.GitCliRunner(
+            new NightCodeForge.Core.Execution.SystemProcessRunner(NullLogger<NightCodeForge.Core.Execution.SystemProcessRunner>.Instance),
+            _pathResolver,
+            _wslMetadataService,
+            NullLogger<NightCodeForge.Infrastructure.Git.GitCliRunner>.Instance);
+
+        var realService = new WorkspaceProvisioningService(
+            _workspaceRepository,
+            _gitMirrorSyncService,
+            _pathResolver,
+            _wslMetadataService,
+            realRunner,
+            _markdownSyncService,
+            _diskSyncCoordinator,
+            _configuration,
+            NullLogger<WorkspaceProvisioningService>.Instance);
+
+        var success = await realService.InitializeGitRepositoryAsync(repoDir);
+        Assert.True(success);
+
+        var identity = (await realRunner.ExecuteAsync(repoDir, ["log", "-1", "--format=%an|%ae|%cn|%ce"])).StandardOutput.Trim();
+        Assert.Equal("NightCodeForge|nightcodeforge@localhost|NightCodeForge|nightcodeforge@localhost", identity);
+
+        // .env.secret must remain untracked and NOT committed into initial commit
+        var committedFiles = (await realRunner.ExecuteAsync(repoDir, ["ls-tree", "-r", "--name-only", "HEAD"])).StandardOutput.Trim();
+        Assert.Equal(string.Empty, committedFiles);
+
+        // Host local .git/config must NOT have user.name / user.email written
+        var localNameEx = await Assert.ThrowsAsync<GitCommandException>(() =>
+            realRunner.ExecuteAsync(repoDir, ["config", "--local", "--get", "user.name"]));
+        Assert.Equal(1, localNameEx.ExitCode);
+    }
+
+    [Fact]
+    public async Task InitializeGitRepositoryAsync_ExistingUnbornHeadRepoWithCustomBranchAndStagedFiles_PreservesBranchAndDoesNotCommitStagedFiles()
+    {
+        var repoDir = Path.Combine(_tempDir, "unborn-staged-repo");
+        Directory.CreateDirectory(repoDir);
+
+        var realRunner = new NightCodeForge.Infrastructure.Git.GitCliRunner(
+            new NightCodeForge.Core.Execution.SystemProcessRunner(NullLogger<NightCodeForge.Core.Execution.SystemProcessRunner>.Instance),
+            _pathResolver,
+            _wslMetadataService,
+            NullLogger<NightCodeForge.Infrastructure.Git.GitCliRunner>.Instance);
+
+        await realRunner.ExecuteAsync(repoDir, ["init", "-b", "develop"]);
+        await File.WriteAllTextAsync(Path.Combine(repoDir, ".env.secret"), "API_KEY=secret\n");
+        await realRunner.ExecuteAsync(repoDir, ["add", ".env.secret"]);
+
+        var realService = new WorkspaceProvisioningService(
+            _workspaceRepository,
+            _gitMirrorSyncService,
+            _pathResolver,
+            _wslMetadataService,
+            realRunner,
+            _markdownSyncService,
+            _diskSyncCoordinator,
+            _configuration,
+            NullLogger<WorkspaceProvisioningService>.Instance);
+
+        var success = await realService.InitializeGitRepositoryAsync(repoDir);
+        Assert.True(success);
+
+        // Preserves custom unborn branch name 'develop' instead of resetting to 'main'
+        var currentBranch = (await realRunner.ExecuteAsync(repoDir, ["symbolic-ref", "--short", "HEAD"])).StandardOutput.Trim();
+        Assert.Equal("develop", currentBranch);
+
+        var identity = (await realRunner.ExecuteAsync(repoDir, ["log", "-1", "--format=%an|%ae|%cn|%ce"])).StandardOutput.Trim();
+        Assert.Equal("NightCodeForge|nightcodeforge@localhost|NightCodeForge|nightcodeforge@localhost", identity);
+
+        // Initial commit tree must be empty and .env.secret must remain staged in the index
+        var committedFiles = (await realRunner.ExecuteAsync(repoDir, ["ls-tree", "-r", "--name-only", "HEAD"])).StandardOutput.Trim();
+        Assert.Equal(string.Empty, committedFiles);
+
+        var stagedFiles = (await realRunner.ExecuteAsync(repoDir, ["diff", "--cached", "--name-only"])).StandardOutput.Trim();
+        Assert.Equal(".env.secret", stagedFiles);
+
+        var localNameEx = await Assert.ThrowsAsync<GitCommandException>(() =>
+            realRunner.ExecuteAsync(repoDir, ["config", "--local", "--get", "user.name"]));
+        Assert.Equal(1, localNameEx.ExitCode);
+    }
+
+    [Fact]
+    public async Task InitializeGitRepositoryAsync_ExistingRepoWithCommits_IsIdempotentAndCreatesNoExtraCommit()
+    {
+        var repoDir = Path.Combine(_tempDir, "already-initialized-repo");
+        Directory.CreateDirectory(repoDir);
+
+        var realRunner = new NightCodeForge.Infrastructure.Git.GitCliRunner(
+            new NightCodeForge.Core.Execution.SystemProcessRunner(NullLogger<NightCodeForge.Core.Execution.SystemProcessRunner>.Instance),
+            _pathResolver,
+            _wslMetadataService,
+            NullLogger<NightCodeForge.Infrastructure.Git.GitCliRunner>.Instance);
+
+        await realRunner.ExecuteAsync(repoDir, ["init", "-b", "main"]);
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "README.md"), "# Existing\n");
+        await realRunner.ExecuteAsync(repoDir, ["add", "README.md"]);
+        await realRunner.ExecuteAsync(repoDir, GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", "Initial commit"));
+
+        var realService = new WorkspaceProvisioningService(
+            _workspaceRepository,
+            _gitMirrorSyncService,
+            _pathResolver,
+            _wslMetadataService,
+            realRunner,
+            _markdownSyncService,
+            _diskSyncCoordinator,
+            _configuration,
+            NullLogger<WorkspaceProvisioningService>.Instance);
+
+        var success = await realService.InitializeGitRepositoryAsync(repoDir);
+        Assert.True(success);
+
+        var commitCount = (await realRunner.ExecuteAsync(repoDir, ["rev-list", "--count", "HEAD"])).StandardOutput.Trim();
+        Assert.Equal("1", commitCount);
+    }
+
+    [Fact]
+    public async Task ProvisionWorkspaceAsync_WhenWslProbeFailsOnWindows_FailsFastWithoutMutatingHygieneOrPersistingWorkspace()
+    {
+        var repoDir = Path.Combine(_tempDir, "wsl-probe-fail-repo");
+        Directory.CreateDirectory(repoDir);
+
+        _wslMetadataService.ProbeResult = new WslProbeResult(
+            IsAvailable: false,
+            DefaultDistribution: null,
+            AvailableDistributions: Array.Empty<string>(),
+            ErrorMessage: "WSL2 virtualization is not enabled.");
+
+        _service.IsWindowsOverride = true;
+
+        var model = new WorkspaceCreationModel
+        {
+            Name = "WslFailApp",
+            RepositoryPath = repoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            WslDistribution = null,
+            ConfigureCrossPlatformHygiene = true
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ProvisionWorkspaceAsync(model));
+        Assert.Contains("WSL2 virtualization is not enabled", ex.Message);
+        Assert.Equal(0, _gitMirrorSyncService.ApplyHygieneCallCount);
+        Assert.Empty(await _workspaceRepository.GetAllAsync());
+    }
+
     private class TestGitCliRunner : IGitCliRunner
     {
         public Func<string, IReadOnlyList<string>, GitCommandResult>? ExecuteHandler { get; set; }
@@ -463,13 +759,26 @@ public class WorkspaceProvisioningServiceTests : IDisposable
     private class TestGitMirrorSyncService : IGitMirrorSyncService
     {
         public bool InitializeMirrorCalled { get; private set; }
+        public int ApplyHygieneCallCount { get; private set; }
+        public Exception? ExceptionToThrow { get; set; }
+        public HostGitHygieneResult HygieneResultToReturn { get; set; } = new(false, Array.Empty<string>(), false, null);
 
         public Task ConfigureHostRepositoryAsync(string hostRepoPath, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
+        public Task<HostGitHygieneResult> ApplyHostGitHygieneAsync(string hostRepoPath, CancellationToken cancellationToken = default)
+        {
+            ApplyHygieneCallCount++;
+            return Task.FromResult(HygieneResultToReturn);
+        }
+
         public Task<string> InitializeMirrorAsync(Workspace workspace, string mirrorDirectory, CancellationToken cancellationToken = default)
         {
             InitializeMirrorCalled = true;
+            if (ExceptionToThrow is not null)
+            {
+                throw ExceptionToThrow;
+            }
             return Task.FromResult($"~/.nightcodeforge/wks/{workspace.Id}/clone");
         }
 
@@ -507,7 +816,10 @@ public class WorkspaceProvisioningServiceTests : IDisposable
 
     private class TestWslMetadataService : IWslMetadataService
     {
-        public string GetDefaultDistributionName() => "Ubuntu";
+        public WslProbeResult ProbeResult { get; set; } = new(true, "Ubuntu", ["Ubuntu"], null);
+
+        public WslProbeResult ProbeEnvironment() => ProbeResult;
+        public string GetDefaultDistributionName() => ProbeResult.DefaultDistribution ?? "Ubuntu";
         public string GetDefaultUserName(string? distribution = null) => "julien";
         public void ClearCache() { }
     }

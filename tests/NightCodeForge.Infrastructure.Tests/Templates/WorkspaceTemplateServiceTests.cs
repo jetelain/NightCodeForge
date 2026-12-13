@@ -276,9 +276,10 @@ public class WorkspaceTemplateServiceTests : IDisposable
         Assert.Equal(100, finalProgress.Percentage);
         discoveryMock.Verify(d => d.GetDiscoveredRepositoriesAsync(true, It.IsAny<CancellationToken>()), Times.Once);
 
-        // Verify hygiene files exist with LF line endings
+        // Verify hygiene files exist with LF line endings and docs/tasks/.gitkeep is NOT written (L2)
         Assert.True(File.Exists(Path.Combine(targetDir, "docs", "ARCHITECTURE.md")));
-        Assert.True(File.Exists(Path.Combine(targetDir, "docs", "tasks", ".gitkeep")));
+        Assert.True(Directory.Exists(Path.Combine(targetDir, "docs", "tasks")));
+        Assert.False(File.Exists(Path.Combine(targetDir, "docs", "tasks", ".gitkeep")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".gitignore")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".editorconfig")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".gitattributes")));
@@ -295,7 +296,7 @@ public class WorkspaceTemplateServiceTests : IDisposable
         Assert.Contains(executedGitCommands, a => a.SequenceEqual(["init", "-b", "main"]));
         Assert.Contains(executedGitCommands, a => a.SequenceEqual(["config", "core.autocrlf", "false"]));
         Assert.Contains(executedGitCommands, a => a.SequenceEqual(["config", "user.name", "NightCodeForge"]));
-        Assert.Contains(executedGitCommands, a => a.SequenceEqual(["config", "user.email", "forge@localhost"]));
+        Assert.Contains(executedGitCommands, a => a.SequenceEqual(["config", "user.email", "nightcodeforge@localhost"]));
         Assert.Contains(executedGitCommands, a => a.SequenceEqual(["add", "-A"]));
         Assert.Contains(executedGitCommands, a => a.Length == 3 && a[0] == "commit" && a[1] == "-m" && a[2].Contains("Web API"));
         Assert.Contains(executedGitCommands, a => a.SequenceEqual(["remote", "add", "origin", "https://github.com/octocat/BillingApp.git"]));
@@ -614,6 +615,219 @@ public class WorkspaceTemplateServiceTests : IDisposable
                 RemoteProviderType: null,
                 RemoteIsPrivate: true,
                 RemoteDescription: null)));
+    }
+
+    [Fact]
+    public async Task ScaffoldWorkspaceAsync_FailureBeforeLocalScaffoldCompleted_RollsBackReadOnlyGitFilesSoRetrySucceeds()
+    {
+        var targetDir = Path.Combine(_tempRoot, "rollback-new-dir");
+        var processMock = new Mock<IProcessRunner>();
+        processMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "ok", string.Empty));
+
+        var failGitCommit = true;
+        var gitMock = new Mock<IGitCliRunner>();
+        gitMock.Setup(g => g.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<string>>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string dir, IEnumerable<string> args, int? _, CancellationToken _) =>
+            {
+                var argList = args.ToList();
+                if (argList.Contains("init"))
+                {
+                    var objectsDir = Path.Combine(dir, ".git", "objects", "aa");
+                    Directory.CreateDirectory(objectsDir);
+                    var packObj = Path.Combine(objectsDir, "read-only-object");
+                    File.WriteAllText(packObj, "pack");
+                    File.SetAttributes(packObj, FileAttributes.ReadOnly);
+                }
+                if (failGitCommit && argList.Contains("commit"))
+                {
+                    throw new GitCommandException(dir, argList, 1, string.Empty, "Simulated commit failure");
+                }
+                return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero);
+            });
+
+        var discoveryMock = new Mock<ILocalRepositoryDiscoveryService>();
+        discoveryMock.Setup(d => d.GetDiscoveredRepositoriesAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<DiscoveredRepository>());
+
+        var service = CreateService(processMock, gitMock, discovery: discoveryMock);
+        var request = new TemplateScaffoldingRequest(
+            TemplateId: WorkspaceTemplateConstants.DotNetClassLibId,
+            ProjectName: "RetryLib",
+            TargetDirectoryPath: targetDir,
+            InitializeGit: true,
+            PublishToRemoteForge: false,
+            RemoteProviderType: null,
+            RemoteIsPrivate: true,
+            RemoteDescription: null);
+
+        await Assert.ThrowsAsync<WorkspaceTemplateExecutionException>(() => service.ScaffoldWorkspaceAsync(request));
+        Assert.False(Directory.Exists(targetDir));
+
+        // Retry succeeds cleanly without hitting non-empty directory error
+        failGitCommit = false;
+        var retryResult = await service.ScaffoldWorkspaceAsync(request);
+        Assert.True(retryResult.LocalScaffoldCompleted);
+        Assert.True(Directory.Exists(targetDir));
+    }
+
+    [Fact]
+    public async Task ScaffoldWorkspaceAsync_FailureInPreExistingEmptyDirectory_ClearsChildrenSoRetrySucceeds()
+    {
+        var targetDir = Path.Combine(_tempRoot, "rollback-preexisting-empty");
+        Directory.CreateDirectory(targetDir);
+
+        var failCli = true;
+        var processMock = new Mock<IProcessRunner>();
+        processMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (failCli)
+                {
+                    var roFile = Path.Combine(targetDir, "partial.txt");
+                    File.WriteAllText(roFile, "partial");
+                    File.SetAttributes(roFile, FileAttributes.ReadOnly);
+                    return new ProcessExecutionResult(1, string.Empty, "Simulated CLI failure");
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var gitMock = new Mock<IGitCliRunner>();
+        gitMock.Setup(g => g.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<string>>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+
+        var discoveryMock = new Mock<ILocalRepositoryDiscoveryService>();
+        discoveryMock.Setup(d => d.GetDiscoveredRepositoriesAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<DiscoveredRepository>());
+
+        var service = CreateService(processMock, gitMock, discovery: discoveryMock);
+        var request = new TemplateScaffoldingRequest(
+            TemplateId: WorkspaceTemplateConstants.DotNetClassLibId,
+            ProjectName: "RetryEmptyLib",
+            TargetDirectoryPath: targetDir,
+            InitializeGit: true,
+            PublishToRemoteForge: false,
+            RemoteProviderType: null,
+            RemoteIsPrivate: true,
+            RemoteDescription: null);
+
+        await Assert.ThrowsAsync<WorkspaceTemplateExecutionException>(() => service.ScaffoldWorkspaceAsync(request));
+        Assert.True(Directory.Exists(targetDir));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(targetDir));
+
+        failCli = false;
+        var retryResult = await service.ScaffoldWorkspaceAsync(request);
+        Assert.True(retryResult.LocalScaffoldCompleted);
+    }
+
+    [Fact]
+    public async Task ScaffoldWorkspaceAsync_WhenRemotePublishFailsAfterLocalScaffold_PreservesLocalDirectory()
+    {
+        var targetDir = Path.Combine(_tempRoot, "preserve-local-on-remote-fail");
+        var processMock = new Mock<IProcessRunner>();
+        processMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "ok", string.Empty));
+
+        var gitMock = new Mock<IGitCliRunner>();
+        gitMock.Setup(g => g.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<string>>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+
+        var providerMock = new Mock<IVcsHostingProvider>();
+        providerMock.SetupGet(p => p.ProviderType).Returns(VcsHostingProviderType.GitHub);
+        providerMock.SetupGet(p => p.DisplayName).Returns("GitHub");
+        providerMock.Setup(p => p.IsAuthenticatedAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        providerMock.Setup(p => p.GetGitHttpAuthHeaderAsync(It.IsAny<CancellationToken>())).ReturnsAsync("Authorization: Basic token");
+        providerMock.Setup(p => p.CreateRepositoryAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new VcsHostingProviderException(VcsHostingProviderType.GitHub, "Remote API unavailable"));
+
+        var registryMock = new Mock<IVcsHostingProviderRegistry>();
+        registryMock.Setup(r => r.GetProvider(VcsHostingProviderType.GitHub)).Returns(providerMock.Object);
+
+        var discoveryMock = new Mock<ILocalRepositoryDiscoveryService>();
+        discoveryMock.Setup(d => d.GetDiscoveredRepositoriesAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<DiscoveredRepository>());
+
+        var service = CreateService(processMock, gitMock, registryMock, discoveryMock);
+        await Assert.ThrowsAsync<VcsHostingProviderException>(() =>
+            service.ScaffoldWorkspaceAsync(new TemplateScaffoldingRequest(
+                TemplateId: WorkspaceTemplateConstants.DotNetClassLibId,
+                ProjectName: "RemoteFailLib",
+                TargetDirectoryPath: targetDir,
+                InitializeGit: true,
+                PublishToRemoteForge: true,
+                RemoteProviderType: VcsHostingProviderType.GitHub,
+                RemoteIsPrivate: true,
+                RemoteDescription: null)));
+
+        Assert.True(Directory.Exists(targetDir));
+        Assert.True(File.Exists(Path.Combine(targetDir, ".gitignore")));
+    }
+
+    [Fact]
+    public async Task ScaffoldWorkspaceAsync_WhenTargetRootDirectoryIsReadOnlyAndCliFails_RollsBackCleanly()
+    {
+        var targetDir = Path.Combine(_tempRoot, "readonly-root-rollback");
+        var failCli = true;
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec _, CancellationToken _) =>
+            {
+                if (failCli)
+                {
+                    var partialFile = Path.Combine(targetDir, "partial.txt");
+                    File.WriteAllText(partialFile, "partial");
+                    File.SetAttributes(partialFile, FileAttributes.ReadOnly);
+                    var dirInfo = new DirectoryInfo(targetDir);
+                    dirInfo.Attributes |= FileAttributes.ReadOnly;
+                    return new ProcessExecutionResult(1, string.Empty, "Simulated CLI failure");
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var gitMock = new Mock<IGitCliRunner>();
+        gitMock.Setup(g => g.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<string>>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+
+        var discoveryMock = new Mock<ILocalRepositoryDiscoveryService>();
+        discoveryMock.Setup(d => d.GetDiscoveredRepositoriesAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<DiscoveredRepository>());
+
+        var service = CreateService(processMock, gitMock, discovery: discoveryMock);
+        var request = new TemplateScaffoldingRequest(
+            TemplateId: WorkspaceTemplateConstants.DotNetClassLibId,
+            ProjectName: "ReadOnlyRootLib",
+            TargetDirectoryPath: targetDir,
+            InitializeGit: true,
+            PublishToRemoteForge: false,
+            RemoteProviderType: null,
+            RemoteIsPrivate: true,
+            RemoteDescription: null);
+
+        await Assert.ThrowsAsync<WorkspaceTemplateExecutionException>(() => service.ScaffoldWorkspaceAsync(request));
+        Assert.False(Directory.Exists(targetDir));
+
+        failCli = false;
+        var retryResult = await service.ScaffoldWorkspaceAsync(request);
+        Assert.True(retryResult.LocalScaffoldCompleted);
     }
 
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>

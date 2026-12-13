@@ -14,4 +14,5 @@ public record RepositoryProbeResult(
     bool HasEditorConfig = false,
     bool HasLfEditorConfig = false,
     string? CoreAutoCrlf = null,
-    string? LineEndingRecommendation = null);
+    string? LineEndingRecommendation = null,
+    bool HasUnbornHead = false);

@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
@@ -13,10 +13,16 @@ namespace NightCodeForge.Infrastructure.Git;
 /// </summary>
 public class GitMirrorSyncService : IGitMirrorSyncService
 {
+    private const string GitAttributesFileName = ".gitattributes";
+    private const string EditorConfigFileName = ".editorconfig";
+    private const string GitIgnoreFileName = ".gitignore";
+    private const string HostHygieneCommitMessage = "chore: configure cross-platform Git hygiene for NightCodeForge";
+
     private readonly IGitCliRunner _gitCliRunner;
     private readonly IGitAlertNotifier _alertNotifier;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IWslMetadataService _wslMetadataService;
+    private readonly GitMirrorOptions _options;
     private readonly ILogger<GitMirrorSyncService> _logger;
 
     public GitMirrorSyncService(
@@ -24,12 +30,15 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         IGitAlertNotifier alertNotifier,
         IWorkspacePathResolver pathResolver,
         IWslMetadataService wslMetadataService,
+        IOptions<GitMirrorOptions> options,
         ILogger<GitMirrorSyncService> logger)
     {
         _gitCliRunner = gitCliRunner ?? throw new ArgumentNullException(nameof(gitCliRunner));
         _alertNotifier = alertNotifier ?? throw new ArgumentNullException(nameof(alertNotifier));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options.Value ?? throw new ArgumentException("Options value cannot be null.", nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -50,36 +59,187 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             hostRepoPath,
             ["config", "receive.denyCurrentBranch", "updateInstead"],
             cancellationToken: cancellationToken);
+    }
 
-        // Local Git Config: set core.autocrlf false to prevent CRLF conversions on host
+    /// <inheritdoc />
+    public async Task<HostGitHygieneResult> ApplyHostGitHygieneAsync(
+        string hostRepoPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostRepoPath);
+
+        if (!Directory.Exists(hostRepoPath))
+        {
+            throw new DirectoryNotFoundException($"Host repository path '{hostRepoPath}' does not exist.");
+        }
+
+        // Inspect staged index entries BEFORE modifying or staging anything
+        IReadOnlyList<string> preExistingStagedFiles;
+        try
+        {
+            var stagedResult = await _gitCliRunner.ExecuteAsync(
+                hostRepoPath,
+                ["diff", "--cached", "--name-only"],
+                cancellationToken: cancellationToken);
+
+            preExistingStagedFiles = stagedResult.StandardOutput
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogWarning(ex, "Failed to inspect staged Git index entries in '{HostRepoPath}' before applying hygiene.", hostRepoPath);
+            throw;
+        }
+
+        var warnings = new List<string>();
+
+        var autoCrlfConfigured = false;
         try
         {
             await _gitCliRunner.ExecuteAsync(
                 hostRepoPath,
                 ["config", "--local", "core.autocrlf", "false"],
                 cancellationToken: cancellationToken);
+            autoCrlfConfigured = true;
             _logger.LogInformation("Configured git config --local core.autocrlf false on '{HostRepoPath}'", hostRepoPath);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            var details = ex is GitCommandException gex && !string.IsNullOrWhiteSpace(gex.StandardError)
+                ? gex.StandardError.Trim()
+                : ex.Message;
             _logger.LogWarning(ex, "Failed to configure core.autocrlf false in '{HostRepoPath}'", hostRepoPath);
+            warnings.Add($"Failed to configure local 'core.autocrlf false': {details}.");
         }
 
-        // Ensure task deliverables and transcripts are ignored by Git
-        await EnsureGitIgnoreEntriesAsync(hostRepoPath, cancellationToken);
+        var modifiedFiles = new List<string>();
+        if (await EnsureGitIgnoreEntriesAsync(hostRepoPath, warnings, cancellationToken))
+        {
+            modifiedFiles.Add(GitIgnoreFileName);
+        }
 
-        // Ensure .gitattributes line-ending normalization (* text=auto eol=lf)
-        await EnsureGitAttributesAsync(hostRepoPath, cancellationToken);
+        if (await EnsureGitAttributesAsync(hostRepoPath, warnings, cancellationToken))
+        {
+            modifiedFiles.Add(GitAttributesFileName);
+        }
 
-        // Ensure .editorconfig cross-platform LF line endings
-        await EnsureEditorConfigAsync(hostRepoPath, cancellationToken);
+        if (await EnsureEditorConfigAsync(hostRepoPath, warnings, cancellationToken))
+        {
+            modifiedFiles.Add(EditorConfigFileName);
+        }
+
+        if (modifiedFiles.Count == 0)
+        {
+            return new HostGitHygieneResult(
+                AutoCrlfConfigured: autoCrlfConfigured,
+                ModifiedFiles: modifiedFiles,
+                CommitCreated: false,
+                WarningMessage: FormatWarnings(warnings));
+        }
+
+        if (preExistingStagedFiles.Count > 0)
+        {
+            var skipMessage =
+                $"Updated host Git hygiene files ({string.Join(", ", modifiedFiles)}) on disk, but skipped auto-commit because staged changes already exist in the Git index ({string.Join(", ", preExistingStagedFiles)}). Please review and commit them manually.";
+            _logger.LogWarning("{WarningMessage}", skipMessage);
+            warnings.Add(skipMessage);
+            return new HostGitHygieneResult(
+                AutoCrlfConfigured: autoCrlfConfigured,
+                ModifiedFiles: modifiedFiles,
+                CommitCreated: false,
+                WarningMessage: FormatWarnings(warnings));
+        }
+
+        try
+        {
+            await _gitCliRunner.ExecuteAsync(
+                hostRepoPath,
+                ["add", "--", ..modifiedFiles],
+                cancellationToken: cancellationToken);
+
+            var commitArgs = GitCommitIdentityConstants.PrependIdentityConfigArguments(
+                "commit",
+                "-m",
+                HostHygieneCommitMessage);
+
+            await _gitCliRunner.ExecuteAsync(
+                hostRepoPath,
+                commitArgs,
+                cancellationToken: cancellationToken);
+
+            _logger.LogInformation("Created single host Git hygiene commit for [{Files}] in '{HostRepoPath}'",
+                string.Join(", ", modifiedFiles), hostRepoPath);
+
+            return new HostGitHygieneResult(
+                AutoCrlfConfigured: autoCrlfConfigured,
+                ModifiedFiles: modifiedFiles,
+                CommitCreated: true,
+                WarningMessage: FormatWarnings(warnings));
+        }
+        catch (GitCommandException commitEx)
+        {
+            var details = string.IsNullOrWhiteSpace(commitEx.StandardError)
+                ? commitEx.Message
+                : commitEx.StandardError.Trim();
+
+            _logger.LogWarning(
+                commitEx,
+                "Failed to create host Git hygiene commit for [{Files}] in '{HostRepoPath}': {Error}",
+                string.Join(", ", modifiedFiles), hostRepoPath, details);
+
+            await TryUnstageFilesAsync(hostRepoPath, modifiedFiles, cancellationToken);
+            warnings.Add($"Updated host Git hygiene files ({string.Join(", ", modifiedFiles)}), but creating the hygiene commit failed: {details}. Please review and commit them manually.");
+
+            return new HostGitHygieneResult(
+                AutoCrlfConfigured: autoCrlfConfigured,
+                ModifiedFiles: modifiedFiles,
+                CommitCreated: false,
+                WarningMessage: FormatWarnings(warnings));
+        }
     }
 
-    private async Task EnsureGitAttributesAsync(string repoPath, CancellationToken cancellationToken)
+    private static string? FormatWarnings(List<string> warnings) =>
+        warnings.Count > 0 ? string.Join(" ", warnings) : null;
+
+    private async Task TryUnstageFilesAsync(
+        string hostRepoPath,
+        IReadOnlyList<string> files,
+        CancellationToken cancellationToken)
+    {
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _gitCliRunner.ExecuteAsync(
+                hostRepoPath,
+                ["reset", "--", ..files],
+                cancellationToken: cancellationToken);
+        }
+        catch (GitCommandException resetEx)
+        {
+            _logger.LogDebug(resetEx, "git reset failed while unstaging hygiene files in '{HostRepoPath}'; trying git rm --cached.", hostRepoPath);
+            try
+            {
+                await _gitCliRunner.ExecuteAsync(
+                    hostRepoPath,
+                    ["rm", "--cached", "--ignore-unmatch", "--", ..files],
+                    cancellationToken: cancellationToken);
+            }
+            catch (GitCommandException rmEx)
+            {
+                _logger.LogDebug(rmEx, "Could not unstage hygiene files after commit failure in '{HostRepoPath}'.", hostRepoPath);
+            }
+        }
+    }
+
+    private async Task<bool> EnsureGitAttributesAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken)
     {
         try
         {
-            var gitattributesPath = Path.Combine(repoPath, ".gitattributes");
+            var gitattributesPath = Path.Combine(repoPath, GitAttributesFileName);
             if (File.Exists(gitattributesPath))
             {
                 var content = await File.ReadAllTextAsync(gitattributesPath, cancellationToken);
@@ -88,102 +248,76 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     var textToAppend = "\n# NightCodeForge line ending normalization for cross-platform Windows / WSL2 compatibility\n* text=auto eol=lf\n";
                     await File.AppendAllTextAsync(gitattributesPath, textToAppend, cancellationToken);
                     _logger.LogInformation("Appended LF normalization entries to '{GitAttributesPath}'", gitattributesPath);
-                    try
-                    {
-                        await _gitCliRunner.ExecuteAsync(repoPath, ["add", ".gitattributes"], cancellationToken: cancellationToken);
-                        await _gitCliRunner.ExecuteAsync(repoPath, ["commit", "-m", "chore: configure .gitattributes for NightCodeForge"], cancellationToken: cancellationToken);
-                    }
-                    catch (Exception commitEx)
-                    {
-                        _logger.LogDebug(commitEx, "Could not commit .gitattributes updates to '{RepoPath}'", repoPath);
-                    }
+                    return true;
                 }
+
+                return false;
             }
-            else
-            {
-                var initialContent = "# NightCodeForge line ending normalization for cross-platform Windows / WSL2 compatibility\n* text=auto eol=lf\n";
-                await File.WriteAllTextAsync(gitattributesPath, initialContent, cancellationToken);
-                _logger.LogInformation("Created '{GitAttributesPath}' with LF normalization", gitattributesPath);
-                try
-                {
-                    await _gitCliRunner.ExecuteAsync(repoPath, ["add", ".gitattributes"], cancellationToken: cancellationToken);
-                    await _gitCliRunner.ExecuteAsync(repoPath, ["commit", "-m", "chore: configure .gitattributes for NightCodeForge"], cancellationToken: cancellationToken);
-                }
-                catch (Exception commitEx)
-                {
-                    _logger.LogDebug(commitEx, "Could not commit .gitattributes creation to '{RepoPath}'", repoPath);
-                }
-            }
+
+            var initialContent = "# NightCodeForge line ending normalization for cross-platform Windows / WSL2 compatibility\n* text=auto eol=lf\n";
+            await File.WriteAllTextAsync(gitattributesPath, initialContent, cancellationToken);
+            _logger.LogInformation("Created '{GitAttributesPath}' with LF normalization", gitattributesPath);
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed to ensure .gitattributes entries in '{RepoPath}'", repoPath);
+            warnings.Add($"Failed to update {GitAttributesFileName}: {ex.Message}.");
+            return false;
         }
     }
 
-    private async Task EnsureEditorConfigAsync(string repoPath, CancellationToken cancellationToken)
+    private async Task<bool> EnsureEditorConfigAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken)
     {
         try
         {
-            var editorConfigPath = Path.Combine(repoPath, ".editorconfig");
+            var editorConfigPath = Path.Combine(repoPath, EditorConfigFileName);
             var existingContent = File.Exists(editorConfigPath)
                 ? await File.ReadAllTextAsync(editorConfigPath, cancellationToken)
                 : null;
 
-            var updatedContent = NightCodeForge.Core.Services.EditorConfigPreparer.Prepare(existingContent);
+            var updatedContent = EditorConfigPreparer.Prepare(existingContent);
             if (string.Equals(existingContent?.Replace("\r\n", "\n"), updatedContent.Replace("\r\n", "\n"), StringComparison.Ordinal))
             {
-                return;
+                return false;
             }
 
             await File.WriteAllTextAsync(editorConfigPath, updatedContent, cancellationToken);
             _logger.LogInformation("Configured .editorconfig in '{RepoPath}'", repoPath);
-            try
-            {
-                await _gitCliRunner.ExecuteAsync(repoPath, ["add", ".editorconfig"], cancellationToken: cancellationToken);
-                await _gitCliRunner.ExecuteAsync(repoPath, ["commit", "-m", "chore: configure .editorconfig for NightCodeForge"], cancellationToken: cancellationToken);
-            }
-            catch (Exception commitEx)
-            {
-                _logger.LogDebug(commitEx, "Could not commit .editorconfig updates to '{RepoPath}'", repoPath);
-            }
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed to ensure .editorconfig entries in '{RepoPath}'", repoPath);
+            warnings.Add($"Failed to update {EditorConfigFileName}: {ex.Message}.");
+            return false;
         }
     }
 
-    private async Task EnsureGitIgnoreEntriesAsync(string repoPath, CancellationToken cancellationToken)
+    private async Task<bool> EnsureGitIgnoreEntriesAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken)
     {
         try
         {
-            var gitignorePath = Path.Combine(repoPath, ".gitignore");
+            var gitignorePath = Path.Combine(repoPath, GitIgnoreFileName);
             var existingContent = File.Exists(gitignorePath)
                 ? await File.ReadAllTextAsync(gitignorePath, cancellationToken)
                 : null;
 
-            var updatedContent = NightCodeForge.Core.Services.GitignorePreparer.Prepare(existingContent);
+            var updatedContent = GitignorePreparer.Prepare(existingContent);
             if (string.Equals(existingContent?.Replace("\r\n", "\n"), updatedContent.Replace("\r\n", "\n"), StringComparison.Ordinal))
             {
-                return;
+                return false;
             }
 
             await File.WriteAllTextAsync(gitignorePath, updatedContent, cancellationToken);
             _logger.LogInformation("Configured .gitignore in '{RepoPath}'", repoPath);
-            try
-            {
-                await _gitCliRunner.ExecuteAsync(repoPath, ["add", ".gitignore"], cancellationToken: cancellationToken);
-                await _gitCliRunner.ExecuteAsync(repoPath, ["commit", "-m", "chore: configure .gitignore for NightCodeForge"], cancellationToken: cancellationToken);
-            }
-            catch (Exception commitEx)
-            {
-                _logger.LogDebug(commitEx, "Could not commit .gitignore creation or updates to '{RepoPath}'", repoPath);
-            }
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed to ensure .gitignore entries in '{RepoPath}'", repoPath);
+            warnings.Add($"Failed to update {GitIgnoreFileName}: {ex.Message}.");
+            return false;
         }
     }
 
@@ -294,7 +428,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     "/tmp",
                     ["clone", remoteUrl, targetMirrorDir],
                     wslDistro,
-                    timeoutSeconds: 120,
+                    timeoutSeconds: ResolveCloneTimeoutSeconds(),
                     cancellationToken: cancellationToken);
             }
             else
@@ -319,7 +453,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     cloneDir,
                     ["clone", remoteUrl, targetMirrorDir],
                     wslDistro,
-                    timeoutSeconds: 120,
+                    timeoutSeconds: ResolveCloneTimeoutSeconds(),
                     cancellationToken: cancellationToken);
             }
         }
@@ -402,7 +536,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             mirrorRepoPath,
             ["fetch", "host-origin", baseBranch],
             wslDistribution,
-            timeoutSeconds: 120,
+            timeoutSeconds: ResolveFetchTimeoutSeconds(),
             cancellationToken: cancellationToken);
 
         // 2. Fast-forward local base branch to host-origin so working tree stays 100% current for ideation and triage
@@ -509,7 +643,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                 mirrorRepoPath,
                 ["push", "host-origin", branchName],
                 wslDistribution,
-                timeoutSeconds: 60,
+                timeoutSeconds: ResolvePushTimeoutSeconds(),
                 cancellationToken: cancellationToken);
 
             _logger.LogInformation("Successfully pushed '{BranchName}' to host-origin", branchName);
@@ -533,7 +667,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     mirrorRepoPath,
                     ["push", "host-origin", $"{branchName}:refs/heads/{fallbackBranch}", "--force"],
                     wslDistribution,
-                    timeoutSeconds: 60,
+                    timeoutSeconds: ResolvePushTimeoutSeconds(),
                     cancellationToken: cancellationToken);
 
                 _logger.LogInformation("Fallback push succeeded: '{BranchName}' pushed to 'refs/heads/{FallbackBranch}' on host",
@@ -585,7 +719,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                 mirrorRepoPath,
                 ["push", "host-origin", baseBranch],
                 wslDistribution,
-                timeoutSeconds: 60,
+                timeoutSeconds: ResolvePushTimeoutSeconds(),
                 cancellationToken: cancellationToken);
 
             _logger.LogInformation("Successfully pushed merged '{BaseBranch}' to host-origin", baseBranch);
@@ -623,7 +757,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     mirrorRepoPath,
                     ["push", "host-origin", $"{baseBranch}:refs/heads/{fallbackBranch}", "--force"],
                     wslDistribution,
-                    timeoutSeconds: 60,
+                    timeoutSeconds: ResolvePushTimeoutSeconds(),
                     cancellationToken: cancellationToken);
 
                 _logger.LogInformation("Fallback push succeeded: '{BaseBranch}' pushed to 'refs/heads/{FallbackBranch}' on host",
@@ -649,6 +783,15 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             }
         }
     }
+
+    private int ResolveCloneTimeoutSeconds() =>
+        _options.CloneTimeoutSeconds > 0 ? _options.CloneTimeoutSeconds : GitMirrorOptions.DefaultCloneTimeoutSeconds;
+
+    private int ResolveFetchTimeoutSeconds() =>
+        _options.FetchTimeoutSeconds > 0 ? _options.FetchTimeoutSeconds : GitMirrorOptions.DefaultFetchTimeoutSeconds;
+
+    private int ResolvePushTimeoutSeconds() =>
+        _options.PushTimeoutSeconds > 0 ? _options.PushTimeoutSeconds : GitMirrorOptions.DefaultPushTimeoutSeconds;
 
     private Task<GitCommandResult> ExecuteGitAsync(
         string workingDirectory,

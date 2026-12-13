@@ -5,6 +5,11 @@
     padding: 1rem 1.15rem;
 }
 
+.wsl-platform-card.wsl-platform-error {
+    background: var(--tint-amber-xs);
+    border-color: var(--border-amber);
+}
+
 .wsl-platform-header {
     display: flex;
     align-items: flex-start;

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
@@ -217,6 +218,8 @@ public class GitCliRunner : IGitCliRunner
                 env[kvp.Key] = kvp.Value;
             }
         }
+
+        GitCommitIdentityConstants.ApplyExplicitConfigIdentityEnvironment(argsArray, env);
 
         if (isWslTarget)
         {

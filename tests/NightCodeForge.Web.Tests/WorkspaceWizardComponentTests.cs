@@ -718,6 +718,7 @@ public class WorkspaceWizardComponentTests : BunitContext
     {
         public WorkspaceCreationModel? LastProvisionedModel { get; private set; }
         public Exception? ProvisionExceptionToThrow { get; set; }
+        public IReadOnlyList<string> ProgressMessagesToEmit { get; set; } = Array.Empty<string>();
 
         public Task<RepositoryProbeResult> ProbeRepositoryAsync(string directoryPath, CancellationToken cancellationToken = default)
         {
@@ -743,6 +744,11 @@ public class WorkspaceWizardComponentTests : BunitContext
             }
 
             LastProvisionedModel = model;
+            foreach (var message in ProgressMessagesToEmit)
+            {
+                progress?.Report(message);
+            }
+
             return Task.FromResult(new Workspace
             {
                 Id = 1,
@@ -775,7 +781,19 @@ public class WorkspaceWizardComponentTests : BunitContext
 
     private class MockWslMetadataService : IWslMetadataService
     {
-        public string GetDefaultDistributionName() => "Ubuntu";
+        public WslProbeResult ProbeResult { get; set; } = new(true, "Ubuntu", ["Ubuntu"], null);
+        public Exception? ProbeException { get; set; }
+
+        public WslProbeResult ProbeEnvironment()
+        {
+            if (ProbeException is not null)
+            {
+                throw ProbeException;
+            }
+            return ProbeResult;
+        }
+
+        public string GetDefaultDistributionName() => ProbeResult.DefaultDistribution ?? "Ubuntu";
         public string GetDefaultUserName(string? distribution = null) => "julien";
         public void ClearCache() { }
     }
@@ -1018,4 +1036,158 @@ public class WorkspaceWizardComponentTests : BunitContext
     }
 
     #endregion
+
+    [Fact]
+    public void WizardStep2StackBranch_HygieneDefaultsToFalse_AndRendersActionPreviewForBothStates()
+    {
+        var model = new WorkspaceCreationModel();
+        Assert.False(model.ConfigureCrossPlatformHygiene);
+
+        var cut = Render<WizardStep2StackBranch>(ps => ps.Add(p => p.Model, model));
+        var checkbox = cut.Find("#configure-hygiene-checkbox");
+        Assert.False(checkbox.HasAttribute("checked"));
+        Assert.Contains("Auto-Configure is off", cut.Find("#hygiene-action-preview").TextContent);
+
+        checkbox.Change(true);
+        Assert.True(model.ConfigureCrossPlatformHygiene);
+        var previewText = cut.Find("#hygiene-action-preview").TextContent;
+        Assert.Contains(".gitattributes", previewText);
+        Assert.Contains(".editorconfig", previewText);
+        Assert.Contains(".gitignore", previewText);
+        Assert.Contains("core.autocrlf false", previewText);
+        Assert.Contains("NightCodeForge <nightcodeforge@localhost>", previewText);
+    }
+
+    [Fact]
+    public void WizardStep3Environment_ContainerSandboxOnWindows_RendersWslDistributionSelector()
+    {
+        _wslMetadataService.ProbeResult = new WslProbeResult(true, "Ubuntu-24.04", ["Ubuntu-24.04", "Debian"], null);
+        var model = new WorkspaceCreationModel { ExecutionMode = ExecutionMode.ContainerSandbox };
+
+        var cut = Render<WizardStep3Environment>(ps => ps
+            .Add(p => p.Model, model)
+            .Add(p => p.IsWindowsOverride, true));
+
+        var distroInput = cut.Find("#container-wsl-distro-input");
+        Assert.Equal("Ubuntu-24.04", model.WslDistribution);
+        distroInput.Change("Debian");
+        Assert.Equal("Debian", model.WslDistribution);
+    }
+
+    [Fact]
+    public void WizardStep3Environment_WhenWslProbeFails_DisplaysErrorAndDoesNotFabricateUbuntu()
+    {
+        _wslMetadataService.ProbeResult = new WslProbeResult(
+            IsAvailable: false,
+            DefaultDistribution: null,
+            AvailableDistributions: Array.Empty<string>(),
+            ErrorMessage: "WSL2 has no installed distributions.");
+
+        var model = new WorkspaceCreationModel { ExecutionMode = ExecutionMode.ContainerSandbox };
+
+        var cut = Render<WizardStep3Environment>(ps => ps
+            .Add(p => p.Model, model)
+            .Add(p => p.IsWindowsOverride, true));
+
+        Assert.Null(model.WslDistribution);
+        var banner = cut.Find("#wsl-probe-error-banner");
+        Assert.Contains("WSL2: Unavailable", banner.TextContent);
+        Assert.Contains("WSL2 has no installed distributions.", banner.TextContent);
+    }
+
+    [Fact]
+    public void WizardStep4Provisioning_DoesNotFabricateMirrorPath_AndShowsBareHostAndWarningsCorrectly()
+    {
+        // 1. Non-BareHost with null Ext4MirrorPath shows explicit Not initialized warning and never ~/.nightcodeforge/wks/{Id}/clone
+        var containerWs = new Workspace
+        {
+            Id = 42,
+            Name = "ContainerWs",
+            RepositoryPath = "C:\\repos\\ContainerWs",
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            Ext4MirrorPath = null
+        };
+        var cut1 = Render<WizardStep4Provisioning>(ps => ps
+            .Add(p => p.IsComplete, true)
+            .Add(p => p.CreatedWorkspace, containerWs)
+            .Add(p => p.ProvisioningWarnings, ["⚠️ Skipped auto-commit because staged user changes exist."]));
+
+        Assert.DoesNotContain("~/.nightcodeforge/wks/42/clone", cut1.Markup);
+        Assert.Contains("Not initialized", cut1.Find("#mirror-not-initialized-warning").TextContent);
+        Assert.Contains("Skipped auto-commit", cut1.Find("#provisioning-warnings-banner").TextContent);
+
+        // 2. BareHost with null Ext4MirrorPath does NOT show Not initialized warning
+        var bareWs = new Workspace
+        {
+            Id = 43,
+            Name = "BareWs",
+            RepositoryPath = "C:\\repos\\BareWs",
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.BareHost,
+            Ext4MirrorPath = null
+        };
+        var cut2 = Render<WizardStep4Provisioning>(ps => ps
+            .Add(p => p.IsComplete, true)
+            .Add(p => p.CreatedWorkspace, bareWs));
+
+        Assert.Empty(cut2.FindAll("#mirror-not-initialized-warning"));
+        Assert.DoesNotContain("Not initialized", cut2.Markup);
+        Assert.Contains("Direct host repository", cut2.Markup);
+    }
+
+    [Fact]
+    public void WizardStep1PathProbe_WhenUnbornHead_RendersProbeWarningStylingAndCreateInitialCommitButton()
+    {
+        var model = new WorkspaceCreationModel { RepositoryPath = "C:\\repos\\EmptyGitRepo" };
+        var probe = new RepositoryProbeResult(
+            Exists: true,
+            IsGitRepository: true,
+            SuggestedName: "EmptyGitRepo",
+            AvailableBranches: Array.Empty<string>(),
+            DetectedBaseBranch: "main",
+            DetectedTechStack: "General / Polyglot",
+            HasAgentsMarkdown: false,
+            WarningMessage: "Repository has unborn HEAD.",
+            HasUnbornHead: true);
+
+        var cut = Render<WizardStep1PathProbe>(ps => ps
+            .Add(p => p.Model, model)
+            .Add(p => p.ProbeResult, probe));
+
+        var feedbackCard = cut.Find(".probe-feedback-card");
+        Assert.Contains("probe-warning", feedbackCard.ClassList);
+        Assert.DoesNotContain("probe-success", feedbackCard.ClassList);
+        Assert.Contains("Create Initial Empty Commit", feedbackCard.TextContent);
+    }
+
+    [Fact]
+    public async Task WorkspaceCreationWizardModal_WhenProvisioningReportsWarning_DisplaysWarningBannerImmediately()
+    {
+        _provisioningService.ProgressMessagesToEmit =
+        [
+            $"{WorkspaceProvisioningService.WarningProgressPrefix}Skipped auto-commit because staged user changes exist."
+        ];
+
+        var cut = Render<WorkspaceCreationWizardModal>(ps => ps.Add(p => p.IsOpen, true));
+
+        // Step 1: Enter path and probe
+        await cut.Find("#repo-path-input")
+            .InputAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = "C:\\repos\\ExistingRepo" });
+        await cut.FindAll("button").First(b => b.TextContent.Contains("Probe"))
+            .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        // Step 1 -> Step 2 -> Step 3
+        await cut.Find(".wizard-footer button.forge-btn-primary")
+            .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.Find(".wizard-footer button.forge-btn-primary")
+            .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        // Step 3 -> Provision
+        await cut.Find(".wizard-footer button.forge-btn-primary")
+            .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        var warningBanner = cut.Find("#provisioning-warnings-banner");
+        Assert.Contains("Skipped auto-commit because staged user changes exist.", warningBanner.TextContent);
+    }
 }

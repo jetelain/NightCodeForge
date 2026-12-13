@@ -174,6 +174,7 @@ public class WorkspacePathResolverTests
         public string Distro { get; set; } = "openSUSE";
         public string User { get; set; } = "linuxdev";
 
+        public WslProbeResult ProbeEnvironment() => new(true, Distro, [Distro], null);
         public string GetDefaultDistributionName() => Distro;
         public string GetDefaultUserName(string? distribution = null) => User;
         public void ClearCache() { }

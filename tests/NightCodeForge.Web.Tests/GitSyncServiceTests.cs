@@ -344,6 +344,128 @@ public class GitSyncServiceTests
         Assert.All(gitRunner.ExecutedCommands, cmd => Assert.Equal("Debian-Dev", cmd.WslDistribution));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconcileHostBranchAsync_StashAndMerge_SucceedsWithoutHostGitIdentityAndDoesNotMutateHostConfig(bool configureDeveloperIdentity)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "ncf_reconcile_ident_" + Guid.NewGuid().ToString("N"));
+        var hostRepo = Path.Combine(tempRoot, "host");
+        Directory.CreateDirectory(hostRepo);
+        var emptyGlobalConfig = Path.Combine(tempRoot, "empty.gitconfig");
+        await File.WriteAllTextAsync(emptyGlobalConfig, string.Empty);
+
+        try
+        {
+            var pathResolver = new Mock<IWorkspacePathResolver>().Object;
+            var wslMetadata = new MockWslMetadataService();
+            var innerRunner = new NightCodeForge.Infrastructure.Git.GitCliRunner(
+                new NightCodeForge.Core.Execution.SystemProcessRunner(NullLogger<NightCodeForge.Core.Execution.SystemProcessRunner>.Instance),
+                pathResolver,
+                wslMetadata,
+                NullLogger<NightCodeForge.Infrastructure.Git.GitCliRunner>.Instance);
+            var isolatedRunner = new IsolatedGitConfigRunner(innerRunner, emptyGlobalConfig);
+
+            await isolatedRunner.ExecuteAsync(hostRepo, ["init", "-b", "main"]);
+            if (configureDeveloperIdentity)
+            {
+                await isolatedRunner.ExecuteAsync(hostRepo, ["config", "--local", "user.name", "Jane Developer"]);
+                await isolatedRunner.ExecuteAsync(hostRepo, ["config", "--local", "user.email", "jane@example.com"]);
+            }
+
+            await File.WriteAllTextAsync(Path.Combine(hostRepo, "app.txt"), "base\n");
+            await isolatedRunner.ExecuteAsync(hostRepo, ["add", "app.txt"]);
+            await isolatedRunner.ExecuteAsync(hostRepo, GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", "initial"));
+
+            // Create rescue branch with diverged commit so merge produces a real merge commit
+            await isolatedRunner.ExecuteAsync(hostRepo, ["checkout", "-b", "main-ncf"]);
+            await File.WriteAllTextAsync(Path.Combine(hostRepo, "agent.txt"), "agent work\n");
+            await isolatedRunner.ExecuteAsync(hostRepo, ["add", "agent.txt"]);
+            await isolatedRunner.ExecuteAsync(hostRepo, GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", "agent commit"));
+
+            await isolatedRunner.ExecuteAsync(hostRepo, ["checkout", "main"]);
+            await File.WriteAllTextAsync(Path.Combine(hostRepo, "host.txt"), "host work\n");
+            await isolatedRunner.ExecuteAsync(hostRepo, ["add", "host.txt"]);
+            await isolatedRunner.ExecuteAsync(hostRepo, GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", "host commit"));
+
+            // Dirty tracked file on host
+            await File.WriteAllTextAsync(Path.Combine(hostRepo, "app.txt"), "dirty edit\n");
+
+            var realService = new GitSyncService(
+                isolatedRunner,
+                _gitWorkspaceManager,
+                _mirrorSyncService,
+                _taskRepository,
+                pathResolver,
+                wslMetadata,
+                new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
+                _lockProvider,
+                NullLogger<GitSyncService>.Instance);
+
+            var ws = new Workspace { Id = 88, Name = "ReconcileIdentity", RepositoryPath = hostRepo, DefaultBaseBranch = "main" };
+            var result = await realService.ReconcileHostBranchAsync(ws, 1, "main", "stash-and-merge");
+
+            Assert.True(result.Success, result.WarningMessage);
+            var mergeIdent = (await isolatedRunner.ExecuteAsync(hostRepo, ["log", "-1", "--format=%an|%ae|%cn|%ce"])).StandardOutput.Trim();
+            Assert.Equal("NightCodeForge|nightcodeforge@localhost|NightCodeForge|nightcodeforge@localhost", mergeIdent);
+
+            if (configureDeveloperIdentity)
+            {
+                var name = (await isolatedRunner.ExecuteAsync(hostRepo, ["config", "--local", "--get", "user.name"])).StandardOutput.Trim();
+                Assert.Equal("Jane Developer", name);
+            }
+            else
+            {
+                var nameEx = await Assert.ThrowsAsync<GitCommandException>(() =>
+                    isolatedRunner.ExecuteAsync(hostRepo, ["config", "--local", "--get", "user.name"]));
+                Assert.Equal(1, nameEx.ExitCode);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    private sealed class MockWslMetadataService : IWslMetadataService
+    {
+        public WslProbeResult ProbeEnvironment() => new(true, "Ubuntu", ["Ubuntu"], null);
+        public string GetDefaultDistributionName() => "Ubuntu";
+        public string GetDefaultUserName(string? distribution = null) => "julien";
+        public void ClearCache() { }
+    }
+
+    private sealed class IsolatedGitConfigRunner(IGitCliRunner inner, string emptyGlobalConfig) : IGitCliRunner
+    {
+        private Dictionary<string, string> MergeEnv(IReadOnlyDictionary<string, string>? existing)
+        {
+            var env = existing != null
+                ? new Dictionary<string, string>(existing, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            env["GIT_CONFIG_GLOBAL"] = emptyGlobalConfig;
+            env["GIT_CONFIG_NOSYSTEM"] = "1";
+            return env;
+        }
+
+        public Task<GitCommandResult> ExecuteAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds = null, CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, MergeEnv(null), cancellationToken);
+
+        public Task<GitCommandResult> ExecuteAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds, IReadOnlyDictionary<string, string>? environmentVariables, CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, MergeEnv(environmentVariables), cancellationToken);
+
+        public Task<GitCommandResult> ExecuteAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds, IReadOnlyDictionary<string, string>? environmentVariables, string? wslDistribution, CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(workingDirectory, argumentsList, timeoutSeconds, MergeEnv(environmentVariables), wslDistribution, cancellationToken);
+
+        public Task<GitRawCommandResult> ExecuteRawAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds = null, CancellationToken cancellationToken = default) =>
+            inner.ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, MergeEnv(null), cancellationToken);
+
+        public Task<GitRawCommandResult> ExecuteRawAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds, IReadOnlyDictionary<string, string>? environmentVariables, CancellationToken cancellationToken = default) =>
+            inner.ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, MergeEnv(environmentVariables), cancellationToken);
+
+        public Task<GitRawCommandResult> ExecuteRawAsync(string workingDirectory, IEnumerable<string> argumentsList, int? timeoutSeconds, IReadOnlyDictionary<string, string>? environmentVariables, string? wslDistribution, CancellationToken cancellationToken = default) =>
+            inner.ExecuteRawAsync(workingDirectory, argumentsList, timeoutSeconds, MergeEnv(environmentVariables), wslDistribution, cancellationToken);
+    }
+
     private class MockGitCliRunner : IGitCliRunner
     {
         public List<(string WorkingDirectory, List<string> Args, string? WslDistribution)> ExecutedCommands { get; } = new();
@@ -427,6 +549,8 @@ public class GitSyncServiceTests
     private class MockGitMirrorSyncService : IGitMirrorSyncService
     {
         public Task ConfigureHostRepositoryAsync(string hostRepoPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<HostGitHygieneResult> ApplyHostGitHygieneAsync(string hostRepoPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new HostGitHygieneResult(false, Array.Empty<string>(), false, null));
         public Task<string> InitializeMirrorAsync(Workspace workspace, string mirrorDirectory, CancellationToken cancellationToken = default) => Task.FromResult(mirrorDirectory);
         public Task PullFromHostAsync(string mirrorRepoPath, string baseBranch, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<GitSyncResult> PushToHostAsync(string mirrorRepoPath, int taskId, CancellationToken cancellationToken = default) => Task.FromResult(new GitSyncResult(true, false, $"feature/task-{taskId}", null));

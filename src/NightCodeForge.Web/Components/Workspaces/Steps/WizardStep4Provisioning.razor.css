@@ -128,3 +128,23 @@
     min-width: 2.5rem;
     text-align: right;
 }
+
+.mirror-not-initialized-warning {
+    color: var(--text-amber);
+    font-weight: 600;
+}
+
+.provision-warnings-banner {
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.provision-warning-item {
+    font-size: 0.82rem;
+    color: var(--text-amber-soft);
+}

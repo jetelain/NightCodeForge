@@ -117,6 +117,24 @@
                 💡 <strong>Recommendation:</strong> @ProbeResult.LineEndingRecommendation
             </div>
         }
+
+        <div class="hygiene-preview-box @(Model.ConfigureCrossPlatformHygiene ? "enabled" : "disabled")" id="hygiene-action-preview">
+            @if (Model.ConfigureCrossPlatformHygiene)
+            {
+                <strong class="hygiene-preview-title">Host Repository Changes on Provisioning:</strong>
+                <ul class="hygiene-preview-list">
+                    <li>Modify or create <code>.gitattributes</code> (<code>* text=auto eol=lf</code>), <code>.editorconfig</code>, and <code>.gitignore</code></li>
+                    <li>Configure local Git setting <code>core.autocrlf false</code></li>
+                    <li>Create a single batch commit authored by <code>NightCodeForge &lt;nightcodeforge@localhost&gt;</code> on the active branch (skipped with a warning if staged user changes already exist)</li>
+                </ul>
+            }
+            else
+            {
+                <span class="hygiene-preview-muted">
+                    Auto-Configure is <strong>off</strong> (default). NightCodeForge will not modify <code>.gitattributes</code>, <code>.editorconfig</code>, <code>.gitignore</code>, or <code>core.autocrlf</code>, and will not create any commit in your host repository.
+                </span>
+            }
+        </div>
     </div>
 </div>
 

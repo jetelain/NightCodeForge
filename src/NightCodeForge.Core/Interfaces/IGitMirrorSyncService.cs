@@ -18,6 +18,19 @@ public record GitSyncResult(
     bool IsNonFastForward = false);
 
 /// <summary>
+/// Result of applying optional cross-platform Git hygiene settings and files to a host repository.
+/// </summary>
+/// <param name="AutoCrlfConfigured">Whether <c>core.autocrlf=false</c> was configured locally.</param>
+/// <param name="ModifiedFiles">Repository-relative file paths created or modified on disk.</param>
+/// <param name="CommitCreated">Whether a single batch commit was created for the modified files.</param>
+/// <param name="WarningMessage">Optional non-fatal warning message when auto-commit was skipped or failed.</param>
+public record HostGitHygieneResult(
+    bool AutoCrlfConfigured,
+    IReadOnlyList<string> ModifiedFiles,
+    bool CommitCreated,
+    string? WarningMessage);
+
+/// <summary>
 /// Notification interface for Git alerts (e.g. dirty host tree push rejections).
 /// </summary>
 public interface IGitAlertNotifier
@@ -31,9 +44,19 @@ public interface IGitAlertNotifier
 public interface IGitMirrorSyncService
 {
     /// <summary>
-    /// Configures the host repository to accept pushes to the checked-out branch via receive.denyCurrentBranch updateInstead.
+    /// Configures mandatory mirror push-back settings on the host repository (<c>receive.denyCurrentBranch=updateInstead</c>).
+    /// Does not modify repository files or <c>core.autocrlf</c>.
     /// </summary>
     Task ConfigureHostRepositoryAsync(string hostRepoPath, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Applies explicit opt-in cross-platform Git hygiene (<c>core.autocrlf=false</c>, <c>.gitignore</c>,
+    /// <c>.gitattributes</c>, and <c>.editorconfig</c>) to the host repository and creates a single index-safe batch commit
+    /// when no unrelated staged user changes exist.
+    /// </summary>
+    Task<HostGitHygieneResult> ApplyHostGitHygieneAsync(
+        string hostRepoPath,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Clones an isolated ext4 working tree, configures host-origin remote pointing to the host repository,

@@ -69,6 +69,81 @@ public partial class WslMetadataService : IWslMetadataService
 
     private bool IsWindows => _isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
+    public WslProbeResult ProbeEnvironment()
+    {
+        lock (_lock)
+        {
+            if (!IsWindows)
+            {
+                return new WslProbeResult(
+                    IsAvailable: false,
+                    DefaultDistribution: null,
+                    AvailableDistributions: Array.Empty<string>(),
+                    ErrorMessage: "WSL2 is only available on Windows hosts.");
+            }
+
+            var envDistro = Environment.GetEnvironmentVariable(EnvWslDistribution);
+            if (!string.IsNullOrWhiteSpace(envDistro))
+            {
+                var trimmed = envDistro.Trim();
+                _cachedDistributionName = trimmed;
+                return new WslProbeResult(true, trimmed, [trimmed], null);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_options.DefaultWslDistribution))
+            {
+                var configured = _options.DefaultWslDistribution.Trim();
+                _cachedDistributionName = configured;
+                return new WslProbeResult(true, configured, [configured], null);
+            }
+
+            try
+            {
+                var spec = new ProcessStartSpec
+                {
+                    FileName = ResolveWslExecutable(),
+                    ArgumentList = ["--list", "--verbose"],
+                    TimeoutSeconds = WslDiscoveryTimeoutSeconds,
+                    EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        [EnvWslUtf8] = "1"
+                    }
+                };
+                var result = _processRunner.Run(spec);
+                if (result.ExitCode != 0)
+                {
+                    var stdErr = StripBomAndNulls(result.StandardError).Trim();
+                    var stdOut = StripBomAndNulls(result.StandardOutput).Trim();
+                    var errorDetail = !string.IsNullOrWhiteSpace(stdErr)
+                        ? stdErr
+                        : (!string.IsNullOrWhiteSpace(stdOut)
+                            ? stdOut
+                            : $"wsl.exe --list --verbose exited with code {result.ExitCode}.");
+
+                    _logger.LogWarning("WSL2 probe failed with exit code {Code}: {Error}", result.ExitCode, errorDetail);
+                    return new WslProbeResult(false, null, Array.Empty<string>(), errorDetail);
+                }
+
+                var (defaultDistro, availableDistros) = ParseDistributions(result.StandardOutput);
+                if (string.IsNullOrWhiteSpace(defaultDistro))
+                {
+                    const string noDistroMessage = "No installed WSL2 Linux distributions were found. Run 'wsl --install' to install a distribution.";
+                    _logger.LogWarning(noDistroMessage);
+                    return new WslProbeResult(false, null, Array.Empty<string>(), noDistroMessage);
+                }
+
+                _logger.LogInformation("Discovered default WSL distribution '{DistroName}' from wsl.exe --list --verbose", defaultDistro);
+                _cachedDistributionName = defaultDistro;
+                return new WslProbeResult(true, defaultDistro, availableDistros, null);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to query wsl.exe --list --verbose");
+                return new WslProbeResult(false, null, Array.Empty<string>(), $"WSL2 discovery failed: {ex.Message}");
+            }
+        }
+    }
+
     public string GetDefaultDistributionName()
     {
         lock (_lock)
@@ -225,13 +300,21 @@ public partial class WslMetadataService : IWslMetadataService
         }
     }
 
-    public static string? ParseDefaultDistribution(string output)
+    public static string? ParseDefaultDistribution(string output) =>
+        ParseDistributions(output).DefaultDistribution;
+
+    public static (string? DefaultDistribution, IReadOnlyList<string> AvailableDistributions) ParseDistributions(string output)
     {
-        if (string.IsNullOrWhiteSpace(output)) return null;
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return (null, Array.Empty<string>());
+        }
 
         var cleaned = StripBomAndNulls(output);
         var lines = cleaned.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? defaultDistro = null;
         string? firstAvailableDistro = null;
+        var distributions = new List<string>();
 
         for (var i = 0; i < lines.Length; i++)
         {
@@ -270,15 +353,20 @@ public partial class WslMetadataService : IWslMetadataService
                 continue;
             }
 
-            if (isDefault)
+            if (!distributions.Contains(distroName, StringComparer.OrdinalIgnoreCase))
             {
-                return distroName;
+                distributions.Add(distroName);
+            }
+
+            if (isDefault && defaultDistro == null)
+            {
+                defaultDistro = distroName;
             }
 
             firstAvailableDistro ??= distroName;
         }
 
-        return firstAvailableDistro;
+        return (defaultDistro ?? firstAvailableDistro, distributions);
     }
 
     private string ResolveWslExecutable() =>

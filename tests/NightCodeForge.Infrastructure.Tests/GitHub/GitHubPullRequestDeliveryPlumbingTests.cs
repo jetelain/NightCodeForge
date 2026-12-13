@@ -40,6 +40,7 @@ public class GitHubPullRequestDeliveryPlumbingTests : IDisposable
             new Mock<IGitAlertNotifier>().Object,
             _pathResolver,
             _wslMetadata,
+            Options.Create(new GitMirrorOptions()),
             NullLogger<GitMirrorSyncService>.Instance);
         _gitWorkspaceManager = new GitWorkspaceManager(
             _runner,

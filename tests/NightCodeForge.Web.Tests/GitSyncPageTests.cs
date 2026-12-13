@@ -179,6 +179,8 @@ public class GitSyncPageTests : BunitContext
         public string? LastFetchedBaseBranch { get; private set; }
 
         public Task ConfigureHostRepositoryAsync(string hostRepoPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<HostGitHygieneResult> ApplyHostGitHygieneAsync(string hostRepoPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new HostGitHygieneResult(false, Array.Empty<string>(), false, null));
         public Task<string> InitializeMirrorAsync(Workspace workspace, string mirrorDirectory, CancellationToken cancellationToken = default) => Task.FromResult(mirrorDirectory);
         public Task PullFromHostAsync(string mirrorRepoPath, string baseBranch, CancellationToken cancellationToken = default)
         {

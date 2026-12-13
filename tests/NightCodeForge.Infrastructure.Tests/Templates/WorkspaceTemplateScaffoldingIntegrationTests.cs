@@ -77,7 +77,8 @@ public class WorkspaceTemplateScaffoldingIntegrationTests : IDisposable
         Assert.True(File.Exists(Path.Combine(targetDir, "src", projectName, $"{projectName}.csproj")));
         Assert.True(File.Exists(Path.Combine(targetDir, "tests", $"{projectName}.Tests", $"{projectName}.Tests.csproj")));
         Assert.True(File.Exists(Path.Combine(targetDir, "docs", "ARCHITECTURE.md")));
-        Assert.True(File.Exists(Path.Combine(targetDir, "docs", "tasks", ".gitkeep")));
+        Assert.True(Directory.Exists(Path.Combine(targetDir, "docs", "tasks")));
+        Assert.False(File.Exists(Path.Combine(targetDir, "docs", "tasks", ".gitkeep")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".gitignore")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".editorconfig")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".gitattributes")));

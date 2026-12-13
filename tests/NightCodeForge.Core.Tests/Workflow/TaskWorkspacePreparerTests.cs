@@ -193,6 +193,7 @@ public class TaskWorkspacePreparerTests : IDisposable
         Assert.Equal("/home/user/.ncf/wks/1/clone", workspace.Ext4MirrorPath);
 
         _mirrorSyncMock.Verify(m => m.ConfigureHostRepositoryAsync(_tempDir, It.IsAny<CancellationToken>()), Times.Once);
+        _mirrorSyncMock.Verify(m => m.ApplyHostGitHygieneAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         _gitManagerMock.Verify(g => g.ResolveEffectiveBaseBranchAsync(workspace, 42, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         _mirrorSyncMock.Verify(m => m.PullFromHostAsync("/home/user/.ncf/wks/1/clone", "main", It.IsAny<CancellationToken>()), Times.Once);
         _gitManagerMock.Verify(g => g.CheckoutTaskBranchAsync(workspace, 42, "main", It.IsAny<CancellationToken>()), Times.Once);

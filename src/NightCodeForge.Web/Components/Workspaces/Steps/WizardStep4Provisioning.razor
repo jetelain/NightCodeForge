@@ -40,9 +40,30 @@
                 </div>
                 <div class="summary-item span-2">
                     <span class="summary-label">Isolated Ext4 Working Mirror</span>
-                    <span class="summary-value font-mono">@(CreatedWorkspace.Ext4MirrorPath ?? $"~/.nightcodeforge/wks/{CreatedWorkspace.Id}/clone")</span>
+                    @if (CreatedWorkspace.ExecutionMode == ExecutionMode.BareHost)
+                    {
+                        <span class="summary-value">Direct host repository (Ext4 mirror not used)</span>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(CreatedWorkspace.Ext4MirrorPath))
+                    {
+                        <span class="summary-value font-mono">@CreatedWorkspace.Ext4MirrorPath</span>
+                    }
+                    else
+                    {
+                        <span class="summary-value mirror-not-initialized-warning" id="mirror-not-initialized-warning">⚠️ Not initialized</span>
+                    }
                 </div>
             </div>
+
+            @if (ProvisioningWarnings is { Count: > 0 })
+            {
+                <div class="provision-warnings-banner mt-4" id="provisioning-warnings-banner">
+                    @foreach (var warning in ProvisioningWarnings)
+                    {
+                        <div class="provision-warning-item">@warning</div>
+                    }
+                </div>
+            }
 
             <div class="next-steps-banner mt-4">
                 <span class="next-icon">💡</span>
@@ -197,4 +218,7 @@
 
     [Parameter]
     public bool IsRemotePublishFailed { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<string>? ProvisioningWarnings { get; set; }
 }

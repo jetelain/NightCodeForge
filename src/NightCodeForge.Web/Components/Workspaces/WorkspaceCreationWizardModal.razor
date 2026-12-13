@@ -135,6 +135,7 @@
                                                  IsRemotePublishFailed="@_templateRemotePublishFailed"
                                                  IsComplete="@_isProvisioningComplete"
                                                  CreatedWorkspace="@_createdWorkspace"
+                                                 ProvisioningWarnings="@_provisioningWarnings"
                                                  ErrorMessage="@_provisioningError" />
                         break;
                 }
@@ -255,6 +256,7 @@
     private VcsRepositorySummary? _templatePublishedRepository;
     private Workspace? _createdWorkspace;
     private string? _provisioningError;
+    private readonly List<string> _provisioningWarnings = new();
 
     protected override void OnInitialized()
     {
@@ -301,6 +303,7 @@
         _templatePublishedRepository = null;
         _createdWorkspace = null;
         _provisioningError = null;
+        _provisioningWarnings.Clear();
     }
 
     private void SelectIntakeMode(WizardIntakeMode mode)
@@ -319,6 +322,7 @@
         _scaffoldedTargetDirectoryPath = null;
         _templatePublishedRepository = null;
         _provisioningError = null;
+        _provisioningWarnings.Clear();
 
         if (mode == WizardIntakeMode.CreateFromTemplate)
         {
@@ -471,7 +475,8 @@
                 _templateLocalScaffoldCompleted ? _scaffoldedTargetDirectoryPath : null),
         1 => !string.IsNullOrWhiteSpace(_model.Name) &&
              !string.IsNullOrWhiteSpace(_model.RepositoryPath) &&
-             (_probeResult?.IsGitRepository == true),
+             (_probeResult?.IsGitRepository == true) &&
+             (_probeResult?.HasUnbornHead != true),
         2 => !string.IsNullOrWhiteSpace(_model.DefaultBaseBranch),
         3 => true,
         _ => false
@@ -527,6 +532,7 @@
         _currentStep = 4;
         _isProvisioningComplete = false;
         _provisioningError = null;
+        _provisioningWarnings.Clear();
         _templateRemotePublishFailed = false;
         _createdWorkspace = null;
         if (_intakeMode == WizardIntakeMode.CreateFromTemplate)
@@ -552,10 +558,17 @@
         }
         StateHasChanged();
 
-        var onboardingProgress = new Progress<string>(msg =>
+        var onboardingProgress = new SynchronousProgress<string>(msg =>
         {
-            _provisioningMessage = msg;
-            _ = InvokeAsync(StateHasChanged);
+            _ = InvokeAsync(() =>
+            {
+                _provisioningMessage = msg;
+                if (msg.StartsWith(WorkspaceProvisioningService.WarningProgressPrefix, StringComparison.Ordinal))
+                {
+                    _provisioningWarnings.Add(msg);
+                }
+                StateHasChanged();
+            });
         });
 
         try

@@ -349,4 +349,68 @@ public class WslMetadataServiceTests
             Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", previousEnv);
         }
     }
+
+    [Fact]
+    public void ProbeEnvironment_WhenSuccess_ReturnsDefaultAndAllAvailableDistributions()
+    {
+        var previousEnv = Environment.GetEnvironmentVariable("NCF_WSL_DISTRIBUTION");
+        try
+        {
+            Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", null);
+            var mockRunner = new MockProcessRunner
+            {
+                Handler = (_, _) => new ProcessExecutionResult(
+                    0,
+                    "  NAME            STATE           VERSION\n  Debian          Stopped         2\n* Ubuntu-24.04    Running         2\n  docker-desktop  Running         2\n",
+                    string.Empty)
+            };
+
+            var service = CreateService(mockRunner, isWindowsOverride: true);
+            var probe = service.ProbeEnvironment();
+
+            Assert.True(probe.IsAvailable);
+            Assert.Equal("Ubuntu-24.04", probe.DefaultDistribution);
+            Assert.Equal(["Debian", "Ubuntu-24.04"], probe.AvailableDistributions);
+            Assert.Null(probe.ErrorMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", previousEnv);
+        }
+    }
+
+    [Fact]
+    public void ProbeEnvironment_WhenWslFailsOrNoDistrosInstalled_SurfacesErrorWithoutFabricatingUbuntu()
+    {
+        var previousEnv = Environment.GetEnvironmentVariable("NCF_WSL_DISTRIBUTION");
+        try
+        {
+            Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", null);
+
+            // 1. Non-zero exit code
+            var failRunner = new MockProcessRunner
+            {
+                Handler = (_, _) => new ProcessExecutionResult(1, string.Empty, "WSL2 virtualization is not enabled.")
+            };
+            var failProbe = CreateService(failRunner, isWindowsOverride: true).ProbeEnvironment();
+            Assert.False(failProbe.IsAvailable);
+            Assert.Null(failProbe.DefaultDistribution);
+            Assert.Empty(failProbe.AvailableDistributions);
+            Assert.Contains("WSL2 virtualization is not enabled", failProbe.ErrorMessage);
+
+            // 2. No installed distributions
+            var emptyRunner = new MockProcessRunner
+            {
+                Handler = (_, _) => new ProcessExecutionResult(0, "Windows Subsystem for Linux has no installed distributions.\n", string.Empty)
+            };
+            var emptyProbe = CreateService(emptyRunner, isWindowsOverride: true).ProbeEnvironment();
+            Assert.False(emptyProbe.IsAvailable);
+            Assert.Null(emptyProbe.DefaultDistribution);
+            Assert.Contains("wsl --install", emptyProbe.ErrorMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("NCF_WSL_DISTRIBUTION", previousEnv);
+        }
+    }
 }

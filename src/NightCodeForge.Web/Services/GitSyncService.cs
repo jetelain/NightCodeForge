@@ -477,7 +477,7 @@ public class GitSyncService : IGitSyncService
                     // 1. Stash host uncommitted changes
                     await _gitCliRunner.ExecuteAsync(
                         hostRepo,
-                        ["stash", "push", "-m", $"NightCodeForge auto-stash before reconcile #{taskId}"],
+                        GitCommitIdentityConstants.PrependIdentityConfigArguments("stash", "push", "-m", $"NightCodeForge auto-stash before reconcile #{taskId}"),
                         cancellationToken: cancellationToken);
 
                     // 2. Checkout the branch
@@ -489,7 +489,7 @@ public class GitSyncService : IGitSyncService
                     // 3. Merge or fast-forward the rescue branch
                     await _gitCliRunner.ExecuteAsync(
                         hostRepo,
-                        ["merge", rescueBranch],
+                        GitCommitIdentityConstants.PrependIdentityConfigArguments("merge", rescueBranch),
                         cancellationToken: cancellationToken);
 
                     return new GitSyncResult(

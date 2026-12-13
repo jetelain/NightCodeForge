@@ -189,6 +189,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             alertMock.Object,
             pathResolver,
             wslMock.Object,
+            Options.Create(new GitMirrorOptions()),
             NullLogger<GitMirrorSyncService>.Instance);
 
         var hostRepoDir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"ncf-1179-repo-{Guid.NewGuid():N}"));

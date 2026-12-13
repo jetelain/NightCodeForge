@@ -40,6 +40,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             _alertNotifier,
             pathResolver,
             wslMetadata,
+            Options.Create(new GitMirrorOptions()),
             NullLogger<GitMirrorSyncService>.Instance);
 
         _workspace = new Workspace
@@ -52,7 +53,7 @@ public class GitMirrorSyncServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ConfigureHostRepositoryAsync_SetsUpdateInsteadConfig()
+    public async Task ConfigureHostRepositoryAsync_SetsUpdateInsteadConfig_WithoutMutatingHygieneFilesOrAutoCrlf()
     {
         // Act
         await _syncService.ConfigureHostRepositoryAsync(_hostRepo.RepositoryPath);
@@ -60,17 +61,28 @@ public class GitMirrorSyncServiceTests : IDisposable
         // Assert
         var configResult = await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["config", "receive.denyCurrentBranch"]);
         Assert.Equal("updateInstead", configResult.StandardOutput.Trim());
+        Assert.False(File.Exists(Path.Combine(_hostRepo.RepositoryPath, ".gitattributes")));
+        Assert.False(File.Exists(Path.Combine(_hostRepo.RepositoryPath, ".editorconfig")));
+        Assert.False(File.Exists(Path.Combine(_hostRepo.RepositoryPath, ".gitignore")));
+
+        var autoCrlfEx = await Assert.ThrowsAsync<GitCommandException>(() =>
+            _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["config", "--local", "--get", "core.autocrlf"]));
+        Assert.Equal(1, autoCrlfEx.ExitCode);
     }
 
     [Fact]
-    public async Task ConfigureHostRepositoryAsync_ScaffoldsEditorConfig_GitAttributes_AndSetsCoreAutoCrlfFalse()
+    public async Task ApplyHostGitHygieneAsync_ScaffoldsEditorConfig_GitAttributes_AndSetsCoreAutoCrlfFalse_InSingleBatchCommit()
     {
         // Act
-        await _syncService.ConfigureHostRepositoryAsync(_hostRepo.RepositoryPath);
+        var result = await _syncService.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
 
         // Assert: core.autocrlf is false
         var autoCrlf = await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["config", "--local", "core.autocrlf"]);
         Assert.Equal("false", autoCrlf.StandardOutput.Trim());
+        Assert.True(result.AutoCrlfConfigured);
+        Assert.True(result.CommitCreated);
+        Assert.Null(result.WarningMessage);
+        Assert.Equal(3, result.ModifiedFiles.Count);
 
         // Assert: .gitattributes was created with eol=lf
         var gitattributesPath = Path.Combine(_hostRepo.RepositoryPath, ".gitattributes");
@@ -83,10 +95,16 @@ public class GitMirrorSyncServiceTests : IDisposable
         Assert.True(File.Exists(editorconfigPath));
         var editorConfigContent = await File.ReadAllTextAsync(editorconfigPath);
         Assert.Contains("end_of_line = lf", editorConfigContent);
+
+        // Assert: single batch commit created with NCF deterministic identity
+        var logCount = await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["rev-list", "--count", "HEAD"]);
+        Assert.Equal("2", logCount.StandardOutput.Trim());
+        var identity = await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["log", "-1", "--format=%an|%ae|%cn|%ce"]);
+        Assert.Equal("NightCodeForge|nightcodeforge@localhost|NightCodeForge|nightcodeforge@localhost", identity.StandardOutput.Trim());
     }
 
     [Fact]
-    public async Task ConfigureHostRepositoryAsync_AppendsMissingRules_WhenFilesExistWithoutLf()
+    public async Task ApplyHostGitHygieneAsync_AppendsMissingRules_WhenFilesExistWithoutLf()
     {
         // Arrange: preexisting files without LF rules
         var gitattributesPath = Path.Combine(_hostRepo.RepositoryPath, ".gitattributes");
@@ -96,9 +114,10 @@ public class GitMirrorSyncServiceTests : IDisposable
         await File.WriteAllTextAsync(editorconfigPath, "[*]\nindent_size = 4\n");
 
         // Act
-        await _syncService.ConfigureHostRepositoryAsync(_hostRepo.RepositoryPath);
+        var result = await _syncService.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
 
         // Assert: appended rules
+        Assert.True(result.CommitCreated);
         var gitattrContent = await File.ReadAllTextAsync(gitattributesPath);
         Assert.Contains("*.txt text", gitattrContent);
         Assert.Contains("* text=auto eol=lf", gitattrContent);
@@ -109,25 +128,202 @@ public class GitMirrorSyncServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ConfigureHostRepositoryAsync_AppliesManagedBlocks_Idempotently()
+    public async Task ApplyHostGitHygieneAsync_AppliesManagedBlocks_Idempotently()
     {
         // Act 1
-        await _syncService.ConfigureHostRepositoryAsync(_hostRepo.RepositoryPath);
+        var r1 = await _syncService.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
         var ec1 = await File.ReadAllTextAsync(Path.Combine(_hostRepo.RepositoryPath, ".editorconfig"));
         var gi1 = await File.ReadAllTextAsync(Path.Combine(_hostRepo.RepositoryPath, ".gitignore"));
 
+        Assert.True(r1.CommitCreated);
         Assert.Contains(ManagedBlockConstants.Header, ec1);
         Assert.Contains(ManagedBlockConstants.Footer, ec1);
         Assert.Contains(ManagedBlockConstants.Header, gi1);
         Assert.Contains(ManagedBlockConstants.Footer, gi1);
 
         // Act 2 (Idempotent run)
-        await _syncService.ConfigureHostRepositoryAsync(_hostRepo.RepositoryPath);
+        var r2 = await _syncService.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
         var ec2 = await File.ReadAllTextAsync(Path.Combine(_hostRepo.RepositoryPath, ".editorconfig"));
         var gi2 = await File.ReadAllTextAsync(Path.Combine(_hostRepo.RepositoryPath, ".gitignore"));
 
+        Assert.False(r2.CommitCreated);
+        Assert.Empty(r2.ModifiedFiles);
         Assert.Equal(ec1, ec2);
         Assert.Equal(gi1, gi2);
+    }
+
+    [Fact]
+    public async Task ApplyHostGitHygieneAsync_WhenUnrelatedStagedChangesExist_SkipsCommitAndLeavesHygieneUnstaged()
+    {
+        _hostRepo.CreateFile("user_feature.cs", "public class Feature {}");
+        await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["add", "user_feature.cs"]);
+        var headBefore = (await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        var result = await _syncService.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
+
+        Assert.False(result.CommitCreated);
+        Assert.NotNull(result.WarningMessage);
+        Assert.Contains("skipped auto-commit", result.WarningMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(Path.Combine(_hostRepo.RepositoryPath, ".gitattributes")));
+        Assert.True(File.Exists(Path.Combine(_hostRepo.RepositoryPath, ".editorconfig")));
+        Assert.True(File.Exists(Path.Combine(_hostRepo.RepositoryPath, ".gitignore")));
+
+        // User's staged file remains the only staged entry; HEAD is unchanged
+        var headAfter = (await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+        Assert.Equal(headBefore, headAfter);
+        var staged = (await _runner.ExecuteAsync(_hostRepo.RepositoryPath, ["diff", "--cached", "--name-only"])).StandardOutput.Trim();
+        Assert.Equal("user_feature.cs", staged);
+    }
+
+    [Fact]
+    public async Task ApplyHostGitHygieneAsync_WhenCommitFails_SurfacesWarningAndUnstagesHygieneFiles()
+    {
+        var cliMock = new Mock<IGitCliRunner>();
+        cliMock.Setup(c => c.ExecuteAsync(
+                _hostRepo.RepositoryPath,
+                It.Is<IEnumerable<string>>(a => a.Contains("--cached")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+        cliMock.Setup(c => c.ExecuteAsync(
+                _hostRepo.RepositoryPath,
+                It.Is<IEnumerable<string>>(a => a.Contains("core.autocrlf") || a.Contains("add") || a.Contains("reset")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+        cliMock.Setup(c => c.ExecuteAsync(
+                _hostRepo.RepositoryPath,
+                It.Is<IEnumerable<string>>(a => a.Contains("commit")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new GitCommandException(
+                _hostRepo.RepositoryPath,
+                ["commit"],
+                128,
+                string.Empty,
+                "error: gpg failed to sign the data"));
+
+        var wslMetadata = new Mock<IWslMetadataService>().Object;
+        var pathResolver = new WorkspacePathResolver(wslMetadata, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var sut = new GitMirrorSyncService(
+            cliMock.Object,
+            _alertNotifier,
+            pathResolver,
+            wslMetadata,
+            Options.Create(new GitMirrorOptions()),
+            NullLogger<GitMirrorSyncService>.Instance);
+
+        var result = await sut.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
+
+        Assert.False(result.CommitCreated);
+        Assert.NotNull(result.WarningMessage);
+        Assert.Contains("gpg failed to sign the data", result.WarningMessage);
+        cliMock.Verify(c => c.ExecuteAsync(
+            _hostRepo.RepositoryPath,
+            It.Is<IEnumerable<string>>(a => a.Contains("reset")),
+            It.IsAny<int?>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ApplyHostGitHygieneAsync_WhenAutoCrlfFails_SurfacesWarningInResult()
+    {
+        var cliMock = new Mock<IGitCliRunner>();
+        cliMock.Setup(c => c.ExecuteAsync(
+                _hostRepo.RepositoryPath,
+                It.Is<IEnumerable<string>>(a => a.Contains("--cached")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+        cliMock.Setup(c => c.ExecuteAsync(
+                _hostRepo.RepositoryPath,
+                It.Is<IEnumerable<string>>(a => a.Contains("core.autocrlf")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new GitCommandException(
+                _hostRepo.RepositoryPath,
+                ["config", "--local", "core.autocrlf", "false"],
+                128,
+                string.Empty,
+                "could not lock config file"));
+        cliMock.Setup(c => c.ExecuteAsync(
+                _hostRepo.RepositoryPath,
+                It.Is<IEnumerable<string>>(a => a.Contains("add") || a.Contains("commit")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero));
+
+        var wslMetadata = new Mock<IWslMetadataService>().Object;
+        var pathResolver = new WorkspacePathResolver(wslMetadata, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var sut = new GitMirrorSyncService(
+            cliMock.Object,
+            _alertNotifier,
+            pathResolver,
+            wslMetadata,
+            Options.Create(new GitMirrorOptions()),
+            NullLogger<GitMirrorSyncService>.Instance);
+
+        var result = await sut.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
+
+        Assert.False(result.AutoCrlfConfigured);
+        Assert.NotNull(result.WarningMessage);
+        Assert.Contains("core.autocrlf", result.WarningMessage);
+        Assert.Contains("could not lock config file", result.WarningMessage);
+    }
+
+    [Fact]
+    public async Task InitializeMirrorAsync_AndPullFromHostAsync_HonorGitMirrorOptionsTimeouts()
+    {
+        var cliMock = new Mock<IGitCliRunner>();
+        int? cloneTimeout = null;
+        int? fetchTimeout = null;
+
+        cliMock.Setup(c => c.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<string>>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string dir, IEnumerable<string> args, int? timeout, CancellationToken _) =>
+            {
+                var argList = args.ToList();
+                if (argList.Contains("clone"))
+                {
+                    cloneTimeout = timeout;
+                }
+                else if (argList.Contains("fetch"))
+                {
+                    fetchTimeout = timeout;
+                }
+                else if (argList.SequenceEqual(["remote"]))
+                {
+                    return new GitCommandResult(0, "host-origin\n", string.Empty, TimeSpan.Zero);
+                }
+                return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero);
+            });
+
+        var wslMetadata = new Mock<IWslMetadataService>().Object;
+        var pathResolver = new WorkspacePathResolver(wslMetadata, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var customOptions = Options.Create(new GitMirrorOptions
+        {
+            CloneTimeoutSeconds = 900,
+            FetchTimeoutSeconds = 750,
+            PushTimeoutSeconds = 240
+        });
+        var sut = new GitMirrorSyncService(
+            cliMock.Object,
+            _alertNotifier,
+            pathResolver,
+            wslMetadata,
+            customOptions,
+            NullLogger<GitMirrorSyncService>.Instance);
+
+        await sut.InitializeMirrorAsync(_workspace, _mirrorDir);
+        await sut.PullFromHostAsync(_mirrorDir, "main");
+
+        Assert.Equal(900, cloneTimeout);
+        Assert.Equal(750, fetchTimeout);
+        Assert.Equal(600, GitMirrorOptions.DefaultCloneTimeoutSeconds);
+        Assert.Equal(600, GitMirrorOptions.DefaultFetchTimeoutSeconds);
     }
 
     [Fact]

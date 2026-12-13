@@ -55,8 +55,8 @@ public static class WorkspaceTemplateConstants
 
     public const string ProjectNamePlaceholder = "{ProjectName}";
     public const string DefaultBranch = "main";
-    public const string DefaultGitUserName = "NightCodeForge";
-    public const string DefaultGitUserEmail = "forge@localhost";
+    public const string DefaultGitUserName = GitCommitIdentityConstants.AuthorName;
+    public const string DefaultGitUserEmail = GitCommitIdentityConstants.AuthorEmail;
     public const string GitTerminalPromptEnvVar = "GIT_TERMINAL_PROMPT";
     public const string GitTerminalPromptDisabledValue = "0";
     public const int DefaultCliCommandTimeoutSeconds = 120;

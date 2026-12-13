@@ -55,6 +55,7 @@ public sealed class HandoffCommandTests : IDisposable
 
     private sealed class StubWslMetadataService : IWslMetadataService
     {
+        public WslProbeResult ProbeEnvironment() => new(true, "Ubuntu", ["Ubuntu"], null);
         public string GetDefaultDistributionName() => "Ubuntu";
         public string GetDefaultUserName(string? distribution = null) => "dev";
         public void ClearCache() { }

@@ -574,6 +574,7 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
 
     private sealed class FakeWslMetadataService : IWslMetadataService
     {
+        public WslProbeResult ProbeEnvironment() => new(true, "Ubuntu", ["Ubuntu"], null);
         public string GetDefaultDistributionName() => "Ubuntu";
         public string GetDefaultUserName(string? distribution = null) => "devuser";
         public void ClearCache() { }

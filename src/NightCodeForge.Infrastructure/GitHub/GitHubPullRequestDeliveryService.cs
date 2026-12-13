@@ -231,7 +231,7 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
         {
             await ExecuteGitAsync(
                 workingDirectory,
-                ["commit", "-m", StripMarkdownCommitMessage, "--no-verify", "--", "docs/tasks"],
+                GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", StripMarkdownCommitMessage, "--no-verify", "--", "docs/tasks"),
                 wslDistribution,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
@@ -315,11 +315,12 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
 
             if (!string.Equals(newTree, oldTree, StringComparison.OrdinalIgnoreCase))
             {
+                var commitTreeEnv = GitCommitIdentityConstants.CreateIdentityEnvironmentVariables(indexEnv);
                 var newCommit = (await ExecuteGitAsync(
                     repoDirectory,
-                    ["commit-tree", newTree, "-p", branchRef, "-m", StripMarkdownCommitMessage],
+                    GitCommitIdentityConstants.PrependIdentityConfigArguments("commit-tree", newTree, "-p", branchRef, "-m", StripMarkdownCommitMessage),
                     wslDistribution,
-                    environmentVariables: indexEnv,
+                    environmentVariables: commitTreeEnv,
                     cancellationToken: cancellationToken).ConfigureAwait(false)).StandardOutput.Trim();
 
                 await ExecuteGitAsync(

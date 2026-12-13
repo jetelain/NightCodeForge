@@ -52,10 +52,10 @@ public class WorkspaceCreationModel
     public string? DedicatedModelName { get; set; }
 
     /// <summary>
-    /// When true, configures .editorconfig, .gitattributes (* text=auto eol=lf), and local core.autocrlf false.
-    /// Defaults to true on Windows.
+    /// When true, configures .editorconfig, .gitattributes (* text=auto eol=lf), .gitignore, and local core.autocrlf false.
+    /// Defaults to false (explicit opt-in) to avoid unannounced mutations on the host repository.
     /// </summary>
-    public bool ConfigureCrossPlatformHygiene { get; set; } = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+    public bool ConfigureCrossPlatformHygiene { get; set; } = false;
 
     /// <summary>
     /// Optional GitHub integration metadata populated when onboarding from a remote forge repository.

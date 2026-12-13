@@ -272,7 +272,7 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
                 await ExecuteGitAsync(repoPath, ["add", "-A"], wslDistribution, cancellationToken: cancellationToken);
                 await ExecuteGitAsync(
                     repoPath,
-                    ["commit", "-m", "WIP-RECOVERY: [Crash Recovery] Preserving uncommitted workspace changes", "--no-verify"],
+                    GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", "WIP-RECOVERY: [Crash Recovery] Preserving uncommitted workspace changes", "--no-verify"),
                     wslDistribution,
                     cancellationToken: cancellationToken);
             }

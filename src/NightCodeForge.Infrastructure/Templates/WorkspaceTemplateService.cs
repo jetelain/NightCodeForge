@@ -114,85 +114,98 @@ public class WorkspaceTemplateService : IWorkspaceTemplateService
             }
         }
 
-        Directory.CreateDirectory(fullTargetPath);
+        var targetDirectoryPreExisted = Directory.Exists(fullTargetPath);
+        var localScaffoldCompleted = false;
 
-        // 1. Execute native CLI recipe steps
-        var commands = template.BootstrapCommands;
-        for (int i = 0; i < commands.Count; i++)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(fullTargetPath);
 
-            var command = commands[i];
-            var args = WorkspaceTemplateCatalog.RenderArguments(command, projectName);
-            var workingDir = ResolveCommandWorkingDirectory(template.Id, fullTargetPath, command.RelativeWorkingDirectory);
-
-            var commandDisplay = $"{command.ToolExecutable} {string.Join(' ', args)}";
-            var pct = 10 + (int)Math.Round(((i + 1d) / Math.Max(1, commands.Count)) * 55d);
-            progress?.Report(new TemplateScaffoldingProgress(
-                CurrentStep: $"Running '{commandDisplay}'...",
-                Percentage: pct,
-                IsCompleted: false,
-                ErrorMessage: null,
-                LocalScaffoldCompleted: false));
-
-            _logger.LogInformation("Executing template step {Step}/{Total} for '{TemplateId}': {Command}",
-                i + 1, commands.Count, template.Id, commandDisplay);
-
-            var result = await _processRunner.RunAsync(
-                new ProcessStartSpec
-                {
-                    FileName = command.ToolExecutable,
-                    ArgumentList = args,
-                    WorkingDirectory = workingDir,
-                    TimeoutSeconds = WorkspaceTemplateConstants.DefaultCliCommandTimeoutSeconds,
-                    OnStandardOutput = line => _logger.LogDebug("[{Tool} stdout] {Line}", command.ToolExecutable, line),
-                    OnStandardError = line => _logger.LogWarning("[{Tool} stderr] {Line}", command.ToolExecutable, line)
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            if (result.ExitCode != 0)
+            // 1. Execute native CLI recipe steps
+            var commands = template.BootstrapCommands;
+            for (int i = 0; i < commands.Count; i++)
             {
-                var errorOutput = string.IsNullOrWhiteSpace(result.StandardError)
-                    ? result.StandardOutput
-                    : result.StandardError;
-                var message = $"Template command '{commandDisplay}' failed with exit code {result.ExitCode}. {errorOutput}".Trim();
+                cancellationToken.ThrowIfCancellationRequested();
 
-                _logger.LogError("Template scaffolding failed for '{TemplateId}' on '{Command}' (exit {ExitCode}): {StdErr}",
-                    template.Id, commandDisplay, result.ExitCode, errorOutput);
+                var command = commands[i];
+                var args = WorkspaceTemplateCatalog.RenderArguments(command, projectName);
+                var workingDir = ResolveCommandWorkingDirectory(template.Id, fullTargetPath, command.RelativeWorkingDirectory);
 
-                throw new WorkspaceTemplateExecutionException(
-                    template.Id,
-                    commandDisplay,
-                    result.ExitCode,
-                    errorOutput,
-                    message);
+                var commandDisplay = $"{command.ToolExecutable} {string.Join(' ', args)}";
+                var pct = 10 + (int)Math.Round(((i + 1d) / Math.Max(1, commands.Count)) * 55d);
+                progress?.Report(new TemplateScaffoldingProgress(
+                    CurrentStep: $"Running '{commandDisplay}'...",
+                    Percentage: pct,
+                    IsCompleted: false,
+                    ErrorMessage: null,
+                    LocalScaffoldCompleted: false));
+
+                _logger.LogInformation("Executing template step {Step}/{Total} for '{TemplateId}': {Command}",
+                    i + 1, commands.Count, template.Id, commandDisplay);
+
+                var result = await _processRunner.RunAsync(
+                    new ProcessStartSpec
+                    {
+                        FileName = command.ToolExecutable,
+                        ArgumentList = args,
+                        WorkingDirectory = workingDir,
+                        TimeoutSeconds = WorkspaceTemplateConstants.DefaultCliCommandTimeoutSeconds,
+                        OnStandardOutput = line => _logger.LogDebug("[{Tool} stdout] {Line}", command.ToolExecutable, line),
+                        OnStandardError = line => _logger.LogWarning("[{Tool} stderr] {Line}", command.ToolExecutable, line)
+                    },
+                    cancellationToken).ConfigureAwait(false);
+
+                if (result.ExitCode != 0)
+                {
+                    var errorOutput = string.IsNullOrWhiteSpace(result.StandardError)
+                        ? result.StandardOutput
+                        : result.StandardError;
+                    var message = $"Template command '{commandDisplay}' failed with exit code {result.ExitCode}. {errorOutput}".Trim();
+
+                    _logger.LogError("Template scaffolding failed for '{TemplateId}' on '{Command}' (exit {ExitCode}): {StdErr}",
+                        template.Id, commandDisplay, result.ExitCode, errorOutput);
+
+                    throw new WorkspaceTemplateExecutionException(
+                        template.Id,
+                        commandDisplay,
+                        result.ExitCode,
+                        errorOutput,
+                        message);
+                }
             }
-        }
 
-        // 2. Write canonical hygiene files & docs/
-        progress?.Report(new TemplateScaffoldingProgress(
-            CurrentStep: "Writing repository hygiene files (.gitignore, .editorconfig, .gitattributes, docs/)...",
-            Percentage: 70,
-            IsCompleted: false,
-            ErrorMessage: null,
-            LocalScaffoldCompleted: false));
-
-        await WorkspaceHygieneWriter.WriteAsync(fullTargetPath, projectName, template, cancellationToken).ConfigureAwait(false);
-
-        // 3. Initialize Git and create clean baseline commit
-        if (request.InitializeGit)
-        {
+            // 2. Write canonical hygiene files & docs/
             progress?.Report(new TemplateScaffoldingProgress(
-                CurrentStep: "Initializing Git repository and creating baseline commit...",
-                Percentage: 80,
+                CurrentStep: "Writing repository hygiene files (.gitignore, .editorconfig, .gitattributes, docs/)...",
+                Percentage: 70,
                 IsCompleted: false,
                 ErrorMessage: null,
                 LocalScaffoldCompleted: false));
 
-            await InitializeGitAndCommitAsync(fullTargetPath, template, cancellationToken).ConfigureAwait(false);
-        }
+            await WorkspaceHygieneWriter.WriteAsync(fullTargetPath, projectName, template, cancellationToken).ConfigureAwait(false);
 
-        var localScaffoldCompleted = true;
+            // 3. Initialize Git and create clean baseline commit
+            if (request.InitializeGit)
+            {
+                progress?.Report(new TemplateScaffoldingProgress(
+                    CurrentStep: "Initializing Git repository and creating baseline commit...",
+                    Percentage: 80,
+                    IsCompleted: false,
+                    ErrorMessage: null,
+                    LocalScaffoldCompleted: false));
+
+                await InitializeGitAndCommitAsync(fullTargetPath, template, cancellationToken).ConfigureAwait(false);
+            }
+
+            localScaffoldCompleted = true;
+        }
+        catch (Exception ex) when (!localScaffoldCompleted)
+        {
+            _logger.LogWarning(ex, "Local template scaffolding failed for '{TemplateId}' in '{TargetPath}'. Rolling back partial directory.",
+                template.Id, fullTargetPath);
+            RollbackPartialDirectory(fullTargetPath, targetDirectoryPreExisted);
+            throw;
+        }
 
         progress?.Report(new TemplateScaffoldingProgress(
             CurrentStep: "Local template scaffolding and Git baseline complete.",
@@ -417,6 +430,75 @@ public class WorkspaceTemplateService : IWorkspaceTemplateService
         return candidate;
     }
 
+    private void RollbackPartialDirectory(string fullTargetPath, bool targetDirectoryPreExisted)
+    {
+        if (!Directory.Exists(fullTargetPath))
+        {
+            return;
+        }
+
+        try
+        {
+            ClearReadOnlyAttributesRecursively(fullTargetPath, includeRoot: !targetDirectoryPreExisted);
+
+            if (!targetDirectoryPreExisted)
+            {
+                Directory.Delete(fullTargetPath, recursive: true);
+                return;
+            }
+
+            foreach (var filePath in Directory.EnumerateFiles(fullTargetPath))
+            {
+                File.Delete(filePath);
+            }
+
+            foreach (var subDirPath in Directory.EnumerateDirectories(fullTargetPath))
+            {
+                Directory.Delete(subDirPath, recursive: true);
+            }
+        }
+        catch (Exception rollbackEx) when (rollbackEx is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            _logger.LogWarning(
+                rollbackEx,
+                "Failed to roll back partial template directory '{TargetPath}' cleanly.",
+                fullTargetPath);
+        }
+    }
+
+    private static void ClearReadOnlyAttributesRecursively(string rootPath, bool includeRoot)
+    {
+        var enumerationOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+
+        foreach (var filePath in Directory.EnumerateFiles(rootPath, "*", enumerationOptions))
+        {
+            ClearReadOnlyAttribute(filePath);
+        }
+
+        foreach (var dirPath in Directory.EnumerateDirectories(rootPath, "*", enumerationOptions))
+        {
+            ClearReadOnlyAttribute(dirPath);
+        }
+
+        if (includeRoot)
+        {
+            ClearReadOnlyAttribute(rootPath);
+        }
+    }
+
+    private static void ClearReadOnlyAttribute(string path)
+    {
+        var attrs = File.GetAttributes(path);
+        if ((attrs & FileAttributes.ReadOnly) != 0)
+        {
+            File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        }
+    }
+
     private async Task TryRefreshLocalDiscoveryAsync(string fullTargetPath, CancellationToken cancellationToken)
     {
         try
@@ -451,8 +533,8 @@ public class WorkspaceTemplateService : IWorkspaceTemplateService
                 ["config", "core.autocrlf", "false"],
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            await EnsureGitIdentityConfiguredAsync(fullTargetPath, "user.name", WorkspaceTemplateConstants.DefaultGitUserName, cancellationToken).ConfigureAwait(false);
-            await EnsureGitIdentityConfiguredAsync(fullTargetPath, "user.email", WorkspaceTemplateConstants.DefaultGitUserEmail, cancellationToken).ConfigureAwait(false);
+            await EnsureGitIdentityConfiguredAsync(fullTargetPath, GitCommitIdentityConstants.UserNameConfigKey, WorkspaceTemplateConstants.DefaultGitUserName, cancellationToken).ConfigureAwait(false);
+            await EnsureGitIdentityConfiguredAsync(fullTargetPath, GitCommitIdentityConstants.UserEmailConfigKey, WorkspaceTemplateConstants.DefaultGitUserEmail, cancellationToken).ConfigureAwait(false);
 
             await _gitCliRunner.ExecuteAsync(
                 fullTargetPath,

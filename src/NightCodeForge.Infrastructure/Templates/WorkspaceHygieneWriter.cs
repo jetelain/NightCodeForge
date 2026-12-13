@@ -51,7 +51,7 @@ project.fragment.lock.json
 artifacts/";
 
     /// <summary>
-    /// Writes baseline architecture docs, task sync directory placeholder, and repository hygiene files.
+    /// Writes baseline architecture docs, creates the task sync directory, and writes repository hygiene files.
     /// </summary>
     public static async Task WriteAsync(
         string targetDirectoryPath,
@@ -76,7 +76,6 @@ artifacts/";
         var readmeContent = BuildReadmeMarkdown(projectName, template, resolvedProjects);
 
         await WriteLfTextAsync(Path.Combine(docsDir, "ARCHITECTURE.md"), architectureContent, cancellationToken).ConfigureAwait(false);
-        await WriteLfTextAsync(Path.Combine(docsTasksDir, ".gitkeep"), string.Empty, cancellationToken).ConfigureAwait(false);
         await WriteLfTextAsync(Path.Combine(targetDirectoryPath, ".gitignore"), gitignoreContent, cancellationToken).ConfigureAwait(false);
         await WriteLfTextAsync(Path.Combine(targetDirectoryPath, ".editorconfig"), editorConfigContent, cancellationToken).ConfigureAwait(false);
         await WriteLfTextAsync(Path.Combine(targetDirectoryPath, ".gitattributes"), gitAttributesContent, cancellationToken).ConfigureAwait(false);

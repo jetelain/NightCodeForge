@@ -17,6 +17,10 @@ namespace NightCodeForge.Web.Services;
 /// </summary>
 public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 {
+    public const string WarningProgressPrefix = "⚠️ ";
+    private const string InitialRepositoryCommitMessage = "chore: initialize Git repository for NightCodeForge";
+    private const string GitIndexFileEnvVar = "GIT_INDEX_FILE";
+
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly IGitMirrorSyncService _gitMirrorSyncService;
     private readonly IWorkspacePathResolver _pathResolver;
@@ -48,6 +52,8 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    internal bool? IsWindowsOverride { get; set; }
 
     /// <inheritdoc />
     public async Task<RepositoryProbeResult> ProbeRepositoryAsync(string directoryPath, CancellationToken cancellationToken = default)
@@ -90,22 +96,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             suggestedName = "workspace";
         }
 
-        var isGit = CheckIfGitRepository(trimmedPath);
-        if (!isGit)
-        {
-            try
-            {
-                var checkResult = await _gitCliRunner.ExecuteAsync(trimmedPath, ["rev-parse", "--is-inside-work-tree"], cancellationToken: cancellationToken);
-                if (checkResult.ExitCode == 0 && checkResult.StandardOutput.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
-                {
-                    isGit = true;
-                }
-            }
-            catch
-            {
-                isGit = false;
-            }
-        }
+        var isGit = await IsGitRepositoryAsync(trimmedPath, cancellationToken);
 
         var techStack = DetectTechStack(trimmedPath);
         var hasGuidelines = CheckHasAgentGuidelines(trimmedPath);
@@ -123,9 +114,13 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 WarningMessage: "Directory exists but is not a Git repository. You can initialize one below.");
         }
 
-        // Git repository detected: probe branches
+        // Git repository detected: probe branches and HEAD commit state
+        var hasUnbornHead = await HasUnbornHeadAsync(trimmedPath, cancellationToken);
         var branches = await ProbeBranchesAsync(trimmedPath, cancellationToken);
         var detectedBaseBranch = ResolveDefaultBaseBranch(branches);
+        string? probeWarning = hasUnbornHead
+            ? "Git repository has no commits yet (unborn HEAD). Create an initial commit (e.g. 'git commit --allow-empty -m \"Initial commit\"') before onboarding into NightCodeForge."
+            : null;
 
         // Probe cross-platform line-ending hygiene (.gitattributes, .editorconfig, core.autocrlf)
         var gitattributesPath = Path.Combine(trimmedPath, ".gitattributes");
@@ -197,13 +192,14 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             DetectedBaseBranch: detectedBaseBranch,
             DetectedTechStack: techStack,
             HasAgentsMarkdown: hasGuidelines,
-            WarningMessage: null,
+            WarningMessage: probeWarning,
             HasGitAttributes: hasGitAttributes,
             HasLfGitAttributes: hasLfGitAttributes,
             HasEditorConfig: hasEditorConfig,
             HasLfEditorConfig: hasLfEditorConfig,
             CoreAutoCrlf: coreAutoCrlf,
-            LineEndingRecommendation: lineEndingRecommendation);
+            LineEndingRecommendation: lineEndingRecommendation,
+            HasUnbornHead: hasUnbornHead);
     }
 
     /// <inheritdoc />
@@ -219,18 +215,60 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 Directory.CreateDirectory(trimmedPath);
             }
 
-            try
+            var wasAlreadyGitRepo = await IsGitRepositoryAsync(trimmedPath, cancellationToken);
+            if (!wasAlreadyGitRepo)
             {
-                var result = await _gitCliRunner.ExecuteAsync(trimmedPath, ["init", "-b", "main"], cancellationToken: cancellationToken);
-                return result.ExitCode == 0;
+                bool initialized;
+                try
+                {
+                    var result = await _gitCliRunner.ExecuteAsync(trimmedPath, ["init", "-b", "main"], cancellationToken: cancellationToken);
+                    initialized = result.ExitCode == 0;
+                }
+                catch (GitCommandException ex)
+                {
+                    _logger.LogDebug(ex, "'git init -b main' failed in '{DirectoryPath}'; falling back to 'git init'.", trimmedPath);
+                    var fallback = await _gitCliRunner.ExecuteAsync(trimmedPath, ["init"], cancellationToken: cancellationToken);
+                    initialized = fallback.ExitCode == 0;
+                }
+
+                if (!initialized)
+                {
+                    return false;
+                }
             }
-            catch
+            else
             {
-                var fallback = await _gitCliRunner.ExecuteAsync(trimmedPath, ["init"], cancellationToken: cancellationToken);
-                return fallback.ExitCode == 0;
+                if (!await HasUnbornHeadAsync(trimmedPath, cancellationToken))
+                {
+                    return true;
+                }
+
+                var stagedResult = await _gitCliRunner.ExecuteAsync(
+                    trimmedPath,
+                    ["diff", "--cached", "--name-only"],
+                    cancellationToken: cancellationToken);
+                var hasStagedEntries = stagedResult.StandardOutput
+                    .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Length > 0;
+
+                if (hasStagedEntries)
+                {
+                    return await CreateEmptyRootCommitPreservingIndexAsync(trimmedPath, cancellationToken);
+                }
             }
+
+            // Create an initial empty commit with NCF's per-command identity so HEAD is valid
+            // without staging untracked host files or mutating host .git/config.
+            var commitArgs = GitCommitIdentityConstants.PrependIdentityConfigArguments(
+                "commit",
+                "--allow-empty",
+                "-m",
+                InitialRepositoryCommitMessage,
+                "--no-verify");
+            var commitResult = await _gitCliRunner.ExecuteAsync(trimmedPath, commitArgs, cancellationToken: cancellationToken);
+            return commitResult.ExitCode == 0;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to initialize Git repository in '{DirectoryPath}'", trimmedPath);
             return false;
@@ -247,9 +285,45 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         ArgumentException.ThrowIfNullOrWhiteSpace(model.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(model.RepositoryPath);
 
-        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        var defaultWslDistro = isWindows ? _wslMetadataService.GetDefaultDistributionName() : null;
-        var wslDistro = !string.IsNullOrWhiteSpace(model.WslDistribution) ? model.WslDistribution : defaultWslDistro;
+        var fullRepoPath = Path.GetFullPath(model.RepositoryPath.Trim());
+        if (await IsGitRepositoryAsync(fullRepoPath, cancellationToken) && await HasUnbornHeadAsync(fullRepoPath, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Repository '{fullRepoPath}' has no commits yet (unborn HEAD). Create an initial commit (for example: 'git commit --allow-empty -m \"Initial commit\"') before onboarding into NightCodeForge.");
+        }
+
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        string? wslDistro = null;
+        if (model.ExecutionMode != ExecutionMode.BareHost)
+        {
+            if (!string.IsNullOrWhiteSpace(model.WslDistribution))
+            {
+                wslDistro = model.WslDistribution.Trim();
+            }
+            else if (isWindows)
+            {
+                var wslProbe = _wslMetadataService.ProbeEnvironment();
+                if (!wslProbe.IsAvailable || string.IsNullOrWhiteSpace(wslProbe.DefaultDistribution))
+                {
+                    throw new InvalidOperationException(
+                        $"WSL2 is unavailable: {wslProbe.ErrorMessage ?? "No installed WSL2 Linux distributions were found."} Install a WSL2 distribution or switch to Bare Host execution mode.");
+                }
+
+                wslDistro = wslProbe.DefaultDistribution.Trim();
+            }
+        }
+
+        // 1. Optional Host Git Hygiene (explicit opt-in only) before mirror clone
+        if (model.ConfigureCrossPlatformHygiene)
+        {
+            progress?.Report("Applying opt-in cross-platform Git hygiene to host repository...");
+            var hygieneResult = await _gitMirrorSyncService.ApplyHostGitHygieneAsync(fullRepoPath, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(hygieneResult.WarningMessage))
+            {
+                _logger.LogWarning("Host Git hygiene warning for '{RepoPath}': {Warning}", fullRepoPath, hygieneResult.WarningMessage);
+                progress?.Report($"{WarningProgressPrefix}{hygieneResult.WarningMessage}");
+            }
+        }
 
         progress?.Report("Creating workspace database record...");
 
@@ -258,7 +332,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             Name = model.Name.Trim(),
             Emoji = WorkspacePresentationHelper.ResolveEmoji(model.Emoji),
             ColorCode = WorkspacePresentationHelper.ResolveColor(model.ColorCode, WorkspacePresentationHelper.DefaultColor),
-            RepositoryPath = Path.GetFullPath(model.RepositoryPath.Trim()),
+            RepositoryPath = fullRepoPath,
             DefaultBaseBranch = string.IsNullOrWhiteSpace(model.DefaultBaseBranch) ? "main" : model.DefaultBaseBranch.Trim(),
             ExecutionMode = model.ExecutionMode,
             ContainerImage = model.ContainerImage,
@@ -272,24 +346,48 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 
         workspace = await _workspaceRepository.CreateAsync(workspace, cancellationToken);
 
-        // 2. Ext4 Mirror Setup
-        try
+        // 2. Ext4 Mirror Setup (skipped for BareHost; never swallowed for WSL/Container modes)
+        if (workspace.ExecutionMode == ExecutionMode.BareHost)
         {
-            progress?.Report("Configuring host repository and initializing Ext4 mirror...");
-            var targetMirrorDir = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
-                ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
-                : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
-            var ext4Path = await _gitMirrorSyncService.InitializeMirrorAsync(workspace, targetMirrorDir, cancellationToken);
-            workspace.Ext4MirrorPath = ext4Path;
-            await _workspaceRepository.UpdateAsync(workspace, cancellationToken);
+            progress?.Report("Skipping Ext4 mirror (Bare Host execution mode)...");
         }
-        catch (Exception ex)
+        else
         {
-            _logger.LogWarning(ex, "Ext4 mirror setup encountered an issue for workspace {WorkspaceId}. Continuing provisioning.", workspace.Id);
+            try
+            {
+                progress?.Report("Configuring host repository and initializing Ext4 mirror...");
+                var targetMirrorDir = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
+                    : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                var ext4Path = await _gitMirrorSyncService.InitializeMirrorAsync(workspace, targetMirrorDir, cancellationToken);
+                workspace.Ext4MirrorPath = ext4Path;
+                await _workspaceRepository.UpdateAsync(workspace, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ext4 mirror initialization failed for workspace #{WorkspaceId}. Rolling back workspace database record.", workspace.Id);
+                try
+                {
+                    await _workspaceRepository.DeleteAsync(workspace.Id, CancellationToken.None);
+                }
+                catch (Exception rollbackEx)
+                {
+                    _logger.LogError(rollbackEx, "Failed to roll back workspace #{WorkspaceId} after Ext4 mirror initialization failure.", workspace.Id);
+                }
+
+                if (ex is OperationCanceledException)
+                {
+                    throw;
+                }
+
+                throw new InvalidOperationException($"Ext4 mirror initialization failed: {ex.Message}", ex);
+            }
         }
 
-        // 3. Directory Scaffolding, GitIgnore & Tasks Bidirectional Sync
-        progress?.Report("Scaffolding docs/tasks/ and ensuring .gitignore entries...");
+        // 3. Directory Scaffolding, Optional GitIgnore & Tasks Bidirectional Sync
+        progress?.Report(model.ConfigureCrossPlatformHygiene
+            ? "Scaffolding docs/tasks/ and ensuring .gitignore entries..."
+            : "Scaffolding docs/tasks/...");
         try
         {
             var docsTasksPath = Path.Combine(workspace.RepositoryPath, "docs", "tasks");
@@ -304,7 +402,10 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 Directory.CreateDirectory(docsTranscriptsPath);
             }
 
-            await EnsureGitIgnoreEntriesAsync(workspace.RepositoryPath, cancellationToken);
+            if (model.ConfigureCrossPlatformHygiene)
+            {
+                await EnsureGitIgnoreEntriesAsync(workspace.RepositoryPath, cancellationToken);
+            }
 
             // Ingest any pre-existing tasks from host docs/tasks/ and mirror to host & agent clone
             progress?.Report("Synchronizing tasks from docs/tasks/...");
@@ -362,6 +463,113 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 
         progress?.Report("Workspace provisioning complete!");
         return workspace;
+    }
+
+    private async Task<bool> CreateEmptyRootCommitPreservingIndexAsync(string repoPath, CancellationToken cancellationToken)
+    {
+        var tempIndexPath = Path.Combine(Path.GetTempPath(), $"ncf-empty-init-idx-{Guid.NewGuid():N}");
+        var indexEnv = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [GitIndexFileEnvVar] = tempIndexPath
+        };
+
+        try
+        {
+            var writeTreeResult = await _gitCliRunner.ExecuteAsync(
+                repoPath,
+                ["write-tree"],
+                timeoutSeconds: null,
+                environmentVariables: indexEnv,
+                cancellationToken: cancellationToken);
+            var emptyTreeSha = writeTreeResult.StandardOutput.Trim();
+            if (writeTreeResult.ExitCode != 0 || string.IsNullOrWhiteSpace(emptyTreeSha))
+            {
+                return false;
+            }
+
+            var commitTreeEnv = GitCommitIdentityConstants.CreateIdentityEnvironmentVariables(indexEnv);
+            var commitTreeArgs = GitCommitIdentityConstants.PrependIdentityConfigArguments(
+                "commit-tree",
+                emptyTreeSha,
+                "-m",
+                InitialRepositoryCommitMessage);
+            var commitTreeResult = await _gitCliRunner.ExecuteAsync(
+                repoPath,
+                commitTreeArgs,
+                timeoutSeconds: null,
+                environmentVariables: commitTreeEnv,
+                cancellationToken: cancellationToken);
+            var commitSha = commitTreeResult.StandardOutput.Trim();
+            if (commitTreeResult.ExitCode != 0 || string.IsNullOrWhiteSpace(commitSha))
+            {
+                return false;
+            }
+
+            var updateRefResult = await _gitCliRunner.ExecuteAsync(
+                repoPath,
+                ["update-ref", "HEAD", commitSha],
+                cancellationToken: cancellationToken);
+            return updateRefResult.ExitCode == 0;
+        }
+        finally
+        {
+            if (File.Exists(tempIndexPath))
+            {
+                try
+                {
+                    File.Delete(tempIndexPath);
+                }
+                catch (IOException ex)
+                {
+                    _logger.LogDebug(ex, "Best-effort cleanup failed for temporary index '{TempIndexPath}'.", tempIndexPath);
+                }
+            }
+        }
+    }
+
+    private async Task<bool> IsGitRepositoryAsync(string directoryPath, CancellationToken cancellationToken)
+    {
+        if (CheckIfGitRepository(directoryPath))
+        {
+            return true;
+        }
+
+        if (!Directory.Exists(directoryPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var checkResult = await _gitCliRunner.ExecuteAsync(
+                directoryPath,
+                ["rev-parse", "--is-inside-work-tree"],
+                cancellationToken: cancellationToken);
+            return checkResult.ExitCode == 0 &&
+                   checkResult.StandardOutput.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Directory '{DirectoryPath}' is not inside a Git work tree.", directoryPath);
+            return false;
+        }
+    }
+
+    private async Task<bool> HasUnbornHeadAsync(string directoryPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var headResult = await _gitCliRunner.ExecuteAsync(
+                directoryPath,
+                ["rev-parse", "--verify", "HEAD"],
+                cancellationToken: cancellationToken);
+            return headResult.ExitCode != 0;
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Repository at '{DirectoryPath}' has no valid HEAD commit yet (unborn HEAD).", directoryPath);
+            return true;
+        }
     }
 
     private static bool CheckIfGitRepository(string directoryPath)

@@ -495,7 +495,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             // Empty commit to guarantee checkpoint creation
             await ExecuteGitAsync(
                 workingPath,
-                ["commit", "--allow-empty", "-m", commitMessage, "--no-verify"],
+                GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "--allow-empty", "-m", commitMessage, "--no-verify"),
                 workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
@@ -503,7 +503,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             await ExecuteGitAsync(
                 workingPath,
-                ["commit", "-m", commitMessage, "--no-verify"],
+                GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", commitMessage, "--no-verify"),
                 workspace.WslDistribution,
                 cancellationToken: cancellationToken);
         }
@@ -920,7 +920,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         // 3. Commit squashed changeset
         await ExecuteGitAsync(
             canonicalPath,
-            ["commit", "-m", safeMessage, "--no-verify"],
+            GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "-m", safeMessage, "--no-verify"),
             workspace.WslDistribution,
             cancellationToken: cancellationToken);
 
@@ -1044,7 +1044,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             var mergeResult = await ExecuteGitAsync(
                 worktreePath,
-                ["-c", "merge.conflictStyle=diff3", "merge", "--no-edit", effectiveBaseBranch],
+                GitCommitIdentityConstants.PrependIdentityConfigArguments("-c", "merge.conflictStyle=diff3", "merge", "--no-edit", effectiveBaseBranch),
                 workspace.WslDistribution,
                 cancellationToken: cancellationToken);
 

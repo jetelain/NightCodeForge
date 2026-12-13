@@ -133,7 +133,7 @@
         <!-- Probe Feedback Panel -->
         @if (ProbeResult != null)
         {
-            <div class="probe-feedback-card @(ProbeResult.IsGitRepository ? "probe-success" : (ProbeResult.Exists ? "probe-warning" : "probe-error"))">
+            <div class="probe-feedback-card @(ProbeResult.IsGitRepository && !ProbeResult.HasUnbornHead ? "probe-success" : (ProbeResult.Exists ? "probe-warning" : "probe-error"))">
                 @if (!ProbeResult.Exists)
                 {
                     <div class="probe-feedback-header">
@@ -161,6 +161,23 @@
                     <div class="probe-action-row">
                         <button type="button" class="forge-btn forge-btn-primary" @onclick="OnInitGitRequested" disabled="@IsProbing">
                             ⚡ Initialize Git Repository (git init)
+                        </button>
+                    </div>
+                }
+                else if (ProbeResult.HasUnbornHead)
+                {
+                    <div class="probe-feedback-header">
+                        <span class="feedback-icon">⚠️</span>
+                        <div>
+                            <strong class="feedback-title">Git Repository Has No Commits (Unborn HEAD)</strong>
+                            <p class="feedback-desc">
+                                @(ProbeResult.WarningMessage ?? "This Git repository does not have an initial commit yet. Create an initial empty commit before onboarding.")
+                            </p>
+                        </div>
+                    </div>
+                    <div class="probe-action-row">
+                        <button type="button" class="forge-btn forge-btn-primary" @onclick="OnInitGitRequested" disabled="@IsProbing">
+                            ⚡ Create Initial Empty Commit
                         </button>
                     </div>
                 }

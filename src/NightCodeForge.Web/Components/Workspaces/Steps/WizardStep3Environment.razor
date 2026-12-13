@@ -18,20 +18,40 @@
     <!-- Host Platform & WSL2 Banner (Windows Only) -->
     @if (_isWindows)
     {
-        <div class="wsl-platform-card mb-4">
-            <div class="wsl-platform-header">
-                <span class="platform-icon">🐧</span>
-                <div>
-                    <div class="platform-title-row">
-                        <strong class="platform-title">Windows Host Detected — WSL2 Confinement Active</strong>
-                        <span class="forge-badge badge-indigo">WSL2: @_defaultWslDistro</span>
+        @if (_wslProbeResult is { IsAvailable: true })
+        {
+            <div class="wsl-platform-card mb-4" id="wsl-probe-status-banner">
+                <div class="wsl-platform-header">
+                    <span class="platform-icon">🐧</span>
+                    <div>
+                        <div class="platform-title-row">
+                            <strong class="platform-title">Windows Host Detected — WSL2 Confinement Active</strong>
+                            <span class="forge-badge badge-indigo">WSL2: @_defaultWslDistro</span>
+                        </div>
+                        <p class="platform-desc">
+                            Unix agent execution runs within WSL2 distribution <code>@_defaultWslDistro</code> for POSIX compliance and high-throughput Ext4 worktrees.
+                        </p>
                     </div>
-                    <p class="platform-desc">
-                        Unix agent execution runs within WSL2 distribution <code>@_defaultWslDistro</code> for POSIX compliance and high-throughput Ext4 worktrees.
-                    </p>
                 </div>
             </div>
-        </div>
+        }
+        else
+        {
+            <div class="wsl-platform-card wsl-platform-error mb-4" id="wsl-probe-error-banner">
+                <div class="wsl-platform-header">
+                    <span class="platform-icon">⚠️</span>
+                    <div>
+                        <div class="platform-title-row">
+                            <strong class="platform-title">Windows Host Detected — WSL2 Probe Failed</strong>
+                            <span class="forge-badge badge-amber">WSL2: Unavailable</span>
+                        </div>
+                        <p class="platform-desc">
+                            @(_wslProbeResult?.ErrorMessage ?? "Unable to detect an installed WSL2 distribution. Select Bare Host or enter a valid WSL2 distribution manually.")
+                        </p>
+                    </div>
+                </div>
+            </div>
+        }
     }
 
     <!-- Execution Mode Selector Grid -->
@@ -57,6 +77,18 @@
                         <label class="mode-sublabel">Container Image</label>
                         <input type="text" class="forge-input font-mono text-sm" @bind="Model.ContainerImage" />
                     </div>
+                    @if (_isWindows)
+                    {
+                        <div class="mode-field-subgroup" @onclick:stopPropagation>
+                            <label class="mode-sublabel" for="container-wsl-distro-input">Target WSL2 Distribution</label>
+                            <input id="container-wsl-distro-input"
+                                   type="text"
+                                   class="forge-input font-mono text-sm"
+                                   list="wsl-distro-options"
+                                   @bind="Model.WslDistribution"
+                                   placeholder="@(_defaultWslDistro ?? "Enter WSL2 distribution name")" />
+                        </div>
+                    }
                 }
             </div>
 
@@ -76,8 +108,13 @@
                 @if (Model.ExecutionMode == ExecutionMode.WslDirect)
                 {
                     <div class="mode-field-subgroup" @onclick:stopPropagation>
-                        <label class="mode-sublabel">Target Distribution</label>
-                        <input type="text" class="forge-input font-mono text-sm" @bind="Model.WslDistribution" placeholder="@_defaultWslDistro" />
+                        <label class="mode-sublabel" for="wsl-direct-distro-input">Target Distribution</label>
+                        <input id="wsl-direct-distro-input"
+                               type="text"
+                               class="forge-input font-mono text-sm"
+                               list="wsl-distro-options"
+                               @bind="Model.WslDistribution"
+                               placeholder="@(_defaultWslDistro ?? "Enter WSL2 distribution name")" />
                     </div>
                 }
             </div>
@@ -177,34 +214,55 @@
             </div>
         }
     </div>
+
+    @if (_wslProbeResult?.AvailableDistributions is { Count: > 0 })
+    {
+        <datalist id="wsl-distro-options">
+            @foreach (var distro in _wslProbeResult.AvailableDistributions)
+            {
+                <option value="@distro"></option>
+            }
+        </datalist>
+    }
 </div>
 
 @code {
     [Parameter]
     public WorkspaceCreationModel Model { get; set; } = default!;
 
+    [Parameter]
+    public bool? IsWindowsOverride { get; set; }
+
     private bool _isWindows;
-    private string _defaultWslDistro = "Ubuntu";
+    private string? _defaultWslDistro;
+    private WslProbeResult? _wslProbeResult;
     private List<AvailableModelInfo> _availableModels = new();
     private readonly ModelCatalogFilterState _modelFilterState = new();
 
     protected override async Task OnInitializedAsync()
     {
-        _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        _isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         if (_isWindows)
         {
             try
             {
-                _defaultWslDistro = WslService.GetDefaultDistributionName();
-                if (string.IsNullOrWhiteSpace(Model.WslDistribution))
+                _wslProbeResult = WslService.ProbeEnvironment();
+                if (_wslProbeResult.IsAvailable && !string.IsNullOrWhiteSpace(_wslProbeResult.DefaultDistribution))
                 {
-                    Model.WslDistribution = _defaultWslDistro;
+                    _defaultWslDistro = _wslProbeResult.DefaultDistribution;
+                    if (string.IsNullOrWhiteSpace(Model.WslDistribution))
+                    {
+                        Model.WslDistribution = _defaultWslDistro;
+                    }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Non-fatal probe failure: WSL distribution discovery failed on host, default to Ubuntu
-                _defaultWslDistro = "Ubuntu";
+                _wslProbeResult = new WslProbeResult(
+                    IsAvailable: false,
+                    DefaultDistribution: null,
+                    AvailableDistributions: Array.Empty<string>(),
+                    ErrorMessage: ex.Message);
             }
         }
 

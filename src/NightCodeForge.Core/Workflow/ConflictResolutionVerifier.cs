@@ -253,7 +253,7 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
             _logger.LogInformation("Creating merge commit for task #{TaskId} with message: '{CommitMsg}'", taskId, commitMsg);
             await _gitCliRunner.ExecuteAsync(
                 worktreePath,
-                ["commit", "--no-edit", "-m", commitMsg],
+                GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "--no-edit", "-m", commitMsg),
                 cancellationToken: cancellationToken);
         }
 

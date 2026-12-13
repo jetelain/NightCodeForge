@@ -2498,6 +2498,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
     private class MockWslMetadataService : IWslMetadataService
     {
+        public WslProbeResult ProbeEnvironment() => new(true, "Ubuntu", ["Ubuntu"], null);
         public string GetDefaultDistributionName() => "Ubuntu";
         public string GetDefaultUserName(string? distribution = null) => "julien";
         public void ClearCache() { }
@@ -2507,6 +2508,8 @@ public class SettingsComponentTests : BunitContext, IDisposable
     {
         public bool FetchCalled { get; private set; }
         public Task ConfigureHostRepositoryAsync(string hostRepoPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<HostGitHygieneResult> ApplyHostGitHygieneAsync(string hostRepoPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new HostGitHygieneResult(false, Array.Empty<string>(), false, null));
         public Task<string> InitializeMirrorAsync(Workspace workspace, string mirrorDirectory, CancellationToken cancellationToken = default) => Task.FromResult("/mirrors/test");
         public Task PullFromHostAsync(string mirrorRepoPath, string baseBranch, CancellationToken cancellationToken = default)
         {
