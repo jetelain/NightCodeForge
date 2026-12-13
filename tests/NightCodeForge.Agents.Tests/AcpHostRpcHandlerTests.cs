@@ -678,4 +678,32 @@ public class AcpHostRpcHandlerTests
             Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("/workspace/skills/a.md")]
+    [InlineData("workspace/skills/a.md")]
+    [InlineData("/workspace/./skills/a.md")]
+    [InlineData("/workspace/clone/../skills/a.md")]
+    [InlineData("nightcodeforge/ncf-logs/app.log")]
+    public async Task FsWriteTextFile_WithoutSandboxPathResolver_RejectsReadOnlyVirtualMountPathsAndBypassForms(string path)
+    {
+        var tempDir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { path, content = "blocked" });
+            var res = await Create().HandleAsync(
+                AcpHostMethods.FsWriteTextFile,
+                JsonNode.Parse(payload),
+                Ctx("s-ro-guard", null, tempDir),
+                CancellationToken.None);
+
+            Assert.True(res.IsError);
+            Assert.Contains("read-only", res.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(tempDir));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

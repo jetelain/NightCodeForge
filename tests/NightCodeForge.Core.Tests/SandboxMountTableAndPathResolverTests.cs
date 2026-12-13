@@ -139,6 +139,9 @@ public class SandboxMountTableAndPathResolverTests : IDisposable
         Directory.CreateDirectory(skillsDir);
         Directory.CreateDirectory(tmpDir);
 
+        var attachmentsDir = Path.Combine(wksRoot, "attachments");
+        Directory.CreateDirectory(attachmentsDir);
+
         var workspace = new Workspace
         {
             Id = 10,
@@ -154,7 +157,8 @@ public class SandboxMountTableAndPathResolverTests : IDisposable
             clonePath: cloneDir,
             taskWorktreePath: taskDir,
             skillsDirectoryPath: skillsDir,
-            tmpDirectoryPath: tmpDir);
+            tmpDirectoryPath: tmpDir,
+            attachmentsDirectoryPath: attachmentsDir);
 
         var resolver = new SandboxPathResolver(scope);
 
@@ -163,18 +167,40 @@ public class SandboxMountTableAndPathResolverTests : IDisposable
         Assert.Equal(Path.GetFullPath(Path.Combine(taskDir, "src", "Service.cs")), taskFile);
 
         // 2. Reading from /workspace/skills/my-skill/SKILL.md succeeds
-        var skillRead = resolver.ResolveHostPath("/workspace/skills/my-skill/SKILL.md", forWrite: false);
+        var skillRead = resolver.ResolveHostPath($"{SandboxMountTable.GlobalSkillsVirtualPath}/my-skill/SKILL.md", forWrite: false);
         Assert.Equal(Path.GetFullPath(Path.Combine(skillsDir, "my-skill", "SKILL.md")), skillRead);
 
         // 3. Writing to /workspace/skills/my-skill/SKILL.md is rejected because /workspace/skills is read-only
         Assert.Throws<UnauthorizedAccessException>(() =>
-            resolver.ResolveHostPath("/workspace/skills/my-skill/SKILL.md", forWrite: true));
+            resolver.ResolveHostPath($"{SandboxMountTable.GlobalSkillsVirtualPath}/my-skill/SKILL.md", forWrite: true));
+
+        // 3a. Host/WSL path under .nightcodeforge/wks/{id}/skills routes to global skills store and rejects writes
+        var hostWksSkillPath = Path.Combine(wksRoot, ".nightcodeforge", "wks", "10", "skills", "my-skill", "SKILL.md");
+        Assert.Equal(skillRead, resolver.ResolveHostPath(hostWksSkillPath, forWrite: false));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            resolver.ResolveHostPath(hostWksSkillPath, forWrite: true));
+
+        // 3b. Path traversal escaping /workspace/skills is rejected
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            resolver.ResolveHostPath($"{SandboxMountTable.GlobalSkillsVirtualPath}/../../outside.txt", forWrite: false));
+
+        // 3c. ContainerSandbox & WslDirect bash working directory + command translation support /workspace/skills
+        Assert.Equal(
+            $"{SandboxMountTable.GlobalSkillsVirtualPath}/my-skill",
+            resolver.ResolveBashWorkingDirectory($"{SandboxMountTable.GlobalSkillsVirtualPath}/my-skill", ExecutionTier.ContainerSandbox));
+        Assert.Equal(
+            VirtualMountEntry.ToDefaultWslPath(Path.Combine(skillsDir, "my-skill")).Replace('\\', '/'),
+            resolver.ResolveBashWorkingDirectory($"{SandboxMountTable.GlobalSkillsVirtualPath}/my-skill", ExecutionTier.WslDirect));
+        Assert.Equal(
+            $"cat {VirtualMountEntry.ToDefaultWslPath(skillsDir).Replace('\\', '/').TrimEnd('/')}/my-skill/SKILL.md",
+            resolver.TranslateBashCommand($"cat {SandboxMountTable.GlobalSkillsVirtualPath}/my-skill/SKILL.md", ExecutionTier.WslDirect));
 
         // 4. Writing to /tmp/scratch.txt resolves to tmpDir and succeeds
         var tmpFile = resolver.ResolveHostPath("/tmp/scratch.txt", forWrite: true);
         Assert.Equal(Path.GetFullPath(Path.Combine(tmpDir, "scratch.txt")), tmpFile);
 
-        // 5. When DefaultWorkingDirectory is /workspace, a relative path "skills/my-skill/SKILL.md" must still match the /workspace/skills sub-mount and enforce its read-only guard
+        // 5. When DefaultWorkingDirectory is /workspace, relative sub-mount paths ("skills/..." and "attachments/...")
+        //    must still match /workspace/skills and /workspace/attachments and enforce their read-only guards.
         var rootWorkspaceScope = SandboxScopeDescriptor.ForWorkspace(
             workspace,
             securityTier: SandboxSecurityTier.Standard,
@@ -183,7 +209,8 @@ public class SandboxMountTableAndPathResolverTests : IDisposable
             clonePath: null,
             taskWorktreePath: null,
             skillsDirectoryPath: skillsDir,
-            tmpDirectoryPath: tmpDir);
+            tmpDirectoryPath: tmpDir,
+            attachmentsDirectoryPath: attachmentsDir);
         var rootResolver = new SandboxPathResolver(rootWorkspaceScope);
         Assert.Equal("/workspace", rootWorkspaceScope.DefaultWorkingDirectory);
         Assert.Equal(
@@ -191,6 +218,11 @@ public class SandboxMountTableAndPathResolverTests : IDisposable
             rootResolver.ResolveHostPath("skills/my-skill/SKILL.md", forWrite: false));
         Assert.Throws<UnauthorizedAccessException>(() =>
             rootResolver.ResolveHostPath("skills/my-skill/SKILL.md", forWrite: true));
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(attachmentsDir, "spec.png")),
+            rootResolver.ResolveHostPath("attachments/spec.png", forWrite: false));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            rootResolver.ResolveHostPath("attachments/spec.png", forWrite: true));
     }
 
     [Fact]
@@ -348,5 +380,54 @@ public class SandboxMountTableAndPathResolverTests : IDisposable
         Assert.Equal(
             "cat ${LOG_FILE:-C:/Users/dev/.nightcodeforge/logs/app.log} {C:/Users/dev/.nightcodeforge/logs/a.log,C:/Users/dev/.nightcodeforge/skills/dotnet/SKILL.md}",
             bareHostCmd);
+    }
+
+    [Theory]
+    [InlineData("/workspace/skills", true)]
+    [InlineData("/workspace/skills/my-skill/SKILL.md", true)]
+    [InlineData("workspace/skills/my-skill/SKILL.md", true)]
+    [InlineData("./workspace/skills/my-skill/SKILL.md", true)]
+    [InlineData("/workspace//skills/my-skill/SKILL.md", true)]
+    [InlineData("/workspace/./skills/my-skill/SKILL.md", true)]
+    [InlineData("/workspace/clone/../skills/my-skill/SKILL.md", true)]
+    [InlineData("/clone/../skills/my-skill/SKILL.md", true)]
+    [InlineData("/nightcodeforge", true)]
+    [InlineData("/nightcodeforge/ncf-logs/app.log", true)]
+    [InlineData("nightcodeforge/ncf-logs/app.log", true)]
+    [InlineData("./nightcodeforge/ncf-logs/app.log", true)]
+    [InlineData("/nightcodeforge//ncf-logs/app.log", true)]
+    [InlineData("/nightcodeforge/./ncf-logs/app.log", true)]
+    [InlineData("skills/local.md", false)]
+    [InlineData("./skills/local.md", false)]
+    [InlineData("/workspace/clone/skills/local.md", false)]
+    [InlineData("/workspace/skills-extra/file.md", false)]
+    [InlineData("/nightcodeforge-extra/file.md", false)]
+    [InlineData("/workspace/skills/../../outside.txt", false)]
+    [InlineData("workspace/skills/../../../outside.txt", false)]
+    public void SandboxMountTable_IsReadOnlyVirtualMountPath_HandlesCanonicalAndBypassPaths(string path, bool expected)
+    {
+        Assert.Equal(expected, SandboxMountTable.IsReadOnlyVirtualMountPath(path));
+    }
+
+    [Fact]
+    public void SandboxMountTable_ForcesGlobalSkillsMountEntryToBeStrictlyReadOnly()
+    {
+        var table = new SandboxMountTable(
+            SandboxMountTable.WorkspaceVirtualRoot,
+            entries:
+            [
+                new VirtualMountEntry(
+                    virtualSubPath: SandboxMountTable.GlobalSkillsDirectoryName,
+                    virtualMountPath: SandboxMountTable.GlobalSkillsVirtualPath,
+                    hostDirectoryPath: Path.Combine(_tempRoot, "skills"),
+                    wslTargetDirectoryPath: "/tmp/skills",
+                    isReadOnly: false,
+                    allowWriteInReadOnlyScope: true)
+            ]);
+
+        var skillsEntry = Assert.Single(table.Entries);
+        Assert.True(skillsEntry.IsReadOnly);
+        Assert.False(skillsEntry.AllowWriteInReadOnlyScope);
+        Assert.True(table.HasSkillsMount);
     }
 }

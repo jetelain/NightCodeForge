@@ -126,6 +126,8 @@ public sealed class SandboxMountTable
 {
     public const string WorkspaceVirtualRoot = "/workspace";
     public const string NightwatchVirtualRoot = "/nightcodeforge";
+    public const string GlobalSkillsDirectoryName = "skills";
+    public const string GlobalSkillsVirtualPath = $"{WorkspaceVirtualRoot}/{GlobalSkillsDirectoryName}";
     public const string DefaultNightwatchFallbackWorkingDirectory = "~/.nightcodeforge/nightwatch-root";
     public const string NightwatchFallbackWorkingDirectory = DefaultNightwatchFallbackWorkingDirectory;
 
@@ -137,6 +139,8 @@ public sealed class SandboxMountTable
     public string? NonContainerFallbackWorkingDirectory { get; }
     public bool HasAttachmentsMount => _sortedEntries.Any(e =>
         string.Equals(e.VirtualMountPath, AttachmentConstants.VirtualAttachmentsMountPath, StringComparison.OrdinalIgnoreCase));
+    public bool HasSkillsMount => _sortedEntries.Any(e =>
+        string.Equals(e.VirtualMountPath, GlobalSkillsVirtualPath, StringComparison.OrdinalIgnoreCase));
 
     public SandboxMountTable(
         string virtualRootPath,
@@ -146,17 +150,88 @@ public sealed class SandboxMountTable
     {
         VirtualRootPath = VirtualMountEntry.NormalizeVirtualPath(virtualRootPath);
         _sortedEntries = (entries ?? [])
-            .Select(e => string.Equals(
-                VirtualMountEntry.NormalizeVirtualPath(e.VirtualMountPath),
-                AttachmentConstants.VirtualAttachmentsMountPath,
-                StringComparison.OrdinalIgnoreCase)
-                ? e with { IsReadOnly = true, AllowWriteInReadOnlyScope = false }
-                : e)
+            .Select(e =>
+            {
+                var normalizedMountPath = VirtualMountEntry.NormalizeVirtualPath(e.VirtualMountPath);
+                return string.Equals(normalizedMountPath, AttachmentConstants.VirtualAttachmentsMountPath, StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(normalizedMountPath, GlobalSkillsVirtualPath, StringComparison.OrdinalIgnoreCase)
+                    ? e with { IsReadOnly = true, AllowWriteInReadOnlyScope = false }
+                    : e;
+            })
             .OrderByDescending(e => e.VirtualMountPath.Length)
             .ThenBy(e => e.VirtualMountPath, StringComparer.OrdinalIgnoreCase)
             .ToList();
         SandboxTmpMount = sandboxTmpMount;
         NonContainerFallbackWorkingDirectory = nonContainerFallbackWorkingDirectory;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="path"/> canonically targets a globally read-only virtual mount
+    /// (<c>/workspace/skills</c> or <c>/nightcodeforge</c>) after separator normalization and segment collapsing.
+    /// </summary>
+    public static bool IsReadOnlyVirtualMountPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var normalized = path.Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+        {
+            normalized = normalized[2..];
+        }
+
+        var isRooted = normalized.StartsWith('/');
+        if (isRooted &&
+            (normalized.Equals("/clone", StringComparison.OrdinalIgnoreCase) ||
+             normalized.StartsWith("/clone/", StringComparison.OrdinalIgnoreCase)))
+        {
+            normalized = $"{WorkspaceVirtualRoot}{normalized}";
+        }
+
+        var stack = new List<string>();
+        foreach (var segment in normalized.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+
+            if (segment == "..")
+            {
+                if (stack.Count > 0)
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                }
+                else if (!isRooted)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            stack.Add(segment);
+        }
+
+        if (stack.Count == 0)
+        {
+            return false;
+        }
+
+        if (!isRooted &&
+            !string.Equals(stack[0], WorkspaceVirtualRoot.TrimStart('/'), StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(stack[0], NightwatchVirtualRoot.TrimStart('/'), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var canonical = "/" + string.Join('/', stack);
+        return canonical.Equals(GlobalSkillsVirtualPath, StringComparison.OrdinalIgnoreCase) ||
+               canonical.StartsWith(GlobalSkillsVirtualPath + "/", StringComparison.OrdinalIgnoreCase) ||
+               canonical.Equals(NightwatchVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
+               canonical.StartsWith(NightwatchVirtualRoot + "/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -335,8 +410,8 @@ public sealed class SandboxMountTable
         if (!string.IsNullOrWhiteSpace(hostSkillsPath) || !string.IsNullOrWhiteSpace(wslSkillsPath))
         {
             entries.Add(new VirtualMountEntry(
-                virtualSubPath: "skills",
-                virtualMountPath: $"{NightwatchVirtualRoot}/skills",
+                virtualSubPath: GlobalSkillsDirectoryName,
+                virtualMountPath: $"{NightwatchVirtualRoot}/{GlobalSkillsDirectoryName}",
                 hostDirectoryPath: hostSkillsPath ?? wslSkillsPath!,
                 wslTargetDirectoryPath: wslSkillsPath ?? VirtualMountEntry.ToDefaultWslPath(hostSkillsPath),
                 isReadOnly: true, allowWriteInReadOnlyScope: false));
@@ -578,8 +653,8 @@ public sealed record SandboxScopeDescriptor
         if (!string.IsNullOrWhiteSpace(skillsDirectoryPath))
         {
             additionalEntries.Add(new VirtualMountEntry(
-                virtualSubPath: "skills",
-                virtualMountPath: $"{SandboxMountTable.WorkspaceVirtualRoot}/skills",
+                virtualSubPath: SandboxMountTable.GlobalSkillsDirectoryName,
+                virtualMountPath: SandboxMountTable.GlobalSkillsVirtualPath,
                 hostDirectoryPath: skillsDirectoryPath,
                 wslTargetDirectoryPath: VirtualMountEntry.ToDefaultWslPath(skillsDirectoryPath),
                 isReadOnly: true));

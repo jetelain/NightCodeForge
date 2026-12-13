@@ -521,7 +521,10 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                 if (normalizedAfterMarker.Equals(AttachmentConstants.AttachmentsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
                     normalizedAfterMarker.StartsWith(AttachmentConstants.AttachmentsDirectoryName + "/", StringComparison.OrdinalIgnoreCase) ||
                     normalizedAfterMarker.Equals(AgentMemoryConstants.LocalMemoryDirectoryName, StringComparison.OrdinalIgnoreCase) ||
-                    normalizedAfterMarker.StartsWith(AgentMemoryConstants.LocalMemoryDirectoryName + "/", StringComparison.OrdinalIgnoreCase))
+                    normalizedAfterMarker.StartsWith(AgentMemoryConstants.LocalMemoryDirectoryName + "/", StringComparison.OrdinalIgnoreCase) ||
+                    (MountTable.HasSkillsMount &&
+                     (normalizedAfterMarker.Equals(SandboxMountTable.GlobalSkillsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
+                      normalizedAfterMarker.StartsWith(SandboxMountTable.GlobalSkillsDirectoryName + "/", StringComparison.OrdinalIgnoreCase))))
                 {
                     var canonicalVirtual = CanonicalizeExplicitVirtualPath(
                         $"{SandboxMountTable.WorkspaceVirtualRoot}/{normalizedAfterMarker}",

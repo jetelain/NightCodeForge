@@ -78,15 +78,33 @@ public class WorkspacePathResolverSandboxAdapterTests : IDisposable
         var resolvedTmp = writableAdapter.ResolveHostPath("/tmp/report.md", forWrite: true);
         Assert.Contains("report.md", resolvedTmp);
 
-        // 2. Read-only virtual mounts (/workspace/skills and /nightcodeforge) reject writes even in writable scope
+        // 2. Read-only virtual mounts (/workspace/skills and /nightcodeforge, including bypass forms) reject writes even in writable scope
         Assert.Throws<UnauthorizedAccessException>(() =>
-            writableAdapter.ResolveHostPath("/workspace/skills/my-skill/SKILL.md", forWrite: true));
+            writableAdapter.ResolveHostPath($"{SandboxMountTable.GlobalSkillsVirtualPath}/my-skill/SKILL.md", forWrite: true));
         Assert.Throws<UnauthorizedAccessException>(() =>
-            writableAdapter.ResolveHostPath("/workspace/skills", forWrite: true));
+            writableAdapter.ResolveHostPath(SandboxMountTable.GlobalSkillsVirtualPath, forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("workspace/skills/my-skill/SKILL.md", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("./workspace/skills/my-skill/SKILL.md", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("/workspace//skills/my-skill/SKILL.md", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("/workspace/./skills/my-skill/SKILL.md", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("/workspace/clone/../skills/my-skill/SKILL.md", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("/clone/../skills/my-skill/SKILL.md", forWrite: true));
         Assert.Throws<UnauthorizedAccessException>(() =>
             writableAdapter.ResolveHostPath("/nightcodeforge/ncf-logs/app.log", forWrite: true));
         Assert.Throws<UnauthorizedAccessException>(() =>
             writableAdapter.ResolveHostPath("/nightcodeforge", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            writableAdapter.ResolveHostPath("nightcodeforge/ncf-logs/app.log", forWrite: true));
+
+        // Repo-relative skills directory remains writable in writable scope
+        var repoSkill = writableAdapter.ResolveHostPath("skills/local.md", forWrite: true);
+        Assert.Equal(Path.GetFullPath(Path.Combine(_tempDir, "skills", "local.md")), repoSkill);
 
         // 3. Path traversal escaping /tmp or workspace boundary is blocked
         Assert.Throws<UnauthorizedAccessException>(() =>

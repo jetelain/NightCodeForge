@@ -102,6 +102,12 @@ public class ContainerEnvironmentFactoryTests
         Assert.Contains("/host/dotnet", executor.Options.SdkMountPaths);
         Assert.Equal("1000:1000", executor.Options.UserUidGid);
         Assert.Contains(executor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp" && !m.IsReadOnly);
+        Assert.Contains(executor.Options.AdditionalVolumeMounts, m =>
+            m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath && m.IsReadOnly);
+        var builtMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(executor.Options);
+        var skillsMount = Assert.Single(builtMounts, m =>
+            m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath);
+        Assert.True(skillsMount.IsReadOnly);
     }
 
     [Fact]
@@ -125,6 +131,12 @@ public class ContainerEnvironmentFactoryTests
         Assert.Equal("/workspace/clone", executor.Options.DefaultWorkingDirectory);
         Assert.True(executor.Options.IsRestrictedReadOnly);
         Assert.Contains(executor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp" && m.IsReadOnly);
+        Assert.Contains(executor.Options.AdditionalVolumeMounts, m =>
+            m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath && m.IsReadOnly);
+        var builtMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(executor.Options);
+        var skillsMount = Assert.Single(builtMounts, m =>
+            m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath);
+        Assert.True(skillsMount.IsReadOnly);
     }
 
     [Fact]
@@ -357,5 +369,200 @@ public class ContainerEnvironmentFactoryTests
 
         var offlineExecutor = Assert.IsType<NightCodeForgeContainerExecutor>(await sut.CreateContainerEnvironmentAsync(offlineScope));
         Assert.True(offlineExecutor.Options.DisableNetwork);
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_PreCreatesSkillsMountpointInsideExistingHostWorkspaceDirectory()
+    {
+        var tempWorkspaceDir = Path.Combine(Path.GetTempPath(), $"ncf-skills-mp-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempWorkspaceDir);
+        try
+        {
+            var skillsMountpoint = Path.Combine(tempWorkspaceDir, "skills");
+            Assert.False(Directory.Exists(skillsMountpoint));
+
+            var sut = CreateSut();
+            var mountTable = SandboxMountTable.ForWorkspace(tempWorkspaceDir, isReadOnly: true);
+            var scope = new SandboxScopeDescriptor(
+                SandboxScopeKind.WorkspaceClone,
+                ExecutionMode.ContainerSandbox,
+                SandboxSecurityTier.RestrictedReadOnly,
+                mountTable,
+                workspaceId: 404,
+                containerName: "ncf-test-ro-mountpoint",
+                repositoryPath: tempWorkspaceDir,
+                hostWorkspacePath: tempWorkspaceDir,
+                mountAcpHostPaths: false);
+
+            await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+                await sut.CreateContainerEnvironmentAsync(scope));
+
+            Assert.True(Directory.Exists(skillsMountpoint));
+            var builtMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(executor.Options);
+            var skillsMount = Assert.Single(builtMounts, m =>
+                m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath);
+            Assert.True(skillsMount.IsReadOnly);
+        }
+        finally
+        {
+            if (Directory.Exists(tempWorkspaceDir))
+            {
+                Directory.Delete(tempWorkspaceDir, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(ExecutionMode.BareHost)]
+    [InlineData(ExecutionMode.WslDirect)]
+    public void BuildWorkspaceScope_ForNonContainerModes_DoesNotCreateSkillsDirectoryInsideRepository(ExecutionMode executionMode)
+    {
+        var tempRepoDir = Path.Combine(Path.GetTempPath(), $"ncf-noncontainer-repo-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRepoDir);
+        try
+        {
+            var sut = CreateSut();
+            var workspace = new Workspace
+            {
+                Id = 405,
+                Name = $"NonContainer-{executionMode}",
+                ExecutionMode = executionMode,
+                RepositoryPath = tempRepoDir
+            };
+
+            _ = sut.BuildWorkspaceScope(workspace, SandboxSecurityTier.Standard, effectiveTaskId: null);
+
+            Assert.False(Directory.Exists(Path.Combine(tempRepoDir, SandboxMountTable.GlobalSkillsDirectoryName)));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepoDir))
+            {
+                Directory.Delete(tempRepoDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_PreCreatesSkillsMemoryAndAttachmentsMountpoints_AndCustomAttachmentsDirectory()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"ncf-ro-mountpoints-{Guid.NewGuid():N}");
+        var hostWorkspaceDir = Path.Combine(tempRoot, "wks-host");
+        var customAttachmentsParent = Path.Combine(tempRoot, "custom-store");
+        var customAttachmentsDir = Path.Combine(customAttachmentsParent, "attachments");
+        var hostMemoryBackingDir = Path.Combine(tempRoot, "backing-memory");
+        Directory.CreateDirectory(hostWorkspaceDir);
+        Directory.CreateDirectory(customAttachmentsParent);
+        Directory.CreateDirectory(hostMemoryBackingDir);
+        try
+        {
+            var sut = CreateSut();
+            var additionalEntries = new[]
+            {
+                new VirtualMountEntry(
+                    virtualSubPath: NightCodeForge.Core.Memory.AgentMemoryConstants.LocalMemoryDirectoryName,
+                    virtualMountPath: NightCodeForge.Core.Memory.AgentMemoryConstants.VirtualLocalMemoryPath,
+                    hostDirectoryPath: hostMemoryBackingDir,
+                    wslTargetDirectoryPath: hostMemoryBackingDir,
+                    isReadOnly: false,
+                    allowWriteInReadOnlyScope: true)
+            };
+            var mountTable = SandboxMountTable.ForWorkspace(
+                hostWorkspaceDir,
+                isReadOnly: true,
+                additionalEntries: additionalEntries,
+                hostAttachmentsDirectory: customAttachmentsDir);
+            var scope = new SandboxScopeDescriptor(
+                SandboxScopeKind.WorkspaceClone,
+                ExecutionMode.ContainerSandbox,
+                SandboxSecurityTier.RestrictedReadOnly,
+                mountTable,
+                workspaceId: null,
+                containerName: "ncf-test-all-mountpoints",
+                repositoryPath: hostWorkspaceDir,
+                hostWorkspacePath: hostWorkspaceDir,
+                mountAcpHostPaths: false);
+
+            await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+                await sut.CreateContainerEnvironmentAsync(scope));
+
+            Assert.True(Directory.Exists(Path.Combine(hostWorkspaceDir, SandboxMountTable.GlobalSkillsDirectoryName)));
+            Assert.True(Directory.Exists(Path.Combine(hostWorkspaceDir, NightCodeForge.Core.Memory.AgentMemoryConstants.LocalMemoryDirectoryName)));
+            Assert.True(Directory.Exists(Path.Combine(hostWorkspaceDir, AttachmentConstants.AttachmentsDirectoryName)));
+            Assert.True(Directory.Exists(customAttachmentsDir));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_WhenSkillsMountpointIsExistingRegularFile_DoesNotThrowOrOverwrite()
+    {
+        var tempWorkspaceDir = Path.Combine(Path.GetTempPath(), $"ncf-skills-file-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempWorkspaceDir);
+        try
+        {
+            var skillsFile = Path.Combine(tempWorkspaceDir, SandboxMountTable.GlobalSkillsDirectoryName);
+            await File.WriteAllTextAsync(skillsFile, "existing-file-content");
+
+            var sut = CreateSut();
+            var mountTable = SandboxMountTable.ForWorkspace(tempWorkspaceDir, isReadOnly: true);
+            var scope = new SandboxScopeDescriptor(
+                SandboxScopeKind.WorkspaceClone,
+                ExecutionMode.ContainerSandbox,
+                SandboxSecurityTier.RestrictedReadOnly,
+                mountTable,
+                workspaceId: 406,
+                containerName: "ncf-test-skills-file",
+                repositoryPath: tempWorkspaceDir,
+                hostWorkspacePath: tempWorkspaceDir,
+                mountAcpHostPaths: false);
+
+            await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+                await sut.CreateContainerEnvironmentAsync(scope));
+
+            Assert.True(File.Exists(skillsFile));
+            Assert.False(Directory.Exists(skillsFile));
+            Assert.Equal("existing-file-content", await File.ReadAllTextAsync(skillsFile));
+        }
+        finally
+        {
+            if (Directory.Exists(tempWorkspaceDir))
+            {
+                Directory.Delete(tempWorkspaceDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_SystemNightwatchScope_DoesNotCreateSkillsMountpointInWorkspacePath()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ncf-nw-no-mp-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var sut = CreateSut();
+            var nwScope = SandboxScopeDescriptor.ForNightwatch("/logs", "/logs", "/skills", "/skills") with
+            {
+                HostWorkspacePath = tempDir
+            };
+
+            await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+                await sut.CreateContainerEnvironmentAsync(nwScope));
+
+            Assert.False(Directory.Exists(Path.Combine(tempDir, SandboxMountTable.GlobalSkillsDirectoryName)));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 }

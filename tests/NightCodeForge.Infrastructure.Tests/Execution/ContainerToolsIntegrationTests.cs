@@ -307,7 +307,7 @@ public class ContainerToolsIntegrationTests : IDisposable
         Assert.Contains("shared-tmp-ok", tmpExecResult.StandardOutput);
 
         // 3. Verify /workspace/skills mount exists and is accessible
-        var skillsResult = await env.ExecuteAsync("test -d /workspace/skills && echo skills-dir-exists");
+        var skillsResult = await env.ExecuteAsync($"test -d {ContainerExecutorOptions.HostSkillsContainerPath} && echo skills-dir-exists");
         Assert.Equal(0, skillsResult.ExitCode);
         Assert.Contains("skills-dir-exists", skillsResult.StandardOutput);
 
@@ -492,6 +492,109 @@ public class ContainerToolsIntegrationTests : IDisposable
             "echo ro-tier-vstest-ok");
         Assert.Equal(0, res.ExitCode);
         Assert.Contains("ro-tier-vstest-ok", res.StandardOutput);
+    }
+
+    [Fact]
+    public async Task ContainerEnvironmentFactory_RestrictedReadOnlyFirstOnFreshWorkspace_SpawnsCleanlyWithoutSkillsMountpointError()
+    {
+        if (!IsDockerAccessible(_useWsl))
+        {
+            _output.WriteLine("Docker is not accessible in this environment. Skipping test.");
+            return;
+        }
+
+        var freshWksRoot = Path.Combine(_testRoot, "fresh-ro-wks");
+        var cloneDir = Path.Combine(freshWksRoot, "clone");
+        var memoryDir = Path.Combine(freshWksRoot, "memory");
+        var attachmentsDir = Path.Combine(freshWksRoot, "attachments");
+        var tmpDir = Path.Combine(freshWksRoot, "tmp");
+        Directory.CreateDirectory(cloneDir);
+        // Deliberately do NOT create skills, memory, attachments, or tmp before calling factory: factory must pre-create them before Docker spawns -ro.
+        var freshSkillsMountpoint = Path.Combine(freshWksRoot, "skills");
+        Assert.False(Directory.Exists(freshSkillsMountpoint));
+        Assert.False(Directory.Exists(memoryDir));
+        Assert.False(Directory.Exists(attachmentsDir));
+        Assert.False(Directory.Exists(tmpDir));
+
+        var workspaceId = new Random().Next(10000, 99999);
+        var baseContainerName = $"ncf-ro-first-{Guid.NewGuid():N}";
+        var roContainerName = $"{baseContainerName}-ro";
+        _containersToCleanup.Add(roContainerName);
+
+        var processRunner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var envOptions = Options.Create(new ExecutionEnvironmentProviderOptions());
+        IWslMetadataService wslMetadataService = _useWsl
+            ? new WslMetadataService(processRunner, envOptions, NullLogger<WslMetadataService>.Instance)
+            : new Mock<IWslMetadataService>().Object;
+        var wslDistro = _useWsl ? wslMetadataService.GetDefaultDistributionName() : null;
+        var realPathResolver = new WorkspacePathResolver(wslMetadataService, envOptions);
+
+        var pathResolverMock = new Mock<IWorkspacePathResolver>();
+        pathResolverMock.Setup(p => p.GetWslDistributionName()).Returns(wslDistro ?? string.Empty);
+        pathResolverMock.Setup(p => p.GetWslUserName()).Returns(realPathResolver.GetWslUserName());
+        pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns<string?>(d => realPathResolver.GetWslUserName(d));
+        pathResolverMock.Setup(p => p.GetAgentWorkspaceRootPath(workspaceId)).Returns(freshWksRoot);
+        pathResolverMock.Setup(p => p.GetAgentWorkspaceRootPath(workspaceId, It.IsAny<string?>())).Returns(freshWksRoot);
+        pathResolverMock.Setup(p => p.GetAgentWorkingClonePath(workspaceId)).Returns(cloneDir);
+        pathResolverMock.Setup(p => p.GetAgentWorkingClonePath(workspaceId, It.IsAny<string?>())).Returns(cloneDir);
+        pathResolverMock.Setup(p => p.ResolveCruciblePath(workspaceId, string.Empty, null, It.IsAny<string?>())).Returns(cloneDir);
+        pathResolverMock.Setup(p => p.ResolveCruciblePath(workspaceId, string.Empty, null)).Returns(cloneDir);
+        pathResolverMock.Setup(p => p.GetWorkspaceMemoryPath(workspaceId)).Returns(memoryDir);
+        pathResolverMock.Setup(p => p.GetWorkspaceMemoryPath(workspaceId, It.IsAny<string?>())).Returns(memoryDir);
+        pathResolverMock.Setup(p => p.GetAttachmentsPath(workspaceId)).Returns(attachmentsDir);
+        pathResolverMock.Setup(p => p.GetAttachmentsPath(workspaceId, It.IsAny<string?>())).Returns(attachmentsDir);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+        pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
+
+        var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadataService, envOptions, NullLogger<HostSdkDiscoveryService>.Instance);
+        var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+        var companionInstallerMock = new Mock<ICompanionToolInstaller>();
+
+        var factory = new ContainerEnvironmentFactory(
+            processRunner,
+            envOptions,
+            Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+            pathResolverMock.Object,
+            sdkDiscovery,
+            identityResolver,
+            telemetryMock.Object,
+            companionInstallerMock.Object,
+            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+
+        var workspace = new Workspace
+        {
+            Id = workspaceId,
+            Name = $"FreshRoWorkspace-{workspaceId}",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            UseWslForContainers = _useWsl,
+            WslDistribution = wslDistro,
+            RepositoryPath = cloneDir,
+            ContainerName = baseContainerName,
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage
+        };
+
+        await using var env = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await factory.CreateContainerEnvironmentAsync(
+                workspace,
+                SandboxSecurityTier.RestrictedReadOnly,
+                effectiveTaskId: null));
+
+        Assert.True(Directory.Exists(freshSkillsMountpoint));
+        Assert.True(Directory.Exists(memoryDir));
+        Assert.True(Directory.Exists(attachmentsDir));
+        Assert.True(Directory.Exists(tmpDir));
+
+        var checkResult = await env.ExecuteAsync(
+            "! test -w /workspace && " +
+            $"test -d {ContainerExecutorOptions.HostSkillsContainerPath} && " +
+            $"! test -w {ContainerExecutorOptions.HostSkillsContainerPath} && " +
+            "test -d /workspace/memory && test -w /workspace/memory && " +
+            "test -d /workspace/attachments && ! test -w /workspace/attachments && " +
+            "echo ro-first-ok");
+
+        Assert.Equal(0, checkResult.ExitCode);
+        Assert.Contains("ro-first-ok", checkResult.StandardOutput);
     }
 
     private static void AssertDirectDockerExecVsTestArtifactsEnv(IProcessRunner processRunner, ContainerExecutorOptions options)

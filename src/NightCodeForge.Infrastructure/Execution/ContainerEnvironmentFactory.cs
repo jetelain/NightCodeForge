@@ -112,8 +112,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         if (!string.IsNullOrWhiteSpace(hostSkillsDir))
         {
             additionalEntries.Add(new VirtualMountEntry(
-                virtualSubPath: "skills",
-                virtualMountPath: $"{SandboxMountTable.WorkspaceVirtualRoot}/skills",
+                virtualSubPath: SandboxMountTable.GlobalSkillsDirectoryName,
+                virtualMountPath: SandboxMountTable.GlobalSkillsVirtualPath,
                 hostDirectoryPath: ResolveHostAccessiblePath(hostSkillsDir, wslDistribution),
                 wslTargetDirectoryPath: Git.WslPathConverter.ToWslPath(hostSkillsDir),
                 isReadOnly: true));
@@ -174,13 +174,48 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         var targetDistro = ResolveTargetWslDistribution(scope.WslDistribution, useWsl);
         var containerName = ContainerMountAndDriftBuilder.ResolveContainerName(scope);
 
+        var effectiveDistro = targetDistro ?? scope.WslDistribution;
+
         // Docker would auto-create a missing bind source as root:root; pre-create the memory directory for any
         // scope that mounts it (including the read-only Stage 0 Triage scope).
-        if (scope.WorkspaceId is > 0 &&
-            scope.MountTable.Entries.Any(e => string.Equals(
+        if (scope.MountTable.Entries.Any(e => string.Equals(
                 e.VirtualMountPath, AgentMemoryConstants.VirtualLocalMemoryPath, StringComparison.OrdinalIgnoreCase)))
         {
-            EnsureHostMemoryDirectory(scope.WorkspaceId.Value, targetDistro ?? scope.WslDistribution);
+            if (scope.WorkspaceId is > 0)
+            {
+                EnsureHostMemoryDirectory(scope.WorkspaceId.Value, effectiveDistro);
+            }
+
+            if (!string.IsNullOrWhiteSpace(scope.HostWorkspacePath))
+            {
+                EnsureHostWorkspaceMountpoint(scope.HostWorkspacePath, AgentMemoryConstants.LocalMemoryDirectoryName, effectiveDistro);
+            }
+        }
+
+        if (scope.MountTable.HasAttachmentsMount)
+        {
+            if (scope.WorkspaceId is > 0)
+            {
+                EnsureHostAttachmentsDirectory(scope.WorkspaceId.Value, scope.HostWorkspacePath, effectiveDistro);
+            }
+
+            var resolvedAttachmentsPath = ResolveContainerAttachmentsPath(scope);
+            if (!EnsureHostDirectoryIfParentExists(resolvedAttachmentsPath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro))
+            {
+                var attachmentsEntry = scope.MountTable.Entries.FirstOrDefault(e =>
+                    string.Equals(e.VirtualMountPath, AttachmentConstants.VirtualAttachmentsMountPath, StringComparison.OrdinalIgnoreCase));
+                if (attachmentsEntry != null &&
+                    !string.IsNullOrWhiteSpace(attachmentsEntry.HostDirectoryPath) &&
+                    !string.Equals(attachmentsEntry.HostDirectoryPath, resolvedAttachmentsPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    EnsureHostDirectoryIfParentExists(attachmentsEntry.HostDirectoryPath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(scope.HostWorkspacePath))
+            {
+                EnsureHostWorkspaceMountpoint(scope.HostWorkspacePath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro);
+            }
         }
         var sdkDetails = _sdkDiscoveryService.DiscoverSdkDetails(useWsl ? targetDistro : null);
         var sdkMountPaths = sdkDetails?.MountPaths ?? Array.Empty<string>();
@@ -206,10 +241,15 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
         if (scope.ScopeKind != SandboxScopeKind.SystemNightwatch)
         {
+            if (!string.IsNullOrWhiteSpace(scope.HostWorkspacePath))
+            {
+                EnsureHostWorkspaceMountpoint(scope.HostWorkspacePath, SandboxMountTable.GlobalSkillsDirectoryName, effectiveDistro);
+            }
+
             var hostSkillsDir = EnsureHostSkillsDirectory();
             additionalMounts.Add(new(
                 hostPath: hostSkillsDir,
-                containerPath: "/workspace/skills",
+                containerPath: ContainerExecutorOptions.HostSkillsContainerPath,
                 isReadOnly: true));
         }
 
@@ -650,6 +690,101 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         return hostSkillsDir;
     }
 
+    private void EnsureHostWorkspaceMountpoint(string? hostWorkspacePath, string subDirectoryName, string? wslDistribution = null)
+    {
+        if (string.IsNullOrWhiteSpace(hostWorkspacePath) || string.IsNullOrWhiteSpace(subDirectoryName))
+        {
+            return;
+        }
+
+        var trimmedWorkspacePath = hostWorkspacePath.TrimEnd('/', '\\');
+        if (string.IsNullOrWhiteSpace(trimmedWorkspacePath))
+        {
+            return;
+        }
+
+        var normalizedSubDir = subDirectoryName.Trim('/', '\\');
+        if (string.IsNullOrWhiteSpace(normalizedSubDir))
+        {
+            return;
+        }
+
+        var hostMountpoint = $"{trimmedWorkspacePath.Replace('\\', '/')}/{normalizedSubDir}";
+        var hostAccessibleWorkspaceDir = ResolveHostPath(hostWorkspacePath, wslDistribution);
+        if (string.IsNullOrWhiteSpace(hostAccessibleWorkspaceDir) || !Directory.Exists(hostAccessibleWorkspaceDir))
+        {
+            return;
+        }
+
+        var hostAccessibleMountpoint = ResolveHostPath(hostMountpoint, wslDistribution);
+        if (string.IsNullOrWhiteSpace(hostAccessibleMountpoint))
+        {
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(hostAccessibleMountpoint) ||
+                File.Exists(hostAccessibleMountpoint) ||
+                AgentMemoryReparseGuard.IsReparsePoint(hostAccessibleMountpoint))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(hostAccessibleMountpoint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            _containerLogger.LogWarning(
+                ex,
+                "Failed to create host {MountpointName} mountpoint directory at {HostMountpoint}",
+                normalizedSubDir,
+                hostAccessibleMountpoint);
+        }
+    }
+
+    private bool EnsureHostDirectoryIfParentExists(string? rawOrHostPath, string directoryRole, string? wslDistribution = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawOrHostPath))
+        {
+            return false;
+        }
+
+        var hostAccessibleDir = ResolveHostPath(rawOrHostPath, wslDistribution);
+        if (string.IsNullOrWhiteSpace(hostAccessibleDir))
+        {
+            hostAccessibleDir = rawOrHostPath;
+        }
+
+        try
+        {
+            var parentDir = Path.GetDirectoryName(hostAccessibleDir);
+            if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir))
+            {
+                return false;
+            }
+
+            if (Directory.Exists(hostAccessibleDir) ||
+                File.Exists(hostAccessibleDir) ||
+                AgentMemoryReparseGuard.IsReparsePoint(hostAccessibleDir))
+            {
+                return true;
+            }
+
+            Directory.CreateDirectory(hostAccessibleDir);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            _containerLogger.LogWarning(
+                ex,
+                "Failed to create host {DirectoryRole} directory at {HostDirectory}",
+                directoryRole,
+                hostAccessibleDir);
+            return false;
+        }
+    }
+
     private string EnsureHostTmpDirectory(string hostWorkspacePath, string? wslDistribution = null)
     {
         var hostTmpDir = $"{hostWorkspacePath.TrimEnd('/', '\\').Replace('\\', '/')}/tmp";
@@ -1044,14 +1179,18 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             (!string.IsNullOrWhiteSpace(hostAccessibleWorkspaceDir) && Directory.Exists(hostAccessibleWorkspaceDir)) ||
             (!string.IsNullOrWhiteSpace(attachmentsParentDir) && Directory.Exists(attachmentsParentDir));
 
-        if (canCreateAttachmentsDir &&
-            !Directory.Exists(hostAccessibleAttachmentsDir))
+        if (canCreateAttachmentsDir)
         {
             try
             {
-                Directory.CreateDirectory(hostAccessibleAttachmentsDir);
+                if (!Directory.Exists(hostAccessibleAttachmentsDir) &&
+                    !File.Exists(hostAccessibleAttachmentsDir) &&
+                    !AgentMemoryReparseGuard.IsReparsePoint(hostAccessibleAttachmentsDir))
+                {
+                    Directory.CreateDirectory(hostAccessibleAttachmentsDir);
+                }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
                 _containerLogger.LogWarning(ex, "Failed to create host attachments directory at {HostAttachmentsDir}", hostAccessibleAttachmentsDir);
             }

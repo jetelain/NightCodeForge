@@ -60,6 +60,7 @@ public class ContainerExecutorOptions
     public const string RestrictedReadOnlyUserDotnetContainerPath = "/opt/ncf-dotnet";
     public const string DotNetRootEnvVarName = "DOTNET_ROOT";
     public const string HostDotnetToolsContainerPath = "/opt/ncf-dotnet-tools";
+    public const string HostSkillsContainerPath = SandboxMountTable.GlobalSkillsVirtualPath;
     public const string HostAgyContainerDirectory = "/opt/ncf-acp";
     public const string HostAgyContainerBinaryPath = "/opt/ncf-acp/agy";
     public const string ContainerGeminiConfigPath = "/ncf-home/.gemini";

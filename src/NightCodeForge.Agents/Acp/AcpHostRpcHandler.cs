@@ -355,11 +355,7 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         var trimmed = (filePath ?? string.Empty).Trim();
         var normalized = trimmed.Replace('\\', '/');
 
-        if (forWrite && !string.IsNullOrWhiteSpace(trimmed) &&
-            (normalized.Equals("/workspace/skills", StringComparison.OrdinalIgnoreCase) ||
-             normalized.StartsWith("/workspace/skills/", StringComparison.OrdinalIgnoreCase) ||
-             normalized.Equals("/nightcodeforge", StringComparison.OrdinalIgnoreCase) ||
-             normalized.StartsWith("/nightcodeforge/", StringComparison.OrdinalIgnoreCase)))
+        if (forWrite && SandboxMountTable.IsReadOnlyVirtualMountPath(trimmed))
         {
             throw new UnauthorizedAccessException($"Access denied: Mount '{filePath}' is read-only.");
         }

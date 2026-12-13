@@ -459,16 +459,9 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
             return _pathResolver.ResolveCruciblePath(_workspaceId.Value, path, _taskId);
         }
 
-        if (forWrite && !string.IsNullOrWhiteSpace(path))
+        if (forWrite && SandboxMountTable.IsReadOnlyVirtualMountPath(path))
         {
-            var norm = path.Trim().Replace('\\', '/');
-            if (norm.Equals("/workspace/skills", StringComparison.OrdinalIgnoreCase) ||
-                norm.StartsWith("/workspace/skills/", StringComparison.OrdinalIgnoreCase) ||
-                norm.Equals("/nightcodeforge", StringComparison.OrdinalIgnoreCase) ||
-                norm.StartsWith("/nightcodeforge/", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new UnauthorizedAccessException($"Access denied: Mount '{path}' is read-only.");
-            }
+            throw new UnauthorizedAccessException($"Access denied: Mount '{path}' is read-only.");
         }
 
         if (TryExtractAttachmentsSubPath(path, out var attachSubPath))

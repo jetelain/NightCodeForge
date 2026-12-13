@@ -116,7 +116,7 @@ public static class DiagnosticShellUiHelper
         new(
             Id: "mount-write-probe",
             Name: "Mount & Write Probe",
-            Command: "df -h && for dir in /workspace /workspace/clone \"$HOME\" /tmp /cache/nuget /cache/npm /opt/ncf-dotnet-tools /workspace/skills; do [ -e \"$dir\" ] && ([ -w \"$dir\" ] && echo \"RW: $dir\" || echo \"RO: $dir\") || echo \"MISSING: $dir\"; done",
+            Command: $"df -h && for dir in /workspace /workspace/clone \"$HOME\" /tmp /cache/nuget /cache/npm /opt/ncf-dotnet-tools {SandboxMountTable.GlobalSkillsVirtualPath}; do [ -e \"$dir\" ] && ([ -w \"$dir\" ] && echo \"RW: $dir\" || echo \"RO: $dir\") || echo \"MISSING: $dir\"; done",
             Purpose: "Verifies which mounted directories exist and whether they are writable (RW) or read-only (RO)."),
         new(
             Id: "git-worktree-status",
