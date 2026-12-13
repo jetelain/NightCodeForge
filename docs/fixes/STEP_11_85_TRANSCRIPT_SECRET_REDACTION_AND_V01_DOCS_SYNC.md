@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `H11`, `H13`  
 > *Target Release:* `v0.1.0` (OOBE Readiness)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`README.md`](../../README.md), [`docs/PLAN.md`](../PLAN.md), [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -62,6 +62,7 @@
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Core.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Infrastructure.Tests`):**
-   - `H11`: Verify `ISecretRedactor` masks API keys (including active keys from `IApiKeySecretStore` / `IGitHubTokenStore`), Bearer tokens, GitHub PATs, `.env` secrets, and connection-string passwords while leaving normal C# code untouched; verify `EfCoreTaskRepository`, `SignalRActivityBridgeService`, `IdeationConversationCoordinator` Blazor stream, `HarnessActivityRecorder`, `SessionTranscriptService`, and Handoff export (`HandoffBundleEngine` / `HandoffSecurityGuards`, excluding binary `*.db`/`*.bundle` text scans and keeping manifest SHA-256 digests valid) redact/catch leaked secret strings across Crucible, Ideation, and ACP.
-   - `H13`: Verify zero `file:///c:/Users/` URIs remain in `docs/ARCHITECTURE.md`, and verify all markdown links in `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` resolve to existing files.
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] `H11`: Verify `ISecretRedactor` masks API keys (including active keys from `IApiKeySecretStore` / `IGitHubTokenStore`), Bearer tokens, GitHub PATs, `.env` secrets, and connection-string passwords while leaving normal C# code untouched; verify `EfCoreTaskRepository`, `SignalRActivityBridgeService`, `IdeationConversationCoordinator` Blazor stream, `HarnessActivityRecorder`, `SessionTranscriptService`, and Handoff export (`HandoffBundleEngine` / `HandoffSecurityGuards`, excluding binary `*.db`/`*.bundle` text scans and keeping manifest SHA-256 digests valid) redact/catch leaked secret strings across Crucible, Ideation, and ACP.
+   - [x] `H13`: Verify zero `file:///c:/Users/` URIs remain in `docs/ARCHITECTURE.md`, and verify all markdown links in `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` resolve to existing files.
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

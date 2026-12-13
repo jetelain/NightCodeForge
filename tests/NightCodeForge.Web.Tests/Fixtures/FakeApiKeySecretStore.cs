@@ -182,4 +182,17 @@ public sealed class FakeApiKeySecretStore : IApiKeySecretStore
     }
 
     public string? PeekRawOllamaKey() => _ollamaKey;
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets()
+    {
+        var secrets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var v in _openAiKeys.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(v)) secrets.Add(v.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(_ollamaKey)) secrets.Add(_ollamaKey.Trim());
+        if (!string.IsNullOrWhiteSpace(OpenAiEnvFallback)) secrets.Add(OpenAiEnvFallback.Trim());
+        if (!string.IsNullOrWhiteSpace(OllamaEnvFallback)) secrets.Add(OllamaEnvFallback.Trim());
+        return secrets.ToArray();
+    }
 }

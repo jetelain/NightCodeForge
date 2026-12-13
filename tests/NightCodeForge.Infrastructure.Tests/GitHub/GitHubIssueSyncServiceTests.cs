@@ -420,7 +420,7 @@ public sealed class GitHubIssueSyncServiceTests : IDisposable
 
         var factory = new TestDbContextFactory(_dbOptions);
         var workspaceRepo = new EfCoreWorkspaceRepository(factory);
-        var taskRepo = new EfCoreTaskRepository(factory);
+        var taskRepo = new EfCoreTaskRepository(factory, SecretRedactor.CreatePatternOnly());
 
         var services = new ServiceCollection();
         services.AddSingleton<IWorkspaceRepository>(workspaceRepo);

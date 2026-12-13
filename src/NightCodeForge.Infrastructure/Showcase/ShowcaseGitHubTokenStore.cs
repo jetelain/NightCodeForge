@@ -18,6 +18,10 @@ public sealed class ShowcaseGitHubTokenStore : IGitHubTokenStore
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+#pragma warning disable CS0067 // Event required by IGitHubTokenStore; showcase secrets are immutable.
+    public event EventHandler? SecretChanged;
+#pragma warning restore CS0067
+
     public Task<GitHubOAuthTokenPayload?> GetTokenAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<GitHubOAuthTokenPayload?>(null);
 
@@ -35,4 +39,6 @@ public sealed class ShowcaseGitHubTokenStore : IGitHubTokenStore
 
     public Task<bool> HasTokenAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(false);
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets() => Array.Empty<string>();
 }

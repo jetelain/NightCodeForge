@@ -4,6 +4,7 @@ using NightCodeForge.Agents.ExternalProcess;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 
 namespace NightCodeForge.Agents.Tests;
@@ -15,7 +16,7 @@ public class HarnessActivityRecorderTests
     private readonly InMemoryTaskRepository _taskRepository = new();
 
     private HarnessActivityRecorder Create()
-        => new(_streamer.Object, _transcripts.Object, _taskRepository, NullLogger<HarnessActivityRecorder>.Instance);
+        => new(_streamer.Object, _transcripts.Object, _taskRepository, SecretRedactor.CreatePatternOnly(), NullLogger<HarnessActivityRecorder>.Instance);
 
     private static AgentSessionContext Context(string? repoPath = null) => new()
     {

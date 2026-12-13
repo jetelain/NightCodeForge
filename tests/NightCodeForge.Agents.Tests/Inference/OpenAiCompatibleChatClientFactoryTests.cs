@@ -82,12 +82,23 @@ public class OpenAiCompatibleChatClientFactoryTests
 
         public void DeleteOllamaWebSearchApiKey() =>
             SecretChanged?.Invoke(this, new ApiKeySecretChangedEventArgs(ApiKeySecretKind.OllamaWebSearch, null));
+
+        public IReadOnlyCollection<string> GetKnownActiveSecrets()
+        {
+            var secrets = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var v in _openAiKeys.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(v)) secrets.Add(v.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(OpenAiEnvFallback)) secrets.Add(OpenAiEnvFallback.Trim());
+            return secrets.ToArray();
+        }
     }
 
     private readonly Mock<IOperationsTelemetryService> _telemetryMock = new();
     private readonly Mock<IOperationsControlService> _opsControlMock = new();
     private readonly IOptions<LlmRetryPolicyOptions> _retryOptions = Options.Create(new LlmRetryPolicyOptions());
-    private readonly IAgentActivityStreamer _activityStreamer = new InMemoryAgentActivityStreamer();
+    private readonly IAgentActivityStreamer _activityStreamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
 
     private OpenAiCompatibleChatClientFactory CreateFactory(
         LlmProviderOptions options,

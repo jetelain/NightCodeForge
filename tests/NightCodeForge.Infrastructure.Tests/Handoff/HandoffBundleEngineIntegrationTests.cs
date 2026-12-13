@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using NightCodeForge.Core.Security;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -130,6 +131,7 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
                 bindingResolver,
                 gitEngine,
                 storageDeps,
+                SecretRedactor.CreatePatternOnly(),
                 TimeProvider.System,
                 NullLogger<HandoffBundleEngine>.Instance);
         }

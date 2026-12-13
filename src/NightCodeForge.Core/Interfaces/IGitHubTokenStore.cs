@@ -29,5 +29,16 @@ public interface IGitHubTokenStore
     /// Checks whether a stored token entry currently exists in the OS keyring.
     /// </summary>
     Task<bool> HasTokenAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns a snapshot of currently cached/active GitHub OAuth token strings without querying the OS keyring synchronously.
+    /// Intended for secret redaction.
+    /// </summary>
+    IReadOnlyCollection<string> GetKnownActiveSecrets();
+
+    /// <summary>
+    /// Raised whenever the cached or stored GitHub OAuth token snapshot changes.
+    /// </summary>
+    event EventHandler? SecretChanged;
 }
 

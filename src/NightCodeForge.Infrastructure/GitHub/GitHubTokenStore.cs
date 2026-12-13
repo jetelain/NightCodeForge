@@ -20,6 +20,10 @@ public class GitHubTokenStore : IGitHubTokenStore
     private readonly string _package;
     private readonly string _service;
     private readonly string _username;
+    private readonly object _snapshotLock = new();
+    private volatile string[] _knownSecretsSnapshot = Array.Empty<string>();
+
+    public event EventHandler? SecretChanged;
 
     public GitHubTokenStore()
         : this(DefaultPackage, DefaultService, DefaultUsername)
@@ -55,10 +59,20 @@ public class GitHubTokenStore : IGitHubTokenStore
                 throw new GitHubAuthenticationException("Failed to deserialize GitHub OAuth token payload.");
             }
 
+            if (UpdateSnapshot(payload))
+            {
+                RaiseSecretChanged();
+            }
+
             return Task.FromResult<GitHubOAuthTokenPayload?>(payload);
         }
         catch (KeyringException ex) when (ex.Type == ErrorType.NotFound)
         {
+            if (UpdateSnapshot(null))
+            {
+                RaiseSecretChanged();
+            }
+
             return Task.FromResult<GitHubOAuthTokenPayload?>(null);
         }
         catch (KeyringException ex)
@@ -81,6 +95,8 @@ public class GitHubTokenStore : IGitHubTokenStore
         try
         {
             Keyring.SetPassword(_package, _service, _username, json);
+            UpdateSnapshot(payload);
+            RaiseSecretChanged();
             return Task.CompletedTask;
         }
         catch (KeyringException ex)
@@ -96,10 +112,17 @@ public class GitHubTokenStore : IGitHubTokenStore
         try
         {
             Keyring.DeletePassword(_package, _service, _username);
+            UpdateSnapshot(null);
+            RaiseSecretChanged();
             return Task.CompletedTask;
         }
         catch (KeyringException ex) when (ex.Type == ErrorType.NotFound)
         {
+            if (UpdateSnapshot(null))
+            {
+                RaiseSecretChanged();
+            }
+
             return Task.CompletedTask;
         }
         catch (KeyringException ex)
@@ -126,4 +149,43 @@ public class GitHubTokenStore : IGitHubTokenStore
             throw new GitHubAuthenticationException($"Failed to check GitHub credentials in OS keyring ({ex.Type}): {ex.Message}", ex);
         }
     }
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets() => _knownSecretsSnapshot;
+
+    private bool UpdateSnapshot(GitHubOAuthTokenPayload? payload)
+    {
+        string[] next;
+        if (payload == null)
+        {
+            next = Array.Empty<string>();
+        }
+        else
+        {
+            var secrets = new HashSet<string>(StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(payload.AccessToken))
+            {
+                secrets.Add(payload.AccessToken.Trim());
+            }
+
+            if (!string.IsNullOrWhiteSpace(payload.RefreshToken))
+            {
+                secrets.Add(payload.RefreshToken.Trim());
+            }
+
+            next = secrets.Count == 0 ? Array.Empty<string>() : secrets.ToArray();
+        }
+
+        lock (_snapshotLock)
+        {
+            if (_knownSecretsSnapshot.AsSpan().SequenceEqual(next))
+            {
+                return false;
+            }
+
+            _knownSecretsSnapshot = next;
+            return true;
+        }
+    }
+
+    private void RaiseSecretChanged() => SecretChanged?.Invoke(this, EventArgs.Empty);
 }

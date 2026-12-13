@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Agents.Ideation;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Transcripts;
@@ -118,7 +119,7 @@ description: Guidelines for unit testing with xUnit
             {
                 PathResolver = TestPathResolver.Create(),
                 BaseChatClient = client,
-                TranscriptService = new SessionTranscriptService(transcripts)
+                TranscriptService = new SessionTranscriptService(transcripts, SecretRedactor.CreatePatternOnly())
             };
             var coordinator = builder.Build();
             var workspace = new Workspace { Id = 2, RepositoryPath = repo };
@@ -152,7 +153,7 @@ description: Guidelines for unit testing with xUnit
             {
                 PathResolver = TestPathResolver.Create(),
                 BaseChatClient = client,
-                TranscriptService = new SessionTranscriptService(transcripts)
+                TranscriptService = new SessionTranscriptService(transcripts, SecretRedactor.CreatePatternOnly())
             };
             var coordinator = builder.Build();
             var workspace = new Workspace { Id = 3, RepositoryPath = transcripts };
@@ -234,7 +235,7 @@ description: Guidelines for unit testing with xUnit
         var dir = NewTempDir("ncf-transcript-render-");
         try
         {
-            var service = new SessionTranscriptService(dir);
+            var service = new SessionTranscriptService(dir, SecretRedactor.CreatePatternOnly());
             var entries = new List<TranscriptEntry>
             {
                 new(DateTime.UtcNow, "USER", "go"),

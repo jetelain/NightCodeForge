@@ -152,6 +152,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             resolver,
             envMock.Object,
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var allowed = await bashModule.BashAsync("cat /workspace/attachments/1-notes.txt");
@@ -186,6 +187,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             resolver,
             envMock.Object,
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
@@ -560,6 +562,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             resolver,
             envMock.Object,
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
@@ -752,7 +755,8 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
                 harnessBuilder.SkillsServiceFactory,
                 harnessBuilder.McpManager,
                 backlogContext,
-                NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default),
+                NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+                SecretRedactor.CreatePatternOnly()),
             workspaceContext,
             stageFactoryMock.Object,
             coordinator,
@@ -1224,7 +1228,8 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
                 harnessBuilder.SkillsServiceFactory,
                 harnessBuilder.McpManager,
                 backlogContext,
-                NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default),
+                NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+                SecretRedactor.CreatePatternOnly()),
             workspaceContext,
             stageFactory.Object,
             new CrucibleConversationCoordinator(

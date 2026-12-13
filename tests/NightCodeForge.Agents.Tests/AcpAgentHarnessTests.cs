@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NightCodeForge.Core.Security;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -413,7 +414,7 @@ public class AcpAgentHarnessTests
         try
         {
             var streamer = new TestActivityStreamer();
-            var transcriptService = new NightCodeForge.Agents.Transcripts.SessionTranscriptService(Path.Combine(tempDir, "docs", "transcripts"));
+            var transcriptService = new NightCodeForge.Agents.Transcripts.SessionTranscriptService(Path.Combine(tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly());
             var harness = new NightCodeForge.Agents.Tests.Fixtures.TestAcpHarnessBuilder
             {
                 ActivityStreamer = streamer,

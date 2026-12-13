@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using NightCodeForge.Core.Security;
 using Moq;
 using NightCodeForge.Agents.Context;
 using NightCodeForge.Agents.Ideation;
@@ -243,7 +244,7 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
 
     private static (AgentMemoryWriteNotifier Notifier, AgentMemoryMonitorService Monitor, InMemoryAgentActivityStreamer Streamer) CreateNotifier()
     {
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var monitor = new AgentMemoryMonitorService(new Mock<IWorkspacePathResolver>().Object, TimeProvider.System, NullLogger<AgentMemoryMonitorService>.Instance);
         return (new AgentMemoryWriteNotifier(monitor, streamer, TimeProvider.System, NullLogger<AgentMemoryWriteNotifier>.Instance), monitor, streamer);
     }
@@ -400,7 +401,7 @@ public sealed class MemoryPromptAndNotificationTests : IDisposable
         var resolver = new Mock<IWorkspacePathResolver>();
         resolver.Setup(r => r.GetWorkspaceMemoryPath(WorkspaceId)).Returns(_memoryDir);
         resolver.Setup(r => r.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var monitor = new AgentMemoryMonitorService(resolver.Object, TimeProvider.System, NullLogger<AgentMemoryMonitorService>.Instance);
         var notifier = new AgentMemoryWriteNotifier(monitor, streamer, TimeProvider.System, NullLogger<AgentMemoryWriteNotifier>.Instance);
         var tracker = new AgentMemoryTurnTracker(monitor, notifier);

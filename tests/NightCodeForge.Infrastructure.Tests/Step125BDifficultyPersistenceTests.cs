@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
@@ -31,7 +32,7 @@ public class Step125BDifficultyPersistenceTests : IDisposable
     public async Task EfCoreTaskRepository_PersistsDifficultyAcrossCreateUpdateAndConcurrency()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var ws = new Workspace { Name = "InfDiffWS", RepositoryPath = "/inf/diff", DefaultBaseBranch = "main" };
         context.Workspaces.Add(ws);

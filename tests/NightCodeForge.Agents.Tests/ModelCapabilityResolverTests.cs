@@ -1,4 +1,5 @@
 using Microsoft.Agents.AI.Compaction;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Agents.Inference;
@@ -179,7 +180,7 @@ public class ModelCapabilityResolverTests
             };
             var metadata = new TranscriptMetadata(1, "s", "p", "m", 1, new AgentRunMetrics(), new LocalOptimizationFlags(), AgentRunStatus.Completed);
 
-            var path = await new SessionTranscriptService(dir).SaveTranscriptAsync(metadata, entries);
+            var path = await new SessionTranscriptService(dir, SecretRedactor.CreatePatternOnly()).SaveTranscriptAsync(metadata, entries);
             var text = await File.ReadAllTextAsync(path);
 
             Assert.Contains("### [ 00:00 ] 🧑 USER", text);

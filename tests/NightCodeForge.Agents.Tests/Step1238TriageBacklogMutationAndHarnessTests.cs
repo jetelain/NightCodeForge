@@ -65,7 +65,7 @@ public class Step1238TriageBacklogMutationAndHarnessTests : IDisposable
             depEngine,
             markdownSync ?? new Mock<ITaskMarkdownSyncService>().Object,
             new WorkspaceLockProvider(),
-            new InMemoryAgentActivityStreamer(),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             mergeValidator,
             attachmentRepo ?? new InMemoryTaskAttachmentRepository(taskRepo),
             new Mock<ITaskLifecycleMutationCoordinator>().Object,
@@ -1024,6 +1024,7 @@ public class Step1238TriageBacklogMutationAndHarnessTests : IDisposable
             new Mock<IWebSearchService>().Object,
             skillsService,
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger<CanonicalTools>.Instance)
         {
             BacklogMutationService = service

@@ -41,6 +41,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
     private readonly LocalOptimizationFlags _optimizationFlags;
     private readonly Action<BashExecutionAuditEntry>? _onBashExecutionAudited;
     private readonly ConcurrentQueue<(BashExecutionAuditEntry Audit, string RenderedOutput)> _auditEntries = new();
+    private readonly ISecretRedactor _secretRedactor;
     private readonly ILogger _logger;
 
     public ISandboxPathResolver SandboxPathResolver { get; set; }
@@ -52,12 +53,14 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         ISandboxPathResolver sandboxPathResolver,
         IExecutionEnvironment executionEnv,
         ICliOutputFilterRegistry cliFilterRegistry,
+        ISecretRedactor secretRedactor,
         ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(scope);
         SandboxPathResolver = sandboxPathResolver ?? throw new ArgumentNullException(nameof(sandboxPathResolver));
         _executionEnv = executionEnv ?? throw new ArgumentNullException(nameof(executionEnv));
         _cliFilterRegistry = cliFilterRegistry ?? throw new ArgumentNullException(nameof(cliFilterRegistry));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         _buildTimeoutSeconds = scope.BuildTimeoutSeconds;
@@ -191,7 +194,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
             var (isAllowed, errorMsg) = ReadOnlyCommandValidator.ValidateCommand(command);
             if (!isAllowed)
             {
-                _logger.LogWarning("CanonicalTools.bash: Read-only command violation: '{Command}'. Reason: {Error}", command, errorMsg);
+                _logger.LogWarning("CanonicalTools.bash: Read-only command violation: '{Command}'. Reason: {Error}", _secretRedactor.Redact(command), errorMsg);
                 return new BashToolExecutionResult($"[READ-ONLY VIOLATION]: {errorMsg}", workingDirectory ?? fallbackWorkDir, 1, errorMsg ?? string.Empty, TimeSpan.Zero, false);
             }
         }
@@ -230,7 +233,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         }
         catch (TimeoutException)
         {
-            _logger.LogWarning("CanonicalTools.bash: Command timed out after {Timeout}s: '{Command}' in '{WorkDir}'", effectiveTimeout, command, workDir);
+            _logger.LogWarning("CanonicalTools.bash: Command timed out after {Timeout}s: '{Command}' in '{WorkDir}'", effectiveTimeout, _secretRedactor.Redact(command), workDir);
             var timeoutOutput = $"Exit Code: {WorkflowDefaults.ProcessTimeoutExitCode}\n[TIMEOUT]: Command execution timed out after {effectiveTimeout}s. Execution was aborted to prevent resource lockup. Check for hanging tests, infinite loops, or deadlocks.";
             return new BashToolExecutionResult(timeoutOutput, effectiveWorkDir, WorkflowDefaults.ProcessTimeoutExitCode, $"Command execution timed out after {effectiveTimeout}s.", TimeSpan.FromSeconds(effectiveTimeout), false);
         }
@@ -240,8 +243,9 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "CanonicalTools.bash: Execution failed for '{Command}' in '{WorkDir}'", command, workDir);
-            return new BashToolExecutionResult($"Error: Command execution failed: {ex.Message}", effectiveWorkDir, -1, ex.Message, TimeSpan.Zero, false);
+            var redactedError = _secretRedactor.Redact(ex.Message) ?? string.Empty;
+            _logger.LogError(ex, "CanonicalTools.bash: Execution failed for '{Command}' in '{WorkDir}': {Error}", _secretRedactor.Redact(command), workDir, redactedError);
+            return new BashToolExecutionResult($"Error: Command execution failed: {redactedError}", effectiveWorkDir, -1, redactedError, TimeSpan.Zero, false);
         }
 
         var stdoutInspection = BinaryContentDetector.InspectTextWindow(res.StandardOutput, WorkflowDefaults.MaxToolInlineChars);
@@ -277,7 +281,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
 
         if (isTimeout)
         {
-            _logger.LogWarning("CanonicalTools.bash: Command timed out (detected exit code {ExitCode} or buffer): '{Command}'", WorkflowDefaults.ProcessTimeoutExitCode, command);
+            _logger.LogWarning("CanonicalTools.bash: Command timed out (detected exit code {ExitCode} or buffer): '{Command}'", WorkflowDefaults.ProcessTimeoutExitCode, _secretRedactor.Redact(command));
             var timeoutOutput = $"Exit Code: {WorkflowDefaults.ProcessTimeoutExitCode}\n[TIMEOUT]: Command execution timed out after {effectiveTimeout}s. Execution was aborted to prevent resource lockup. Check for hanging tests, infinite loops, or deadlocks.";
             return new BashToolExecutionResult(timeoutOutput, effectiveWorkDir, WorkflowDefaults.ProcessTimeoutExitCode, sanitizedError, res.Duration, res.Truncated || stderrInspection.IsBinary);
         }
@@ -291,7 +295,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         {
             _logger.LogWarning(
                 "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.",
-                command, res.ExitCode, rawOutput.Length, effectiveBinaryInspection.Reason);
+                _secretRedactor.Redact(command), res.ExitCode, rawOutput.Length, effectiveBinaryInspection.Reason);
 
             var binaryTmpPath = TrySaveRawOutputToTmp(rawOutput);
             var binaryPrefix = $"Exit Code: {res.ExitCode}\n";
@@ -299,7 +303,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
             var binaryFinalOutput = CliOutputFilterHelpers.FormatBinaryCommandOutput(binaryPrefix, binaryNotice, WorkflowDefaults.MaxToolInlineChars);
 
             var binaryAudit = new BashExecutionAuditEntry(
-                originalCommand,
+                _secretRedactor.Redact(originalCommand),
                 res.ExitCode,
                 binaryTmpPath,
                 BinaryContentDetector.FormatBinaryAuditPlaceholder(rawOutput.Length, effectiveBinaryInspection.Reason, binaryTmpPath),
@@ -320,13 +324,18 @@ public sealed class SandboxBashToolModule : IAgentToolModule
                 IsTruncated: true);
         }
 
+        var redactedRawOutput = _secretRedactor.Redact(rawOutput);
+
         if (res.ExitCode != 0)
         {
+            var redactedSummary = redactedRawOutput.Length > WorkflowDefaults.DefaultOutputSummaryTruncationLength
+                ? redactedRawOutput[..WorkflowDefaults.DefaultOutputSummaryTruncationLength] + "..."
+                : redactedRawOutput;
             _logger.LogWarning("CanonicalTools.bash: Command returned exit code {ExitCode}: '{Command}'. Output summary: {Output}",
-                res.ExitCode, command, rawOutput.Length > WorkflowDefaults.DefaultOutputSummaryTruncationLength ? rawOutput[..WorkflowDefaults.DefaultOutputSummaryTruncationLength] + "..." : rawOutput);
+                res.ExitCode, _secretRedactor.Redact(command), redactedSummary);
         }
 
-        var virtualTmpPath = TrySaveRawOutputToTmp(rawOutput);
+        var virtualTmpPath = TrySaveRawOutputToTmp(redactedRawOutput, alreadyRedacted: true);
         var formatted = FormatBashOutput(originalCommand, command, res.ExitCode, rawOutput, virtualTmpPath, disableFilter == true);
 
         bool postFilterBinaryDetected = formatted.BinaryReason != BinaryDetectionReason.None;
@@ -334,15 +343,15 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         {
             _logger.LogWarning(
                 "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.",
-                command, res.ExitCode, rawOutput.Length, formatted.BinaryReason);
+                _secretRedactor.Redact(command), res.ExitCode, rawOutput.Length, formatted.BinaryReason);
         }
 
         var auditRawOutput = postFilterBinaryDetected
             ? BinaryContentDetector.FormatBinaryAuditPlaceholder(rawOutput.Length, formatted.BinaryReason, virtualTmpPath)
-            : rawOutput;
+            : redactedRawOutput;
 
         var audit = new BashExecutionAuditEntry(
-            originalCommand,
+            _secretRedactor.Redact(originalCommand),
             res.ExitCode,
             virtualTmpPath,
             auditRawOutput,
@@ -397,7 +406,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         int maxTotalChars) =>
         CliOutputFilterHelpers.TruncateWithHeadAndFooter(prefix, bodyText, footer, maxTotalChars);
 
-    private string? TrySaveRawOutputToTmp(string rawOutput)
+    private string? TrySaveRawOutputToTmp(string rawOutput, bool alreadyRedacted = false)
     {
         if (SandboxPathResolver is null)
         {
@@ -424,7 +433,8 @@ public sealed class SandboxBashToolModule : IAgentToolModule
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllText(hostTmpFile, rawOutput);
+            var persistedRawOutput = alreadyRedacted ? rawOutput : _secretRedactor.Redact(rawOutput);
+            File.WriteAllText(hostTmpFile, persistedRawOutput);
             return virtualTmpPath;
         }
         catch (UnauthorizedAccessException ex)

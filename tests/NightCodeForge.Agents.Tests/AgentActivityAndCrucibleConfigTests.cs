@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Agents.Crucible;
 using NightCodeForge.Core.Streaming;
 
@@ -41,7 +42,7 @@ public class AgentActivityAndCrucibleConfigTests
     [Fact]
     public async Task InMemoryAgentActivityStreamer_BroadcastsAndFiltersByTask()
     {
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var sessionEvents = new List<AgentActivityEvent>();
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));

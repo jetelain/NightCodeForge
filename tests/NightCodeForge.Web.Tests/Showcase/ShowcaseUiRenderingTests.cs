@@ -11,6 +11,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Showcase;
 using NightCodeForge.Core.Workflow;
@@ -153,7 +154,7 @@ public class ShowcaseUiRenderingTests : BunitContext
         var llmOptions = Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, MaxConcurrentInferenceTasks = 2 });
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         using var workerState = new WorkerStateService(telemetry, llmOptions);
-        var taskRepo = new EfCoreTaskRepository(_dbFactory);
+        var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
             taskRepo,
@@ -296,7 +297,7 @@ public class ShowcaseUiRenderingTests : BunitContext
         var pathResolver = new ShowcaseWorkspacePathResolver(provider);
         var gitMgr = new ShowcaseGitWorkspaceManager(pathResolver, NullLogger<ShowcaseGitWorkspaceManager>.Instance);
         var reviewService = new TaskReviewService(
-            new EfCoreTaskRepository(_dbFactory),
+            new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),
             new EfCoreWorkspaceRepository(_dbFactory),
             new WorkspaceLockProvider(),
             gitMgr,
@@ -312,12 +313,12 @@ public class ShowcaseUiRenderingTests : BunitContext
 
         var attRepo = new EfCoreTaskAttachmentRepository(_dbFactory);
         var attIdeationServices = new ServiceCollection();
-        attIdeationServices.AddSingleton<ITaskRepository>(new EfCoreTaskRepository(_dbFactory));
+        attIdeationServices.AddSingleton<ITaskRepository>(new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()));
         using var attIdeationSp = attIdeationServices.BuildServiceProvider();
         var attUiService = new AttachmentUiService(
             new ShowcaseAttachmentIntakeService(attRepo, NullLogger<ShowcaseAttachmentIntakeService>.Instance),
             attRepo,
-            new EfCoreTaskRepository(_dbFactory),
+            new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),
             new EfCoreWorkspaceRepository(_dbFactory),
             pathResolver,
             new ShowcaseIdeationConversationCoordinator(attIdeationSp.GetRequiredService<IServiceScopeFactory>(), NullLogger<ShowcaseIdeationConversationCoordinator>.Instance),

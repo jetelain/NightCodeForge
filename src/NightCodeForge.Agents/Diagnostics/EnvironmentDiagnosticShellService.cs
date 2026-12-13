@@ -6,6 +6,7 @@ using NightCodeForge.Agents.Tools;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Core.Workflow.Filtering;
 using NightCodeForge.Infrastructure.Execution;
@@ -34,6 +35,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
     private readonly ICliOutputFilterRegistry _cliFilterRegistry;
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly ExecutionEnvironmentProviderOptions _providerOptions;
+    private readonly ISecretRedactor _secretRedactor;
     private readonly ILogger<EnvironmentDiagnosticShellService> _logger;
 
     public EnvironmentDiagnosticShellService(
@@ -44,6 +46,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         ICliOutputFilterRegistry cliFilterRegistry,
         IOperationsTelemetryService telemetryService,
         IOptions<ExecutionEnvironmentProviderOptions> providerOptions,
+        ISecretRedactor secretRedactor,
         ILogger<EnvironmentDiagnosticShellService> logger)
     {
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
@@ -54,6 +57,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _providerOptions = (providerOptions ?? throw new ArgumentNullException(nameof(providerOptions))).Value
             ?? new ExecutionEnvironmentProviderOptions();
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -182,6 +186,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
                     pathResolver,
                     env,
                     _cliFilterRegistry,
+                    _secretRedactor,
                     _logger);
 
                 BashToolExecutionResult structured;

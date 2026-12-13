@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NightCodeForge.Core.Security;
 using System.Text;
 using Microsoft.Extensions.AI;
 using NightCodeForge.Agents.Crucible;
@@ -83,7 +84,7 @@ public class AgentHarnessDecouplingTests : IDisposable
         {
             BaseChatClient = mockClient,
             PathResolver = TestPathResolver.Create(),
-            ActivityStreamer = new InMemoryAgentActivityStreamer(),
+            ActivityStreamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             TaskRepository = new InMemoryTaskRepository()
         }.Build();
 
@@ -130,7 +131,7 @@ public class AgentHarnessDecouplingTests : IDisposable
         {
             BaseChatClient = mockClient,
             PathResolver = TestPathResolver.Create(),
-            ActivityStreamer = new InMemoryAgentActivityStreamer(),
+            ActivityStreamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             TaskRepository = new InMemoryTaskRepository()
         }.Build();
 
@@ -158,7 +159,7 @@ public class AgentHarnessDecouplingTests : IDisposable
     [Fact]
     public async Task AcpAgentHarness_WhenPipelineContextIsNull_ExtractsReviewerFeedbackIntoAgentRunResult()
     {
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var harness = new TestAcpHarnessBuilder { ActivityStreamer = streamer }.Build();
 
         var context = new AgentSessionContext
@@ -210,7 +211,7 @@ public class AgentHarnessDecouplingTests : IDisposable
         {
             BaseChatClient = mockClient,
             PathResolver = TestPathResolver.Create(),
-            ActivityStreamer = new InMemoryAgentActivityStreamer(),
+            ActivityStreamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             TaskRepository = new InMemoryTaskRepository()
         }.Build();
 

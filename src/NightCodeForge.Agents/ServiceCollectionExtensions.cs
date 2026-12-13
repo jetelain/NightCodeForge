@@ -37,6 +37,7 @@ public static class ServiceCollectionExtensions
     {
         // 1. Streaming & Realtime Telemetry
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ISecretRedactor>(_ => SecretRedactor.CreatePatternOnly());
         services.TryAddSingleton<IAgentActivityStreamer, InMemoryAgentActivityStreamer>();
         services.BindConfigurationSectionAsDefault<RetryPolicyOptions>(RetryPolicyOptions.SectionName);
         services.BindConfigurationSectionAsDefault<LlmRetryPolicyOptions>(LlmRetryPolicyOptions.SectionName);

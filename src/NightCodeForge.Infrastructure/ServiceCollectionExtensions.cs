@@ -19,6 +19,7 @@ using NightCodeForge.Infrastructure.Data.Repositories;
 using NightCodeForge.Infrastructure.Git;
 using NightCodeForge.Infrastructure.Handoff;
 using NightCodeForge.Infrastructure.Resilience;
+using NightCodeForge.Infrastructure.Security;
 using NightCodeForge.Infrastructure.Tailscale;
 using Pmad.Markitdown;
 
@@ -85,7 +86,10 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ITaskCancellationManager, TaskCancellationManager>();
         services.TryAddScoped<IDependencyResolutionEngine, DependencyResolutionEngine>();
 
-        // 4. Git, Execution Infrastructure & Activity Streamer (DB-free, SignalR-free core)
+        // 4. Secret Stores, Redactor, Git, Execution Infrastructure & Activity Streamer (DB-free, SignalR-free core)
+        services.TryAddSingleton<IGitHubTokenStore, GitHub.GitHubTokenStore>();
+        services.TryAddSingleton<IApiKeySecretStore, Security.KeySharpApiKeySecretStore>();
+        services.TryAddSingleton<Core.Security.ISecretRedactor, Core.Security.SecretRedactor>();
         services.AddNightCodeForgeExecutionInfrastructure();
         var existingTelemetry = services.LastOrDefault(d => d.ServiceType == typeof(IOperationsTelemetryService));
         if (existingTelemetry == null || existingTelemetry.ImplementationType == typeof(Telemetry.InMemoryOperationsTelemetryService))
@@ -136,8 +140,6 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IDiffRiskScanner, Execution.DiffGuardCliRunner>();
 
         // 11. GitHub Integration Services & VCS Hosting Registry
-        services.TryAddSingleton<IGitHubTokenStore, GitHub.GitHubTokenStore>();
-        services.TryAddSingleton<IApiKeySecretStore, Security.KeySharpApiKeySecretStore>();
         services.AddHttpClient<IGitHubDeviceAuthService, GitHub.GitHubDeviceAuthService>();
         services.AddHttpClient<IGitHubClientService, GitHub.GitHubClientService>();
         services.TryAddScoped<IGitHubPullRequestDeliveryService, GitHub.GitHubPullRequestDeliveryService>();
@@ -229,6 +231,7 @@ public static class ServiceCollectionExtensions
         services.TryAddTransient<Execution.NightCodeForgeContainerExecutor>();
         services.TryAddSingleton<Execution.IContainerEnvironmentFactory, Execution.ContainerEnvironmentFactory>();
         services.TryAddSingleton<IExecutionEnvironmentProvider, Execution.ExecutionEnvironmentProvider>();
+        services.TryAddSingleton<NightCodeForge.Core.Security.ISecretRedactor>(_ => NightCodeForge.Core.Security.SecretRedactor.CreatePatternOnly());
         services.TryAddSingleton<NightCodeForge.Core.Streaming.IAgentActivityStreamer, NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer>();
 
         return services;

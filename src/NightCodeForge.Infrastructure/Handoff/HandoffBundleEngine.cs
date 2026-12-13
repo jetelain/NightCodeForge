@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Data;
 
 namespace NightCodeForge.Infrastructure.Handoff;
@@ -64,6 +65,7 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
     private readonly IHandoffBindingResolver _bindingResolver;
     private readonly HandoffGitWorkspaceEngine _workspaceEngine;
     private readonly HandoffBundleStorageDependencies _storage;
+    private readonly ISecretRedactor _secretRedactor;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<HandoffBundleEngine> _logger;
 
@@ -73,6 +75,7 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
         IHandoffBindingResolver bindingResolver,
         HandoffGitWorkspaceEngine workspaceEngine,
         HandoffBundleStorageDependencies storage,
+        ISecretRedactor secretRedactor,
         TimeProvider timeProvider,
         ILogger<HandoffBundleEngine> logger)
     {
@@ -81,6 +84,7 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
         _bindingResolver = bindingResolver ?? throw new ArgumentNullException(nameof(bindingResolver));
         _workspaceEngine = workspaceEngine ?? throw new ArgumentNullException(nameof(workspaceEngine));
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -136,6 +140,15 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
             }
 
             await _storage.SnapshotService.CreateSnapshotAsync(sourceConnStr, stagedDbPath, cancellationToken).ConfigureAwait(false);
+            var redactedDbRows = await HandoffSecurityGuards
+                .SanitizeStagedDatabaseAsync(stagedDbPath, _secretRedactor, cancellationToken)
+                .ConfigureAwait(false);
+            if (redactedDbRows > 0)
+            {
+                _logger.LogInformation(
+                    "Redacted secrets across {RowCount} SQLite snapshot row(s) prior to handoff bundle packaging.",
+                    redactedDbRows);
+            }
             var dbInspection = await _storage.SnapshotService.InspectSnapshotAsync(stagedDbPath, cancellationToken).ConfigureAwait(false);
 
             // 2. Package every workspace
@@ -165,7 +178,7 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
                 workspaceManifests.Add(wsManifest);
             }
 
-            // 3. Collect all payload entries & run zero-secret audit
+            // 3. Collect all payload entries, run zero-secret audit & sanitize text artifacts BEFORE SHA-256 hashing
             var stagedFiles = Directory.EnumerateFiles(stagingRoot, "*", SearchOption.AllDirectories)
                 .OrderBy(f => f, StringComparer.Ordinal)
                 .ToList();
@@ -178,13 +191,28 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
                 var relPath = HandoffSecurityGuards.ValidateAndNormalizeArchiveEntryPath(
                     Path.GetRelativePath(stagingRoot, file).Replace('\\', '/'));
                 archiveRelativePaths.Add(relPath);
+            }
 
+            HandoffSecurityGuards.AssertZeroSecrets(archiveRelativePaths);
+
+            var redactedArtifactPaths = await HandoffSecurityGuards
+                .SanitizeStagedTextArtifactsAsync(stagingRoot, archiveRelativePaths, _secretRedactor, cancellationToken)
+                .ConfigureAwait(false);
+            if (redactedArtifactPaths.Count > 0)
+            {
+                _logger.LogInformation(
+                    "Redacted secrets in {FileCount} staged text artifact(s) prior to handoff manifest digest computation.",
+                    redactedArtifactPaths.Count);
+            }
+
+            for (int i = 0; i < stagedFiles.Count; i++)
+            {
+                var file = stagedFiles[i];
+                var relPath = archiveRelativePaths[i];
                 var fileInfo = new FileInfo(file);
                 var sha256 = await HandoffSecurityGuards.ComputeSha256HexAsync(file, cancellationToken).ConfigureAwait(false);
                 manifestEntries.Add(new HandoffManifestEntry(relPath, fileInfo.Length, sha256));
             }
-
-            HandoffSecurityGuards.AssertZeroSecrets(archiveRelativePaths);
 
             var manifest = new HandoffManifest
             {

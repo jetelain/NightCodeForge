@@ -4,6 +4,7 @@ using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Tests.Fixtures;
 using NightCodeForge.Core.Workflow;
@@ -19,7 +20,7 @@ public class TaskLifecycleMutationCoordinatorTests
     private readonly IWorkflowPipelineProvider _pipelineProvider;
     private readonly FakeTaskJobQueue _jobQueue = new();
     private readonly Mock<ITaskCancellationManager> _cancellationManagerMock = new();
-    private readonly InMemoryAgentActivityStreamer _streamer = new();
+    private readonly InMemoryAgentActivityStreamer _streamer = new(SecretRedactor.CreatePatternOnly());
     private readonly Mock<IOperationsTelemetryService> _telemetryMock = new();
     private readonly Workspace _workspace;
 

@@ -165,7 +165,7 @@ public class GitHubStandbyGuardTests : IDisposable
             gitHubClientMock.Object,
             Mock.Of<IGitHubTokenStore>(),
             Mock.Of<IGitHubDeviceAuthService>(),
-            new InMemoryAgentActivityStreamer(),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             Mock.Of<IOperationsTelemetryService>(),
             ownershipStore,
             Options.Create(new SecurityOptions { AirGappedMode = false }),

@@ -3,6 +3,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Data.Repositories;
 
@@ -12,10 +13,12 @@ namespace NightCodeForge.Infrastructure.Data.Repositories;
 public class EfCoreTaskRepository : ITaskRepository
 {
     private readonly IDbContextFactory<AppDbContext> _contextFactory;
+    private readonly ISecretRedactor _secretRedactor;
 
-    public EfCoreTaskRepository(IDbContextFactory<AppDbContext> contextFactory)
+    public EfCoreTaskRepository(IDbContextFactory<AppDbContext> contextFactory, ISecretRedactor secretRedactor)
     {
         _contextFactory = contextFactory ?? throw new ArgumentNullException(nameof(contextFactory));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
     }
 
     public async Task<TaskOverallStatus?> GetStatusAsync(int id, CancellationToken cancellationToken = default)
@@ -126,6 +129,7 @@ public class EfCoreTaskRepository : ITaskRepository
         // Task, dependencies and Version 1 baseline must be one atomic unit.
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
+        RedactTaskMutablePayloads(task);
         context.Tasks.Add(task);
         await context.SaveChangesAsync(cancellationToken);
 
@@ -186,6 +190,7 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task UpdateAsync(ForgeTask task, IEnumerable<int>? dependsOn = null, CancellationToken cancellationToken = default)
     {
+        RedactTaskMutablePayloads(task);
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
         var existing = await context.Tasks.FindAsync(new object[] { task.Id }, cancellationToken);
@@ -286,8 +291,8 @@ public class EfCoreTaskRepository : ITaskRepository
             task.Dependencies = newDeps;
         }
 
-        await SyncQuestionsAsync(context, task, existing ?? task, cancellationToken);
-        await SyncCheckpointsAsync(context, task, existing ?? task, cancellationToken);
+        await SyncQuestionsAsync(context, task, existing ?? task, _secretRedactor, cancellationToken);
+        await SyncCheckpointsAsync(context, task, existing ?? task, _secretRedactor, cancellationToken);
 
         await context.SaveChangesAsync(cancellationToken);
     }
@@ -326,6 +331,7 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task UpdateWithHistoryAsync(ForgeTask task, IEnumerable<int>? dependsOn, string changedBy, string? reason, CancellationToken cancellationToken = default)
     {
+        RedactTaskMutablePayloads(task);
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
         var currentMaxVersion = await context.TaskHistories
@@ -402,12 +408,12 @@ public class EfCoreTaskRepository : ITaskRepository
 
         context.TaskHistories.Add(history);
         task.History?.Add(history);
-        await SyncQuestionsAsync(context, task, existing ?? task, cancellationToken);
-        await SyncCheckpointsAsync(context, task, existing ?? task, cancellationToken);
+        await SyncQuestionsAsync(context, task, existing ?? task, _secretRedactor, cancellationToken);
+        await SyncCheckpointsAsync(context, task, existing ?? task, _secretRedactor, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
     }
 
-    private static async Task SyncCheckpointsAsync(AppDbContext context, ForgeTask task, ForgeTask trackedTask, CancellationToken cancellationToken = default)
+    private static async Task SyncCheckpointsAsync(AppDbContext context, ForgeTask task, ForgeTask trackedTask, ISecretRedactor secretRedactor, CancellationToken cancellationToken = default)
     {
         if (task.Checkpoints == null || task.Checkpoints.Count == 0) return;
 
@@ -425,6 +431,11 @@ public class EfCoreTaskRepository : ITaskRepository
 
         foreach (var c in task.Checkpoints.ToList())
         {
+            if (!string.IsNullOrEmpty(c.SerializedMemory))
+            {
+                c.SerializedMemory = SecretRedactor.RedactJson(secretRedactor, c.SerializedMemory);
+            }
+
             if (c.Id <= 0)
             {
                 if (c.TaskId <= 0)
@@ -459,7 +470,7 @@ public class EfCoreTaskRepository : ITaskRepository
         }
     }
 
-    private static async Task SyncQuestionsAsync(AppDbContext context, ForgeTask task, ForgeTask trackedTask, CancellationToken cancellationToken = default)
+    private static async Task SyncQuestionsAsync(AppDbContext context, ForgeTask task, ForgeTask trackedTask, ISecretRedactor secretRedactor, CancellationToken cancellationToken = default)
     {
         if (task.Questions == null || task.Questions.Count == 0) return;
 
@@ -477,6 +488,11 @@ public class EfCoreTaskRepository : ITaskRepository
 
         foreach (var q in task.Questions.ToList())
         {
+            q.Prompt = secretRedactor.Redact(q.Prompt) ?? string.Empty;
+            q.Rationale = secretRedactor.Redact(q.Rationale) ?? string.Empty;
+            q.OptionsJson = SecretRedactor.RedactJson(secretRedactor, q.OptionsJson);
+            q.Answer = secretRedactor.Redact(q.Answer);
+
             if (q.Id <= 0)
             {
                 if (q.TaskId <= 0)
@@ -636,6 +652,12 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task AddExecutionRecordAsync(StageExecutionRecord record, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(record);
+        if (!string.IsNullOrEmpty(record.OutputDataJson))
+        {
+            record.OutputDataJson = SecretRedactor.RedactJson(_secretRedactor, record.OutputDataJson);
+        }
+
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         context.StageExecutionRecords.Add(record);
         await context.SaveChangesAsync(cancellationToken);
@@ -643,6 +665,12 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task AddCheckpointAsync(StageCheckpoint checkpoint, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        if (!string.IsNullOrEmpty(checkpoint.SerializedMemory))
+        {
+            checkpoint.SerializedMemory = SecretRedactor.RedactJson(_secretRedactor, checkpoint.SerializedMemory);
+        }
+
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         context.StageCheckpoints.Add(checkpoint);
         await context.SaveChangesAsync(cancellationToken);
@@ -650,6 +678,13 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task AddExecutionLogAsync(ExecutionLog log, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(log);
+        log.Message = _secretRedactor.Redact(log.Message) ?? string.Empty;
+        if (!string.IsNullOrEmpty(log.PayloadJson))
+        {
+            log.PayloadJson = SecretRedactor.RedactJson(_secretRedactor, log.PayloadJson);
+        }
+
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         context.ExecutionLogs.Add(log);
         await context.SaveChangesAsync(cancellationToken);
@@ -707,7 +742,7 @@ public class EfCoreTaskRepository : ITaskRepository
             conversation.CompletedAt = status is StageExecutionStatus.WaitingForHuman or StageExecutionStatus.Interrupted
                 ? null
                 : DateTime.UtcNow;
-            if (summary != null) conversation.Summary = summary;
+            if (summary != null) conversation.Summary = _secretRedactor.Redact(summary);
             if (transcriptFileName != null) conversation.TranscriptFileName = transcriptFileName;
             await context.SaveChangesAsync(cancellationToken);
         }
@@ -754,14 +789,14 @@ public class EfCoreTaskRepository : ITaskRepository
             ConversationId = conversationId,
             TurnIndex = nextIndex,
             Role = role,
-            Content = content,
-            ThinkingTrace = thinkingTrace,
+            Content = _secretRedactor.Redact(content),
+            ThinkingTrace = _secretRedactor.Redact(thinkingTrace),
             ToolName = toolName,
-            ToolArguments = toolArguments,
-            ToolResult = toolResult,
+            ToolArguments = SecretRedactor.RedactJson(_secretRedactor, toolArguments),
+            ToolResult = SecretRedactor.RedactJson(_secretRedactor, toolResult),
             DurationMs = durationMs,
             IsError = isError,
-            MetadataJson = metadataJson,
+            MetadataJson = SecretRedactor.RedactJson(_secretRedactor, metadataJson),
             Timestamp = DateTime.UtcNow
         };
 
@@ -934,5 +969,13 @@ public class EfCoreTaskRepository : ITaskRepository
             .OrderByDescending(c => c.StartedAt)
             .ThenByDescending(c => c.Id)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private void RedactTaskMutablePayloads(ForgeTask task)
+    {
+        if (!string.IsNullOrEmpty(task.PipelineDataJson))
+        {
+            task.PipelineDataJson = SecretRedactor.RedactJson(_secretRedactor, task.PipelineDataJson);
+        }
     }
 }

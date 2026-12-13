@@ -39,12 +39,14 @@ public sealed class SandboxBashToolModuleTests : IDisposable
     {
         var scope = new CanonicalToolScope(_workspaceRoot);
         var execEnv = new Mock<IExecutionEnvironment>().Object;
+        var redactor = SecretRedactor.CreatePatternOnly();
 
-        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(null!, _pathResolver, execEnv, CliOutputFilterRegistry.Default, NullLogger.Instance));
-        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, null!, execEnv, CliOutputFilterRegistry.Default, NullLogger.Instance));
-        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, null!, CliOutputFilterRegistry.Default, NullLogger.Instance));
-        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, execEnv, null!, NullLogger.Instance));
-        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, execEnv, CliOutputFilterRegistry.Default, null!));
+        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(null!, _pathResolver, execEnv, CliOutputFilterRegistry.Default, redactor, NullLogger.Instance));
+        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, null!, execEnv, CliOutputFilterRegistry.Default, redactor, NullLogger.Instance));
+        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, null!, CliOutputFilterRegistry.Default, redactor, NullLogger.Instance));
+        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, execEnv, null!, redactor, NullLogger.Instance));
+        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, execEnv, CliOutputFilterRegistry.Default, null!, NullLogger.Instance));
+        Assert.Throws<ArgumentNullException>(() => new SandboxBashToolModule(scope, _pathResolver, execEnv, CliOutputFilterRegistry.Default, redactor, null!));
     }
 
     [Fact]
@@ -72,7 +74,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             .Setup(e => e.ExecuteAsync("echo ok", _workspaceRoot, It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CommandResult(0, "ok\n", string.Empty, TimeSpan.FromMilliseconds(5)));
 
-        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
         var bashFn = Assert.Single(module.CreateFunctions());
 
         var result = await bashFn.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?>
@@ -89,7 +91,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
     public async Task BashAsync_WithEmptyCommand_ReturnsEmptyBashCommandMarker(string command)
     {
         var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
-        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
 
         var result = await module.BashAsync(command);
 
@@ -106,6 +108,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             _pathResolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var violation1 = await scopeReadOnlyModule.BashAsync("git commit -m 'bad'");
@@ -120,6 +123,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             roResolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var violation2 = await sandboxReadOnlyModule.BashAsync("rm -rf src");
@@ -132,7 +136,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
         var execEnv = new Mock<IExecutionEnvironment>(MockBehavior.Strict);
         execEnv.SetupGet(e => e.Tier).Returns(ExecutionTier.BareHost);
 
-        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
 
         var result = await module.BashAsync("ls", workingDirectory: "../../outside");
 
@@ -151,7 +155,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             .ReturnsAsync(new CommandResult(0, "done", string.Empty, TimeSpan.FromMilliseconds(5)));
 
         var scope = new CanonicalToolScope(_workspaceRoot, BuildTimeoutSeconds: 400, TestTimeoutSeconds: 500);
-        var module = new SandboxBashToolModule(scope, _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(scope, _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
 
         await module.BashAsync("echo omitted");
         await module.BashAsync("echo zero", timeout: 0);
@@ -192,7 +196,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             .Setup(e => e.ExecuteAsync("cmd-buffer", _workspaceRoot, It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CommandResult(1, "Operation timed out while waiting", string.Empty, TimeSpan.FromSeconds(1), Truncated: true));
 
-        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
 
         var res1 = await module.BashAsync("cmd-throw");
         var res2 = await module.BashAsync("cmd-exitcode");
@@ -218,7 +222,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             .Setup(e => e.ExecuteAsync("boom", _workspaceRoot, It.IsAny<int?>(), null, CancellationToken.None))
             .ThrowsAsync(new InvalidOperationException("Failed to start process"));
 
-        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => module.BashAsync("cancel-me", cancellationToken: cts.Token));
 
@@ -241,7 +245,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             .Setup(e => e.ExecuteAsync("echo huge", _workspaceRoot, It.IsAny<int?>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CommandResult(0, hugeOutput, string.Empty, TimeSpan.FromMilliseconds(10)));
 
-        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, NullLogger.Instance);
+        var module = new SandboxBashToolModule(new CanonicalToolScope(_workspaceRoot), _pathResolver, execEnv.Object, CliOutputFilterRegistry.Default, SecretRedactor.CreatePatternOnly(), NullLogger.Instance);
 
         var filteredResult = await module.BashAsync("dotnet build");
         Assert.Contains("Exit Code: 1", filteredResult);
@@ -300,6 +304,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             resolver,
             execEnv.Object,
             strictFilterRegistry.Object,
+            SecretRedactor.CreatePatternOnly(),
             logger);
 
         // Both smart-filter-enabled and disable_filter=true must trigger binary guard without calling CLI filter registry
@@ -372,6 +377,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             resolverWithoutTmp,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var stderrResult = await module.ExecuteStructuredAsync("run-bin-stderr");
@@ -404,6 +410,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             _pathResolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var result = await module.ExecuteStructuredAsync("cat mixed.bin");
@@ -456,7 +463,7 @@ public sealed class SandboxBashToolModuleTests : IDisposable
             OnBashExecutionAudited = entry => capturedAudit = entry
         };
 
-        var module = new SandboxBashToolModule(toolScope, resolver, execEnv.Object, mockRegistry.Object, logger);
+        var module = new SandboxBashToolModule(toolScope, resolver, execEnv.Object, mockRegistry.Object, SecretRedactor.CreatePatternOnly(), logger);
 
         var result = await module.ExecuteStructuredAsync("dotnet test");
 

@@ -68,7 +68,7 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
 
         var factory = new TestDbContextFactory(dbOptions);
         var wsRepo = new EfCoreWorkspaceRepository(factory);
-        var taskRepo = new EfCoreTaskRepository(factory);
+        var taskRepo = new EfCoreTaskRepository(factory, SecretRedactor.CreatePatternOnly());
         var attachRepo = new EfCoreTaskAttachmentRepository(factory);
 
         var ws1 = await wsRepo.CreateAsync(new Workspace { Name = "WS1", RepositoryPath = "/repo/1" });
@@ -412,7 +412,7 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
 
         var factory = new TestDbContextFactory(dbOptions);
         var wsRepo = new EfCoreWorkspaceRepository(factory);
-        var taskRepo = new EfCoreTaskRepository(factory);
+        var taskRepo = new EfCoreTaskRepository(factory, SecretRedactor.CreatePatternOnly());
         var attachRepo = new EfCoreTaskAttachmentRepository(factory);
 
         var ws = await wsRepo.CreateAsync(new Workspace { Name = "WS", RepositoryPath = "/repo" });

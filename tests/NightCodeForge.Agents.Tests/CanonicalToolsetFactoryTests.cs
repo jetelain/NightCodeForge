@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -44,7 +45,8 @@ public class CanonicalToolsetFactoryTests : IDisposable
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             mcpManager,
             backlog,
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
         return (factory, env, backlog);
     }
 
@@ -166,7 +168,8 @@ public class CanonicalToolsetFactoryTests : IDisposable
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(),
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => factory.CreateAsync(ToolsetRequest(false), CancellationToken.None));
     }
@@ -178,11 +181,13 @@ public class CanonicalToolsetFactoryTests : IDisposable
             null!, new Mock<IExecutionEnvironmentProvider>().Object, new EditorConfigService(), new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object, new Mock<IWorkspaceSkillsServiceFactory>().Object,
             new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(),
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default));
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly()));
         Assert.Throws<ArgumentNullException>(() => new CanonicalToolsetFactory(
             TestPathResolver.Create(), new Mock<IExecutionEnvironmentProvider>().Object, new EditorConfigService(), new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object, new Mock<IWorkspaceSkillsServiceFactory>().Object,
-            new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(), null!));
+            new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(), null!,
+            SecretRedactor.CreatePatternOnly()));
     }
 
     [Fact]
@@ -269,7 +274,8 @@ public class CanonicalToolsetFactoryTests : IDisposable
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             new Mock<IMcpClientManager>().Object,
             backlog.Object,
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
 
         var session = await factory.CreateAsync(ToolsetRequest(attachBacklog: true), CancellationToken.None);
 

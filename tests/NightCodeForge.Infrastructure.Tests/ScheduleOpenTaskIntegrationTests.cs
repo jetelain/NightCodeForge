@@ -1,4 +1,5 @@
 using Hangfire;
+using NightCodeForge.Core.Security;
 using Hangfire.MemoryStorage;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -44,7 +45,7 @@ public class ScheduleOpenTaskIntegrationTests : IDisposable
     public async Task EfCoreAndHangfire_RemovingLastBlockingDependencyOnOpenTask_EnqueuesOnceAndHandlesStaleJob()
     {
         var contextFactory = new AppDbContextFactory(_dbOptions);
-        var taskRepo = new EfCoreTaskRepository(contextFactory);
+        var taskRepo = new EfCoreTaskRepository(contextFactory, SecretRedactor.CreatePatternOnly());
         var depStore = new EfCoreTaskDependencyStore(contextFactory);
         var depEngine = new DependencyResolutionEngine(depStore);
 
@@ -71,7 +72,7 @@ public class ScheduleOpenTaskIntegrationTests : IDisposable
             Mock.Of<IGitHubTaskMirrorService>(),
             NullLogger<TaskWorkspacePreparer>.Instance);
 
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var telemetry = Mock.Of<IOperationsTelemetryService>();
         var mergeCoordinator = new TaskMergeAndCascadeCoordinator(
             taskRepo,

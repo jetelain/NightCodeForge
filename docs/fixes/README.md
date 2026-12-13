@@ -16,7 +16,7 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 2. Remaining Steps
 
-### 🔥 `v0.1.0` Mainstream Readiness Audit Fixes (Proposed)
+### 🔥 `v0.1.0` Mainstream Readiness Audit Fixes (Completed)
 *Earlier `v0.1.0` fix steps (`11.74A`, `11.74`, `11.77`) are completed and archived in [`docs/archive/phase-11/`](../archive/phase-11/) and [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md). The following steps address all `v0.1.0` Critical and High findings from the [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md):*
 
 | Step | Specification | Audit IDs & Focus | Status |
@@ -28,7 +28,7 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 | **11.82** | [🧩 Step 11.82: Host Git Hygiene, Visible Mirror Failures & Template Reliability](STEP_11_82_HOST_GIT_HYGIENE_MIRROR_AND_TEMPLATE_RELIABILITY.md) | `C5`, `H6`, `M12`, `M15`, `L1`, `L2` — Wire `ConfigureCrossPlatformHygiene` with index-safe path-scoped commits, surface mirror errors & remove fabricated Step 4 path, raise `git clone` timeout, roll back failed template dirs, show WSL distro for `ContainerSandbox`, drop ignored `.gitkeep`, and enforce deterministic `NightCodeForge <nightcodeforge@localhost>` authorship on task-branch and squashed base-branch commits without mutating host `.git/config`. | Completed (`v0.1.0` OOBE) |
 | **11.83** | [🐳 Step 11.83: Docker Diagnostics, Air-Gapped Image Freshness & Private NuGet Feeds](STEP_11_83_DOCKER_DIAGNOSTICS_AIRGAP_IMAGE_AND_NUGET_CONFIG.md) | `H7`, `H8` — Add Docker/WSL integration preflight, propagate image build stderr, preserve existing local images offline/in `AirGappedMode`, mount user/Windows `NuGet.Config` `:ro`, and mitigate cold WSL NuGet caches. | Completed (`v0.1.0` OOBE) |
 | **11.84** | [🔄 Step 11.84: Gateway Restart UX, SignalR Recovery & Error/Startup Hygiene](STEP_11_84_GATEWAY_RESTART_UX_SIGNALR_RECOVERY_AND_ERROR_HYGIENE.md) | `H4`, `H12`, `L4`, `L5`, `L7` (Web) — Detect all Gateway edits + add 1-click Restart button, fix `#components-reconnect-modal` recovery & Standby hero button, surface offline gateway banner, remove bare `catch` blocks & sync-over-async, and eliminate duplicate config writes / HTTPS warnings. | Completed (`v0.1.0` OOBE) |
-| **11.85** | [🔒 Step 11.85: Transcript Secret Redaction & `v0.1.0` Documentation Sync](STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) | `H11`, `H13` — Add unified `ISecretRedactor` across tool outputs, `ConversationTurns`, SignalR, transcripts & Handoff bundles; sync `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` (fixing broken links, stale `PiRpc` refs, and 43 local URIs). | Proposed (`v0.1.0` OOBE) |
+| **11.85** | [🔒 Step 11.85: Transcript Secret Redaction & `v0.1.0` Documentation Sync](STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) | `H11`, `H13` — Add unified `ISecretRedactor` across tool outputs, `ConversationTurns`, SignalR, transcripts & Handoff bundles; sync `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` (fixing broken links, stale `PiRpc` refs, and 43 local URIs). | Completed (`v0.1.0` OOBE) |
 
 ### 🛠️ `v0.1.1` / `v0.2` Audit Follow-Up Fixes (Proposed)
 
@@ -94,10 +94,10 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
   - [x] Enable interactive Reload on `#components-reconnect-modal` failed/rejected states, disable Standby Resume in `ActiveOperationsHero`, add Home/Ideation offline/unconfigured-gateway banner (beyond `OpenAiCompatibleGatewayService`'s stub), remove bare `catch` blocks, and await `OperationsControlService.InitializeAsync()` in `Program.cs` before `StartupRecoveryService`.
   - [x] Verify unit/bUnit tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
-- [ ] **Step 11.85 (Transcript Secret Redaction & `v0.1.0` Documentation Sync — `v0.1.0`):**
-  - [ ] Apply `ISecretRedactor` (backed by `IApiKeySecretStore`/`IGitHubTokenStore` snapshots) at centralized persistence and streaming chokepoints (`EfCoreTaskRepository`, `SignalRActivityBridgeService`, `IdeationConversationCoordinator`, `HarnessActivityRecorder`, `SessionTranscriptService`) across Crucible, Ideation, and ACP, and scan/redact exported text artifacts in Handoff bundles before manifest hashing (excluding binary `*.db`/`*.bundle`).
-  - [ ] Sync `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` (shipped `v0.1` capabilities/routes, `v0.3+` NightWatch, OOBE quickstart, valid links, no `PiRpc`, no `file:///c:/Users/...` URIs).
-  - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+- [x] **Step 11.85 (Transcript Secret Redaction & `v0.1.0` Documentation Sync — `v0.1.0`):**
+  - [x] Apply `ISecretRedactor` (backed by `IApiKeySecretStore`/`IGitHubTokenStore` snapshots) at centralized persistence and streaming chokepoints (`EfCoreTaskRepository`, `SignalRActivityBridgeService`, `IdeationConversationCoordinator`, `HarnessActivityRecorder`, `SessionTranscriptService`) across Crucible, Ideation, and ACP, and scan/redact exported text artifacts in Handoff bundles before manifest hashing (excluding binary `*.db`/`*.bundle`).
+  - [x] Sync `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` (shipped `v0.1` capabilities/routes, `v0.3+` NightWatch, OOBE quickstart, valid links, no `PiRpc`, no `file:///c:/Users/...` URIs).
+  - [x] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
 - [ ] **Step 11.86 (Cloud-Aware Doctor/Upgrade/`install.ps1` & Full `AirGappedMode` Enforcement — `v0.1.1` / `v0.2`):**
   - [ ] Make `ForgeDoctorService` (`/api/tags` for standalone `Ollama`, non-fail for `OpenAiCompatible`), `MaintenanceHubViewModel`, `AllComponentUpgradeService` (`--include-ollamarouter`), `install.ps1`, and `OllamaRouterRecommendationSyncService` provider-aware.

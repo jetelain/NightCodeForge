@@ -119,6 +119,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             hubContext.Object,
             telemetry.Object,
             control.Object,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger<SignalRActivityBridgeService>.Instance);
 
         await bridge.DispatchActivityEventAsync(new AgentActivityEvent(
@@ -375,7 +376,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             gitHubClient.Object,
             tokenStore.Object,
             authService.Object,
-            new InMemoryAgentActivityStreamer(),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             Mock.Of<IOperationsTelemetryService>(),
             StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = false }),
@@ -462,7 +463,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             gitHubClient.Object,
             tokenStore.Object,
             authService.Object,
-            new InMemoryAgentActivityStreamer(),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             Mock.Of<IOperationsTelemetryService>(),
             StaticActiveInstanceOwnershipStore.Instance,
             Options.Create(new SecurityOptions { AirGappedMode = false }),
@@ -492,7 +493,7 @@ public class Step1238TriageInfrastructureTests : IDisposable
             await initContext.SaveChangesAsync();
         }
 
-        var repo = new EfCoreTaskRepository(new SqliteDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new SqliteDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var triageTask = await repo.CreateWithBaselineAsync(
             new ForgeTask

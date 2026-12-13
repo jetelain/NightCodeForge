@@ -1,4 +1,5 @@
 using System.ClientModel.Primitives;
+using NightCodeForge.Core.Security;
 using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Agents.AI;
@@ -193,7 +194,7 @@ public class ModelCallTracingTests
                 Status: AgentRunStatus.Completed,
                 ModelCalls: tracer.ModelCalls);
 
-            var path = await new SessionTranscriptService(dir).SaveTranscriptAsync(
+            var path = await new SessionTranscriptService(dir, SecretRedactor.CreatePatternOnly()).SaveTranscriptAsync(
                 metadata, new List<TranscriptEntry> { new(DateTime.UtcNow, "USER", "first") });
             var markdown = await File.ReadAllTextAsync(path);
 
@@ -229,7 +230,7 @@ public class ModelCallTracingTests
             {
                 PathResolver = NightCodeForge.Agents.Tests.Fixtures.TestPathResolver.Create(),
                 BaseChatClient = new EchoClient(),
-                TranscriptService = new SessionTranscriptService(Path.Combine(repo, "t"))
+                TranscriptService = new SessionTranscriptService(Path.Combine(repo, "t"), SecretRedactor.CreatePatternOnly())
             };
             var coordinator = builder.Build();
             var workspace = new Workspace { Id = 5, RepositoryPath = repo };
@@ -351,7 +352,7 @@ public class ModelCallTracingTests
         try
         {
             var coordinator = new InMemoryCrucibleConversationCoordinator(
-                new SessionTranscriptService(dir),
+                new SessionTranscriptService(dir, SecretRedactor.CreatePatternOnly()),
                 NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
             var capture = new InMemoryConversationCapture(Path.Combine(dir, "transcript.md"));
             using var scope = InMemoryCrucibleConversationCoordinator.BeginCapture(capture);
@@ -441,7 +442,7 @@ public class ModelCallTracingTests
             await tracer.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], Options());
 
             var coordinator = new InMemoryCrucibleConversationCoordinator(
-                new SessionTranscriptService(dir),
+                new SessionTranscriptService(dir, SecretRedactor.CreatePatternOnly()),
                 NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
             var capture = new InMemoryConversationCapture(Path.Combine(dir, "transcript.md"));
             using var scope = InMemoryCrucibleConversationCoordinator.BeginCapture(capture);
@@ -719,7 +720,7 @@ public class ModelCallTracingTests
         try
         {
             var coordinator = new InMemoryCrucibleConversationCoordinator(
-                new SessionTranscriptService(dir),
+                new SessionTranscriptService(dir, SecretRedactor.CreatePatternOnly()),
                 NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
             var context = new AgentSessionContext
             {

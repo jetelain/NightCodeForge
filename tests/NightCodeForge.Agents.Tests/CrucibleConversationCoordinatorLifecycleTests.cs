@@ -1,4 +1,5 @@
 using Microsoft.Agents.AI;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -22,7 +23,7 @@ public class CrucibleConversationCoordinatorLifecycleTests
 {
     private readonly InMemoryTaskRepository _repository = new();
     private readonly Mock<ILlmGatewayService> _mockGateway = new();
-    private readonly SessionTranscriptService _transcriptService = new();
+    private readonly SessionTranscriptService _transcriptService = new(SecretRedactor.CreatePatternOnly());
 
     private CrucibleConversationCoordinator CreateCoordinator() =>
         new(_repository, _transcriptService, _mockGateway.Object, NullLogger<CrucibleConversationCoordinator>.Instance);

@@ -1,4 +1,5 @@
 using System.Net;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -37,13 +38,13 @@ public class LlmChatClientFactoryRoutingTests
         Microsoft.Extensions.Options.Options.Create(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-        new InMemoryAgentActivityStreamer(), NoOpMachineRoutingOverrideProvider.Instance);
+        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance);
 
     private static StandaloneOllamaChatClientFactory StandaloneFactory() => new(
         Microsoft.Extensions.Options.Options.Create(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-        new InMemoryAgentActivityStreamer(), NoOpMachineRoutingOverrideProvider.Instance);
+        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance);
 
     private static HttpRequestMessage Capture(Action<HttpClient> configure, OllamaRoutingTarget target, string? sessionId, bool router)
     {

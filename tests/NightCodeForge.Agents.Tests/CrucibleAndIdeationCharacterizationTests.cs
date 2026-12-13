@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -76,7 +77,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
             SkillsServiceFactory = mockSkillsFactory.Object,
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "transcripts"), SecretRedactor.CreatePatternOnly())
         }.Build();
 
         var permittedTools = includeLoadSkill
@@ -145,7 +146,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
             SkillsServiceFactory = mockSkillsFactory.Object,
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"), SecretRedactor.CreatePatternOnly())
         };
         var service = builder.Build();
 
@@ -205,7 +206,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
             GatewayService = mockGateway.Object,
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly())
         }.Build();
 
         var context = new AgentSessionContext
@@ -252,7 +253,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             GatewayService = mockGateway.Object,
             LlmOptions = Options.Create(new LlmProviderOptions { ContextWindowTokens = 65536 }),
             HarnessAgentLogger = logger,
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly())
         }.Build();
 
         var context = new AgentSessionContext
@@ -299,7 +300,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             GatewayService = mockGateway.Object,
             LlmOptions = Options.Create(new LlmProviderOptions { ContextWindowTokens = 65536 }),
             HarnessAgentLogger = logger,
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"), SecretRedactor.CreatePatternOnly())
         };
         var service = builder.Build();
 
@@ -347,7 +348,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
             GatewayService = mockGateway.Object,
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-compact-transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-compact-transcripts"), SecretRedactor.CreatePatternOnly())
         };
         var service = builder.Build();
 
@@ -404,7 +405,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
         {
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly())
         }.Build();
 
         var context = new AgentSessionContext
@@ -475,7 +476,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
         {
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly())
         }.Build();
 
         var context = new AgentSessionContext
@@ -517,7 +518,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
         {
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"), SecretRedactor.CreatePatternOnly())
         };
         var service = builder.Build();
 
@@ -589,7 +590,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
         {
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
-            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"))
+            TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"), SecretRedactor.CreatePatternOnly())
         };
         var service = builder.Build();
 

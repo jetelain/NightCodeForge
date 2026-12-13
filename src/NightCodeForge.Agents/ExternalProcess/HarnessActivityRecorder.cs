@@ -5,6 +5,7 @@ using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 
@@ -30,6 +31,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
     private readonly IAgentActivityStreamer _activityStreamer;
     private readonly ISessionTranscriptService _transcriptService;
     private readonly ITaskRepository _taskRepository;
+    private readonly ISecretRedactor _secretRedactor;
     private readonly ILogger<HarnessActivityRecorder> _logger;
     private readonly ConcurrentDictionary<string, RecorderSessionState> _sessions = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _beginLock = new(1, 1);
@@ -38,11 +40,13 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
         IAgentActivityStreamer activityStreamer,
         ISessionTranscriptService transcriptService,
         ITaskRepository taskRepository,
+        ISecretRedactor secretRedactor,
         ILogger<HarnessActivityRecorder> logger)
     {
         _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
         _transcriptService = transcriptService ?? throw new ArgumentNullException(nameof(transcriptService));
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -64,7 +68,11 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
         IReadOnlyDictionary<string, object?>? metadata,
         CancellationToken cancellationToken)
     {
-        var evt = new AgentActivityEvent(sessionId, taskId, stageId, kind, content, DateTime.UtcNow, metadata);
+        var effectiveContent = kind is AgentActivityKind.ThinkingDelta or AgentActivityKind.MessageDelta
+            ? content
+            : (_secretRedactor.Redact(content) ?? string.Empty);
+        var effectiveMetadata = SecretRedactor.RedactMetadata(_secretRedactor, metadata);
+        var evt = new AgentActivityEvent(sessionId, taskId, stageId, kind, effectiveContent, DateTime.UtcNow, effectiveMetadata);
         return _activityStreamer.BroadcastAsync(evt, cancellationToken);
     }
 
@@ -200,16 +208,18 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
             return;
         }
 
-        state.AddTranscriptEntry(new TranscriptEntry(DateTime.UtcNow, TranscriptRoleUser, promptText));
+        var redactedPrompt = _secretRedactor.Redact(promptText);
+        state.AddTranscriptEntry(new TranscriptEntry(DateTime.UtcNow, TranscriptRoleUser, redactedPrompt));
 
         if (state.HadExistingTurns)
         {
             if (!string.IsNullOrWhiteSpace(context.PendingHumanAnswer))
             {
+                var redactedAnswer = _secretRedactor.Redact(context.PendingHumanAnswer);
                 state.EnqueueTurn(
                     StageTurnRole.User,
                     $"Failed to record Human Answer User turn for conversation #{state.Conversation.Id}",
-                    content: $"[Human Answer]: {context.PendingHumanAnswer}");
+                    content: $"[Human Answer]: {redactedAnswer}");
             }
             return;
         }
@@ -217,7 +227,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
         state.EnqueueTurn(
             StageTurnRole.User,
             $"Failed to record User turn for conversation #{state.Conversation.Id}",
-            content: promptText);
+            content: redactedPrompt);
     }
 
     public Task RecordAssistantTurnAsync(
@@ -238,21 +248,24 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
             return Task.CompletedTask;
         }
 
+        var redactedContent = hasContent ? _secretRedactor.Redact(content) : null;
+        var redactedThinking = hasThinking ? _secretRedactor.Redact(thinkingTrace) : null;
+
         var now = DateTime.UtcNow;
         if (hasThinking)
         {
-            state.AddTranscriptEntry(new TranscriptEntry(now, TranscriptRoleThinking, thinkingTrace!));
+            state.AddTranscriptEntry(new TranscriptEntry(now, TranscriptRoleThinking, redactedThinking!));
         }
         if (hasContent)
         {
-            state.AddTranscriptEntry(new TranscriptEntry(now, TranscriptRoleAssistant, content!));
+            state.AddTranscriptEntry(new TranscriptEntry(now, TranscriptRoleAssistant, redactedContent!));
         }
 
         state.EnqueueTurn(
             StageTurnRole.Assistant,
             $"Failed to record Assistant turn for conversation #{state.Conversation.Id}",
-            content: hasContent ? content : null,
-            thinkingTrace: hasThinking ? thinkingTrace : null);
+            content: redactedContent,
+            thinkingTrace: redactedThinking);
 
         return Task.CompletedTask;
     }
@@ -270,6 +283,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
         }
 
         var effectiveTool = string.IsNullOrWhiteSpace(toolName) ? "tool" : toolName;
+        var redactedArgs = SecretRedactor.RedactJson(_secretRedactor, toolArguments);
         var metadataJson = !string.IsNullOrWhiteSpace(callId)
             ? JsonSerializer.Serialize(new { CallId = callId })
             : null;
@@ -279,7 +293,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
             TranscriptRoleTool,
             $"Invoke `{effectiveTool}`",
             ToolName: effectiveTool,
-            ToolArguments: toolArguments,
+            ToolArguments: redactedArgs,
             CallId: callId));
 
         state.EnqueueTurn(
@@ -287,7 +301,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
             $"Failed to record Tool turn '{effectiveTool}' for conversation #{state.Conversation.Id}",
             content: $"Invoke {effectiveTool}",
             toolName: effectiveTool,
-            toolArguments: toolArguments,
+            toolArguments: redactedArgs,
             metadataJson: metadataJson);
 
         return Task.CompletedTask;
@@ -308,6 +322,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
         }
 
         var effectiveTool = string.IsNullOrWhiteSpace(toolName) ? "tool" : toolName;
+        var redactedResult = SecretRedactor.RedactJson(_secretRedactor, toolResult);
         var metadataJson = !string.IsNullOrWhiteSpace(callId)
             ? JsonSerializer.Serialize(new { CallId = callId })
             : null;
@@ -315,17 +330,17 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
         state.AddTranscriptEntry(new TranscriptEntry(
             DateTime.UtcNow,
             isError ? TranscriptRoleToolError : TranscriptRoleToolResult,
-            toolResult ?? string.Empty,
+            redactedResult ?? string.Empty,
             ToolName: effectiveTool,
-            ToolResult: toolResult,
+            ToolResult: redactedResult,
             CallId: callId));
 
         state.EnqueueTurn(
             StageTurnRole.ToolResult,
             $"Failed to record ToolResult turn '{effectiveTool}' for conversation #{state.Conversation.Id}",
-            content: toolResult,
+            content: redactedResult,
             toolName: effectiveTool,
-            toolResult: toolResult,
+            toolResult: redactedResult,
             durationMs: durationMs,
             isError: isError,
             metadataJson: metadataJson);
@@ -383,10 +398,13 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
             await state.DrainAsync().ConfigureAwait(false);
         }
 
+        var redactedPromptText = _secretRedactor.Redact(promptText);
+        var redactedSummaryText = _secretRedactor.Redact(summaryText);
+
         string? transcriptFileName = null;
         try
         {
-            var entries = BuildTranscriptEntries(state, promptText, summaryText);
+            var entries = BuildTranscriptEntries(state, redactedPromptText, redactedSummaryText);
             var totalTokens = promptTokens + completionTokens;
             var meta = new TranscriptMetadata(
                 context.ForgeTask.Id,
@@ -459,7 +477,7 @@ public class HarnessActivityRecorder : IHarnessActivityRecorder
             await _taskRepository.CompleteConversationAsync(
                 state.Conversation.Id,
                 stageStatus,
-                summary: summaryText,
+                summary: redactedSummaryText,
                 transcriptFileName: transcriptFileName,
                 cancellationToken: CancellationToken.None).ConfigureAwait(false);
         }

@@ -83,6 +83,7 @@ public class EnvironmentDiagnosticShellServiceTests
             CliOutputFilterRegistry.Default,
             telemetryService,
             Options.Create(providerOptions ?? new ExecutionEnvironmentProviderOptions()),
+            SecretRedactor.CreatePatternOnly(),
             NullLogger<EnvironmentDiagnosticShellService>.Instance);
     }
 

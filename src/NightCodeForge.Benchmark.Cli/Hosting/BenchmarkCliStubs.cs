@@ -310,6 +310,49 @@ public sealed class EnvironmentBenchmarkApiKeySecretStore : IApiKeySecretStore
 
     public void DeleteOllamaWebSearchApiKey() =>
         throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets()
+    {
+        var secrets = new HashSet<string>(StringComparer.Ordinal);
+        AddIfNonEmpty(secrets, _explicitOpenAiApiKey);
+        AddIfNonEmpty(secrets, _getEnvironmentVariable(Cli.BenchmarkCliConstants.BenchmarkApiKeyEnvVar));
+        AddIfNonEmpty(secrets, _getEnvironmentVariable(Cli.BenchmarkCliConstants.OpenRouterApiKeyEnvVar));
+        AddIfNonEmpty(secrets, _getEnvironmentVariable(Cli.BenchmarkCliConstants.OpenAiApiKeyEnvVar));
+        AddIfNonEmpty(secrets, _getEnvironmentVariable(ApiKeySecretConstants.OllamaApiKeyEnvironmentVariable));
+        return secrets.Count == 0 ? Array.Empty<string>() : secrets.ToArray();
+    }
+
+    private static void AddIfNonEmpty(HashSet<string> secrets, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            secrets.Add(value.Trim());
+        }
+    }
+}
+
+/// <summary>
+/// Disabled <see cref="IGitHubTokenStore"/> stub for standalone benchmark CLI mode.
+/// </summary>
+public sealed class NoOpBenchmarkGitHubTokenStore : IGitHubTokenStore
+{
+#pragma warning disable CS0067 // Event required by IGitHubTokenStore; benchmark mode has no mutable token store.
+    public event EventHandler? SecretChanged;
+#pragma warning restore CS0067
+
+    public Task<GitHubOAuthTokenPayload?> GetTokenAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<GitHubOAuthTokenPayload?>(null);
+
+    public Task SaveTokenAsync(GitHubOAuthTokenPayload payload, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public Task ClearTokenAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public Task<bool> HasTokenAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets() => Array.Empty<string>();
 }
 
 /// <summary>

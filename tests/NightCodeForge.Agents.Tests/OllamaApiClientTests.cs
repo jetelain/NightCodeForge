@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
@@ -95,7 +96,7 @@ public class OllamaApiClientTests
             mockOps,
             TimeProvider.System,
             retryOptions,
-            new Core.Streaming.InMemoryAgentActivityStreamer(),
+            new Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance);
 
         var profileCoder = new Core.Domain.AgentProfile { Name = "Coder", ModelName = "qwen2.5-coder:32b" };
@@ -133,7 +134,7 @@ public class OllamaApiClientTests
             mockOps,
             TimeProvider.System,
             retryOptions,
-            new Core.Streaming.InMemoryAgentActivityStreamer(),
+            new Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance);
 
         var clientCloud1 = factory.CreateClient("model-x", OllamaRoutingTarget.Cloud);

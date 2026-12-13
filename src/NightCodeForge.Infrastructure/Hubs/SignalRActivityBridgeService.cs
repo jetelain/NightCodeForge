@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 
@@ -23,19 +25,23 @@ public class SignalRActivityBridgeService : BackgroundService
     private readonly IHubContext<OrchestratorHub, IOrchestratorHubClient> _hubContext;
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly IOperationsControlService _operationsControl;
+    private readonly ISecretRedactor _secretRedactor;
     private readonly ILogger<SignalRActivityBridgeService> _logger;
+    private readonly ConcurrentDictionary<DeltaBufferKey, StreamingSecretRedactorBuffer> _deltaBuffers = new();
 
     public SignalRActivityBridgeService(
         IAgentActivityStreamer streamer,
         IHubContext<OrchestratorHub, IOrchestratorHubClient> hubContext,
         IOperationsTelemetryService telemetryService,
         IOperationsControlService operationsControl,
+        ISecretRedactor secretRedactor,
         ILogger<SignalRActivityBridgeService> logger)
     {
         _streamer = streamer ?? throw new ArgumentNullException(nameof(streamer));
         _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _operationsControl = operationsControl ?? throw new ArgumentNullException(nameof(operationsControl));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         _operationsControl.OnOperationsStateChanged += HandleOperationsStateChanged;
@@ -48,7 +54,7 @@ public class SignalRActivityBridgeService : BackgroundService
             await _hubContext.Clients.All.ReceiveOperationsStatusChanged(
                 isPaused,
                 _operationsControl.ReclaimStatus.ToString(),
-                _operationsControl.LastReclaimError);
+                _secretRedactor.Redact(_operationsControl.LastReclaimError));
         }
         catch (Exception ex)
         {
@@ -105,31 +111,56 @@ public class SignalRActivityBridgeService : BackgroundService
         try
         {
             var groupName = OrchestratorHub.GetTaskGroupName(evt.TaskId);
+            var sessionKey = evt.SessionId ?? string.Empty;
+
+            if (evt.Kind is AgentActivityKind.ThinkingDelta or AgentActivityKind.MessageDelta)
+            {
+                var oppositeKind = evt.Kind == AgentActivityKind.ThinkingDelta
+                    ? AgentActivityKind.MessageDelta
+                    : AgentActivityKind.ThinkingDelta;
+                await FlushDeltaBufferAsync(sessionKey, evt.TaskId, groupName, oppositeKind, removeEntry: true).ConfigureAwait(false);
+
+                var buffer = _deltaBuffers.GetOrAdd(
+                    new DeltaBufferKey(sessionKey, evt.TaskId, evt.Kind),
+                    _ => new StreamingSecretRedactorBuffer(_secretRedactor));
+                string emitted;
+                lock (buffer)
+                {
+                    emitted = buffer.Append(evt.Content);
+                }
+
+                if (emitted.Length > 0)
+                {
+                    await _hubContext.Clients.Group(groupName)
+                        .ReceiveTokenDelta(evt.TaskId, emitted, isThinking: evt.Kind == AgentActivityKind.ThinkingDelta);
+                }
+
+                return;
+            }
+
+            var removeBuffers = evt.Kind is AgentActivityKind.StageCompleted
+                or AgentActivityKind.TurnCompleted
+                or AgentActivityKind.Error
+                or AgentActivityKind.Interrupted;
+            await FlushDeltaBufferAsync(sessionKey, evt.TaskId, groupName, AgentActivityKind.ThinkingDelta, removeBuffers).ConfigureAwait(false);
+            await FlushDeltaBufferAsync(sessionKey, evt.TaskId, groupName, AgentActivityKind.MessageDelta, removeBuffers).ConfigureAwait(false);
+
+            var redactedContent = _secretRedactor.Redact(evt.Content) ?? string.Empty;
 
             switch (evt.Kind)
             {
-                case AgentActivityKind.ThinkingDelta:
-                    await _hubContext.Clients.Group(groupName)
-                        .ReceiveTokenDelta(evt.TaskId, evt.Content, isThinking: true);
-                    break;
-
-                case AgentActivityKind.MessageDelta:
-                    await _hubContext.Clients.Group(groupName)
-                        .ReceiveTokenDelta(evt.TaskId, evt.Content, isThinking: false);
-                    break;
-
                 case AgentActivityKind.ToolStarted:
                     var toolName = evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.ToolName, out var tn) == true && tn != null
                         ? tn.ToString()!
-                        : (evt.Content.Contains(':') ? evt.Content.Split(':')[0].Trim() : "tool");
+                        : (redactedContent.Contains(':') ? redactedContent.Split(':')[0].Trim() : "tool");
                     await _hubContext.Clients.Group(groupName)
-                        .ReceiveToolExecution(evt.TaskId, toolName, evt.Content, "Running", null);
+                        .ReceiveToolExecution(evt.TaskId, toolName, redactedContent, "Running", null);
                     break;
 
                 case AgentActivityKind.ToolCompleted:
                     var completedTool = evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.ToolName, out var ctn) == true && ctn != null
                         ? ctn.ToString()!
-                        : (evt.Content.Contains(':') ? evt.Content.Split(':')[0].Trim() : "tool");
+                        : (redactedContent.Contains(':') ? redactedContent.Split(':')[0].Trim() : "tool");
                     int? durationMs = null;
                     if (evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.DurationMs, out var dur) == true && dur != null)
                     {
@@ -143,7 +174,7 @@ public class SignalRActivityBridgeService : BackgroundService
                         }
                     }
                     await _hubContext.Clients.Group(groupName)
-                        .ReceiveToolExecution(evt.TaskId, completedTool, evt.Content, "Completed", durationMs);
+                        .ReceiveToolExecution(evt.TaskId, completedTool, redactedContent, "Completed", durationMs);
                     break;
 
                 case AgentActivityKind.StageStarted:
@@ -242,7 +273,7 @@ public class SignalRActivityBridgeService : BackgroundService
                     if (!isPauseInterruption && evt.TaskId > 0)
                     {
                         await _hubContext.Clients.Group(groupName)
-                            .ReceiveToolExecution(evt.TaskId, CanonicalToolNames.Ask, evt.Content ?? string.Empty, WorkerStatusConstants.WaitingForHuman, null);
+                            .ReceiveToolExecution(evt.TaskId, CanonicalToolNames.Ask, redactedContent, WorkerStatusConstants.WaitingForHuman, null);
                     }
                     break;
 
@@ -252,12 +283,12 @@ public class SignalRActivityBridgeService : BackgroundService
                         await ClearActiveTaskAndBroadcastWorkerStatusAsync(evt.TaskId);
                     }
                     await _hubContext.Clients.Group(groupName)
-                        .ReceiveExecutionLog(evt.TaskId, evt.StageId, "Error", evt.Content, evt.Timestamp);
+                        .ReceiveExecutionLog(evt.TaskId, evt.StageId, "Error", redactedContent, evt.Timestamp);
                     break;
 
                 case AgentActivityKind.TurnCompleted:
                     await _hubContext.Clients.Group(groupName)
-                        .ReceiveExecutionLog(evt.TaskId, evt.StageId, "Info", $"Turn completed: {evt.Content}", evt.Timestamp);
+                        .ReceiveExecutionLog(evt.TaskId, evt.StageId, "Info", $"Turn completed: {redactedContent}", evt.Timestamp);
                     break;
 
                 case AgentActivityKind.OptimizationAction:
@@ -270,7 +301,7 @@ public class SignalRActivityBridgeService : BackgroundService
                             ? parsedTobs
                             : 0);
                     await _hubContext.Clients.Group(groupName)
-                        .ReceiveOptimizationAction(evt.TaskId, evt.StageId, actionType, evt.Content, tokensSaved, evt.Timestamp);
+                        .ReceiveOptimizationAction(evt.TaskId, evt.StageId, actionType, redactedContent, tokensSaved, evt.Timestamp);
                     break;
 
                 case AgentActivityKind.Notice:
@@ -278,13 +309,13 @@ public class SignalRActivityBridgeService : BackgroundService
                     {
                         // Memory notices are informational: Info level (never Warning) to avoid warning-log spam.
                         await _hubContext.Clients.Group(groupName)
-                            .ReceiveExecutionLog(evt.TaskId, evt.StageId, ResilienceConstants.LogLevelInfo, evt.Content, evt.Timestamp);
-                        await BroadcastMemoryUpdatedAsync(evt);
+                            .ReceiveExecutionLog(evt.TaskId, evt.StageId, ResilienceConstants.LogLevelInfo, redactedContent, evt.Timestamp);
+                        await BroadcastMemoryUpdatedAsync(evt, redactedContent);
                         break;
                     }
 
                     await _hubContext.Clients.Group(groupName)
-                        .ReceiveExecutionLog(evt.TaskId, evt.StageId, ResilienceConstants.LogLevelWarning, evt.Content, evt.Timestamp);
+                        .ReceiveExecutionLog(evt.TaskId, evt.StageId, ResilienceConstants.LogLevelWarning, redactedContent, evt.Timestamp);
 
                     if (evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.ActionType, out var actionObj) == true
                         && string.Equals(actionObj?.ToString(), AgentActivityConstants.ActionTypeTaskSuspended, StringComparison.OrdinalIgnoreCase))
@@ -301,14 +332,14 @@ public class SignalRActivityBridgeService : BackgroundService
                         await _hubContext.Clients.All
                             .ReceiveStageTransition(evt.TaskId, evt.StageId, stageKind, AgentActivityConstants.StageStatusSuspended);
                         await _hubContext.Clients.All
-                            .ReceiveBacklogMutation(evt.TaskId, AgentActivityConstants.ActionTypeTaskSuspended, evt.Content);
+                            .ReceiveBacklogMutation(evt.TaskId, AgentActivityConstants.ActionTypeTaskSuspended, redactedContent);
                     }
                     else if (evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.ToolName, out var noticeTool) == true
                         && noticeTool?.ToString() is { } noticeToolName
                         && (CanonicalToolNames.BacklogMutationTools.Contains(noticeToolName, StringComparer.OrdinalIgnoreCase) ||
                             string.Equals(noticeToolName, CanonicalToolNames.ProposeTasks, StringComparison.OrdinalIgnoreCase)))
                     {
-                        await _hubContext.Clients.All.ReceiveBacklogMutation(evt.TaskId, noticeToolName, evt.Content);
+                        await _hubContext.Clients.All.ReceiveBacklogMutation(evt.TaskId, noticeToolName, redactedContent);
                     }
                     break;
 
@@ -329,9 +360,10 @@ public class SignalRActivityBridgeService : BackgroundService
                         }
                     }
 
-                    var metricsSummary = evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.MetricsSummary, out var msObj) == true && msObj != null
+                    var rawMetricsSummary = evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.MetricsSummary, out var msObj) == true && msObj != null
                         ? msObj.ToString()!
-                        : (evt.Content ?? string.Empty);
+                        : redactedContent;
+                    var metricsSummary = _secretRedactor.Redact(rawMetricsSummary) ?? string.Empty;
 
                     await _hubContext.Clients.Group(groupName)
                         .ReceiveDeterministicGateResult(evt.TaskId, gateName, gatePassed, metricsSummary);
@@ -344,11 +376,42 @@ public class SignalRActivityBridgeService : BackgroundService
         }
     }
 
+    private async Task FlushDeltaBufferAsync(
+        string sessionKey,
+        int taskId,
+        string groupName,
+        AgentActivityKind kind,
+        bool removeEntry)
+    {
+        var key = new DeltaBufferKey(sessionKey, taskId, kind);
+        var found = removeEntry
+            ? _deltaBuffers.TryRemove(key, out var buffer)
+            : _deltaBuffers.TryGetValue(key, out buffer);
+        if (!found || buffer == null)
+        {
+            return;
+        }
+
+        string flushed;
+        lock (buffer)
+        {
+            flushed = buffer.Flush();
+        }
+
+        if (flushed.Length > 0)
+        {
+            await _hubContext.Clients.Group(groupName)
+                .ReceiveTokenDelta(taskId, flushed, isThinking: kind == AgentActivityKind.ThinkingDelta);
+        }
+    }
+
+    private readonly record struct DeltaBufferKey(string SessionId, int TaskId, AgentActivityKind Kind);
+
     private static bool IsMemoryUpdatedNotice(AgentActivityEvent evt) =>
         evt.Metadata?.TryGetValue(AgentActivityMetadataKeys.ActionType, out var action) == true &&
         string.Equals(action?.ToString(), AgentActivityMetadataKeys.ActionTypeMemoryUpdated, StringComparison.Ordinal);
 
-    private async Task BroadcastMemoryUpdatedAsync(AgentActivityEvent evt)
+    private async Task BroadcastMemoryUpdatedAsync(AgentActivityEvent evt, string redactedContent)
     {
         var metadata = evt.Metadata!;
         if (!TryGetMemoryMetadata(metadata, AgentActivityMetadataKeys.MemoryScope, out var scope) ||
@@ -357,7 +420,7 @@ public class SignalRActivityBridgeService : BackgroundService
             !metadata.TryGetValue(AgentActivityMetadataKeys.WorkspaceId, out var rawWorkspaceId) ||
             !int.TryParse(rawWorkspaceId?.ToString(), out var workspaceId))
         {
-            _logger.LogWarning("Dropped MemoryUpdated activity notice lacking required memory metadata: {Content}", evt.Content);
+            _logger.LogWarning("Dropped MemoryUpdated activity notice lacking required memory metadata: {Content}", redactedContent);
             return;
         }
 
@@ -368,7 +431,7 @@ public class SignalRActivityBridgeService : BackgroundService
             scope,
             relativePath,
             changeKind,
-            evt.Content);
+            redactedContent);
     }
 
     private static bool TryGetMemoryMetadata(IReadOnlyDictionary<string, object?> metadata, string key, out string value)

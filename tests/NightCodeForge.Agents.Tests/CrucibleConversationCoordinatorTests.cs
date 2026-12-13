@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Agents.Crucible;
@@ -49,7 +50,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
         ILlmGatewayService? gateway = null) =>
         new(
             repository,
-            transcripts ?? new SessionTranscriptService(),
+            transcripts ?? new SessionTranscriptService(SecretRedactor.CreatePatternOnly()),
             gateway ?? new Mock<ILlmGatewayService>().Object,
             NullLogger<CrucibleConversationCoordinator>.Instance);
 
@@ -152,7 +153,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
     public async Task Coordinator_SaveTranscript_WritesFileAndCompletesConversation()
     {
         var repository = new InMemoryTaskRepository();
-        var transcripts = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"));
+        var transcripts = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = CreateCoordinator(repository, transcripts);
         var context = StageContext(26, workspace: new Workspace { Id = 1, RepositoryPath = _tempDir });
         var state = await coordinator.BeginAsync(context, StandardHarnessIds.Crucible, CancellationToken.None);
@@ -348,7 +349,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
     public async Task SaveTranscript_MapsRunStatusToConversationStatus(AgentRunStatus run, StageExecutionStatus expected)
     {
         var repository = new InMemoryTaskRepository();
-        var coordinator = CreateCoordinator(repository, new SessionTranscriptService(Path.Combine(_tempDir, "t")));
+        var coordinator = CreateCoordinator(repository, new SessionTranscriptService(Path.Combine(_tempDir, "t"), SecretRedactor.CreatePatternOnly()));
         var context = StageContext(36, workspace: new Workspace { Id = 1, RepositoryPath = _tempDir });
         var state = await coordinator.BeginAsync(context, StandardHarnessIds.Crucible, CancellationToken.None);
 
@@ -361,7 +362,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
     public void Constructor_RejectsNullDependencies()
     {
         var repo = new InMemoryTaskRepository();
-        var transcripts = new SessionTranscriptService();
+        var transcripts = new SessionTranscriptService(SecretRedactor.CreatePatternOnly());
         var gateway = new Mock<ILlmGatewayService>().Object;
         var logger = NullLogger<CrucibleConversationCoordinator>.Instance;
 
@@ -442,7 +443,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
         var targetPath = Path.Combine(inMemDir, "transcript.md");
         var capture = new InMemoryConversationCapture(targetPath);
         var inMemCoordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(inMemDir),
+            new SessionTranscriptService(inMemDir, SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
         var context = StageContext(88, workspace: new Workspace { Id = 1, RepositoryPath = _tempDir });
 
@@ -494,7 +495,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
         // 2. Database CrucibleConversationCoordinator path
         var dbDir = Path.Combine(_tempDir, "db-transcripts");
         var repository = new InMemoryTaskRepository();
-        var dbCoordinator = CreateCoordinator(repository, new SessionTranscriptService(dbDir));
+        var dbCoordinator = CreateCoordinator(repository, new SessionTranscriptService(dbDir, SecretRedactor.CreatePatternOnly()));
         var dbState = await dbCoordinator.BeginAsync(context, StandardHarnessIds.Crucible, CancellationToken.None);
         dbState.Conversation.StartedAt = t0;
         dbState.GetTrackedTurnsSnapshot()[0].Timestamp = t0;
@@ -810,7 +811,7 @@ public class CrucibleConversationCoordinatorTests : IDisposable
 
         // Also verify InMemoryCrucibleConversationCoordinator synthetic priming stamps CallId metadata
         var inMemCoordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(Path.Combine(_tempDir, "inmem-prime")),
+            new SessionTranscriptService(Path.Combine(_tempDir, "inmem-prime"), SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
         var primedContext = StageContext(
             89,

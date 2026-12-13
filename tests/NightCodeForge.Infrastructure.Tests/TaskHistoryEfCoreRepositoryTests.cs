@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
@@ -34,7 +35,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task CreateWithBaselineAsync_CreatesTaskAndBaselineHistoryVersionOne()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -105,7 +106,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task UpdateWithHistoryAsync_IncrementsVersion_AndAppendsHistorySnapshot()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -170,7 +171,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task GetWorkspaceDependenciesAsync_ReturnsAllWorkspaceDependencies()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -208,7 +209,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task CreateWithBaselineAsync_PopulatesTaskDependenciesOnEntity()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -241,7 +242,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task UpdateWithHistoryAsync_WhenDependsOnNull_PreservesExistingDependenciesAndSetsOnEntity()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -281,7 +282,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task UpdateWithHistoryAsync_WhenDependsOnProvided_UpdatesDependenciesAndSetsOnEntity()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -321,7 +322,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task UpdateAsync_WhenTaskUpdatedConcurrentlyWithHistory_PreservesMaintainerFieldsAndUpdatesInMemoryTask()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -384,7 +385,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task UpdateWithHistoryAsync_PersistsCheckpointMutations_WhenLoadedAsNoTracking()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace
         {
@@ -424,7 +425,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
         await repo.UpdateWithHistoryAsync(loaded, null, AuditActors.User, "Stage retried", CancellationToken.None);
 
         using var verifyContext = new AppDbContext(_options);
-        var verifyRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var verifyRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var reloaded = await verifyRepo.GetByIdAsync(created.Id, CancellationToken.None);
         Assert.NotNull(reloaded);
         Assert.Single(reloaded.Checkpoints);
@@ -435,7 +436,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task DeleteAsync_WhenTaskHasDependentTasks_RemovesDependencyRowsAndDeletesTask()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace { Name = "DeleteWithDepsWs", RepositoryPath = "/tmp/ws" };
         context.Workspaces.Add(workspace);
@@ -475,7 +476,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     public async Task UpdateAsync_PreservesGitHubPullRequestAndExternalProvenanceFieldsAcrossConcurrentUpdates()
     {
         using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         var workspace = new Workspace { Name = "GitHubPrPersistenceWs", RepositoryPath = "/tmp/pr-ws" };
         context.Workspaces.Add(workspace);
@@ -528,7 +529,7 @@ public class TaskHistoryEfCoreRepositoryTests : IDisposable
     {
         var factory = new AppDbContextFactory(_options);
         await using var context = new AppDbContext(_options);
-        var repo = new EfCoreTaskRepository(factory);
+        var repo = new EfCoreTaskRepository(factory, SecretRedactor.CreatePatternOnly());
         var depStore = new EfCoreTaskDependencyStore(factory);
 
         var workspace = new Workspace { Name = "SchedulingStateWs", RepositoryPath = "/tmp/sched-ws" };

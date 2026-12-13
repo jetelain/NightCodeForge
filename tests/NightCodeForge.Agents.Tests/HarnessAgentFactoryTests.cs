@@ -11,6 +11,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Agents.Tests;
 
@@ -313,7 +314,7 @@ public class HarnessAgentFactoryTests
             new Mock<IOperationsControlService>().Object,
             TimeProvider.System,
             Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),
-            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(),
+            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance,
             new OpenAiChatClientDependencies(
                 cache,
@@ -437,7 +438,7 @@ public class HarnessAgentFactoryTests
             new Mock<IOperationsControlService>().Object,
             TimeProvider.System,
             Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),
-            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(),
+            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance,
             new OpenAiChatClientDependencies(
                 cache,
@@ -498,7 +499,7 @@ public class HarnessAgentFactoryTests
             new Mock<IOperationsControlService>().Object,
             TimeProvider.System,
             Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),
-            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(),
+            new NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance,
             new OpenAiChatClientDependencies(
                 cache,

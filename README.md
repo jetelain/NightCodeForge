@@ -43,13 +43,14 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 * **Ideation Chat — Project Manager / Architect:** Explore your codebase interactively, refine specs, and propose structured tasks with DAG dependencies.
 * **[NightCode Assay](https://github.com/jetelain/NightCodeAssay) — Test Scribe *(Companion App)*:** Exploratory testing companion that discovers your active LLM configuration and hands off structured test reports and bug tasks directly into NightCodeForge.
 * **Crucible & Antigravity — The Developers:** **Crucible** (native C# harness built on `Microsoft.Extensions.AI`) and **Antigravity** (`agy acp`) implement features, run builds/tests, and apply code review fixes.
-* **NightWatch — Retrospective & Reliability *(Planned `v0.2`)*:** Autonomous monitoring, in-flight environment recovery, and idle-GPU deep transcript/workspace analysis to propose self-improvement tasks (`12.34A/B/C`, `12.35B`).
+* **NightWatch — Retrospective & Reliability *(Planned `v0.3+`)*:** Autonomous monitoring, in-flight environment recovery, and idle-GPU deep transcript/workspace analysis to propose self-improvement tasks (`12.34A/B/C`, `12.35B`).
 
 ### 5. Security & Guardrails
 * **Container Isolation (Available Now):** Agents run in `ContainerSandbox` (Docker/Podman on ext4) with explicit, declarative mount tables—no unrestricted access to your host filesystem. Untrusted external issue triage runs under `RestrictedReadOnly` (`:ro` mount, `--network none`, `--read-only`, `--cap-drop=ALL`).
 * **OS Keyring Secret Storage (Available Now):** API keys and GitHub tokens are stored in your OS keyring via `Pmad.KeySharp`.
+* **DevSkim & DiffGuard Security Gates (Available Now):** Diff-scoped static SAST scanning (`DevSkim`, `12.7`) and AI-assisted diff security guardrails (`Pmad.DiffGuard`, `12.7C`) detect risky agent changes and downgrade auto-merge to manual review in the Review Room and Inspector.
+* **Transcript & Stream Secret Redaction (Available Now):** Centralized `ISecretRedactor` sanitizes active API keys, GitHub PATs, Bearer/JWT tokens, `.env` secrets, and connection-string passwords across SignalR/Blazor streams, SQLite `ConversationTurns`, `docs/transcripts/*.md`, bash spill files, and exported Handoff bundles.
 * **Strict Network Egress Filtering *(Planned `v0.2`)*:** Envoy egress proxy sidecar + `iptables` redirection for strict domain-level allowlisting (`12.21A/B`).
-* **DevSkim & DiffGuard Integration *(Planned `v0.2`)*:** Static SAST scanning (`DevSkim`, `12.7`) and AI-assisted diff security guardrails (`Pmad.DiffGuard`, `12.28A/B`) to detect rogue agent behavior or unsafe changes and downgrade auto-merge to manual review.
 * **Secure Web UI Access *(Planned `v0.2`)*:** User authentication and session protection for the Blazor Web UI and SignalR hubs (`12.43`) when accessed over LAN or Tailscale Serve.
 
 > [!IMPORTANT]
@@ -65,10 +66,22 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 * 📎 **Attachments & Multimodal Vision:** Attach specs, logs, or screenshots to tasks; agents can inspect images directly in-loop.
 * 📱 **Mobile-Ready PWA & Tailscale Serve:** Monitor progress, answer Inbox questions, and review diffs from your phone or tablet.
 * ⏱️ **Telemetry, Transcripts & Cost Tracking:** Live SignalR terminal streaming, turn-by-turn markdown transcripts (`docs/transcripts/`), token metrics, and estimated cost tracking.
+* 🖥️ **Shipped `v0.1.0` Web UI Surfaces:**
+  * `/handoff` — Cross-machine `.ncf-handoff` bundle export/import, Taildrop transfer, and atomic Standby/Active instance handover.
+  * `/diagnostics/shell` — Container & environment inspection, Environment Doctor checks, container recreation, and dual-pipeline diagnostic shell.
+  * `/files` — Git branch repository file browser with syntax highlighting and task cross-links.
+  * `/memory` — Two-tier Agent Memory Explorer for repository and workspace-local Markdown memory files.
 
 ---
 
-## 🚀 Repository Onboarding: `ncf` CLI (`dotnet tool`)
+## 🚀 Quickstart: Native AOT Installer (OOBE) & `ncf` CLI
+
+### Option A: Native AOT Desktop Installer & OOBE Wizard (Recommended)
+1. Download or build the Native AOT **`NightCodeForge.Installer`** binary (`src/NightCodeForge.Installer`) for Windows or Linux (runs in pure software rendering with zero GPU VRAM overhead).
+2. Follow the **OOBE Setup Wizard** to check prerequisites (Git, Docker/WSL2, .NET SDK, `ncf` CLI), configure your LLM provider (**Ollama / OllamaRouter** with hardware micro-benchmarking, or **OpenAI-compatible** cloud/local endpoints), and install the **`NightCodeForge.Launcher`** host supervisor.
+3. Re-open the **Maintenance Hub** anytime to run **Forge Doctor** diagnostics, upgrade components, or manage your installation.
+
+### Option B: Build from Source & Repository Onboarding (`ncf` CLI)
 
 Preparing an existing repository (.NET, Node.js, Python, Rust, Go) takes seconds with the `ncf` CLI:
 
@@ -111,7 +124,7 @@ flowchart TD
         PM["👤 You (Product Manager)"]
         Ideation["💡 Ideation Chat (PM / Architect)"]
         Assay["🧪 NightCode Assay (Test Scribe)"]
-        NightWatch["🦉 NightWatch (v0.2 Retrospective)"]
+        NightWatch["🦉 NightWatch (v0.3+ Retrospective)"]
     end
 
     subgraph Core ["Orchestration Engine"]
@@ -170,9 +183,11 @@ flowchart TD
 
 * 📐 **Forge System Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 * 🔥 **Crucible Harness Specification:** [docs/CRUCIBLE.md](docs/CRUCIBLE.md)
+* 🧠 **Crucible Context Compaction:** [docs/CRUCIBLE_CONTEXT_COMPACTION.md](docs/CRUCIBLE_CONTEXT_COMPACTION.md)
+* 🤝 **ACP Harness Specification:** [docs/ACP.md](docs/ACP.md)
 * 🗺️ **Implementation Roadmap:** [docs/PLAN.md](docs/PLAN.md)
+* 🛡️ **Fixes & Resiliency Roadmap:** [docs/fixes/README.md](docs/fixes/README.md)
 * 🚀 **Features & `v0.2` Backlog:** [docs/features/README.md](docs/features/README.md)
-* ⚡ **Local LLM Optimizations:** [docs/LOCAL_LLM_OPTIMIZATIONS.md](docs/LOCAL_LLM_OPTIMIZATIONS.md)
 
 ---
 

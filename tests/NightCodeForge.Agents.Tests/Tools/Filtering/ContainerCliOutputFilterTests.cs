@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using NightCodeForge.Core.Security;
 using System.Text;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -121,6 +122,7 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
             _resolver,
             _executor,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         // Warm container start & verify dotnet SDK availability inside the container

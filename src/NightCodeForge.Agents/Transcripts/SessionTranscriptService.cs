@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Agents.Transcripts;
 
@@ -51,16 +53,19 @@ public class SessionTranscriptService : ISessionTranscriptService
     public const int MaxEntryChars = 65536;
 
     private readonly string _transcriptsDirectory;
+    private readonly ISecretRedactor _secretRedactor;
 
-    public SessionTranscriptService()
-        : this(Path.Combine(Directory.GetCurrentDirectory(), "docs", "transcripts"))
+    [ActivatorUtilitiesConstructor]
+    public SessionTranscriptService(ISecretRedactor secretRedactor)
+        : this(Path.Combine(Directory.GetCurrentDirectory(), "docs", "transcripts"), secretRedactor)
     {
     }
 
-    public SessionTranscriptService(string transcriptsDirectory)
+    public SessionTranscriptService(string transcriptsDirectory, ISecretRedactor secretRedactor)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(transcriptsDirectory);
         _transcriptsDirectory = transcriptsDirectory;
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
     }
 
     public async Task<string> SaveTranscriptAsync(
@@ -175,7 +180,7 @@ public class SessionTranscriptService : ISessionTranscriptService
             {
                 sb.AppendLine("**System prompt**");
                 sb.AppendLine("````");
-                sb.AppendLine(TruncateContent(metadata.SystemPrompt));
+                sb.AppendLine(TruncateContent(_secretRedactor.Redact(metadata.SystemPrompt)));
                 sb.AppendLine("````");
                 sb.AppendLine();
             }
@@ -184,7 +189,7 @@ public class SessionTranscriptService : ISessionTranscriptService
         if (!string.IsNullOrWhiteSpace(metadata.MafConfiguration))
         {
             sb.AppendLine("### MAF Pipeline Configuration");
-            sb.AppendLine(metadata.MafConfiguration);
+            sb.AppendLine(_secretRedactor.Redact(metadata.MafConfiguration));
             sb.AppendLine();
         }
 
@@ -204,6 +209,10 @@ public class SessionTranscriptService : ISessionTranscriptService
                 _ => entry.Role.ToUpperInvariant()
             };
 
+            var redactedContent = _secretRedactor.Redact(entry.Content);
+            var redactedArguments = SecretRedactor.RedactJson(_secretRedactor, entry.ToolArguments);
+            var redactedResult = SecretRedactor.RedactJson(_secretRedactor, entry.ToolResult);
+
             sb.AppendLine($"### {FormatOffset(entry.Timestamp - origin)} {roleIcon}");
             bool isToolOutputEntry = entry.Role.Equals("TOOL_RESULT", StringComparison.OrdinalIgnoreCase)
                 || entry.Role.Equals("TOOL_ERROR", StringComparison.OrdinalIgnoreCase);
@@ -213,32 +222,32 @@ public class SessionTranscriptService : ISessionTranscriptService
                 {
                     sb.AppendLine($"**Tool:** `{entry.ToolName}`");
                 }
-                if (!string.IsNullOrEmpty(entry.Content))
+                if (!string.IsNullOrEmpty(redactedContent))
                 {
                     sb.AppendLine("````");
-                    sb.AppendLine(TruncateContent(entry.Content));
+                    sb.AppendLine(TruncateContent(redactedContent));
                     sb.AppendLine("````");
                 }
             }
-            else if (!string.IsNullOrEmpty(entry.Content))
+            else if (!string.IsNullOrEmpty(redactedContent))
             {
-                sb.AppendLine(TruncateContent(entry.Content));
+                sb.AppendLine(TruncateContent(redactedContent));
             }
             if (!string.IsNullOrEmpty(entry.ToolName))
             {
                 sb.AppendLine($"**Tool Invocation:** `{entry.ToolName}`");
-                if (!string.IsNullOrEmpty(entry.ToolArguments))
+                if (!string.IsNullOrEmpty(redactedArguments))
                 {
                     sb.AppendLine("````json");
-                    sb.AppendLine(TruncateContent(entry.ToolArguments));
+                    sb.AppendLine(TruncateContent(redactedArguments));
                     sb.AppendLine("````");
                 }
             }
-            if (!string.IsNullOrEmpty(entry.ToolResult))
+            if (!string.IsNullOrEmpty(redactedResult))
             {
                 sb.AppendLine("**Tool Output:**");
                 sb.AppendLine("````");
-                sb.AppendLine(TruncateContent(entry.ToolResult));
+                sb.AppendLine(TruncateContent(redactedResult));
                 sb.AppendLine("````");
             }
             sb.AppendLine();
@@ -249,7 +258,8 @@ public class SessionTranscriptService : ISessionTranscriptService
             AppendModelCalls(sb, metadata.ModelCalls, origin);
         }
 
-        await File.WriteAllTextAsync(filePath, sb.ToString().Replace("\r\n", "\n"), cancellationToken);
+        var markdown = _secretRedactor.Redact(sb.ToString()).Replace("\r\n", "\n");
+        await File.WriteAllTextAsync(filePath, markdown, cancellationToken);
         return filePath;
     }
 
@@ -257,7 +267,7 @@ public class SessionTranscriptService : ISessionTranscriptService
     /// Renders every request sent to the model (what the agent framework actually assembled): options, instructions,
     /// tool declarations and the messages added or rewritten since the previous call. Unchanged parts are summarized.
     /// </summary>
-    private static void AppendModelCalls(StringBuilder sb, IReadOnlyList<ModelCallSnapshot> calls, DateTime origin)
+    private void AppendModelCalls(StringBuilder sb, IReadOnlyList<ModelCallSnapshot> calls, DateTime origin)
     {
         sb.AppendLine("### Model calls (requests as sent to the model)");
         sb.AppendLine();
@@ -288,7 +298,7 @@ public class SessionTranscriptService : ISessionTranscriptService
             {
                 sb.AppendLine("**Options**");
                 sb.AppendLine("````");
-                sb.AppendLine(TruncateContent(call.OptionsSummary));
+                sb.AppendLine(TruncateContent(_secretRedactor.Redact(call.OptionsSummary)));
                 sb.AppendLine("````");
                 sb.AppendLine();
             }
@@ -303,7 +313,7 @@ public class SessionTranscriptService : ISessionTranscriptService
                 else
                 {
                     sb.AppendLine("````");
-                    sb.AppendLine(TruncateContent(call.Instructions));
+                    sb.AppendLine(TruncateContent(_secretRedactor.Redact(call.Instructions)));
                     sb.AppendLine("````");
                 }
                 sb.AppendLine();
@@ -321,11 +331,11 @@ public class SessionTranscriptService : ISessionTranscriptService
                     : $"**Tools (changed, {call.ToolCount})**");
                 foreach (var tool in call.Tools ?? Array.Empty<ToolSchemaSnapshot>())
                 {
-                    sb.AppendLine($"- `{tool.Name}` — {tool.Description}");
+                    sb.AppendLine($"- `{tool.Name}` — {_secretRedactor.Redact(tool.Description)}");
                     if (!string.IsNullOrEmpty(tool.JsonSchema))
                     {
                         sb.AppendLine("````json");
-                        sb.AppendLine(TruncateContent(tool.JsonSchema));
+                        sb.AppendLine(TruncateContent(SecretRedactor.RedactJson(_secretRedactor, tool.JsonSchema)));
                         sb.AppendLine("````");
                     }
                 }
@@ -341,7 +351,7 @@ public class SessionTranscriptService : ISessionTranscriptService
             {
                 sb.AppendLine($"**{message.Role}**");
                 sb.AppendLine("````");
-                sb.AppendLine(TruncateContent(message.Text));
+                sb.AppendLine(TruncateContent(_secretRedactor.Redact(message.Text)));
                 sb.AppendLine("````");
                 sb.AppendLine();
             }

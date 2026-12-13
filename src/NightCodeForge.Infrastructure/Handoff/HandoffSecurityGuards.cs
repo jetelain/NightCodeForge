@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Memory;
@@ -40,6 +42,43 @@ public static partial class HandoffSecurityGuards
         ".key",
         ".kdbx"
     };
+
+    private static readonly HashSet<string> ExcludedBinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".db",
+        ".db-wal",
+        ".db-shm",
+        ".bundle",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".ico",
+        ".pdf",
+        ".zip",
+        ".gz",
+        ".tar",
+        ".7z",
+        ".exe",
+        ".dll",
+        ".so",
+        ".dylib",
+        ".pdb",
+        ".bin",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".otf",
+        ".mp3",
+        ".mp4",
+        ".wav"
+    };
+
+    private static readonly UTF8Encoding StrictUtf8NoBom = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding StrictUtf8WithBom = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+    private const int BinaryHeaderProbeBytes = 8192;
 
     private static readonly HashSet<string> SensitiveQueryParamNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -289,6 +328,294 @@ public static partial class HandoffSecurityGuards
             useAsync: true);
         var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexStringLower(hash);
+    }
+
+    public static bool IsExcludedFromTextSecretScan(string archiveRelativePath)
+    {
+        if (string.IsNullOrWhiteSpace(archiveRelativePath))
+        {
+            return true;
+        }
+
+        var ext = Path.GetExtension(archiveRelativePath.Trim());
+        return !string.IsNullOrEmpty(ext) && ExcludedBinaryExtensions.Contains(ext);
+    }
+
+    /// <summary>
+    /// Scans and redacts staged UTF-8 text artifacts (transcripts, dirty patches, untracked files, memory, etc.)
+    /// in place prior to manifest SHA-256 digest calculation, skipping binary files (<c>*.db</c>, <c>*.bundle</c>, images, archives).
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> SanitizeStagedTextArtifactsAsync(
+        string stagingRoot,
+        IEnumerable<string> archiveRelativePaths,
+        ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stagingRoot);
+        ArgumentNullException.ThrowIfNull(archiveRelativePaths);
+        ArgumentNullException.ThrowIfNull(secretRedactor);
+
+        var redactedPaths = new List<string>();
+        foreach (var relPath in archiveRelativePaths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsExcludedFromTextSecretScan(relPath))
+            {
+                continue;
+            }
+
+            var fullPath = ResolveSafeExtractionPath(stagingRoot, relPath);
+            if (!File.Exists(fullPath))
+            {
+                continue;
+            }
+
+            var rawBytes = await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            if (rawBytes.Length == 0)
+            {
+                continue;
+            }
+
+            var probeLen = Math.Min(rawBytes.Length, BinaryHeaderProbeBytes);
+            if (rawBytes.AsSpan(0, probeLen).IndexOf((byte)0) >= 0)
+            {
+                continue;
+            }
+
+            var hasUtf8Bom = rawBytes.Length >= 3 &&
+                rawBytes[0] == 0xEF &&
+                rawBytes[1] == 0xBB &&
+                rawBytes[2] == 0xBF;
+            var textBytes = hasUtf8Bom ? rawBytes.AsSpan(3) : rawBytes.AsSpan();
+
+            string decoded;
+            try
+            {
+                decoded = StrictUtf8NoBom.GetString(textBytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                // Binary or non-UTF-8 file: skip text redaction safely.
+                continue;
+            }
+
+            var redacted = relPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? SecretRedactor.RedactJson(secretRedactor, decoded)
+                : secretRedactor.Redact(decoded);
+            if (!string.Equals(redacted, decoded, StringComparison.Ordinal))
+            {
+                var writeEncoding = hasUtf8Bom ? StrictUtf8WithBom : StrictUtf8NoBom;
+                await File.WriteAllTextAsync(fullPath, redacted, writeEncoding, cancellationToken).ConfigureAwait(false);
+                redactedPaths.Add(relPath);
+            }
+        }
+
+        return redactedPaths;
+    }
+
+    /// <summary>
+    /// Sanitizes persisted agent text columns in a staged SQLite snapshot (<c>db/nightcodeforge.db</c>)
+    /// before manifest hashing and bundling.
+    /// </summary>
+    public static async Task<int> SanitizeStagedDatabaseAsync(
+        string sqliteDbPath,
+        ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sqliteDbPath);
+        ArgumentNullException.ThrowIfNull(secretRedactor);
+
+        if (!File.Exists(sqliteDbPath))
+        {
+            return 0;
+        }
+
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = sqliteDbPath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false
+        };
+
+        int updatedRows = 0;
+        try
+        {
+            await using var conn = new SqliteConnection(builder.ConnectionString);
+            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            var existingTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using (var tablesCmd = conn.CreateCommand())
+            {
+                tablesCmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table';";
+                await using var tableReader = await tablesCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await tableReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (!tableReader.IsDBNull(0))
+                    {
+                        existingTables.Add(tableReader.GetString(0));
+                    }
+                }
+            }
+
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "ConversationTurns", "Id",
+                [
+                    new("Content", IsJson: false),
+                    new("ThinkingTrace", IsJson: false),
+                    new("ToolArguments", IsJson: true),
+                    new("ToolResult", IsJson: true),
+                    new("MetadataJson", IsJson: true)
+                ],
+                cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "Conversations", "Id",
+                [new("Summary", IsJson: false)],
+                cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "ExecutionLogs", "Id",
+                [
+                    new("Message", IsJson: false),
+                    new("PayloadJson", IsJson: true)
+                ],
+                cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "StageCheckpoints", "Id",
+                [new("SerializedMemory", IsJson: true)],
+                cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "StageExecutionRecords", "Id",
+                [new("OutputDataJson", IsJson: true)],
+                cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "Tasks", "Id",
+                [new("PipelineDataJson", IsJson: true)],
+                cancellationToken).ConfigureAwait(false);
+
+            updatedRows += await SanitizeTableColumnsAsync(
+                conn, tx, existingTables, secretRedactor,
+                "Questions", "Id",
+                [
+                    new("Prompt", IsJson: false),
+                    new("Rationale", IsJson: false),
+                    new("OptionsJson", IsJson: true),
+                    new("Answer", IsJson: false)
+                ],
+                cancellationToken).ConfigureAwait(false);
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+            if (updatedRows > 0)
+            {
+                await using var vacuumCmd = conn.CreateCommand();
+                vacuumCmd.CommandText = "VACUUM;";
+                await vacuumCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+
+        return updatedRows;
+    }
+
+    private readonly record struct SanitizedColumn(string Name, bool IsJson);
+
+    private static async Task<int> SanitizeTableColumnsAsync(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        HashSet<string> existingTables,
+        ISecretRedactor secretRedactor,
+        string tableName,
+        string keyColumn,
+        SanitizedColumn[] columns,
+        CancellationToken cancellationToken)
+    {
+        if (!existingTables.Contains(tableName))
+        {
+            return 0;
+        }
+
+        var updates = new List<(long Id, string?[] Values)>();
+        var selectCols = string.Join(", ", columns.Select(c => c.Name));
+        await using (var selectCmd = conn.CreateCommand())
+        {
+            selectCmd.Transaction = tx;
+            selectCmd.CommandText = $"SELECT {keyColumn}, {selectCols} FROM {tableName};";
+            await using var reader = await selectCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var id = reader.GetInt64(0);
+                var rowValues = new string?[columns.Length];
+                var changed = false;
+
+                for (int i = 0; i < columns.Length; i++)
+                {
+                    if (reader.IsDBNull(i + 1))
+                    {
+                        rowValues[i] = null;
+                        continue;
+                    }
+
+                    var raw = reader.GetString(i + 1);
+                    var redacted = columns[i].IsJson
+                        ? SecretRedactor.RedactJson(secretRedactor, raw)
+                        : secretRedactor.Redact(raw);
+                    rowValues[i] = redacted;
+                    if (!string.Equals(redacted, raw, StringComparison.Ordinal))
+                    {
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    updates.Add((id, rowValues));
+                }
+            }
+        }
+
+        if (updates.Count == 0)
+        {
+            return 0;
+        }
+
+        var setClause = string.Join(", ", columns.Select((col, idx) => $"{col.Name} = @p{idx}"));
+        await using var updateCmd = conn.CreateCommand();
+        updateCmd.Transaction = tx;
+        updateCmd.CommandText = $"UPDATE {tableName} SET {setClause} WHERE {keyColumn} = @id;";
+
+        var colParams = new SqliteParameter[columns.Length];
+        for (int i = 0; i < columns.Length; i++)
+        {
+            colParams[i] = updateCmd.Parameters.Add($"@p{i}", SqliteType.Text);
+        }
+        var idParam = updateCmd.Parameters.Add("@id", SqliteType.Integer);
+
+        foreach (var (id, values) in updates)
+        {
+            idParam.Value = id;
+            for (int i = 0; i < colParams.Length; i++)
+            {
+                colParams[i].Value = (object?)values[i] ?? DBNull.Value;
+            }
+            await updateCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return updates.Count;
     }
 
     public static string ComputeSha256Hex(ReadOnlySpan<byte> bytes) =>

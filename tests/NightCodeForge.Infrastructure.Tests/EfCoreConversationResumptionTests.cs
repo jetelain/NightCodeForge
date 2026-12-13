@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
@@ -47,7 +48,7 @@ public class EfCoreConversationResumptionTests : IDisposable
         context.Tasks.Add(task);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         // Run 1: Completed
         var conv1 = await repo.StartConversationAsync(task.Id, "task-review", WorkflowStageKind.Agentic, 1);
@@ -85,7 +86,7 @@ public class EfCoreConversationResumptionTests : IDisposable
         context.Tasks.Add(task);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var conv = await repo.StartConversationAsync(task.Id, "task-review", WorkflowStageKind.Agentic, 1);
         await repo.CompleteConversationAsync(conv.Id, StageExecutionStatus.WaitingForHuman, summary: "Waiting");
 
@@ -104,7 +105,7 @@ public class EfCoreConversationResumptionTests : IDisposable
     public async Task ResumeConversationAsync_WhenNotFound_ThrowsKeyNotFoundException()
     {
         using var context = await CreateContextAsync();
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() => repo.ResumeConversationAsync(99999));
     }
@@ -121,7 +122,7 @@ public class EfCoreConversationResumptionTests : IDisposable
         context.Tasks.Add(task);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         // Case 1: Complete with WaitingForHuman -> CompletedAt is null
         var conv1 = await repo.StartConversationAsync(task.Id, "task-review", WorkflowStageKind.Agentic, 1);
@@ -186,7 +187,7 @@ public class EfCoreConversationResumptionTests : IDisposable
         context.Tasks.Add(task);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var conv = await repo.StartConversationAsync(task.Id, "implementation", WorkflowStageKind.Agentic, 1);
         await repo.AddConversationTurnAsync(conv.Id, StageTurnRole.User, content: "Implement feature");
         await repo.AddConversationTurnAsync(conv.Id, StageTurnRole.Tool, toolName: "read", toolArguments: "{\"path\":\"a.cs\"}", metadataJson: "{\"CallId\":\"call_1\"}");
@@ -226,7 +227,7 @@ public class EfCoreConversationResumptionTests : IDisposable
         context.Tasks.Add(task);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var conv = await repo.StartConversationAsync(task.Id, "implementation", WorkflowStageKind.Agentic, 1);
 
         var delta1 = new SessionUsageDelta(

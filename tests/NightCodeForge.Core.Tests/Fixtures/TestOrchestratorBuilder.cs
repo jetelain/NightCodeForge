@@ -8,6 +8,7 @@ using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
@@ -105,7 +106,7 @@ public class TestOrchestratorBuilder
     }
 
     public IWorkspacePathResolver PathResolver { get; set; } = CreateDefaultPathResolver();
-    public IAgentActivityStreamer Streamer { get; set; } = new InMemoryAgentActivityStreamer();
+    public IAgentActivityStreamer Streamer { get; set; } = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
     public ITaskCancellationManager CancellationManager { get; set; } = new TaskCancellationManager(NullLogger<TaskCancellationManager>.Instance);
     public IConflictResolutionVerifier ConflictResolutionVerifier { get; set; } = new Mock<IConflictResolutionVerifier>().Object;
     public IOperationsControlService OperationsControlService { get; set; } = CreateDefaultOperationsControlService();

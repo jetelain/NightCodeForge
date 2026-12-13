@@ -19,6 +19,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 
@@ -43,8 +44,9 @@ public class TestCrucibleHarnessBuilder
     public IWorkspaceSymbolService SymbolService { get; set; } = new Mock<IWorkspaceSymbolService>().Object;
     public IWorkspaceSkillsServiceFactory SkillsServiceFactory { get; set; } = new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance);
     public AgentsMdService AgentsMdService { get; set; } = new();
-    public IAgentActivityStreamer ActivityStreamer { get; set; } = new InMemoryAgentActivityStreamer();
-    public SessionTranscriptService TranscriptService { get; set; } = new();
+    public ISecretRedactor SecretRedactor { get; set; } = Core.Security.SecretRedactor.CreatePatternOnly();
+    public IAgentActivityStreamer ActivityStreamer { get; set; } = new InMemoryAgentActivityStreamer(Core.Security.SecretRedactor.CreatePatternOnly());
+    public SessionTranscriptService TranscriptService { get; set; } = new(Core.Security.SecretRedactor.CreatePatternOnly());
     public IGlobalOptimizationSettingsService GlobalOptimizationSettings { get; set; } = new Mock<IGlobalOptimizationSettingsService>().Object;
     public ITaskRepository TaskRepository { get; set; } = new InMemoryTaskRepository();
     public ITaskCancellationManager CancellationManager { get; set; } = new NightCodeForge.Core.Concurrency.TaskCancellationManager(NullLogger<NightCodeForge.Core.Concurrency.TaskCancellationManager>.Instance);
@@ -100,7 +102,8 @@ public class TestCrucibleHarnessBuilder
             SkillsServiceFactory,
             McpManager,
             BacklogContext,
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor);
 
         var workspaceContext = new AgentWorkspaceContextService(
             PathResolver,

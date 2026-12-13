@@ -14,6 +14,7 @@ using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 
 public class TestAcpHarnessBuilder
@@ -24,8 +25,9 @@ public class TestAcpHarnessBuilder
     public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService();
     public IEditorConfigFileApplier EditorConfigFileApplier { get; set; } = new EditorConfigFileApplier();
     public AgentsMdService AgentsMdService { get; set; } = new();
-    public IAgentActivityStreamer ActivityStreamer { get; set; } = new InMemoryAgentActivityStreamer();
-    public SessionTranscriptService TranscriptService { get; set; } = new();
+    public ISecretRedactor SecretRedactor { get; set; } = Core.Security.SecretRedactor.CreatePatternOnly();
+    public IAgentActivityStreamer ActivityStreamer { get; set; } = new InMemoryAgentActivityStreamer(Core.Security.SecretRedactor.CreatePatternOnly());
+    public SessionTranscriptService TranscriptService { get; set; } = new(Core.Security.SecretRedactor.CreatePatternOnly());
     public ITaskRepository TaskRepository { get; set; } = new InMemoryTaskRepository();
     public IWorkspacePathResolver PathResolver { get; set; } = new Mock<IWorkspacePathResolver>().Object;
     public IProcessRunner ProcessRunner { get; set; } = new Mock<IProcessRunner>().Object;
@@ -53,6 +55,7 @@ public class TestAcpHarnessBuilder
             ActivityStreamer,
             TranscriptService,
             TaskRepository,
+            SecretRedactor,
             NullLogger<HarnessActivityRecorder>.Instance);
         return new AcpAgentHarness(
             Options,

@@ -8,6 +8,7 @@ using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using Pmad.AI.Tools;
 
 namespace NightCodeForge.Agents.Tools;
@@ -137,6 +138,7 @@ public sealed class CanonicalToolsetFactory : ICanonicalToolsetFactory
     private readonly IMcpClientManager _mcpManager;
     private readonly IBacklogPlanningContext _backlogContext;
     private readonly NightCodeForge.Core.Workflow.Filtering.ICliOutputFilterRegistry _cliFilterRegistry;
+    private readonly ISecretRedactor _secretRedactor;
 
     public CanonicalToolsetFactory(
         IWorkspacePathResolver pathResolver,
@@ -147,7 +149,8 @@ public sealed class CanonicalToolsetFactory : ICanonicalToolsetFactory
         IWorkspaceSkillsServiceFactory skillsServiceFactory,
         IMcpClientManager mcpManager,
         IBacklogPlanningContext backlogContext,
-        NightCodeForge.Core.Workflow.Filtering.ICliOutputFilterRegistry cliFilterRegistry)
+        NightCodeForge.Core.Workflow.Filtering.ICliOutputFilterRegistry cliFilterRegistry,
+        ISecretRedactor secretRedactor)
     {
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
@@ -158,6 +161,7 @@ public sealed class CanonicalToolsetFactory : ICanonicalToolsetFactory
         _mcpManager = mcpManager ?? throw new ArgumentNullException(nameof(mcpManager));
         _backlogContext = backlogContext ?? throw new ArgumentNullException(nameof(backlogContext));
         _cliFilterRegistry = cliFilterRegistry ?? throw new ArgumentNullException(nameof(cliFilterRegistry));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
     }
 
     public async Task<CanonicalToolsetSession> CreateAsync(CanonicalToolsetRequest request, CancellationToken cancellationToken)
@@ -202,6 +206,7 @@ public sealed class CanonicalToolsetFactory : ICanonicalToolsetFactory
             _webSearchService,
             skillsService,
             _cliFilterRegistry,
+            _secretRedactor,
             _backlogContext.CanonicalToolsLogger);
 
         var scopeFactory = _backlogContext.ScopeFactory;

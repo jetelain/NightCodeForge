@@ -20,6 +20,7 @@ using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow.Filtering;
@@ -39,8 +40,9 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
     public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService();
     public IEditorConfigFileApplier EditorConfigFileApplier { get; set; } = new EditorConfigFileApplier();
     public AgentsMdService AgentsMdService { get; set; } = new();
-    public IAgentActivityStreamer ActivityStreamer { get; set; } = new InMemoryAgentActivityStreamer();
-    public SessionTranscriptService TranscriptService { get; set; } = new();
+    public ISecretRedactor SecretRedactor { get; set; } = Core.Security.SecretRedactor.CreatePatternOnly();
+    public IAgentActivityStreamer ActivityStreamer { get; set; } = new InMemoryAgentActivityStreamer(Core.Security.SecretRedactor.CreatePatternOnly());
+    public SessionTranscriptService TranscriptService { get; set; } = new(Core.Security.SecretRedactor.CreatePatternOnly());
     public IGlobalOptimizationSettingsService GlobalOptimizationSettings { get; set; } = new Mock<IGlobalOptimizationSettingsService>().Object;
     public IWorkspaceSkillsServiceFactory SkillsServiceFactory { get; set; } = new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance);
     public IWorkspaceRepository WorkspaceRepository { get; set; } = new InMemoryWorkspaceRepository();
@@ -149,6 +151,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
         services.AddSingleton(BackgroundTaskRunner);
         services.AddSingleton(PreloadService);
         services.AddSingleton(TimeProvider);
+        services.AddSingleton(SecretRedactor);
         services.AddSingleton<NightCodeForge.Agents.Memory.IAgentMemoryTurnTracker>(MemoryTracker);
         services.AddSingleton(RoutingOverrideProvider);
         services.AddSingleton<ICliOutputFilterRegistry>(CliOutputFilterRegistry.Default);
@@ -233,7 +236,8 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
                 sp.GetRequiredService<IWorkspaceSkillsServiceFactory>(),
                 sp.GetRequiredService<IMcpClientManager>(),
                 sp.GetRequiredService<IBacklogPlanningContext>(),
-                sp.GetRequiredService<ICliOutputFilterRegistry>()));
+                sp.GetRequiredService<ICliOutputFilterRegistry>(),
+                sp.GetRequiredService<ISecretRedactor>()));
         }
 
         if (WorkspaceContextService != null)

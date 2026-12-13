@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
@@ -103,7 +104,7 @@ public class AppDbContextTests : IDisposable
         context.Workspaces.Add(ws);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var depStore = new EfCoreTaskDependencyStore(new AppDbContextFactory(_options));
 
         var task1 = new ForgeTask
@@ -456,7 +457,7 @@ public class AppDbContextTests : IDisposable
         context.ChangeTracker.Clear();
 
         var workspaceRepo = new EfCoreWorkspaceRepository(new AppDbContextFactory(_options));
-        var taskRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var taskRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         // 1. Track the workspace in the context
         var trackedWorkspaces = await workspaceRepo.GetAllAsync();
@@ -505,7 +506,7 @@ public class AppDbContextTests : IDisposable
 
         context.ChangeTracker.Clear();
 
-        var taskRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var taskRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var loaded = await taskRepo.GetByIdAsync(task.Id);
 
         Assert.NotNull(loaded);
@@ -807,7 +808,7 @@ public class AppDbContextTests : IDisposable
         context.Workspaces.Add(ws);
         await context.SaveChangesAsync();
 
-        var taskRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var taskRepo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         // 1. Initially no ideation conversation
         var initialActive = await taskRepo.GetActiveIdeationConversationAsync(ws.Id);
@@ -983,7 +984,7 @@ public class AppDbContextTests : IDisposable
         await context.SaveChangesAsync();
 
         // 4. Query using EfCoreTaskRepository
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         var loaded = await repo.GetByIdAsync(task.Id);
 
         // 5. Verify entire graph is fully and correctly hydrated
@@ -1026,7 +1027,7 @@ public class AppDbContextTests : IDisposable
             context.Workspaces.Add(ws);
             await context.SaveChangesAsync();
 
-            var repo = new EfCoreTaskRepository(new AppDbContextFactory(options));
+            var repo = new EfCoreTaskRepository(new AppDbContextFactory(options), SecretRedactor.CreatePatternOnly());
             var task = await repo.CreateAsync(new ForgeTask
             {
                 WorkspaceId = ws.Id,
@@ -1092,7 +1093,7 @@ public class AppDbContextTests : IDisposable
             context.Workspaces.Add(ws);
             await context.SaveChangesAsync();
 
-            var repo = new EfCoreTaskRepository(new AppDbContextFactory(options));
+            var repo = new EfCoreTaskRepository(new AppDbContextFactory(options), SecretRedactor.CreatePatternOnly());
             var task = await repo.CreateAsync(new ForgeTask
             {
                 WorkspaceId = ws.Id,
@@ -1120,7 +1121,7 @@ public class AppDbContextTests : IDisposable
         // Load disconnected task with AsNoTracking (GetByIdAsync), then update in a fresh DbContext.
         await using (var workerContext = new AppDbContext(options))
         {
-            var workerRepo = new EfCoreTaskRepository(new AppDbContextFactory(options));
+            var workerRepo = new EfCoreTaskRepository(new AppDbContextFactory(options), SecretRedactor.CreatePatternOnly());
             var loadedTask = await workerRepo.GetByIdAsync(taskId);
             Assert.NotNull(loadedTask);
             Assert.Single(loadedTask.Questions);
@@ -1141,7 +1142,7 @@ public class AppDbContextTests : IDisposable
         // Simulate inbox answering the question in a fresh scope:
         await using (var answerContext = new AppDbContext(options))
         {
-            var answerRepo = new EfCoreTaskRepository(new AppDbContextFactory(options));
+            var answerRepo = new EfCoreTaskRepository(new AppDbContextFactory(options), SecretRedactor.CreatePatternOnly());
             var loadedTask = await answerRepo.GetByIdAsync(taskId);
             Assert.NotNull(loadedTask);
             var q = loadedTask.Questions.First();
@@ -1161,7 +1162,7 @@ public class AppDbContextTests : IDisposable
         // Simulate agent adding a new question and calling UpdateWithHistoryAsync on a disconnected task:
         await using (var historyContext = new AppDbContext(options))
         {
-            var historyRepo = new EfCoreTaskRepository(new AppDbContextFactory(options));
+            var historyRepo = new EfCoreTaskRepository(new AppDbContextFactory(options), SecretRedactor.CreatePatternOnly());
             var loadedTask = await historyRepo.GetByIdAsync(taskId);
             Assert.NotNull(loadedTask);
 
@@ -1343,7 +1344,7 @@ public class AppDbContextTests : IDisposable
         context.Workspaces.AddRange(ws1, ws2);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(options), SecretRedactor.CreatePatternOnly());
 
         // 1. Fresh unstarted Open task (HasExecutionRun = false)
         await repo.CreateAsync(new ForgeTask
@@ -1488,7 +1489,7 @@ public class AppDbContextTests : IDisposable
             Status = TaskOverallStatus.Open
         };
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
         await repo.UpdateAsync(incomingTask);
 
         // Verify database received the updated IsWaitingForHuman = false
@@ -1521,7 +1522,7 @@ public class AppDbContextTests : IDisposable
         // Simulate stage advance where dependsOn: null is passed
         using (var updateContext = new AppDbContext(_options))
         {
-            var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+            var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
             var taskToAdvance = await updateContext.Tasks.AsNoTracking().FirstAsync(t => t.Id == t2.Id);
             taskToAdvance.CurrentStageId = "code-review";
 

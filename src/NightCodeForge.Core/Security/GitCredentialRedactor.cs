@@ -29,14 +29,14 @@ public static partial class GitCredentialRedactor
     private static partial Regex WholeArgumentExtraHeaderRegex();
 
     // Matches unquoted in multi-token strings: http.extraHeader=Authorization: <scheme> <secret> or http.extraHeader=Header: <secret>
-    [GeneratedRegex(@"(?i)(http(?:\.[^\s=]+)?\.extraheader\s*=\s*(?:authorization\s*:[ \t]*(?:[A-Za-z0-9_-]+[ \t]+)?|[A-Za-z0-9-]+\s*:[ \t]*))([^\s""']+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)(http(?:\.[^\s=]+)?\.extraheader\s*=\s*(?:authorization\s*:[ \t]*(?:[A-Za-z0-9_-]+[ \t]+)?|[A-Za-z0-9-]+\s*:[ \t]*))((?:(?!\\"")[^\s""'])+)", RegexOptions.CultureInvariant)]
     private static partial Regex ExtraHeaderAuthRegex();
 
-    [GeneratedRegex(@"(?i)(http(?:\.[^\s=]+)?\.extraheader\s*=\s*)(?!\[REDACTED\]|[^:\s""']+\s*:[ \t]*(?:[A-Za-z0-9_-]+[ \t]+)?\[REDACTED\])([^\s""']+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)(http(?:\.[^\s=]+)?\.extraheader\s*=\s*)(?!\[REDACTED\]|[^:\s""']+\s*:[ \t]*(?:[A-Za-z0-9_-]+[ \t]+)?\[REDACTED\])((?:(?!\\"")[^\s""'])+)", RegexOptions.CultureInvariant)]
     private static partial Regex ExtraHeaderGenericRegex();
 
     // Matches Authorization headers with arbitrary scheme + secret or single-token Authorization: <secret>
-    [GeneratedRegex(@"(?i)(authorization\s*:[ \t]*)(?:[^\s""']+[ \t]+)?([^\s""']+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)(authorization\s*:[ \t]*)(?:[^\s""']+[ \t]+)?((?:(?!\\"")[^\s""'])+)", RegexOptions.CultureInvariant)]
     private static partial Regex AuthorizationHeaderRegex();
 
     [GeneratedRegex(@"(?i)(https?://[^/\s:@]+:)([^@\s/]+)(@)", RegexOptions.CultureInvariant)]

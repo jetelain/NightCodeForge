@@ -8,6 +8,7 @@ using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 
 public class TestCanonicalToolsBuilder
 {
@@ -26,6 +27,7 @@ public class TestCanonicalToolsBuilder
     public bool IsReadOnly { get; set; }
     public int? MaxReadFileBytes { get; set; }
     public NightCodeForge.Core.Workflow.Filtering.ICliOutputFilterRegistry? CliFilterRegistry { get; set; }
+    public ISecretRedactor SecretRedactor { get; set; } = Core.Security.SecretRedactor.CreatePatternOnly();
     public LocalOptimizationFlags? OptimizationFlags { get; set; }
 
     public static CanonicalTools Create(
@@ -74,6 +76,7 @@ public class TestCanonicalToolsBuilder
             WebSearchService,
             skills,
             CliFilterRegistry ?? NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor,
             Logger);
     }
 }

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Agents.Crucible;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
@@ -63,7 +64,7 @@ public class SessionTranscriptServiceTests
 
         try
         {
-            var service = new SessionTranscriptService();
+            var service = new SessionTranscriptService(SecretRedactor.CreatePatternOnly());
             var metadata = new TranscriptMetadata(
                 TaskId: 42,
                 StageId: "stage-2",
@@ -136,7 +137,7 @@ public class SessionTranscriptServiceTests
 
         try
         {
-            var service = new SessionTranscriptService();
+            var service = new SessionTranscriptService(SecretRedactor.CreatePatternOnly());
             var metaWaiting = new TranscriptMetadata(101, "stage-1", "Reviewer", "llama3", 100, new AgentRunMetrics(100, 10, 10, 20), new LocalOptimizationFlags(), AgentRunStatus.WaitingForHuman);
             var metaFailed = new TranscriptMetadata(102, "stage-2", "Coder", "llama3", 100, new AgentRunMetrics(100, 10, 10, 20), new LocalOptimizationFlags(), AgentRunStatus.Failed);
 
@@ -162,7 +163,7 @@ public class SessionTranscriptServiceTests
 
         try
         {
-            var service = new SessionTranscriptService();
+            var service = new SessionTranscriptService(SecretRedactor.CreatePatternOnly());
             var systemPrompt = "You are an expert coder.\nUse the following guidelines:\n```csharp\npublic void Run() {}\n```";
             var availableTools = new[]
             {
@@ -242,7 +243,7 @@ public class SessionTranscriptServiceTests
 
         try
         {
-            var service = new SessionTranscriptService();
+            var service = new SessionTranscriptService(SecretRedactor.CreatePatternOnly());
             var compactionMeta = new TranscriptCompactionMetadata(
                 Strategy: "PiStyleCrucibleCompactionStrategy",
                 ContextWindowTokens: 131072,
@@ -330,7 +331,7 @@ public class SessionTranscriptServiceTests
 
         try
         {
-            var service = new SessionTranscriptService();
+            var service = new SessionTranscriptService(SecretRedactor.CreatePatternOnly());
             // Exactly ~50,000 chars: well within 65,536 chars, but would have been truncated under old 32k limit
             var largeSystemPrompt = "SYSTEM_START\n" + new string('S', 49950) + "\nSYSTEM_END";
 

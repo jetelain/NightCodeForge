@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 
 namespace NightCodeForge.Agents.Tools;
@@ -97,6 +98,7 @@ public partial class CanonicalTools
         IWebSearchService webSearchService,
         IWorkspaceSkillsService skillsService,
         NightCodeForge.Core.Workflow.Filtering.ICliOutputFilterRegistry cliFilterRegistry,
+        ISecretRedactor secretRedactor,
         ILogger<CanonicalTools> logger)
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -107,6 +109,7 @@ public partial class CanonicalTools
         ArgumentNullException.ThrowIfNull(editorConfigFileApplier);
         ArgumentNullException.ThrowIfNull(webSearchService);
         ArgumentNullException.ThrowIfNull(skillsService);
+        ArgumentNullException.ThrowIfNull(secretRedactor);
         ArgumentNullException.ThrowIfNull(logger);
 
         _sandboxPathResolver = scope.SandboxPathResolver
@@ -126,6 +129,7 @@ public partial class CanonicalTools
             _sandboxPathResolver,
             executionEnv,
             cliFilterRegistry,
+            secretRedactor,
             logger);
 
         InteractionModule = new WorkflowInteractionToolModule();

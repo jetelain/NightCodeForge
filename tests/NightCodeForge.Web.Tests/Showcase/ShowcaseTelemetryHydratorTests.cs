@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Showcase;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Data;
@@ -162,7 +163,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         var llmOptions = Options.Create(new LlmProviderOptions { MaxConcurrentInferenceTasks = 4 });
         using var workerState = new WorkerStateService(telemetry, llmOptions);
-        var taskRepo = new EfCoreTaskRepository(_dbFactory);
+        var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
             taskRepo,
@@ -243,7 +244,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         var llmOptions = Options.Create(new LlmProviderOptions { MaxConcurrentInferenceTasks = 1 });
         using var workerState = new WorkerStateService(telemetry, llmOptions);
-        var taskRepo = new EfCoreTaskRepository(_dbFactory);
+        var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
             taskRepo,
@@ -317,7 +318,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
         using var workerState = new WorkerStateService(telemetry, llmOptions);
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
-            new EfCoreTaskRepository(_dbFactory),
+            new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),
             telemetry,
             workerState,
             ShowcaseOverlayProvider.Disabled,
@@ -438,7 +439,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
         using var workerState = new WorkerStateService(telemetry, llmOptions);
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
-            new EfCoreTaskRepository(_dbFactory),
+            new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),
             telemetry,
             workerState,
             ShowcaseOverlayProvider.Disabled,

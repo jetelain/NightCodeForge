@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -133,6 +134,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
             pathResolver,
             mockEnv.Object,
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var bashOutput = await bashModule.BashAsync("grep -n 'Line' /nightcodeforge/ncf-logs/nightwatch.log", workingDirectory: "/nightcodeforge/ncf-logs");
@@ -310,7 +312,8 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             mcp.Object,
             TestBacklogContext.CreateDefault(),
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
 
         var customModule = new SimulatedNightwatchToolModule();
         var workspace = new Workspace { Id = 1, Name = "TestWS", RepositoryPath = _tempDir };
@@ -387,6 +390,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
             nwResolver,
             mockEnv.Object,
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var bashResult = await bashModule.BashAsync("rm -rf /nightcodeforge/ncf-logs");
@@ -590,7 +594,8 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             mcp.Object,
             TestBacklogContext.CreateDefault(),
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
 
         var customModule = new SimulatedNightwatchToolModule();
         var workspace = new Workspace { Id = 1, Name = "TestWS", RepositoryPath = _tempDir };
@@ -660,7 +665,8 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             mcp.Object,
             TestBacklogContext.CreateDefault(),
-            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+            NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
 
         var decoratingToolsetFactory = new Mock<ICanonicalToolsetFactory>();
         decoratingToolsetFactory
@@ -717,10 +723,10 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
                 NullLogger<HarnessAgentFactory>.Instance),
             new CrucibleConversationCoordinator(
                 new InMemoryTaskRepository(),
-                new NightCodeForge.Agents.Transcripts.SessionTranscriptService(),
+                new NightCodeForge.Agents.Transcripts.SessionTranscriptService(SecretRedactor.CreatePatternOnly()),
                 gateway.Object,
                 NullLogger<CrucibleConversationCoordinator>.Instance),
-            new InMemoryAgentActivityStreamer(),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             new NightCodeForge.Core.Concurrency.TaskCancellationManager(NullLogger<NightCodeForge.Core.Concurrency.TaskCancellationManager>.Instance),
             opsControl.Object,
             Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions()),

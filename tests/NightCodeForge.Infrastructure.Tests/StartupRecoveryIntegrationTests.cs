@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -133,7 +134,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
         await _context.SaveChangesAsync();
 
         var workspaceRepo = new EfCoreWorkspaceRepository(_contextFactory);
-        var taskRepo = new EfCoreTaskRepository(_contextFactory);
+        var taskRepo = new EfCoreTaskRepository(_contextFactory, SecretRedactor.CreatePatternOnly());
         var jobQueue = new FakeTestJobQueue();
 
         var recoveryService = CreateRecoveryService(workspaceRepo, taskRepo, jobQueue);
@@ -195,7 +196,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
         _context.ChangeTracker.Clear();
 
         var workspaceRepo = new EfCoreWorkspaceRepository(_contextFactory);
-        var taskRepo = new EfCoreTaskRepository(_contextFactory);
+        var taskRepo = new EfCoreTaskRepository(_contextFactory, SecretRedactor.CreatePatternOnly());
         var jobQueue = new FakeTestJobQueue();
 
         var recoveryService = CreateRecoveryService(workspaceRepo, taskRepo, jobQueue);
@@ -234,7 +235,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
         _context.Tasks.Add(task);
         await _context.SaveChangesAsync();
 
-        var taskRepoInitial = new EfCoreTaskRepository(_contextFactory);
+        var taskRepoInitial = new EfCoreTaskRepository(_contextFactory, SecretRedactor.CreatePatternOnly());
         var conv = await taskRepoInitial.StartConversationAsync(
             task.Id,
             "task-review",
@@ -249,7 +250,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
         _context.ChangeTracker.Clear();
 
         var workspaceRepo = new EfCoreWorkspaceRepository(_contextFactory);
-        var taskRepo = new EfCoreTaskRepository(_contextFactory);
+        var taskRepo = new EfCoreTaskRepository(_contextFactory, SecretRedactor.CreatePatternOnly());
         var jobQueue = new FakeTestJobQueue();
         var recoveryService = CreateRecoveryService(workspaceRepo, taskRepo, jobQueue);
 
@@ -386,7 +387,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
 
             // 7. Run StartupRecoveryService.ReconcileWorkspacesAsync
             var workspaceRepo = new EfCoreWorkspaceRepository(_contextFactory);
-            var taskRepo = new EfCoreTaskRepository(_contextFactory);
+            var taskRepo = new EfCoreTaskRepository(_contextFactory, SecretRedactor.CreatePatternOnly());
             var jobQueue = new FakeTestJobQueue();
             var recoveryService = CreateRecoveryService(workspaceRepo, taskRepo, jobQueue);
 
@@ -472,7 +473,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
         _context.ChangeTracker.Clear();
 
         var workspaceRepo = new EfCoreWorkspaceRepository(_contextFactory);
-        var taskRepo = new EfCoreTaskRepository(_contextFactory);
+        var taskRepo = new EfCoreTaskRepository(_contextFactory, SecretRedactor.CreatePatternOnly());
         var jobQueue = new FakeTestJobQueue();
         var recoveryService = CreateRecoveryService(workspaceRepo, taskRepo, jobQueue);
 

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using NightCodeForge.Core.Security;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -722,7 +723,7 @@ public class IdeationConversationCoordinatorTests
         var tempTranscriptsDir = Path.Combine(Path.GetTempPath(), "ncf-transcripts-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var transcriptService = new SessionTranscriptService(tempTranscriptsDir);
+            var transcriptService = new SessionTranscriptService(tempTranscriptsDir, SecretRedactor.CreatePatternOnly());
             var client = new MultiTurnStreamingChatClient(_ => "Here is the recommendation.");
 
             using var builder = new TestIdeationCoordinatorBuilder
@@ -1098,7 +1099,8 @@ public class IdeationConversationCoordinatorTests
                     new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
                     new Mock<IMcpClientManager>().Object,
                     TestBacklogContext.CreateDefault(),
-                    NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+                    NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+                    SecretRedactor.CreatePatternOnly());
                 return await realFactory.CreateAsync(req, ct);
             });
 
@@ -1199,7 +1201,8 @@ public class IdeationConversationCoordinatorTests
                     new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
                     new Mock<IMcpClientManager>().Object,
                     TestBacklogContext.CreateDefault(),
-                    NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default);
+                    NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
+                    SecretRedactor.CreatePatternOnly());
                 return await real.CreateAsync(req, ct);
             });
 
@@ -1279,7 +1282,7 @@ public class IdeationConversationCoordinatorTests
                 BaseChatClient = client,
                 WorkspaceRepository = repo,
                 TaskRepository = taskRepo,
-                TranscriptService = new SessionTranscriptService(tempTranscripts),
+                TranscriptService = new SessionTranscriptService(tempTranscripts, SecretRedactor.CreatePatternOnly()),
                 PathResolver = TestPathResolver.Create()
             };
             var ws = new Workspace { Id = 105, Name = "Cap WS", RepositoryPath = Directory.GetCurrentDirectory() };
@@ -2013,7 +2016,7 @@ public class IdeationConversationCoordinatorTests
             using var builder = new TestIdeationCoordinatorBuilder
             {
                 ChatClientFactory = chatFactoryMock.Object,
-                TranscriptService = new SessionTranscriptService(tempTranscripts),
+                TranscriptService = new SessionTranscriptService(tempTranscripts, SecretRedactor.CreatePatternOnly()),
                 BackgroundTaskRunner = tracker,
                 PathResolver = TestPathResolver.Create()
             };
@@ -2312,7 +2315,7 @@ public class IdeationConversationCoordinatorTests
             ResponseToReturn = "Noted."
         };
 
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         using var builder = new TestIdeationCoordinatorBuilder
         {
             BaseChatClient = client,
@@ -2715,7 +2718,7 @@ public class IdeationConversationCoordinatorTests
         workspaceContextMock.Setup(c => c.BuildFrictionHotspotsDigestAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => { Interlocked.Increment(ref hotspotCalls); return "- Program.cs"; });
 
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         using var builder = new TestIdeationCoordinatorBuilder
         {
             BaseChatClient = new FakeChatClient { ResponseToReturn = "Read-only observation." },

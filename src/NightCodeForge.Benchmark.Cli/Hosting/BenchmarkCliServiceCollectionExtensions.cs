@@ -12,6 +12,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.Inference;
@@ -82,6 +83,9 @@ public static class BenchmarkCliServiceCollectionExtensions
         }
 
         // 1. DB-free, SignalR-free, Hangfire-free execution infrastructure
+        services.TryAddSingleton<IApiKeySecretStore>(_ => new EnvironmentBenchmarkApiKeySecretStore(config.ApiKey));
+        services.TryAddSingleton<IGitHubTokenStore, NoOpBenchmarkGitHubTokenStore>();
+        services.TryAddSingleton<ISecretRedactor, SecretRedactor>();
         services.AddNightCodeForgeExecutionInfrastructure();
 
         // 2. Mock / in-memory repository and host control stubs
@@ -97,7 +101,6 @@ public static class BenchmarkCliServiceCollectionExtensions
         services.TryAddSingleton<IGlobalOptimizationSettingsService, InMemoryGlobalOptimizationSettingsService>();
         services.TryAddSingleton<IWebSearchSettingsService, InMemoryWebSearchSettingsService>();
         services.TryAddSingleton<ITaskMarkdownSyncService, NoOpTaskMarkdownSyncService>();
-        services.TryAddSingleton<IApiKeySecretStore>(_ => new EnvironmentBenchmarkApiKeySecretStore(config.ApiKey));
         services.TryAddSingleton<ITaskDependencyStore, InMemoryTaskDependencyStore>();
         services.TryAddScoped<IDependencyResolutionEngine, DependencyResolutionEngine>();
         services.TryAddScoped<IBacklogMergeModeValidator, DisabledBenchmarkBacklogMergeModeValidator>();

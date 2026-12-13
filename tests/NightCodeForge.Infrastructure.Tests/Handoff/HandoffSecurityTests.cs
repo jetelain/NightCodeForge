@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NightCodeForge.Core.Security;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -310,6 +311,7 @@ public class HandoffSecurityTests : IDisposable
                 new HandoffDatabaseApplier(pathResolver, ownershipStore, NullLogger<HandoffDatabaseApplier>.Instance),
                 ownershipStore,
                 bindingsStore),
+            SecretRedactor.CreatePatternOnly(),
             TimeProvider.System,
             NullLogger<HandoffBundleEngine>.Instance);
     }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NightCodeForge.Core.Security;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -272,7 +273,7 @@ public sealed class AcpMemoryTests : IDisposable
     {
         public ProbeHarness(IWorkspacePathResolver resolver)
             : base(
-                new HarnessActivityRecorder(new InMemoryAgentActivityStreamer(), new SessionTranscriptService(), new InMemoryTaskRepository(), NullLogger<HarnessActivityRecorder>.Instance),
+                new HarnessActivityRecorder(new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), new SessionTranscriptService(SecretRedactor.CreatePatternOnly()), new InMemoryTaskRepository(), SecretRedactor.CreatePatternOnly(), NullLogger<HarnessActivityRecorder>.Instance),
                 new AgentsMdService(),
                 resolver,
                 new Mock<IProcessRunner>().Object,

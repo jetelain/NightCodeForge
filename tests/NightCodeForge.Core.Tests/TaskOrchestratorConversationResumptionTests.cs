@@ -5,6 +5,7 @@ using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Tests.Fixtures;
@@ -380,7 +381,7 @@ public class TaskOrchestratorConversationResumptionTests
     {
         var repo = new InMemoryTaskRepository();
         var jobQueue = new FakeTaskJobQueue();
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var builder = new TestOrchestratorBuilder
         {
             TaskRepository = repo,

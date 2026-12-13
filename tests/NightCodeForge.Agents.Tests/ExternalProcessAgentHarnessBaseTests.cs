@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Agents.Context;
@@ -22,7 +23,7 @@ public class ExternalProcessAgentHarnessBaseTests
     {
         public ProbeHarness()
             : base(
-                new HarnessActivityRecorder(new InMemoryAgentActivityStreamer(), new SessionTranscriptService(), new InMemoryTaskRepository(), NullLogger<HarnessActivityRecorder>.Instance),
+                new HarnessActivityRecorder(new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), new SessionTranscriptService(SecretRedactor.CreatePatternOnly()), new InMemoryTaskRepository(), SecretRedactor.CreatePatternOnly(), NullLogger<HarnessActivityRecorder>.Instance),
                 new AgentsMdService(),
                 new Mock<IWorkspacePathResolver>().Object,
                 new Mock<IProcessRunner>().Object,

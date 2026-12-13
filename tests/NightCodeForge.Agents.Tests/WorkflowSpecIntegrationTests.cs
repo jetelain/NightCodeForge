@@ -297,7 +297,7 @@ public class WorkflowSpecIntegrationTests
 
         var dbFactory = new AppDbContextFactory(
             new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
-        var taskRepo = new EfCoreTaskRepository(dbFactory);
+        var taskRepo = new EfCoreTaskRepository(dbFactory, SecretRedactor.CreatePatternOnly());
         var workspaceRepo = new EfCoreWorkspaceRepository(dbFactory);
         var depStore = new EfCoreTaskDependencyStore(dbFactory);
         var depEngine = new DependencyResolutionEngine(depStore);
@@ -380,6 +380,7 @@ public class WorkflowSpecIntegrationTests
         services.AddSingleton<NightCodeForge.Core.Execution.IBackgroundTaskRunner>(
             new NightCodeForge.Core.Execution.BackgroundTaskRunner(NullLogger<NightCodeForge.Core.Execution.BackgroundTaskRunner>.Instance));
         services.AddSingleton<ILlmModelPreloadService>(new Mock<ILlmModelPreloadService>().Object);
+        services.AddSingleton<ISecretRedactor>(SecretRedactor.CreatePatternOnly());
         services.AddSingleton<IAgentActivityStreamer, InMemoryAgentActivityStreamer>();
         services.AddSingleton<ITaskRepository>(taskRepo);
         services.AddSingleton<ITaskAttachmentRepository>(new EfCoreTaskAttachmentRepository(dbFactory));
@@ -488,7 +489,7 @@ public class WorkflowSpecIntegrationTests
             .ReturnsAsync(new ConflictResolutionVerificationResult(true));
 
         var pathResolver = TestPathResolver.Create();
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var workspacePreparer = new TaskWorkspacePreparer(
             workspaceRepo,
             lockProvider,

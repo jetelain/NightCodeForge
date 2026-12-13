@@ -1,4 +1,5 @@
 using System.Net;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -52,7 +53,7 @@ public class RoutingTargetOverrideTests
                 new Mock<IOperationsControlService>().Object,
                 TimeProvider.System,
                 Options.Create(new LlmRetryPolicyOptions()),
-                new InMemoryAgentActivityStreamer(),
+                new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
                 routingOverrideProvider)
         {
         }

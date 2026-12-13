@@ -1,4 +1,5 @@
 using System.Reflection;
+using NightCodeForge.Core.Security;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using NightCodeForge.Agents.Crucible;
@@ -26,7 +27,7 @@ public class CrucibleAgentHarnessReviewFixesTests : IDisposable
         {
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
-            ActivityStreamer = streamer ?? new InMemoryAgentActivityStreamer(),
+            ActivityStreamer = streamer ?? new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             TaskRepository = repo ?? new InMemoryTaskRepository()
         }.Build();
 

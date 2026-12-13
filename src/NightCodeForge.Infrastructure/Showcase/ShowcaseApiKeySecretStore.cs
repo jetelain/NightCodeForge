@@ -59,4 +59,6 @@ public sealed class ShowcaseApiKeySecretStore : IApiKeySecretStore
         _logger.LogWarning("Blocked DeleteOllamaWebSearchApiKey in showcase mode.");
         throw new ShowcaseReadOnlyOperationException("Deleting API keys from the OS keyring is disabled in showcase mode.");
     }
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets() => Array.Empty<string>();
 }

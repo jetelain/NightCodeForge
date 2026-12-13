@@ -5,7 +5,7 @@
 ### 1.1 Context & Objectives
 **NightCodeForge** is an Asynchronous AI Orchestrator ("Dev-Queue") designed specifically for software engineering workflows backed by **local Large Language Models (LLMs)**.
 
-In local AI-assisted development (e.g., using OllamaRouter, Ollama, vLLM, llama-server, or local agent runtimes like Pi and OpenCode), the physical environment is bound by a strict hardware reality: **a single primary GPU bottleneck for heavy reasoning**.
+In local AI-assisted development (e.g., using OllamaRouter, Ollama, vLLM, llama-server, or ACP-compatible agent runtimes like Antigravity CLI), the physical environment is bound by a strict hardware reality: **a single primary GPU bottleneck for heavy reasoning**.
 As described in Section 2.1, NightCodeForge operates on a **dual-compute topology**: a local **Host GPU** (developer workstation) and a dedicated **Remote LAN GPU Server** (high-VRAM machine on the local network). Because ~95% of automated software engineering tasks require high VRAM (32B+ models and 32k/64k context windows) and are routed to the dedicated Remote LAN server, that server constitutes a shared single-worker bottleneck. Unlike elastic cloud APIs, running multiple concurrent background reasoning/coding tasks against that GPU causes severe VRAM thrashing, context truncation, or out-of-memory (OOM) crashes. Therefore, **background dev-queue execution must strictly run sequentially (Concurrency = 1)**.
 
 ### 1.2 The Core Problem: Interactive Blocking vs. GPU Utilization
@@ -62,8 +62,7 @@ flowchart TB
     subgraph Harness ["AI Agent Harness Layer (Strategy Pattern)"]
         IHarness["<<interface>>\nIAgentHarness"]
         Crucible["Crucible\n(Microsoft Agent Framework & Extensions.AI)"]
-        PiRpc["Pi Agent via JSON-RPC\n(External Process Fallback)"]
-        Acp["ACP Protocol Adapter\n(Open Standard Client)"]
+        Acp["ACP Protocol Adapter\n(Open Standard Client / agy acp)"]
     end
 
     subgraph Gateway ["Inference Gateway Layer (OllamaRouter)"]
@@ -97,7 +96,6 @@ flowchart TB
     QueueUtility --> GitCli
 
     IHarness -.->|Primary Target| Crucible
-    IHarness -.->|Fallback Engine| PiRpc
     IHarness -.->|Open Standard| Acp
 
     Crucible --> Router
@@ -204,10 +202,10 @@ sequenceDiagram
 Rather than binding to a rigid, hardcoded state machine library, NightCodeForge uses a **composable, stage-based Workflow Pipeline Engine**. Each task progresses through a sequence of discrete, pluggable stages executed by dedicated specialized agents and deterministic verification gates.
 
 ### 3.1 ForgeTask Creation, Origin Provenance & Intake Channels
-Tasks enter NightCodeForge through four distinct authoring channels. Each created task is stamped with an explicit, immutable [TaskOrigin](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/TaskOrigin.cs) enum to ensure provenance tracking and strict portal query scoping:
+Tasks enter NightCodeForge through four distinct authoring channels. Each created task is stamped with an explicit, immutable [TaskOrigin](../src/NightCodeForge.Core/Domain/TaskOrigin.cs) enum to ensure provenance tracking and strict portal query scoping:
 
 1. **Dedicated Task Creation Page (`TaskOrigin.Manual`):**
-   - The developer authors a task directly via the dedicated web interface at `/tasks/new` ([CreateTask.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Pages/CreateTask.razor)).
+   - The developer authors a task directly via the dedicated web interface at `/tasks/new` ([CreateTask.razor](../src/NightCodeForge.Web/Components/Pages/CreateTask.razor)).
    - Supports explicit specification of Title, Description, Target Base Branch, Priority (P1 Critical through P5 Low), Merge Mode, and optional dependency prerequisites.
    - Initialized with `Status = TaskOverallStatus.Suggested`, `Origin = TaskOrigin.Manual`, `HasExecutionRun = false`, and `MaxExecutedStageOrder = 0`.
 2. **Untrusted External Intake & Sandboxed Triage (`TaskOrigin.UntrustedIntake`):**
@@ -375,11 +373,11 @@ Each step in a workflow pipeline is associated with an **Agent Profile** (`Agent
 
 | Stage | Typical Profile Needs | Example Configuration |
 | :--- | :--- | :--- |
-| **0. Automated Triage** *(Untrusted Intake)* | Autonomous pre-analysis of external tasks/webhooks on canonical `main`/`master`, strictly read-only, indirect injection defense. | **Harness:** `Crucible` *(Exclusive - Pi/ACP unsupported)*<br>**Model:** `deepseek-r1:32b`<br>**Thinking Effort:** `Medium`<br>**Permitted Tools:** `["read", "propose_tasks"]`<br>**Security:** `RestrictedReadOnly` (`--network none`, `:ro`) |
+| **0. Automated Triage** *(Untrusted Intake)* | Autonomous pre-analysis of external tasks/webhooks on canonical `main`/`master`, strictly read-only, indirect injection defense. | **Harness:** `Crucible` *(Exclusive - ACP unsupported)*<br>**Model:** `deepseek-r1:32b`<br>**Thinking Effort:** `Medium`<br>**Permitted Tools:** `["read", "propose_tasks"]`<br>**Security:** `RestrictedReadOnly` (`--network none`, `:ro`) |
 | **Interactive Ideation** *(Discovery Chat)* | Open conversational exploration of codebase architecture, proposing PR-sized backlog tasks. | **Harness:** `Crucible`<br>**Model:** `qwen2.5-coder:32b`<br>**Mode:** `ReadOnly`<br>**Permitted Tools:** `["read", "bash", "web_search", "propose_tasks"]` |
-| **1. Task Review** *(Agentic)* | High reasoning capability, deep codebase comprehension, proactively questioning edge cases and updating `docs/tasks/*.md`. | **Harness:** `Crucible` (or `PiRpc`)<br>**Model:** `deepseek-r1:32b`<br>**Thinking Effort:** `High`<br>**Permitted Tools:** `["read", "edit", "write", "bash", "web_search", "ask"]` |
+| **1. Task Review** *(Agentic)* | High reasoning capability, deep codebase comprehension, proactively questioning edge cases and updating `docs/tasks/*.md`. | **Harness:** `Crucible` (or `Acp`)<br>**Model:** `deepseek-r1:32b`<br>**Thinking Effort:** `High`<br>**Permitted Tools:** `["read", "edit", "write", "bash", "web_search", "ask"]` |
 | **2. Pre-Implementation Baseline** *(Deterministic)* | Pure CLI compilation and test execution on CPU (zero tokens). | *Deterministic Stage (No LLM Profile required)* |
-| **3. Implementation** *(Agentic)* | Rapid tool execution, fast code generation, TDD iteration with compiler/test feedback. | **Harness:** `Crucible` (or `PiRpc`)<br>**Model:** `qwen2.5-coder:32b`<br>**Thinking Effort:** `Medium`<br>**Permitted Tools:** `["read", "edit", "write", "bash", "web_search", "ask"]` |
+| **3. Implementation** *(Agentic)* | Rapid tool execution, fast code generation, TDD iteration with compiler/test feedback. | **Harness:** `Crucible` (or `Acp`)<br>**Model:** `qwen2.5-coder:32b`<br>**Thinking Effort:** `Medium`<br>**Permitted Tools:** `["read", "edit", "write", "bash", "web_search", "ask"]` |
 | **4. Post-Implementation Quality Gates** *(Deterministic)* | Automated format check, build verification, coverage regression gate, and DevSkim SAST scan. | *Deterministic Composite Stage (No LLM Profile required)* |
 | **5. Code Review & Fixes** *(Agentic)* | Strict gap analysis against spec, diff review, minor polish edits, or `<request_changes>` rejection gate. | **Harness:** `Crucible` (or `Acp`)<br>**Model:** `qwen2.5-coder:32b`<br>**Thinking Effort:** `Medium`<br>**Permitted Tools:** `["read", "edit", "bash", "ask"]` |
 | **6. Post-Review Verification** *(Deterministic)* | Final clean build and full test suite verification of review edits. | *Deterministic Composite Stage (No LLM Profile required)* |
@@ -393,7 +391,7 @@ public class AgentProfile
     public string Id { get; set; } = string.Empty;          // e.g. "triage-guard", "deep-analyst", "fast-coder", "acp-auditor"
     public int? WorkspaceId { get; set; }               // Nullable: global profile or workspace override
     public string Name { get; set; } = string.Empty;
-    public string HarnessId { get; set; } = StandardHarnessIds.Crucible; // "crucible", "pi-rpc", or "acp"
+    public string HarnessId { get; set; } = StandardHarnessIds.Crucible; // "crucible" or "acp"
     public string ModelName { get; set; } = string.Empty;    // e.g. "qwen2.5-coder:32b", "deepseek-r1:32b"
     public ThinkingEffort ThinkingEffort { get; set; } = ThinkingEffort.None;
     public int? ThinkingTokenBudget { get; set; }
@@ -723,8 +721,8 @@ flowchart TD
     PostImpl --> CodeReview --> PostReview --> Gate2 --> ReadyTransition
 ```
 
-#### 3.11.2 The 5-Step Verification Sequence ([ConflictResolutionVerifier](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Workflow/ConflictResolutionVerifier.cs))
-Verification executes strictly inside the task's isolated container sandbox via [IExecutionEnvironmentProvider](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Interfaces/IExecutionEnvironmentProvider.cs) under the workspace lock:
+#### 3.11.2 The 5-Step Verification Sequence ([ConflictResolutionVerifier](../src/NightCodeForge.Core/Workflow/ConflictResolutionVerifier.cs))
+Verification executes strictly inside the task's isolated container sandbox via [IExecutionEnvironmentProvider](../src/NightCodeForge.Core/Interfaces/IExecutionEnvironment.cs) under the workspace lock:
 
 1. **Line-Anchored Conflict Marker Scan:**
    Scans every conflicted file. Verifies zero unclosed or malformed conflict blocks (`<<<<<<< `, `||||||| `, `>>>>>>> `). The separator `=======` is verified strictly *inside* an open conflict block; lone lines containing `=======` outside blocks (e.g. Markdown Setext headings or ASCII tables) are permitted to avoid false-positive failures.
@@ -781,7 +779,7 @@ To protect against code divergence and human review fatigue across long-running 
 
 ### 3.12 Pipeline Restart Strategies: Soft Resume vs. Hard Reset & Base Branch Rebase
 
-In the **Task Execution Inspector** (`/inspector/{taskId}` via [TaskExecutionInspector.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Monitoring/TaskExecutionInspector.razor)), developers can restart task execution from Stage 1 (`task-review`). Operators choose between two fundamentally distinct restart strategies via [RestartPipelineModal.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Monitoring/RestartPipelineModal.razor):
+In the **Task Execution Inspector** (`/inspector/{taskId}` via [TaskExecutionInspector.razor](../src/NightCodeForge.Web/Components/Monitoring/TaskExecutionInspector.razor)), developers can restart task execution from Stage 1 (`task-review`). Operators choose between two fundamentally distinct restart strategies via [RestartPipelineModal.razor](../src/NightCodeForge.Web/Components/Monitoring/RestartPipelineModal.razor):
 
 ```mermaid
 flowchart TD
@@ -820,7 +818,7 @@ flowchart TD
     ResetDB --> Enqueue
 ```
 
-#### 3.12.1 The Two Restart Modes ([TaskRestartGitMode](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/TaskRestartGitMode.cs))
+#### 3.12.1 The Two Restart Modes ([TaskRestartGitMode](../src/NightCodeForge.Core/Domain/TaskRestartGitMode.cs))
 
 1. **Soft Restart (`TaskRestartGitMode.PreserveWork = 0`):**
    * **Use Case:** The operator wants to re-run pipeline stages on top of existing code (e.g. re-verifying quality gates with updated test configurations, retrying review with a different prompt/model profile, or continuing to iterate on authored code).
@@ -1034,7 +1032,7 @@ flowchart TD
    * `write` and `edit` are excluded entirely from the tool schema—the agent cannot modify files.
    * `ask` is excluded—an untrusted task cannot stall or block the human dev-queue.
    * `web_search` is excluded—eliminating outbound SSRF and exfiltration channels.
-   * *Harness Exclusion:* **Pi and ACP harnesses cannot be used for triage** because their static tool engines advertise all capabilities (`write`, `edit`, `bash`) unconditionally.
+   * *Harness Exclusion:* **The ACP harness cannot be used for triage** because external agent engines advertise all capabilities (`write`, `edit`, `bash`) unconditionally.
 2. **Lock 2: Restricted Read-Only Container Sandbox:**
    * Runs directly against the base branch (`main`/`master`) on ext4 mounted **read-only** (`:ro`).
    * **`--network none`:** Completely air-gapped network namespace. Even if an LLM is hijacked by an adversarial prompt injection, it cannot exfiltrate environment variables, source code, or internal tokens over the network.
@@ -1101,7 +1099,7 @@ flowchart TD
 ```
 
 #### 7.1.2 Queue Polling Hierarchy & Server Configuration
-In [HangfireConfigurationExtensions.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/BackgroundJobs/HangfireConfigurationExtensions.cs), the dedicated inference worker server (`NCF-LLM-Inference-Worker`, defaulting to `WorkerCount = 1` and configurable up to `N` concurrent workers (`1..16`) via `LlmProvider:MaxConcurrentInferenceTasks` when backed by multi-node `OllamaRouter` or parallel inference endpoints) polls queues in strict descending priority order:
+In [HangfireConfigurationExtensions.cs](../src/NightCodeForge.Infrastructure/BackgroundJobs/HangfireConfigurationExtensions.cs), the dedicated inference worker server (`NCF-LLM-Inference-Worker`, defaulting to `WorkerCount = 1` and configurable up to `N` concurrent workers (`1..16`) via `LlmProvider:MaxConcurrentInferenceTasks` when backed by multi-node `OllamaRouter` or parallel inference endpoints) polls queues in strict descending priority order:
 
 | Queue Name | Worker Count | Priority Tier | Workload Scope & Purpose |
 | :--- | :--- | :--- | :--- |
@@ -1114,9 +1112,9 @@ In [HangfireConfigurationExtensions.cs](file:///c:/Users/Julien/source/repos/jet
 
 #### 7.1.3 Stage-Declared Queue Tiers (`StageQueueTier`)
 Stages designate their own queue tier rather than relying on a hardcoded ID lookup:
-* The `StageQueueTier` enum (`TaskReview`, `Implementation`, `CodeReview`) is defined in `Core` and persisted as a required property on [StageDefinition.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/StageDefinition.cs).
-* Exposed at runtime via `IWorkflowStage.QueueTier`. When constructing stage instances in [WorkflowStageFactory.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Workflow/WorkflowStageFactory.cs), `QueueTier` is populated directly from the definition.
-* [StandardWorkflowDefinitions.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/StandardWorkflowDefinitions.cs) maps:
+* The `StageQueueTier` enum (`TaskReview`, `Implementation`, `CodeReview`) is defined in `Core` and persisted as a required property on [StageDefinition.cs](../src/NightCodeForge.Core/Domain/StageDefinition.cs).
+* Exposed at runtime via `IWorkflowStage.QueueTier`. When constructing stage instances in [WorkflowStageFactory.cs](../src/NightCodeForge.Core/Workflow/WorkflowStageFactory.cs), `QueueTier` is populated directly from the definition.
+* [StandardWorkflowDefinitions.cs](../src/NightCodeForge.Core/Domain/StandardWorkflowDefinitions.cs) maps:
   - `CodeReview`: `StandardStageIds.CodeReviewAndFix`, `StandardStageIds.PostReviewVerification`.
   - `Implementation`: `StandardStageIds.PreImplementationBaseline`, `StandardStageIds.Implementation`, `StandardStageIds.PostImplementationGates`.
   - `TaskReview`: `StandardStageIds.TaskReview`, `StandardStageIds.Triage`.
@@ -1137,7 +1135,7 @@ Under the Clean Break policy:
   When a developer submits answers to pending questions or when `StartupRecoveryService` recovers orphaned tasks after an OS crash, tasks **strictly preserve the stage tier system**. They call `_jobQueue.EnqueueStage(task.Id, targetStage.QueueTier, task.Priority)` using the blocked stage's tier and persisted priority. They are not dumped into `llm-urgent` unless already marked P1 Critical.
 
 #### 7.1.5 DevQueue Priority Reordering & Starvation Observability
-In [DevQueueService.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Services/DevQueueService.cs) and [DevQueueTable.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/DevQueue/DevQueueTable.razor):
+In [DevQueueService.cs](../src/NightCodeForge.Web/Services/DevQueueService.cs) and [DevQueueTable.razor](../src/NightCodeForge.Web/Components/DevQueue/DevQueueTable.razor):
 * `GetSnapshotAsync` queries all active queues: `rawUrgent`, `rawCodeReview`, `rawImplementation`, `rawTaskReview`, `rawInference`, `rawDefault`, `rawProcessing`, `rawFailed`.
 * `ReorderInferenceQueueByPriorityAsync`:
   - Inspects only jobs confirmed in the `Enqueued` state (`EnqueuedJobs`). If a job has already transitioned to `Processing` or `Scheduled`, it is skipped immediately to prevent worker race conditions.
@@ -1169,7 +1167,7 @@ If every stage were dispatched as an isolated Hangfire background job, completin
 3. **Deadlock & Synchronization Fragility:** Conversely, having the worker sleep or poll waiting for a separately dispatched deterministic background job introduces fragile cross-process synchronization and deadlocks since CPU and GPU steps share the same queue infrastructure.
 
 #### 7.1.6.2 Atomic Cohort Groupings & Boundary Contracts
-Rather than introducing redundant domain concepts, cohort membership is unified directly through the existing [StageQueueTier](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/StageDefinition.cs) enum (`TaskReview`, `Implementation`, `CodeReview`).
+Rather than introducing redundant domain concepts, cohort membership is unified directly through the existing [StageQueueTier](../src/NightCodeForge.Core/Domain/StageDefinition.cs) enum (`TaskReview`, `Implementation`, `CodeReview`).
 
 A **cohort** consists of contiguous workflow stages sharing the same `QueueTier`. Cohort execution obeys the following contracts:
 1. **Intake Phase (`StageQueueTier.TaskReview`, Tier 3):**
@@ -1183,10 +1181,10 @@ A **cohort** consists of contiguous workflow stages sharing the same `QueueTier`
    * Encompasses `code-review-fix` (Stage 5), `deterministic-post-review` (Stage 6), and terminal Gate 2 Pre-Review Verification & Delivery.
    * **Atomic Invariant:** Executes within a **single Hangfire job turn**. Code review edits, deterministic verification, and automated squash-and-merge occur in rapid succession, preventing branch drift at the finish line.
 4. **Contiguous Cohort Validation:**
-   [WorkflowDefinitionValidator.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Workflow/WorkflowDefinitionValidator.cs) and [DatabaseWorkflowPipelineProvider.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/Workflow/DatabaseWorkflowPipelineProvider.cs) enforce that stages sharing the same `QueueTier` must appear in strictly contiguous sequence. Any workflow definition with split, alternating, or invalid queue tiers is rejected fail-fast with a [WorkflowValidationException](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Exceptions/WorkflowValidationException.cs).
+   [WorkflowDefinitionValidator.cs](../src/NightCodeForge.Core/Workflow/WorkflowDefinitionValidator.cs) and [DatabaseWorkflowPipelineProvider.cs](../src/NightCodeForge.Core/Workflow/DatabaseWorkflowPipelineProvider.cs) enforce that stages sharing the same `QueueTier` must appear in strictly contiguous sequence. Any workflow definition with split, alternating, or invalid queue tiers is rejected fail-fast with a [WorkflowValidationException](../src/NightCodeForge.Core/Exceptions/WorkflowValidationException.cs).
 
 #### 7.1.6.3 In-Process Progression Loop & In-Job Loopbacks
-In [TaskOrchestrator.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Workflow/TaskOrchestrator.cs), the execution loop in `ProcessTaskAsync` progresses through chained stages in-process:
+In [TaskOrchestrator.cs](../src/NightCodeForge.Core/Workflow/TaskOrchestrator.cs), the execution loop in `ProcessTaskAsync` progresses through chained stages in-process:
 
 ```csharp
 var isFirstIteration = true;
@@ -1341,7 +1339,7 @@ In SQLite-backed Hangfire (`Hangfire.Storage.SQLite`), a background watchdog mon
 
 Because multi-stage cohorts (and potential in-job loopbacks) can legitimately run for 1 to 2 hours or more, an unconfigured watchdog would cause duplicate worker executions and severe Git worktree corruption.
 
-In [HangfireConfigurationExtensions.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/BackgroundJobs/HangfireConfigurationExtensions.cs), NightCodeForge explicitly configures:
+In [HangfireConfigurationExtensions.cs](../src/NightCodeForge.Infrastructure/BackgroundJobs/HangfireConfigurationExtensions.cs), NightCodeForge explicitly configures:
 ```csharp
 new SQLiteStorageOptions
 {
@@ -1431,7 +1429,7 @@ NightCodeForge eliminates this starvation through **fine-grained concurrency dec
      - Task markdown specification archiving (`ArchiveOrCleanupTaskFileAsync`: ~10–20ms)
    - Maintainers can approve and squash-merge completed tasks instantaneously in the Review Room without blocking behind active background dev-queue tasks.
 3. **Lock Observability & Emergency Recovery:**
-   - `IWorkspaceLockProvider.GetActiveLocks()`: Returns a real-time list of [ActiveLockSnapshot](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Interfaces/IWorkspaceLockProvider.cs) records, capturing `WorkspaceId`, `TaskId`, `LockType` (`WorkspaceExclusive` vs `TaskExclusive`), `AcquiredAt`, and `DurationHeld`.
+   - `IWorkspaceLockProvider.GetActiveLocks()`: Returns a real-time list of [ActiveLockSnapshot](../src/NightCodeForge.Core/Interfaces/IWorkspaceLockProvider.cs) records, capturing `WorkspaceId`, `TaskId`, `LockType` (`WorkspaceExclusive` vs `TaskExclusive`), `AcquiredAt`, and `DurationHeld`.
    - Surfaced directly in the DevQueue dashboard for operator transparency.
    - `EmergencyRelease(workspaceId, taskId)` and `EmergencyReleaseAll()`: Expose administrative overrides to forcibly release hung or orphaned semaphores without restarting the host process.
 
@@ -1791,15 +1789,8 @@ flowchart LR
 * **Auto-Configuration:** Pre-configured out of the box with system prompts, canonical function tools (`read`, `edit`, `write`, `bash`, `web_search`, `ask`, `propose_tasks`), and memory serialization.
 * **Interruption:** Tool `ask` catches the call, serializes the active `ChatHistory` to JSON, captures token counters from `AdditionalProperties["usage"]`, and flags `AgentRunStatus.WaitingForHuman`.
 
-#### Implementation B (First-Class Fallback): Pi via JSON-RPC
-* **Type:** External sub-process runner communicating via JSON-RPC over `stdio` (JSON Lines protocol).
-* **Dedicated Specification:** For the complete headless JSONL RPC protocol specification, event streaming, multi-disjoint edit tools, and interruption mapping, see **[PI.md](PI.md)**.
-* **Profile Integration:** Passes `AgentProfile.ModelName`, custom flags, and `HarnessConfigurationJson` to the Pi RPC daemon.
-* **Auto-Configuration:** Managed process lifecycle (`pi --mode rpc`) with automatic start/stop and session state snapshotting.
-* **Interruption:** Listens for `extension_ui_request` events over JSONL stdout. Upon detection, requests session suspension, retrieves the serialized session snapshot ID, calculates duration/tokens, and yields `WaitingForHuman`.
-
-#### Implementation C (Extensible Open Standard): Agent Client Protocol (ACP) Harness
-* **Type:** Universal protocol adapter supporting the **[Agent Client Protocol (ACP)](https://agentclientprotocol.com/)** specification.
+#### Implementation B (Extensible Open Standard): Agent Client Protocol (ACP) Harness
+* **Type:** Universal protocol adapter supporting the **[Agent Client Protocol (ACP)](https://agentclientprotocol.com/)** specification (e.g., Antigravity CLI `agy acp`).
 * **Dedicated Specification:** For the complete protocol specification, v1 vs. v2 comparison, modernized `acp-csharp` SDK architecture, and sandboxed client execution, see **[ACP.md](ACP.md)**.
 * **Profile Integration:** Configures the spawned ACP agent binary or remote endpoint with the profile's model, thinking budget, and environment variables defined in `HarnessConfigurationJson`.
 * **Value Proposition:** ACP is an open, standardized protocol (backed by Zed, JetBrains, and the open-source community) designed specifically for code editors and orchestrators to communicate with external AI coding agents via JSON-RPC over `stdio`, WebSocket, or HTTP.
@@ -1807,11 +1798,13 @@ flowchart LR
   1. **Lifecycle & Session Initialization:** NightCodeForge launches any ACP-compatible agent executable (or connects to its endpoint) and negotiates capabilities (`initializeSession`).
   2. **Workspace & Tool Delegation:** NightCodeForge exposes workspace tools (file system access, terminal execution) to the ACP agent via standardized MCP/ACP tool specifications.
   3. **Interruption & Human Input Mapping:** When an ACP agent sends a prompt/permission request requiring user input, NightCodeForge intercepts the request, saves the ACP session token/history into the checkpoint record, performs the Git WIP commit, and suspends the worker.
-  4. **Universal Compatibility:** Allows developers to use existing or future ACP-compliant agents (e.g. from the ACP Registry, Zed AI agents, JetBrains AI agents) without modifying NightCodeForge core code.
+  4. **Universal Compatibility:** Allows developers to use existing or future ACP-compliant agents (e.g. from the ACP Registry, Antigravity CLI, Zed AI agents, JetBrains AI agents) without modifying NightCodeForge core code.
+
+> *Historical Note:* An earlier JSONL RPC fallback (`PiRpc`, documented in [PI.md](PI.md)) was retired and removed in Step 12.5A in favor of the unified Crucible + ACP architecture.
 
 ### 9.4 Crucible Harness Specification & Token Minimization
 For the complete technical specification of the native Crucible harness—including:
-* **Canonical Tool Suite (Pi-Harmonized):** (`read`, `edit`, `write`, `bash`, `web_search`, `ask`, `propose_tasks` - with `list_dir` / `grep_search` / `get_file_outline` mapped to `bash` / `read`)
+* **Canonical Tool Suite:** (`read`, `edit`, `write`, `bash`, `web_search`, `ask`, `propose_tasks` - with `list_dir` / `grep_search` / `get_file_outline` mapped to `bash` / `read`)
 * **The "Forgiving" Tool Dispatcher:** Tool name aliasing, parameter normalization, markdown code fence stripping, and indentation tolerance
 * **EditorConfig Enforcement for File Operations:** Automatic application of `.editorconfig` rules (`end_of_line` [LF/CRLF], `indent_style`, `indent_size`, `insert_final_newline`, `trim_trailing_whitespace`, `charset`) on `write` and `edit` to prevent cross-platform line ending churn and formatting diff noise
 * **Stage-Scoped Tool Visibility Matrix:** Gating tool schemas across all 6 stages of the default workflow to reduce static prompt overhead
@@ -1923,7 +1916,6 @@ flowchart TD
     RepoFile --> Loader
     Loader -->|Prepends Repo Guidelines| SystemPrompt
     SystemPrompt --> CrucibleHarness["Crucible Harness\n(In-Process System Prompt)"]
-    SystemPrompt --> PiHarness["Pi RPC\n(Session Prelude Message)"]
     SystemPrompt --> AcpHarness["ACP Adapter\n(Session System Instructions)"]
 ```
 
@@ -1949,7 +1941,7 @@ ncf audit      # Pre-flight readiness scorecard (🟢 / 🟡 / 🔴)
 Executes deterministic onboarding without prompt fatigue:
 1. **`.gitignore` Merging:** Appends mandatory NightCodeForge exclusions (`bin/`, `obj/`, `.vs/`, `TestResults/`, `*.trx`, `.nightcodeforge/` runtime artifacts) without clobbering existing developer entries.
 2. **`.editorconfig` Normalization:** Enforces `root = true`, `end_of_line = lf`, and language-specific indent rules, ensuring alignment with `EditorConfigFileApplier` to prevent cross-platform CRLF/LF churn and phantom Git diffs.
-3. **Deterministic Stack Detection:** Inspects repository files (`.sln`/`.csproj`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) and resolves configurations against the shared [CodeStackPresets](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/CodeStack.cs) registry (dotnet, node, python, rust, go), guaranteeing identical command resolution between CLI and server pipelines.
+3. **Deterministic Stack Detection:** Inspects repository files (`.sln`/`.csproj`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) and resolves configurations against the shared [CodeStackPresets](../src/NightCodeForge.Core/Domain/CodeStack.cs) registry (dotnet, node, python, rust, go), guaranteeing identical command resolution between CLI and server pipelines.
 4. **Baseline Format Pass:** Runs the stack's native formatter (`dotnet format --no-restore`, `cargo fmt`, `ruff format .`, `gofmt -w .`) to establish a clean, consistent baseline.
 5. **Packaged Agent Skills Installation:** Installs embedded agent skills into `.agents/skills/ncf-*/SKILL.md` wrapped with managed block markers (`ManagedBlockConstants`), discoverable by both external IDE agents (Claude Code, Cursor, Antigravity) and the internal `SkillsService`:
    - `ncf-backlog`: Markdown specification authoring and frontmatter schema rules.
@@ -2256,7 +2248,7 @@ erDiagram
 
 ### 13.1 Key Dashboard Modules
 1. **Dedicated Task Creation Page (`/tasks/new`):**
-   - First-class authoring form ([CreateTask.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Pages/CreateTask.razor)) for manual task definition.
+   - First-class authoring form ([CreateTask.razor](../src/NightCodeForge.Web/Components/Pages/CreateTask.razor)) for manual task definition.
    - Form inputs for Title, Description, Base Branch, Priority selection (P1 Critical through P5 Low), Merge Mode (`Automatic` vs `ManualReviewRequired`), and optional dependency prerequisites.
    - Automatically stamps newly created tasks with `Origin = TaskOrigin.Manual`, `Status = TaskOverallStatus.Suggested`, and `HasExecutionRun = false`.
 2. **Interactive Ideation & Codebase Discovery (`/ideation`):**
@@ -2275,16 +2267,16 @@ erDiagram
    - High-contrast priority filter chips and stat chips for clear readability on dark surfaces.
    - Operations Paused warning banner when background processing is suspended.
 5. **Task State History & Temporal Snapshot Timeline:**
-   - Visual audit timeline ([TaskHistoryTimeline.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Backlog/TaskHistoryTimeline.razor)) embedded in Task Detail drawer and Task Execution Inspector.
+   - Visual audit timeline ([TaskHistoryTimeline.razor](../src/NightCodeForge.Web/Components/Backlog/TaskHistoryTimeline.razor)) embedded in Task Detail drawer and Task Execution Inspector.
    - Captures immutable snapshots on every task mutation (`TaskHistories` table) with author attribution (`ChangedBy`), timestamp, and reason.
    - Interactive diff viewer powered by `DiffPlex` showing side-by-side or inline text diffs across Title, Description, Priority, Status, MergeMode, and Dependencies.
 6. **Task Execution Inspector (`/inspector` and `/tasks/{id}`):**
    - Scoped task dropdown listing strictly tasks with `HasExecutionRun == true` (in-flight, waiting for human, or completed).
    - **Pipeline Stepper Hygiene:** Authoritative worker state checks ensure unstarted stages display clean pending icons without false "Running" spinners.
    - Real-time streaming of active agent reasoning, tool invocations, compiler logs, and Git operations via SignalR.
-   - **Pipeline Restart Modal ([RestartPipelineModal.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Monitoring/RestartPipelineModal.razor)):** Operator-facing dialog supporting **Soft Restart (`PreserveWork`)** to re-verify existing code or **Hard Reset & Rebase (`HardResetToBaseBranch`)** with container teardown and clean base alignment.
+   - **Pipeline Restart Modal ([RestartPipelineModal.razor](../src/NightCodeForge.Web/Components/Monitoring/RestartPipelineModal.razor)):** Operator-facing dialog supporting **Soft Restart (`PreserveWork`)** to re-verify existing code or **Hard Reset & Rebase (`HardResetToBaseBranch`)** with container teardown and clean base alignment.
 7. **Live Developer Operations & Hardware Telemetry Console (`/monitoring`):**
-   - **Active Operations Hero ([ActiveOperationsHero.razor](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Web/Components/Monitoring/ActiveOperationsHero.razor)):** Displays in-flight LLM reasoning and running shell operations with an active 500ms duration ticking timer, preventing frozen elapsed time during large token generation.
+   - **Active Operations Hero ([ActiveOperationsHero.razor](../src/NightCodeForge.Web/Components/Monitoring/ActiveOperationsHero.razor)):** Displays in-flight LLM reasoning and running shell operations with an active 500ms duration ticking timer, preventing frozen elapsed time during large token generation.
    - **Real-Time LLM Call Stream:** Tracks in-flight calls and a bounded ring buffer ($N=50$) with exact full-message prompt context size, completion tokens, generation speed (tokens/sec), latency, model, and target backend route.
    - **Real-Time Shell Operations Stream:** Captures unmasked container commands (`dotnet test`, `git diff`, etc., via sentinel pipe) with container working directory, exit code, duration, and output logs.
    - **Deep OllamaRouter Cluster & VRAM Telemetry:** Direct runtime integration querying `/api/ps` resident models, backend health (Local Host GPU, Dedicated LAN GPU Server, Cloud Overflow), and one-click GPU VRAM eviction.
@@ -2411,7 +2403,7 @@ To prevent containers from downloading gigabytes of SDKs and package dependencie
 
 2. **Host User Identity Preservation (`HostUserIdentityResolver`):**
    - By default, Docker containers run commands as `root` (UID 0, GID 0). If an agent creates files in the bind-mounted workspace (`/workspace`), they become owned by `root:root`, leading to `EACCES: permission denied` or `UnauthorizedAccessException` when the developer attempts to edit files or run Git commands on the host.
-   - [HostUserIdentityResolver](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/Execution/HostUserIdentityResolver.cs) discovers and caches the host or WSL user credentials (e.g. `1000:1000` via `id -u` and `id -g`).
+   - [HostUserIdentityResolver](../src/NightCodeForge.Infrastructure/Execution/HostUserIdentityResolver.cs) discovers and caches the host or WSL user credentials (e.g. `1000:1000` via `id -u` and `id -g`).
    - All `docker run` and `docker exec` invocations pass `--user <uid>:<gid>`.
    - Toolchains (git, dotnet, npm) execute under non-root identities with writable user configuration directories (`HOME=/tmp/ncf-home`), eliminating host permission collisions.
 
@@ -2421,7 +2413,7 @@ To prevent containers from downloading gigabytes of SDKs and package dependencie
    - Eliminates `NETSDK1188` international resource assembly warnings during .NET compilation.
 
 4. **Dynamic Bash Tool Timeout Calculation:**
-   - In [CanonicalTools.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Agents/Tools/CanonicalTools.cs), tool timeouts are computed dynamically rather than hardcoded to a static 60s or 180s threshold:
+   - In [CanonicalTools.cs](../src/NightCodeForge.Agents/Tools/CanonicalTools.cs), tool timeouts are computed dynamically rather than hardcoded to a static 60s or 180s threshold:
      $$\text{Timeout} = \max(300\text{s (5 mins)}, \text{BuildTimeout} + \text{TestTimeout})$$
    - Combined build and test suites run with sufficient runway on large codebases while still providing a strict ceiling against infinite test loops or hangs.
 
@@ -2436,7 +2428,7 @@ NightCodeForge adopts an **In-Process Harness + Sandboxed Tool Delegation** arch
 flowchart LR
     subgraph Host ["NightCodeForge Host Process (C#)"]
         CentralConfig["Central Config\n(mcp_config.json, API Keys, Prompts)"]
-        Harness["IAgentHarness\n(Crucible / ACP Client / Pi Host)"]
+        Harness["IAgentHarness\n(Crucible / ACP Client)"]
         FileTools["File Tools\n(read, edit, write)"]
         CmdTool["bash Tool"]
     end
@@ -2455,9 +2447,8 @@ flowchart LR
 
 #### Why In-Process Orchestration is Superior:
 1. **Network Simplicity for Inference:** The LLM client runs directly on the host, communicating with OllamaRouter on `localhost:11434` or cloud providers without Docker-to-Host bridge networking tasks.
-2. **Central Configuration for Pi & ACP:**
-   - **Pi JSON-RPC:** NightCodeForge spawns and monitors the Pi agent runner on the host, passing tool implementations that forward `bash` into the container sandbox / WSL2.
-   - **Agent Client Protocol (ACP):** NightCodeForge acts as the ACP client. When an ACP agent requests a terminal command execution, NightCodeForge routes the command into the container sandbox.
+2. **Central Configuration for ACP:**
+   - **Agent Client Protocol (ACP):** NightCodeForge acts as the ACP client (`agy acp`). When an ACP agent requests a terminal command execution, NightCodeForge routes the command into the container sandbox.
    - `mcp_config.json`, API credentials, and skills remain centralized on the host.
 3. **Optimized File Operations & EditorConfig Compliance:**
    - Single-file reads and writes (`read`, `edit`, `write`) access the working clone directly via `\\wsl.localhost\{distrib}\home\{username}\.nightcodeforge\wks\{id}\...` on Windows or native POSIX paths on Linux.
@@ -2487,15 +2478,15 @@ For untrusted external input (such as incoming GitHub tasks processed by `Triage
 To maximize execution throughput while preventing resource leaks and stale configuration traps:
 
 1. **Mount & Image Drift Detection (`EnsureContainerRunning`):**
-   - When reusing an existing long-lived task container, [NightCodeForgeContainerExecutor.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/Execution/NightCodeForgeContainerExecutor.cs) runs `docker inspect` to verify active container metadata against current [ContainerExecutorOptions](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/Execution/NightCodeForgeContainerExecutor.cs).
+   - When reusing an existing long-lived task container, [NightCodeForgeContainerExecutor.cs](../src/NightCodeForge.Infrastructure/Execution/NightCodeForgeContainerExecutor.cs) runs `docker inspect` to verify active container metadata against current [ContainerExecutorOptions](../src/NightCodeForge.Infrastructure/Execution/NightCodeForgeContainerExecutor.cs).
    - **Volume Mount Verification:** Confirms that all expected mounts (`/workspace`, `/clone`, and package caches `/cache/nuget`, `/cache/npm`, `/cache/pnpm`, `/cache/uv`, `/cache/m2`) exist with correct host sources and read/write flags.
    - **Image Tag Verification:** Confirms that the running container image matches the expected base image.
    - If drift is detected (e.g. package cache relocated or new toolchain mounted), the executor destroys the stale container (`docker rm -f`) and spawns a fresh instance, completely eliminating runtime `EACCES` permission errors from missing cache directories.
 2. **Terminal State Container Teardown:**
    - When a task reaches a terminal lifecycle state (`TaskOverallStatus.Closed` after squash-and-merge, or `TaskOverallStatus.Rejected`), the orchestrator immediately invokes `IExecutionEnvironmentProvider.CleanupTaskContainerAsync`.
    - Forcefully removes the container (`docker rm -f ncf-sandbox-{workspaceId}-task-{taskId}`), ensuring containers never linger in the background consuming host memory and file descriptors.
-3. **Background Orphan Container Sweep ([TaskContainerReaper](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Services/TaskContainerReaper.cs)):**
-   - At host startup (inside [StartupRecoveryService.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Services/StartupRecoveryService.cs)) and during periodic maintenance, `TaskContainerReaper.ReapAsync` enumerates active sandbox containers in Docker/WSL.
+3. **Background Orphan Container Sweep ([TaskContainerReaper](../src/NightCodeForge.Core/Services/TaskContainerReaper.cs)):**
+   - At host startup (inside [StartupRecoveryService.cs](../src/NightCodeForge.Core/Services/StartupRecoveryService.cs)) and during periodic maintenance, `TaskContainerReaper.ReapAsync` enumerates active sandbox containers in Docker/WSL.
    - Queries `ITaskRepository` to cross-reference each container with its task status.
    - Automatically reaps containers whose associated tasks are `Closed`, `Rejected`, `Cancelled`, or deleted from the database, while preserving containers of in-flight and paused tasks.
 
@@ -2549,12 +2540,12 @@ flowchart TD
 3. **Session Rehydration:**
    * For **Agentic Stages**, Crucible rehydrates the serialized conversation memory up to the last successful turn from `STAGE_CHECKPOINT.SerializedMemory`, appending a system notice informing the model that the environment was restarted and workspace files were restored.
    * For **Deterministic Stages** (e.g. interrupted midway through `dotnet test`), the stage is reset to run freshly from the beginning.
-4. **Stage-Tier Preservation & Reboot Re-Enqueueing ([StartupRecoveryService](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Services/StartupRecoveryService.cs)):**
+4. **Stage-Tier Preservation & Reboot Re-Enqueueing ([StartupRecoveryService](../src/NightCodeForge.Core/Services/StartupRecoveryService.cs)):**
    * Rescued tasks **strictly preserve the stage queue tier hierarchy** instead of being dumped into `llm-urgent`.
    * The recovery service resolves the target stage definition from the workflow (based on `task.CurrentStageId`) and calls `_jobQueue.EnqueueStage(task.Id, stage.QueueTier, task.Priority)`.
    * Only if the rescued task was already marked P1 Critical does `EnqueueStage` route it to `llm-urgent`; otherwise it re-enters its respective tier queue (`llm-code-review`, `llm-implementation`, or `llm-task-review`).
 5. **Global Operations Pause Interplay:**
-   * [StartupRecoveryService](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Services/StartupRecoveryService.cs) injects [IOperationsControlService](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Interfaces/IOperationsControlService.cs) as a required dependency.
+   * [StartupRecoveryService](../src/NightCodeForge.Core/Services/StartupRecoveryService.cs) injects [IOperationsControlService](../src/NightCodeForge.Core/Interfaces/IOperationsControlService.cs) as a required dependency.
    * If `_operationsControlService.IsPaused` is `true` on host boot, Git locks and container resources are reconciled normally, but active/orphaned tasks are checkpointed with `InterruptedStageId`, flagged with `IsDeferredByPause = true`, and held in `TaskOverallStatus.Open` without Hangfire dispatch. They are automatically enqueued when the operator clicks **"▶️ Resume Operations"**.
 6. **Auditing & Notification:** The recovery event is permanently recorded in `EXECUTION_LOG`, noted in the task's session transcript under `docs/transcripts/`, and broadcasted via SignalR to the web UI.
 
@@ -2574,8 +2565,8 @@ When local background pipelines are running:
 ### 15.2 The Solution: One-Click Operations Pause & Hardware VRAM Eviction
 NightCodeForge provides a first-class, centralized **"Pause Operations"** toggle in the global navigation bar (`TopNavBar.razor`) and operations console (`ActiveOperationsHero.razor`):
 * **Immediate In-Flight Task Suspension:** Gracefully pauses the active task without failing or cancelling it, checkpointing conversation turns and preserving uncommitted worktree changes.
-* **Instant GPU VRAM Eviction:** Drops host GPU VRAM consumption to **0 MB** using [IOllamaRouterGatewayService.ReclaimVramAsync](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Interfaces/IOllamaRouterGatewayService.cs) (setting `keep_alive: 0s`).
-* **Inference Gatekeeping:** Rejects new inference attempts with [OperationsPausedException](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Exceptions/OperationsPausedException.cs), guaranteeing models are not accidentally reloaded into VRAM while gaming.
+* **Instant GPU VRAM Eviction:** Drops host GPU VRAM consumption to **0 MB** using [IOllamaRouterGatewayService.ReclaimVramAsync](../src/NightCodeForge.Core/Interfaces/IOllamaRouterGatewayService.cs) (setting `keep_alive: 0s`).
+* **Inference Gatekeeping:** Rejects new inference attempts with [OperationsPausedException](../src/NightCodeForge.Core/Exceptions/OperationsPausedException.cs), guaranteeing models are not accidentally reloaded into VRAM while gaming.
 * **Worker Queue Gate:** Hangfire workers dequeuing tasks while paused defer execution cleanly (`IsDeferredByPause = true`) without failing the jobs.
 * **One-Click Resumption:** Clicking **"▶️ Resume Operations"** restores queue consumption, validates DAG readiness, and re-enqueues waiting tasks into their designated stage queues.
 
@@ -2640,7 +2631,7 @@ flowchart TD
 
 ### 15.3 Core Architecture & Component Contracts
 
-#### 1. Operations State Store Abstraction ([IOperationsStateStore](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Interfaces/IOperationsStateStore.cs))
+#### 1. Operations State Store Abstraction ([IOperationsStateStore](../src/NightCodeForge.Core/Interfaces/IOperationsStateStore.cs))
 Conforming to clean architecture layering, persistence is abstracted from `Core`:
 ```csharp
 namespace NightCodeForge.Core.Interfaces;
@@ -2651,9 +2642,9 @@ public interface IOperationsStateStore
     Task SetIsPausedAsync(bool isPaused, CancellationToken cancellationToken = default);
 }
 ```
-Implemented in [OperationsStateStore.cs](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/Data/OperationsStateStore.cs) using `IDbContextFactory<AppDbContext>`, storing `"Operations.IsPaused"` in the `SystemSettings` table.
+Implemented in [OperationsStateStore.cs](../src/NightCodeForge.Infrastructure/Data/OperationsStateStore.cs) using `IDbContextFactory<AppDbContext>`, storing `"Operations.IsPaused"` in the `SystemSettings` table.
 
-#### 2. Operations Control Service ([OperationsControlService](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Services/OperationsControlService.cs))
+#### 2. Operations Control Service ([OperationsControlService](../src/NightCodeForge.Core/Services/OperationsControlService.cs))
 Registered as a **Singleton** in dependency injection:
 * **Concurrency Serialization:** Uses `SemaphoreSlim(1, 1)` (`_operationsLock`) to serialize pause and resume executions, preventing overlapping state mutations or premature VRAM eviction.
 * **Dependency Lifetime Governance:** To prevent captive dependency bugs, `OperationsControlService` injects `IServiceScopeFactory` to resolve scoped services (`ITaskRepository`, `IWorkflowPipelineProvider`, `ITaskJobQueue`, `IDependencyResolutionEngine`, `IExecutionEnvironmentProvider`) per pause/resume cycle.
@@ -2663,18 +2654,18 @@ Registered as a **Singleton** in dependency injection:
 
 #### 3. In-Flight Task Suspension & Conversational Rollback
 When an active task is paused:
-1. [TaskCancellationManager](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Infrastructure/Services/TaskCancellationManager.cs) signals `RequestPause(activeTaskId)`.
+1. [TaskCancellationManager](../src/NightCodeForge.Core/Concurrency/TaskCancellationManager.cs) signals `RequestPause(activeTaskId)`.
 2. Crucible immediately aborts streaming sockets and terminates long-running container subprocesses (`docker kill --signal=SIGTERM`).
 3. **Conversational Turn Sanitization:** An assistant message with `tool_calls` that has not received matching tool responses violates OpenAI/Ollama protocol specifications, causing HTTP 400 Bad Request on resume. Crucible detects uncompleted tool calls and safely **rolls back the incomplete assistant turn** from chat history.
 4. Active conversations are closed with `StageExecutionStatus.Interrupted`.
 5. The task remains in **`TaskOverallStatus.Open`** (never marked `Failed` or `Cancelled`) with `InterruptedStageId` checkpointed and `IsDeferredByPause = true`.
 6. Atomic Git critical sections (committing merge resolutions, squash merges) execute under non-cancellable scopes so pauses never leave corrupt intermediate indices.
 
-#### 4. Hardware VRAM Eviction Subsystem ([IOllamaRouterGatewayService.ReclaimVramAsync](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Interfaces/IOllamaRouterGatewayService.cs))
+#### 4. Hardware VRAM Eviction Subsystem ([IOllamaRouterGatewayService.ReclaimVramAsync](../src/NightCodeForge.Core/Interfaces/IOllamaRouterGatewayService.cs))
 * **Eviction Strategy:** Sends `POST /monitor/reclaim-vram?disableTarget=false` to OllamaRouter, or queries resident models via `GET /api/ps` and posts `keep_alive: "0s"` to `/api/generate` for every resident model.
-* **Status Tracking:** Tracked via [OperationsReclaimStatus](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Domain/OperationsReclaimStatus.cs) (`Idle`, `Evicting`, `Evicted`, `Failed`). If eviction fails or times out, the error is surfaced in the UI rather than failing silently.
+* **Status Tracking:** Tracked via [OperationsReclaimStatus](../src/NightCodeForge.Core/Domain/OperationsReclaimStatus.cs) (`Idle`, `Evicting`, `Evicted`, `Failed`). If eviction fails or times out, the error is surfaced in the UI rather than failing silently.
 
-#### 5. Global Inference Gatekeeping ([OperationsPausedException](file:///c:/Users/Julien/source/repos/jetelain/NightCodeForge/src/NightCodeForge.Core/Exceptions/OperationsPausedException.cs))
+#### 5. Global Inference Gatekeeping ([OperationsPausedException](../src/NightCodeForge.Core/Exceptions/OperationsPausedException.cs))
 To prevent any service (triage, suggestion, model preloading) from loading models back into GPU VRAM while the developer is gaming:
 * All inference calls pass through `OperationsPauseGatingChatClient`, which wraps `IChatClient` and verifies `_operationsControlService.IsPaused`.
 * If paused, it immediately throws `OperationsPausedException`.

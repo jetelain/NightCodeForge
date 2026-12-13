@@ -28,6 +28,7 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
@@ -61,6 +62,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
     private readonly TimeProvider _timeProvider;
     private readonly IAgentMemoryTurnTracker _memoryTracker;
     private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
+    private readonly ISecretRedactor _secretRedactor;
 
     private readonly object _registryGate = new();
     private readonly ConcurrentDictionary<int, WarmIdeationSession> _sessions = new();
@@ -86,10 +88,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         ILogger<IdeationConversationCoordinator> logger,
         TimeProvider timeProvider,
         IAgentMemoryTurnTracker memoryTracker,
-        IMachineRoutingOverrideProvider routingOverrideProvider)
+        IMachineRoutingOverrideProvider routingOverrideProvider,
+        ISecretRedactor secretRedactor)
     {
         _memoryTracker = memoryTracker ?? throw new ArgumentNullException(nameof(memoryTracker));
         _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
         _transcriptService = transcriptService ?? throw new ArgumentNullException(nameof(transcriptService));
@@ -1303,8 +1307,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         session.TurnQueue.EnqueueTurn(
             StageTurnRole.User,
             $"Failed to record injected visual turn for ideation conversation #{session.ConversationId}",
-            content: entry.Content,
-            metadataJson: entry.MetadataJson);
+            content: _secretRedactor.Redact(entry.Content),
+            metadataJson: SecretRedactor.RedactJson(_secretRedactor, entry.MetadataJson));
     }
 
     private void WireCompactionCallbacks(
@@ -1363,10 +1367,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 PostCompactionTokens: notification.PostCompactionTokens,
                 DurationMs: Math.Round(notification.DurationMs, 1));
 
+            var sanitizedSummaryText = _secretRedactor.Redact(notification.SummaryMessage.Text);
+
             session.TurnQueue.EnqueueTurn(
                 StageTurnRole.Optimization,
                 $"Failed to record compaction checkpoint turn for ideation conversation #{session.ConversationId}",
-                content: notification.SummaryMessage.Text,
+                content: sanitizedSummaryText,
                 durationMs: (long)Math.Round(notification.DurationMs),
                 metadataJson: JsonSerializer.Serialize(checkpointMeta));
 
@@ -1380,7 +1386,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                         session.CurrentParts.Add(new WarmIdeationSession.MutableInFlightPart
                         {
                             Kind = IdeationInFlightPartKind.Optimization,
-                            Text = notification.SummaryMessage.Text,
+                            Text = sanitizedSummaryText,
                             PreCompactionTokens = notification.PreCompactionTokens,
                             PostCompactionTokens = notification.PostCompactionTokens,
                             DurationMs = durationMs
@@ -1389,7 +1395,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 },
                 new IdeationStreamUpdate(
                     IdeationStreamUpdateKind.OptimizationNotice,
-                    TextDelta: notification.SummaryMessage.Text,
+                    TextDelta: sanitizedSummaryText,
                     ConversationId: session.ConversationId,
                     PreCompactionTokens: notification.PreCompactionTokens,
                     PostCompactionTokens: notification.PostCompactionTokens,
@@ -1647,7 +1653,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             StageTurnRole.User,
             $"Failed to record user turn for ideation conversation #{session.ConversationId}",
             content: effectiveUserPrompt,
-            metadataJson: enrichedMetadataJson).ConfigureAwait(false);
+            metadataJson: SecretRedactor.RedactJson(_secretRedactor, enrichedMetadataJson)).ConfigureAwait(false);
 
         if (preparedImages.Count > 0)
         {
@@ -1794,6 +1800,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         int historyCountBeforeTurn = 0;
         Stopwatch? activeThinkingStopwatch = null;
         StringBuilder? activeThinkingBlock = null;
+        var thinkingDeltaBuffer = new StreamingSecretRedactorBuffer(_secretRedactor);
+        var messageDeltaBuffer = new StreamingSecretRedactorBuffer(_secretRedactor);
 
         void FlushActiveThinkingBlock()
         {
@@ -1817,6 +1825,30 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                     thinkingTrace: text,
                     durationMs: durationMs);
             }
+        }
+
+        void FlushRemainingDeltaBuffersToSession()
+        {
+            var remainingThinking = thinkingDeltaBuffer.Flush();
+            if (!string.IsNullOrEmpty(remainingThinking))
+            {
+                activeThinkingStopwatch ??= Stopwatch.StartNew();
+                activeThinkingBlock ??= new StringBuilder();
+                activeThinkingBlock.Append(remainingThinking);
+                MutateInFlightAndBroadcast(
+                    session,
+                    () => AppendThinkingDeltaLocked(session, remainingThinking),
+                    new IdeationStreamUpdate(IdeationStreamUpdateKind.ThinkingDelta, TextDelta: remainingThinking, ConversationId: session.ConversationId));
+            }
+            var remainingMessage = messageDeltaBuffer.Flush();
+            if (!string.IsNullOrEmpty(remainingMessage))
+            {
+                MutateInFlightAndBroadcast(
+                    session,
+                    () => AppendMessageDeltaLocked(session, remainingMessage),
+                    new IdeationStreamUpdate(IdeationStreamUpdateKind.MessageDelta, TextDelta: remainingMessage, ConversationId: session.ConversationId));
+            }
+            FlushActiveThinkingBlock();
         }
 
         var memoryBefore = await CaptureMemorySnapshotAsync(session).ConfigureAwait(false);
@@ -1961,58 +1993,109 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             var allToolCalls = new List<IdeationToolCallInfo>();
             HumanInterruptionException? interruption = null;
 
+            async Task EmitThinkingDeltaAsync(string delta, CancellationToken ct)
+            {
+                if (string.IsNullOrEmpty(delta))
+                {
+                    return;
+                }
+
+                if (activeThinkingStopwatch == null)
+                {
+                    activeThinkingStopwatch = Stopwatch.StartNew();
+                    activeThinkingBlock = new StringBuilder();
+                }
+
+                activeThinkingBlock!.Append(delta);
+                fullReasoningBuilder.Append(delta);
+                transcriptBuffer.Append("THINKING", delta);
+
+                var evt = new IdeationStreamUpdate(
+                    IdeationStreamUpdateKind.ThinkingDelta,
+                    TextDelta: delta,
+                    ConversationId: session.ConversationId);
+                MutateInFlightAndBroadcast(session, () => AppendThinkingDeltaLocked(session, delta), evt);
+                await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.ThinkingDelta, delta, ct, metadata).ConfigureAwait(false);
+            }
+
+            async Task EmitMessageDeltaAsync(string delta, CancellationToken ct)
+            {
+                if (string.IsNullOrEmpty(delta))
+                {
+                    return;
+                }
+
+                FlushActiveThinkingBlock();
+                fullTextBuilder.Append(delta);
+                transcriptBuffer.Append("ASSISTANT", delta);
+
+                var evt = new IdeationStreamUpdate(
+                    IdeationStreamUpdateKind.MessageDelta,
+                    TextDelta: delta,
+                    ConversationId: session.ConversationId);
+                MutateInFlightAndBroadcast(session, () => AppendMessageDeltaLocked(session, delta), evt);
+                await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.MessageDelta, delta, ct, metadata).ConfigureAwait(false);
+            }
+
+            async Task FlushThinkingDeltaBufferAsync(CancellationToken ct)
+            {
+                var flushed = thinkingDeltaBuffer.Flush();
+                await EmitThinkingDeltaAsync(flushed, ct).ConfigureAwait(false);
+            }
+
+            async Task FlushMessageDeltaBufferAsync(CancellationToken ct)
+            {
+                var flushed = messageDeltaBuffer.Flush();
+                await EmitMessageDeltaAsync(flushed, ct).ConfigureAwait(false);
+            }
+
+            async Task FlushAllDeltaBuffersAsync(CancellationToken ct)
+            {
+                await FlushThinkingDeltaBufferAsync(ct).ConfigureAwait(false);
+                await FlushMessageDeltaBufferAsync(ct).ConfigureAwait(false);
+            }
+
             async Task ProcessProjectedEventsAsync(IEnumerable<IdeationStreamUpdate> events)
             {
                 foreach (var domainEvt in events)
                 {
                     if (domainEvt.Kind == IdeationStreamUpdateKind.ThinkingDelta && !string.IsNullOrEmpty(domainEvt.TextDelta))
                     {
-                        if (activeThinkingStopwatch == null)
-                        {
-                            activeThinkingStopwatch = Stopwatch.StartNew();
-                            activeThinkingBlock = new StringBuilder();
-                        }
-
-                        activeThinkingBlock!.Append(domainEvt.TextDelta);
-                        fullReasoningBuilder.Append(domainEvt.TextDelta);
-                        transcriptBuffer.Append("THINKING", domainEvt.TextDelta);
-
-                        var evt = domainEvt with { ConversationId = session.ConversationId };
-                        MutateInFlightAndBroadcast(session, () => AppendThinkingDeltaLocked(session, domainEvt.TextDelta), evt);
-                        await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.ThinkingDelta, domainEvt.TextDelta, turnCt, metadata).ConfigureAwait(false);
+                        await FlushMessageDeltaBufferAsync(turnCt).ConfigureAwait(false);
+                        var emitted = thinkingDeltaBuffer.Append(domainEvt.TextDelta);
+                        await EmitThinkingDeltaAsync(emitted, turnCt).ConfigureAwait(false);
                     }
                     else if (domainEvt.Kind == IdeationStreamUpdateKind.MessageDelta && !string.IsNullOrEmpty(domainEvt.TextDelta))
                     {
-                        FlushActiveThinkingBlock();
-                        fullTextBuilder.Append(domainEvt.TextDelta);
-                        transcriptBuffer.Append("ASSISTANT", domainEvt.TextDelta);
-
-                        var evt = domainEvt with { ConversationId = session.ConversationId };
-                        MutateInFlightAndBroadcast(session, () => AppendMessageDeltaLocked(session, domainEvt.TextDelta), evt);
-                        await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.MessageDelta, domainEvt.TextDelta, turnCt, metadata).ConfigureAwait(false);
+                        await FlushThinkingDeltaBufferAsync(turnCt).ConfigureAwait(false);
+                        var emitted = messageDeltaBuffer.Append(domainEvt.TextDelta);
+                        await EmitMessageDeltaAsync(emitted, turnCt).ConfigureAwait(false);
                     }
                     else if (domainEvt.Kind == IdeationStreamUpdateKind.ToolCallStarted && domainEvt.ToolCall != null)
                     {
+                        await FlushAllDeltaBuffersAsync(turnCt).ConfigureAwait(false);
                         FlushActiveThinkingBlock();
-                        allToolCalls.Add(domainEvt.ToolCall);
+                        var sanitizedCall = SanitizeToolCallInfo(domainEvt.ToolCall);
+                        allToolCalls.Add(sanitizedCall);
                         transcriptBuffer.Flush();
-                        transcriptEntries.Add(new TranscriptEntry(_timeProvider.GetUtcNow().UtcDateTime, "TOOL", string.Empty, domainEvt.ToolCall.ToolName, domainEvt.ToolCall.Arguments, CallId: domainEvt.ToolCall.ToolCallId));
+                        transcriptEntries.Add(new TranscriptEntry(_timeProvider.GetUtcNow().UtcDateTime, "TOOL", string.Empty, sanitizedCall.ToolName, sanitizedCall.Arguments, CallId: sanitizedCall.ToolCallId));
 
-                        var evt = domainEvt with { ConversationId = session.ConversationId };
-                        MutateInFlightAndBroadcast(session, () => RecordToolStartedLocked(session, domainEvt.ToolCall), evt);
+                        var evt = domainEvt with { ConversationId = session.ConversationId, ToolCall = sanitizedCall };
+                        MutateInFlightAndBroadcast(session, () => RecordToolStartedLocked(session, sanitizedCall), evt);
                         session.TurnQueue.EnqueueTurn(
                             StageTurnRole.Tool,
                             $"Failed to record Tool turn for ideation conversation #{session.ConversationId}",
-                            toolName: domainEvt.ToolCall.ToolName,
-                            toolArguments: domainEvt.ToolCall.Arguments,
-                            metadataJson: JsonSerializer.Serialize(new { CallId = domainEvt.ToolCall.ToolCallId }));
+                            toolName: sanitizedCall.ToolName,
+                            toolArguments: sanitizedCall.Arguments,
+                            metadataJson: JsonSerializer.Serialize(new { CallId = sanitizedCall.ToolCallId }));
 
-                        await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.ToolStarted, $"{domainEvt.ToolCall.ToolName}: {domainEvt.ToolCall.Arguments}", turnCt, metadata).ConfigureAwait(false);
+                        await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.ToolStarted, $"{sanitizedCall.ToolName}: {sanitizedCall.Arguments}", turnCt, metadata).ConfigureAwait(false);
                     }
                     else if (domainEvt.Kind == IdeationStreamUpdateKind.ToolCallCompleted && domainEvt.ToolCall != null)
                     {
+                        await FlushAllDeltaBuffersAsync(turnCt).ConfigureAwait(false);
                         FlushActiveThinkingBlock();
-                        var comp = domainEvt.ToolCall;
+                        var comp = SanitizeToolCallInfo(domainEvt.ToolCall);
                         transcriptEntries.Add(new TranscriptEntry(
                             _timeProvider.GetUtcNow().UtcDateTime,
                             comp.IsError ? "TOOL_ERROR" : "TOOL_RESULT",
@@ -2025,10 +2108,11 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                         Action<IdeationStreamUpdate>[] callbacks;
                         lock (session.StateGate)
                         {
-                            turnMeta = RecordToolCompletedLocked(session, comp);
+                            turnMeta = SecretRedactor.RedactJson(_secretRedactor, RecordToolCompletedLocked(session, comp));
                             evt = domainEvt with
                             {
                                 ConversationId = session.ConversationId,
+                                ToolCall = comp,
                                 ToolMetadataJson = turnMeta
                             };
                             callbacks = session.GetSubscribersSnapshotLocked();
@@ -2097,6 +2181,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
                             while (questionChannel.Reader.TryRead(out var pendingBatch))
                             {
+                                await FlushAllDeltaBuffersAsync(turnCt).ConfigureAwait(false);
                                 FlushActiveThinkingBlock();
                                 await EmitQuestionAskedAsync(session, pendingBatch.GroupId, pendingBatch.Questions, metadata, turnCt).ConfigureAwait(false);
                             }
@@ -2136,12 +2221,13 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.Error, HttpErrorDetailHelper.FormatLlmInvocationError(ex), turnCt, metadata).ConfigureAwait(false);
+                            await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.Error, _secretRedactor.Redact(HttpErrorDetailHelper.FormatLlmInvocationError(ex)) ?? string.Empty, turnCt, metadata).ConfigureAwait(false);
                             throw;
                         }
 
                         while (questionChannel.Reader.TryRead(out var remainingBatch))
                         {
+                            await FlushAllDeltaBuffersAsync(turnCt).ConfigureAwait(false);
                             FlushActiveThinkingBlock();
                             await EmitQuestionAskedAsync(session, remainingBatch.GroupId, remainingBatch.Questions, metadata, turnCt).ConfigureAwait(false);
                         }
@@ -2218,7 +2304,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.Error, HttpErrorDetailHelper.FormatLlmInvocationError(ex), turnCt, metadata).ConfigureAwait(false);
+                    await BroadcastActivityAsync(session.RouterSessionId, 0, StandardStageIds.Ideation, AgentActivityKind.Error, _secretRedactor.Redact(HttpErrorDetailHelper.FormatLlmInvocationError(ex)) ?? string.Empty, turnCt, metadata).ConfigureAwait(false);
                     throw;
                 }
 
@@ -2232,11 +2318,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             }
 
             await ProcessProjectedEventsAsync(projector.Flush()).ConfigureAwait(false);
+            await FlushAllDeltaBuffersAsync(turnCt).ConfigureAwait(false);
             FlushActiveThinkingBlock();
 
             if (interruption != null)
             {
-                var prompts = string.Join("\n- ", interruption.Questions.Select(q => q.Prompt));
+                var prompts = _secretRedactor.Redact(string.Join("\n- ", interruption.Questions.Select(q => q.Prompt)));
                 var interruptionText = $"\n\n**I need your input before continuing:**\n- {prompts}\n";
                 fullTextBuilder.Append(interruptionText);
                 transcriptBuffer.Append("ASSISTANT", interruptionText);
@@ -2252,7 +2339,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
             await SyncPendingProposalsAsync(session, canonicalTools, sessionProposals, metadata, turnCt).ConfigureAwait(false);
 
-            var fullText = fullTextBuilder.ToString();
+            var fullText = _secretRedactor.Redact(fullTextBuilder.ToString());
             foreach (var p in IdeationSystemPromptBuilder.ParseFallbackProposals(fullText, _logger))
             {
                 if (!sessionProposals.Any(existing => string.Equals(existing.Title, p.Title, StringComparison.OrdinalIgnoreCase)))
@@ -2307,7 +2394,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             var assistantMetadataJson = sessionProposals.Count > 0
                 ? JsonSerializer.Serialize(sessionProposals)
                 : null;
-            var fullReasoning = fullReasoningBuilder.ToString();
+            var fullReasoning = _secretRedactor.Redact(fullReasoningBuilder.ToString());
             session.TurnQueue.EnqueueTurn(
                 StageTurnRole.Assistant,
                 $"Failed to record Assistant turn for ideation conversation #{session.ConversationId}",
@@ -2333,7 +2420,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 sessionProposals,
                 allToolCalls,
                 transcriptPath,
-                fullTranscriptMarkdown,
+                _secretRedactor.Redact(fullTranscriptMarkdown),
                 usageDelta,
                 IsCancelled: false);
 
@@ -2378,7 +2465,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             CancelPendingQuestionsAndSanitizeHistory(session);
             session.TurnQueue.EnqueueSanitizeTrailingInterruptedTurns(
                 $"Failed to sanitize trailing interrupted turns for ideation conversation #{session.ConversationId}");
-            FlushActiveThinkingBlock();
+            FlushRemainingDeltaBuffersToSession();
 
             string partialMessage;
             string partialThinking;
@@ -2386,9 +2473,9 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             List<IdeationProposal> partialProposals;
             lock (session.StateGate)
             {
-                partialMessage = session.CurrentMessageBuffer.ToString();
-                partialThinking = session.CurrentThinkingBuffer.ToString();
-                partialTools = session.CurrentToolCalls.Select(t => t.Info).ToList();
+                partialMessage = _secretRedactor.Redact(session.CurrentMessageBuffer.ToString());
+                partialThinking = _secretRedactor.Redact(session.CurrentThinkingBuffer.ToString());
+                partialTools = session.CurrentToolCalls.Select(t => SanitizeToolCallInfo(t.Info)).ToList();
                 partialProposals = session.DiscoveredProposals.ToList();
             }
 
@@ -2507,13 +2594,15 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             }
             else
             {
+                FlushRemainingDeltaBuffersToSession();
+
                 string partialMessage;
                 string partialThinking;
                 List<IdeationProposal> partialProposals;
                 lock (session.StateGate)
                 {
-                    partialMessage = session.CurrentMessageBuffer.ToString();
-                    partialThinking = session.CurrentThinkingBuffer.ToString();
+                    partialMessage = _secretRedactor.Redact(session.CurrentMessageBuffer.ToString());
+                    partialThinking = _secretRedactor.Redact(session.CurrentThinkingBuffer.ToString());
                     partialProposals = session.DiscoveredProposals.ToList();
                 }
 
@@ -2545,7 +2634,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
             await session.TurnQueue.DrainAsync().ConfigureAwait(false);
 
-            var formattedError = HttpErrorDetailHelper.FormatLlmInvocationError(ex);
+            var formattedError = _secretRedactor.Redact(HttpErrorDetailHelper.FormatLlmInvocationError(ex));
             _logger.LogWarning(ex, "Ideation turn failed for conversation #{ConversationId}: {Error}", session.ConversationId, formattedError);
 
             MutateInFlightAndBroadcast(
@@ -2870,7 +2959,12 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             {
                 foreach (var q in questions)
                 {
-                    var question = new IdeationQuestion(q.Prompt, q.Rationale, q.Options);
+                    var redactedPrompt = _secretRedactor.Redact(q.Prompt) ?? string.Empty;
+                    var redactedRationale = _secretRedactor.Redact(q.Rationale);
+                    var redactedOptions = q.Options?
+                        .Select(o => _secretRedactor.Redact(o) ?? string.Empty)
+                        .ToArray();
+                    var question = new IdeationQuestion(redactedPrompt, redactedRationale, redactedOptions);
                     questionList.Add(question);
                     registrations.Add(ct.Register(() => question.Cancel()));
                     tasks.Add(question.AnswerTask);
@@ -3023,17 +3117,53 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         Action<IdeationStreamUpdate>[] callbacks,
         IdeationStreamUpdate update)
     {
+        var sanitizedUpdate = SanitizeStreamUpdate(update);
         foreach (var callback in callbacks)
         {
             try
             {
-                callback(update);
+                callback(sanitizedUpdate);
             }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Ideation stream subscriber callback threw an exception for conversation #{ConversationId}", conversationId);
             }
         }
+    }
+
+    private IdeationToolCallInfo SanitizeToolCallInfo(IdeationToolCallInfo info) =>
+        info with
+        {
+            Arguments = SecretRedactor.RedactJson(_secretRedactor, info.Arguments) ?? string.Empty,
+            Result = SecretRedactor.RedactJson(_secretRedactor, info.Result)
+        };
+
+    private IdeationStreamUpdate SanitizeStreamUpdate(IdeationStreamUpdate update)
+    {
+        var sanitizedText = update.Kind is IdeationStreamUpdateKind.ThinkingDelta or IdeationStreamUpdateKind.MessageDelta
+            ? update.TextDelta
+            : _secretRedactor.Redact(update.TextDelta);
+
+        var sanitizedToolCall = update.ToolCall != null ? SanitizeToolCallInfo(update.ToolCall) : null;
+        var sanitizedError = _secretRedactor.Redact(update.ErrorMessage);
+        var sanitizedToolMeta = SecretRedactor.RedactJson(_secretRedactor, update.ToolMetadataJson);
+        var sanitizedFinalResult = update.FinalResult != null
+            ? update.FinalResult with
+            {
+                AssistantMessage = _secretRedactor.Redact(update.FinalResult.AssistantMessage) ?? string.Empty,
+                FullTranscriptMarkdown = _secretRedactor.Redact(update.FinalResult.FullTranscriptMarkdown),
+                ToolCalls = update.FinalResult.ToolCalls?.Select(SanitizeToolCallInfo).ToList()
+            }
+            : null;
+
+        return update with
+        {
+            TextDelta = sanitizedText,
+            ToolCall = sanitizedToolCall,
+            ErrorMessage = sanitizedError,
+            ToolMetadataJson = sanitizedToolMeta,
+            FinalResult = sanitizedFinalResult
+        };
     }
 
     private static void AppendThinkingDeltaLocked(WarmIdeationSession session, string delta)
@@ -3383,7 +3513,11 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
     {
         try
         {
-            var evt = new AgentActivityEvent(sessionId, taskId, stageId, kind, content, _timeProvider.GetUtcNow().UtcDateTime, metadata);
+            var effectiveContent = kind is AgentActivityKind.ThinkingDelta or AgentActivityKind.MessageDelta
+                ? content
+                : (_secretRedactor.Redact(content) ?? string.Empty);
+            var effectiveMetadata = SecretRedactor.RedactMetadata(_secretRedactor, metadata);
+            var evt = new AgentActivityEvent(sessionId, taskId, stageId, kind, effectiveContent, _timeProvider.GetUtcNow().UtcDateTime, effectiveMetadata);
             await _activityStreamer.BroadcastAsync(evt, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

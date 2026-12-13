@@ -26,8 +26,16 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
     private readonly Dictionary<string, string?> _openAiCache = new(StringComparer.Ordinal);
     private bool _ollamaKeyLoaded;
     private string? _ollamaKeyCache;
+    private volatile string[] _cachedKeyringSecrets = Array.Empty<string>();
+    private volatile CombinedSecretsCache _combinedSecretsCache = new(Array.Empty<string>(), null, null, Array.Empty<string>());
     private bool? _isAvailable;
     private int _unavailableWarningLogged;
+
+    private sealed record CombinedSecretsCache(
+        string[] KeyringRef,
+        string? EnvOpenAi,
+        string? EnvOllama,
+        string[] Combined);
 
     public event EventHandler<ApiKeySecretChangedEventArgs>? SecretChanged;
 
@@ -109,6 +117,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
             if (TryReadFromBackendLocked(_openAiService, normalizedEndpoint, "OpenAI-compatible endpoint", out var value))
             {
                 _openAiCache[normalizedEndpoint] = value;
+                RebuildCachedKeyringSecretsLocked();
             }
 
             return value;
@@ -150,6 +159,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
 
             _isAvailable = true;
             _openAiCache[normalizedEndpoint] = trimmedKey;
+            RebuildCachedKeyringSecretsLocked();
         }
 
         RaiseSecretChanged(ApiKeySecretKind.OpenAiCompatible, normalizedEndpoint);
@@ -175,6 +185,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
 
             _isAvailable = true;
             _openAiCache[normalizedEndpoint] = null;
+            RebuildCachedKeyringSecretsLocked();
         }
 
         RaiseSecretChanged(ApiKeySecretKind.OpenAiCompatible, normalizedEndpoint);
@@ -193,6 +204,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
             {
                 _ollamaKeyCache = value;
                 _ollamaKeyLoaded = true;
+                RebuildCachedKeyringSecretsLocked();
             }
 
             return value;
@@ -234,6 +246,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
             _isAvailable = true;
             _ollamaKeyCache = trimmedKey;
             _ollamaKeyLoaded = true;
+            RebuildCachedKeyringSecretsLocked();
         }
 
         RaiseSecretChanged(ApiKeySecretKind.OllamaWebSearch, normalizedEndpoint: null);
@@ -258,6 +271,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
             _isAvailable = true;
             _ollamaKeyCache = null;
             _ollamaKeyLoaded = true;
+            RebuildCachedKeyringSecretsLocked();
         }
 
         RaiseSecretChanged(ApiKeySecretKind.OllamaWebSearch, normalizedEndpoint: null);
@@ -373,6 +387,64 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
                 _logger.LogError(ex, "Unhandled exception in IApiKeySecretStore.SecretChanged subscriber for {Kind}.", kind);
             }
         }
+    }
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets()
+    {
+        var cached = _cachedKeyringSecrets;
+        var envOpenAi = NormalizeOptionalSecret(_getEnvironmentVariable(ApiKeySecretConstants.OpenAiApiKeyEnvironmentVariable));
+        var envOllama = NormalizeOptionalSecret(_getEnvironmentVariable(ApiKeySecretConstants.OllamaApiKeyEnvironmentVariable));
+
+        var prev = _combinedSecretsCache;
+        if (ReferenceEquals(prev.KeyringRef, cached) &&
+            string.Equals(prev.EnvOpenAi, envOpenAi, StringComparison.Ordinal) &&
+            string.Equals(prev.EnvOllama, envOllama, StringComparison.Ordinal))
+        {
+            return prev.Combined;
+        }
+
+        string[] combined;
+        if (cached.Length == 0 && envOpenAi == null && envOllama == null)
+        {
+            combined = Array.Empty<string>();
+        }
+        else
+        {
+            var result = new HashSet<string>(cached, StringComparer.Ordinal);
+            if (envOpenAi != null)
+            {
+                result.Add(envOpenAi);
+            }
+
+            if (envOllama != null)
+            {
+                result.Add(envOllama);
+            }
+
+            combined = result.ToArray();
+        }
+
+        _combinedSecretsCache = new CombinedSecretsCache(cached, envOpenAi, envOllama, combined);
+        return combined;
+    }
+
+    private void RebuildCachedKeyringSecretsLocked()
+    {
+        var secrets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in _openAiCache.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                secrets.Add(value.Trim());
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_ollamaKeyCache))
+        {
+            secrets.Add(_ollamaKeyCache.Trim());
+        }
+
+        _cachedKeyringSecrets = secrets.Count == 0 ? Array.Empty<string>() : secrets.ToArray();
     }
 
     private static string? NormalizeOptionalSecret(string? value) =>

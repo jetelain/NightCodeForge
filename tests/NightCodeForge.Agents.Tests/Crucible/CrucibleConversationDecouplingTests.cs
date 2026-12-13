@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using NightCodeForge.Core.Security;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -78,7 +79,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_CapturesTurnsAndWritesTranscriptToTargetPath()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
@@ -135,7 +136,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_ReusingCaptureAcrossBeginAsync_ClearsStaleMetricsAndTranscriptPath()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
@@ -172,7 +173,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_ReusingCapture_IsolatesTurnSinkAcrossRuns()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
@@ -220,7 +221,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_BareFilenameTargetTranscriptPath_WritesUnderWorkspaceTranscriptsWithoutThrowing()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
@@ -267,7 +268,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_PreFilteredPrimingAndSerializedState_AlignWithCoordinator()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
@@ -378,7 +379,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_ConcurrentSaveTranscript_UsesIsolatedStagingDirsWithoutCollisions()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
@@ -479,7 +480,8 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             mcpManager.Object,
             TestBacklogContext.CreateDefault(),
-            CliOutputFilterRegistry.Default);
+            CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly());
 
         var workspaceContext = new AgentWorkspaceContextService(
             TestPathResolver.Create(),
@@ -492,7 +494,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
             NullLogger<AgentWorkspaceContextService>.Instance);
 
         var coordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(Path.Combine(_tempDir, "transcripts")),
+            new SessionTranscriptService(Path.Combine(_tempDir, "transcripts"), SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
 
         var opsControl = new Mock<IOperationsControlService>();
@@ -503,7 +505,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
             workspaceContext,
             agentFactory,
             coordinator,
-            new InMemoryAgentActivityStreamer(),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             new TaskCancellationManager(NullLogger<TaskCancellationManager>.Instance),
             opsControl.Object,
             Options.Create(new LlmRetryPolicyOptions { MaxRetries = 1 }),
@@ -563,7 +565,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
     [Fact]
     public async Task InMemoryCrucibleConversationCoordinator_BeginAsync_DrainsInitialTurnsBeforeReturning()
     {
-        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"));
+        var transcriptService = new SessionTranscriptService(Path.Combine(_tempDir, "default-transcripts"), SecretRedactor.CreatePatternOnly());
         var coordinator = new InMemoryCrucibleConversationCoordinator(
             transcriptService,
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);

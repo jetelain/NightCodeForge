@@ -1,4 +1,5 @@
 using System.Text;
+using NightCodeForge.Core.Security;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -289,6 +290,7 @@ Build FAILED.
             resolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var result = await module.BashAsync("dotnet build");
@@ -353,6 +355,7 @@ Build FAILED.
             resolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var result = await module.BashAsync("cat big.log");
@@ -408,6 +411,7 @@ Build FAILED.
             resolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var bashFn = Assert.Single(moduleEnabled.CreateFunctions());
@@ -428,6 +432,7 @@ Build FAILED.
             resolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var rawViaFlag = await moduleDisabled.BashAsync("dotnet build");
@@ -456,6 +461,7 @@ Build FAILED.
             resolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var output = await module.BashAsync("dotnet build");
@@ -647,6 +653,7 @@ Build FAILED.
             resolver,
             execEnv.Object,
             CliOutputFilterRegistry.Default,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger.Instance);
 
         var result = await module.BashAsync("dotnet build");

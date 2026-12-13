@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -60,14 +61,14 @@ public class CrucibleConversationCoordinatorSqliteTests : IDisposable
     public async Task Coordinator_BeginAsync_WithTransientForgeTaskIdZero_PersistsNullTaskIdWithoutSqliteFkViolation()
     {
         var workspace = SeedWorkspace();
-        var repo = new EfCoreTaskRepository(new TestDbContextFactory(_dbOptions));
+        var repo = new EfCoreTaskRepository(new TestDbContextFactory(_dbOptions), SecretRedactor.CreatePatternOnly());
         var gatewayMock = new Mock<ILlmGatewayService>();
         gatewayMock.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(131072);
 
         var coordinator = new CrucibleConversationCoordinator(
             repo,
-            new SessionTranscriptService(),
+            new SessionTranscriptService(SecretRedactor.CreatePatternOnly()),
             gatewayMock.Object,
             NullLogger<CrucibleConversationCoordinator>.Instance);
 
@@ -110,7 +111,7 @@ public class CrucibleConversationCoordinatorSqliteTests : IDisposable
     public async Task CrucibleHarness_RunStageAsync_WithTransientForgeTaskIdZero_CompletesAgainstSqliteWithoutFkError()
     {
         var workspace = SeedWorkspace();
-        var repo = new EfCoreTaskRepository(new TestDbContextFactory(_dbOptions));
+        var repo = new EfCoreTaskRepository(new TestDbContextFactory(_dbOptions), SecretRedactor.CreatePatternOnly());
         var harness = new TestCrucibleHarnessBuilder
         {
             BaseChatClient = new SingleResponseChatClient("Triage analysis complete."),

@@ -5,6 +5,7 @@ using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Web.Services;
@@ -386,7 +387,7 @@ public class TaskMutationServiceTests
             Mock.Of<IGitHubTaskMirrorService>(),
             NullLogger<TaskWorkspacePreparer>.Instance);
 
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var telemetry = Mock.Of<IOperationsTelemetryService>();
         var mergeCoordinator = new TaskMergeAndCascadeCoordinator(
             taskRepo,

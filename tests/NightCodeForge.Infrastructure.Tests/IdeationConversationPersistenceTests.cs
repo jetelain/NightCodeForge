@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using NightCodeForge.Core.Security;
 using Microsoft.EntityFrameworkCore;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Infrastructure.Data;
@@ -42,7 +43,7 @@ public class IdeationConversationPersistenceTests : IDisposable
         context.Workspaces.Add(ws);
         await context.SaveChangesAsync();
 
-        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options));
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
 
         // 1. Create Conversation with ConversationType = Ideation and TaskId = null
         var conv = await repo.StartIdeationConversationAsync(

@@ -9,6 +9,7 @@ using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow.Filtering;
 using NightCodeForge.Infrastructure.Execution;
 using NightCodeForge.Infrastructure.Inference;
@@ -914,7 +915,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "cs-to-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
 
         var coordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(_tempDir),
+            new SessionTranscriptService(_tempDir, SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
 
         var harness = new Mock<IAgentHarness>();
@@ -989,7 +990,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "cs-to-tokens", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
 
         var coordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(_tempDir),
+            new SessionTranscriptService(_tempDir, SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
 
         var harness = new Mock<IAgentHarness>();
@@ -1230,7 +1231,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "cs-fail-tokens", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
 
         var coordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(_tempDir),
+            new SessionTranscriptService(_tempDir, SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
 
         var harness = new Mock<IAgentHarness>();
@@ -1307,7 +1308,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "cs-ex-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = wks, BaseCommit = "c1" });
 
         var coordinator = new InMemoryCrucibleConversationCoordinator(
-            new SessionTranscriptService(_tempDir),
+            new SessionTranscriptService(_tempDir, SecretRedactor.CreatePatternOnly()),
             NullLogger<InMemoryCrucibleConversationCoordinator>.Instance);
 
         var harness = new Mock<IAgentHarness>();

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using NightCodeForge.Core.Security;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -202,7 +203,7 @@ public class PrerequisiteSuspensionGitIntegrationTests : IDisposable
         };
         var pipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline(new IWorkflowStage[] { reviewStage, implStage }));
 
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var telemetry = new Mock<IOperationsTelemetryService>().Object;
         var mergeCoordinator = new TaskMergeAndCascadeCoordinator(
             taskRepo,

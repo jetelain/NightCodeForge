@@ -78,6 +78,14 @@ public class OllamaWebSearchServiceTests
             KeyringOllamaKey = null;
             SecretChanged?.Invoke(this, new ApiKeySecretChangedEventArgs(ApiKeySecretKind.OllamaWebSearch, null));
         }
+
+        public IReadOnlyCollection<string> GetKnownActiveSecrets()
+        {
+            var list = new List<string>();
+            if (!string.IsNullOrWhiteSpace(KeyringOllamaKey)) list.Add(KeyringOllamaKey.Trim());
+            if (!string.IsNullOrWhiteSpace(EnvOllamaKey)) list.Add(EnvOllamaKey.Trim());
+            return list;
+        }
     }
 
     private static OllamaWebSearchService CreateService(

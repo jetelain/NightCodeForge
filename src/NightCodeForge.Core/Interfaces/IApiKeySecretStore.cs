@@ -73,6 +73,12 @@ public interface IApiKeySecretStore
     void DeleteOllamaWebSearchApiKey();
 
     /// <summary>
+    /// Returns a snapshot of currently cached OS keyring API keys and resolved environment variable fallback keys
+    /// without enumerating or querying the OS keyring synchronously. Intended for secret redaction.
+    /// </summary>
+    IReadOnlyCollection<string> GetKnownActiveSecrets();
+
+    /// <summary>
     /// Raised whenever a credential is stored, rotated, or deleted in the OS keyring.
     /// </summary>
     event EventHandler<ApiKeySecretChangedEventArgs>? SecretChanged;

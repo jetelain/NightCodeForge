@@ -22,10 +22,11 @@ public class SignalRActivityBridgeServiceTests
     {
         var mockOps = new Mock<IOperationsControlService>();
         return new SignalRActivityBridgeService(
-            streamer ?? new InMemoryAgentActivityStreamer(),
+            streamer ?? new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             fakeHubContext,
             telemetryService ?? new OperationsTelemetryService(fakeHubContext, NullLogger<OperationsTelemetryService>.Instance),
             operationsControl ?? mockOps.Object,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger<SignalRActivityBridgeService>.Instance);
     }
 
@@ -433,7 +434,7 @@ public class SignalRActivityBridgeServiceTests
     [Fact]
     public async Task SignalRActivityBridgeService_RunsHostedExecutionLoop_AndProcessesStreamerEvents()
     {
-        var streamer = new InMemoryAgentActivityStreamer();
+        var streamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
         var fakeHubContext = new FakeHubContext();
         var bridge = CreateBridge(fakeHubContext, streamer: streamer);
 
