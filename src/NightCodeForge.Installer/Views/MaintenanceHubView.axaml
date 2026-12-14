@@ -144,6 +144,11 @@
                        Foreground="{DynamicResource SemiColorText2}"
                        IsVisible="{Binding IsAirGappedSource}" />
 
+            <CheckBox Content="Also install OllamaRouter (optional local/fleet LLM router)"
+                      IsChecked="{Binding IncludeOllamaRouterInUpgrade}"
+                      IsVisible="{Binding ShowInstallOllamaRouterOption}"
+                      IsEnabled="{Binding !IsBusy}" />
+
             <TextBlock Text="{Binding UpgradeSummaryText}" FontSize="12" TextWrapping="Wrap" />
 
             <StackPanel Orientation="Horizontal" Spacing="8">

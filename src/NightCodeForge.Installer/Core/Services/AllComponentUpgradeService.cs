@@ -44,12 +44,14 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
     public async Task<UpgradeAvailabilityResult> CheckAvailableUpdatesAsync(
         InstallSourceOptions source,
         string? explicitInstallDirectory,
+        bool includeOllamaRouter = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
 
         var discovery = _installationDetector.Detect(source.BundleDirectory, explicitInstallDirectory);
         var warnings = new List<string>();
+        var shouldCheckOllamaRouter = discovery.OllamaRouter.IsInstalled || includeOllamaRouter;
 
         ComponentReleaseAsset? ncfRelease = null;
         try
@@ -67,18 +69,21 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
         }
 
         ComponentReleaseAsset? routerRelease = null;
-        try
+        if (shouldCheckOllamaRouter)
         {
-            routerRelease = await _releaseManager.ResolveLatestOllamaRouterReleaseAsync(source, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            warnings.Add($"OllamaRouter: Timed out checking updates ({ex.Message})");
-        }
-        catch (Exception ex) when (ex is ReleaseDownloadException or BundleValidationException or HttpRequestException or JsonException)
-        {
-            warnings.Add($"OllamaRouter: {ex.Message}");
+            try
+            {
+                routerRelease = await _releaseManager.ResolveLatestOllamaRouterReleaseAsync(source, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                warnings.Add($"OllamaRouter: Timed out checking updates ({ex.Message})");
+            }
+            catch (Exception ex) when (ex is ReleaseDownloadException or BundleValidationException or HttpRequestException or JsonException)
+            {
+                warnings.Add($"OllamaRouter: {ex.Message}");
+            }
         }
 
         var installedNcfVersion = ResolveInstalledVersion(discovery.NightCodeForge, explicitInstallDirectory);
@@ -86,7 +91,8 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
                                    (!discovery.NightCodeForge.IsInstalled ||
                                     IsVersionNewer(ncfRelease.Version, installedNcfVersion));
 
-        var isRouterUpdateAvailable = routerRelease is not null &&
+        var isRouterUpdateAvailable = shouldCheckOllamaRouter &&
+                                      routerRelease is not null &&
                                       (!discovery.OllamaRouter.IsInstalled ||
                                        IsVersionNewer(routerRelease.Version, discovery.OllamaRouter.Version));
 
@@ -109,6 +115,7 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
         string? wslDistroName,
         bool createDesktopShortcut,
         IProgress<InstallerProgressEvent>? progress = null,
+        bool includeOllamaRouter = false,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -123,22 +130,36 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
                 ? InstallerConstants.DefaultWslDistro
                 : wslDistroName.Trim();
 
+            var discovery = _installationDetector.Detect(source.BundleDirectory, targetInstallDirectory);
+            var shouldUpgradeOllamaRouter = (discovery?.OllamaRouter.IsInstalled ?? false) || includeOllamaRouter;
+
             Report(progress, "Resolving release packages...", InstallerLogLevel.Info, ProgressOllamaRouterStart);
             var ncfAsset = await _releaseManager.ResolveLatestNightCodeForgeReleaseAsync(source, cancellationToken)
                 .ConfigureAwait(false);
 
             ComponentReleaseAsset? routerAsset = null;
-            try
+            if (shouldUpgradeOllamaRouter)
             {
-                routerAsset = await _releaseManager.ResolveLatestOllamaRouterReleaseAsync(source, cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    routerAsset = await _releaseManager.ResolveLatestOllamaRouterReleaseAsync(source, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (BundleValidationException ex) when (source.Mode == InstallSourceMode.AirGappedBundle)
+                {
+                    Report(
+                        progress,
+                        $"OllamaRouter package not found in local bundle ({ex.Message}); skipping OllamaRouter upgrade.",
+                        InstallerLogLevel.Warning,
+                        null);
+                }
             }
-            catch (BundleValidationException ex) when (source.Mode == InstallSourceMode.AirGappedBundle)
+            else
             {
                 Report(
                     progress,
-                    $"OllamaRouter package not found in local bundle ({ex.Message}); skipping OllamaRouter upgrade.",
-                    InstallerLogLevel.Warning,
+                    "OllamaRouter is not installed and not opted in; skipping OllamaRouter deployment.",
+                    InstallerLogLevel.Info,
                     null);
             }
 

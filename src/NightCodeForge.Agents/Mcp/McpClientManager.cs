@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Agents.Mcp;
 
@@ -34,10 +36,14 @@ public interface IMcpClientManager
 public class McpClientManager : IMcpClientManager
 {
     private readonly ILogger<McpClientManager> _logger;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
 
-    public McpClientManager(ILogger<McpClientManager> logger)
+    public McpClientManager(
+        ILogger<McpClientManager> logger,
+        IOptionsMonitor<SecurityOptions> securityOptions)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
     }
 
     public async Task<IReadOnlyDictionary<string, McpServerDefinition>> GetConfiguredServersAsync(string workspaceRoot, CancellationToken cancellationToken = default)
@@ -59,7 +65,9 @@ public class McpClientManager : IMcpClientManager
                     var config = JsonSerializer.Deserialize<McpConfigurationFile>(json);
                     if (config?.McpServers != null)
                     {
-                        return config.McpServers;
+                        return _securityOptions.CurrentValue.AirGappedMode
+                            ? FilterAirGappedServers(config.McpServers)
+                            : config.McpServers;
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -95,5 +103,48 @@ public class McpClientManager : IMcpClientManager
         }
 
         return result;
+    }
+
+    private IReadOnlyDictionary<string, McpServerDefinition> FilterAirGappedServers(
+        IReadOnlyDictionary<string, McpServerDefinition> servers)
+    {
+        var filtered = new Dictionary<string, McpServerDefinition>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (name, def) in servers)
+        {
+            if (def == null)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(def.Url))
+            {
+                if (!string.IsNullOrWhiteSpace(def.Command))
+                {
+                    filtered[name] = def;
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "Air-Gapped mode excluded MCP server '{ServerName}' because neither a local command nor a valid loopback URL was specified.",
+                        name);
+                }
+
+                continue;
+            }
+
+            if (SecurityOptions.IsExplicitLoopbackHttpUrl(def.Url))
+            {
+                filtered[name] = def;
+                continue;
+            }
+
+            _logger.LogWarning(
+                "Air-Gapped mode blocked remote MCP server '{ServerName}' with non-loopback or unsupported URL '{Url}'.",
+                name,
+                def.Url);
+        }
+
+        return filtered;
     }
 }

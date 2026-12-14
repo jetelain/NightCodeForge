@@ -219,28 +219,8 @@ public sealed class OllamaRouterRecommendationSyncService : IOllamaRouterRecomme
             return NormalizeBaseUrl(explicitRouterBaseUrl);
         }
 
-        if (!string.IsNullOrWhiteSpace(installDirectory))
-        {
-            var userConfigPath = Path.Combine(
-                installDirectory,
-                InstallerConstants.ConfigDirectoryName,
-                InstallerConstants.UserConfigFileName);
-
-            var root = InstalledAppConfigReader.TryReadJsonObject(userConfigPath);
-            if (root is not null &&
-                InstalledAppConfigReader.TryGetPropertyIgnoreCase(root, InstallerConstants.LlmProviderSectionName, out var providerNode) &&
-                providerNode is JsonObject providerObj &&
-                InstalledAppConfigReader.TryGetPropertyIgnoreCase(providerObj, InstallerConstants.LlmEndpointKey, out var endpointNode) &&
-                endpointNode is JsonValue endpointVal &&
-                endpointVal.TryGetValue<string>(out var configuredEndpoint) &&
-                !string.IsNullOrWhiteSpace(configuredEndpoint) &&
-                TryNormalizeHttpBaseUrl(configuredEndpoint, out var normalizedExisting))
-            {
-                return normalizedExisting;
-            }
-        }
-
-        return InstallerConstants.DefaultOllamaRouterEndpoint;
+        return InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(installDirectory)
+            ?? InstallerConstants.DefaultOllamaRouterEndpoint;
     }
 
     private string ResolveInstallDirectory(string? explicitInstallDirectory)
@@ -306,30 +286,13 @@ public sealed class OllamaRouterRecommendationSyncService : IOllamaRouterRecomme
             return InstallerConstants.DefaultOllamaRouterEndpoint;
         }
 
-        if (!TryNormalizeHttpBaseUrl(routerBaseUrl, out var normalized))
+        if (!InstalledAppConfigReader.TryNormalizeHttpBaseUrl(routerBaseUrl, out var normalized))
         {
             throw new OllamaRouterSyncException(
                 $"Invalid OllamaRouter base URL '{routerBaseUrl}'. Expected an absolute HTTP or HTTPS URL without query or fragment.");
         }
 
         return normalized;
-    }
-
-    private static bool TryNormalizeHttpBaseUrl(string rawUrl, out string normalized)
-    {
-        var trimmed = rawUrl.Trim().TrimEnd('/');
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrWhiteSpace(uri.Host) ||
-            !string.IsNullOrEmpty(uri.Query) ||
-            !string.IsNullOrEmpty(uri.Fragment))
-        {
-            normalized = string.Empty;
-            return false;
-        }
-
-        normalized = trimmed;
-        return true;
     }
 
     private static RouterRoleRecommendationDto? FindRole(

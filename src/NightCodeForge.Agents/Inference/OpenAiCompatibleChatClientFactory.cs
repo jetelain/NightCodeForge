@@ -27,7 +27,8 @@ public sealed class OpenAiChatClientDependencies
         IApiKeySecretStore secretStore,
         IOpenAiCallCostCalculator callCostCalculator,
         IOpenAiSessionUsageStore sessionUsageStore,
-        IOpenAiAllowlistWarmupCoordinator allowlistWarmupCoordinator)
+        IOpenAiAllowlistWarmupCoordinator allowlistWarmupCoordinator,
+        IOptionsMonitor<SecurityOptions> securityOptions)
     {
         AllowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
         DefaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
@@ -35,6 +36,7 @@ public sealed class OpenAiChatClientDependencies
         CallCostCalculator = callCostCalculator ?? throw new ArgumentNullException(nameof(callCostCalculator));
         SessionUsageStore = sessionUsageStore ?? throw new ArgumentNullException(nameof(sessionUsageStore));
         AllowlistWarmupCoordinator = allowlistWarmupCoordinator ?? throw new ArgumentNullException(nameof(allowlistWarmupCoordinator));
+        SecurityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
     }
 
     public IOpenAiModelAllowlistCache AllowlistCache { get; }
@@ -43,6 +45,7 @@ public sealed class OpenAiChatClientDependencies
     public IOpenAiCallCostCalculator CallCostCalculator { get; }
     public IOpenAiSessionUsageStore SessionUsageStore { get; }
     public IOpenAiAllowlistWarmupCoordinator AllowlistWarmupCoordinator { get; }
+    public IOptionsMonitor<SecurityOptions> SecurityOptions { get; }
 }
 
 /// <summary>
@@ -59,6 +62,8 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     private readonly IOpenAiCallCostCalculator _callCostCalculator;
     private readonly IOpenAiSessionUsageStore _sessionUsageStore;
     private readonly IOpenAiAllowlistWarmupCoordinator _allowlistWarmupCoordinator;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
+    private IDisposable? _securityOptionsSubscription;
 
     public OpenAiCompatibleChatClientFactory(
         IOptions<LlmProviderOptions> options,
@@ -79,11 +84,16 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         _callCostCalculator = openAiDependencies.CallCostCalculator;
         _sessionUsageStore = openAiDependencies.SessionUsageStore;
         _allowlistWarmupCoordinator = openAiDependencies.AllowlistWarmupCoordinator;
+        _securityOptions = openAiDependencies.SecurityOptions;
         _secretStore.SecretChanged += OnSecretChanged;
+        _securityOptionsSubscription = _securityOptions.OnChange(OnSecurityOptionsChanged);
     }
 
-    public override Task EnsureModelCatalogWarmedAsync(CancellationToken cancellationToken = default) =>
-        _allowlistWarmupCoordinator.EnsureWarmedAsync(cancellationToken);
+    public override async Task EnsureModelCatalogWarmedAsync(CancellationToken cancellationToken = default)
+    {
+        EnforceAirGappedPolicy(_options.Value);
+        await _allowlistWarmupCoordinator.EnsureWarmedAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     protected override IOpenAiCallCostCalculator? CallCostCalculator => _callCostCalculator;
     protected override IOpenAiSessionUsageStore? SessionUsageStore => _sessionUsageStore;
@@ -96,11 +106,40 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         }
     }
 
+    private void OnSecurityOptionsChanged(SecurityOptions options, string? _)
+    {
+        if (options.AirGappedMode)
+        {
+            InvalidateClientCache();
+        }
+    }
+
+    protected override void ValidateBeforeCreateClient(LlmProviderOptions options) =>
+        EnforceAirGappedPolicy(options);
+
+    private void EnforceAirGappedPolicy(LlmProviderOptions options)
+    {
+        if (!_securityOptions.CurrentValue.AirGappedMode)
+        {
+            return;
+        }
+
+        if (!SecurityOptions.IsExplicitLoopbackHttpUrl(options.EffectiveEndpoint))
+        {
+            InvalidateClientCache();
+            SecurityOptions.ThrowIfNonLoopbackBlockedByAirGap(
+                airGappedMode: true,
+                options.EffectiveEndpoint,
+                "creating OpenAI-compatible inference clients");
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _secretStore.SecretChanged -= OnSecretChanged;
+            Interlocked.Exchange(ref _securityOptionsSubscription, null)?.Dispose();
         }
 
         base.Dispose(disposing);
@@ -162,6 +201,9 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(effectiveModel);
+
+        // 0. Enforce air-gap policy before allowlist or keyring lookups
+        EnforceAirGappedPolicy(options);
 
         // 1. Fail-fast allowlist check
         OpenAiModelAllowlistValidator.ValidateModelAllowed(options, _allowlistCache, effectiveModel);

@@ -26,7 +26,9 @@
 .PARAMETER SkipGitCheck
     Skips verifying that Git is installed on Windows.
 .PARAMETER SkipOllamaCheck
-    Skips verifying that Ollama is installed on Windows.
+    Skips checking whether optional local Ollama is installed on Windows.
+.PARAMETER InstallOllama
+    Attempts to automatically install local Ollama on Windows if not already present (still non-fatal if unavailable).
 .PARAMETER SkipWsl
     Skips WSL2 installation and version verification.
 .PARAMETER SkipDistroSetup
@@ -56,6 +58,7 @@ param(
     [string]$Configuration = "Release",
     [switch]$SkipGitCheck,
     [switch]$SkipOllamaCheck,
+    [switch]$InstallOllama,
     [switch]$SkipWsl,
     [switch]$SkipDistroSetup,
     [switch]$SkipDotNetHost,
@@ -288,9 +291,9 @@ function Invoke-WslBashScript {
 }
 
 # -------------------------------------------------------------
-# STEP 1: Check Windows Host Prerequisites (Git, Ollama)
+# STEP 1: Check Windows Host Prerequisites (Git; optional local Ollama)
 # -------------------------------------------------------------
-Write-Host "`n[1/6] Checking Windows host prerequisites (Git, Ollama)..." -ForegroundColor Gray
+Write-Host "`n[1/6] Checking Windows host prerequisites (Git; optional local Ollama)..." -ForegroundColor Gray
 $hasMissingPrerequisites = $false
 
 # 1.1 Check Git
@@ -316,13 +319,13 @@ if ($SkipGitCheck) {
     }
 }
 
-# 1.2 Check Ollama
+# 1.2 Check Optional Local Ollama
 if ($SkipOllamaCheck) {
-    Write-Host "Skipping Ollama check (-SkipOllamaCheck specified)." -ForegroundColor Yellow
+    Write-Host "Skipping optional local Ollama check (-SkipOllamaCheck specified)." -ForegroundColor Yellow
 } else {
     $ollamaPath = Find-OllamaCommand
-    if (-not $ollamaPath) {
-        Write-Host "Ollama is not detected on Windows. Attempting automated installation..." -ForegroundColor Cyan
+    if (-not $ollamaPath -and $InstallOllama) {
+        Write-Host "Local Ollama not detected on Windows. Attempting optional installation (-InstallOllama specified)..." -ForegroundColor Cyan
         $ollamaPath = Install-Ollama
     }
 
@@ -340,12 +343,9 @@ if ($SkipOllamaCheck) {
             Write-Host "      Ensure Ollama is started ('ollama serve' or open the Ollama desktop app)." -ForegroundColor Gray
         }
     } else {
-        Write-Host "`n[ACTION REQUIRED] Automatic installation of Ollama could not be completed." -ForegroundColor Red
-        Write-Host "NightCodeForge requires Ollama (or an Ollama-compatible endpoint) for local LLM inference." -ForegroundColor Yellow
-        Write-Host "Please install Ollama on Windows manually:" -ForegroundColor Cyan
-        Write-Host "  Option 1 (winget):    winget install Ollama.Ollama" -ForegroundColor White
-        Write-Host "  Option 2 (installer): Download from https://ollama.com/download/windows" -ForegroundColor White
-        $hasMissingPrerequisites = $true
+        Write-Host "Note: Local Ollama was not detected on Windows (optional)." -ForegroundColor Yellow
+        Write-Host "      NightCodeForge supports cloud OpenAI-compatible providers and remote Ollama/OllamaRouter endpoints." -ForegroundColor Gray
+        Write-Host "      To install local Ollama later: re-run with -InstallOllama, or run 'winget install Ollama.Ollama'." -ForegroundColor Gray
     }
 }
 

@@ -2,7 +2,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Inference;
 
@@ -17,6 +19,7 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
     private readonly IOptionsMonitor<LlmProviderOptions> _providerOptions;
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly IApiKeySecretStore _secretStore;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
 
     public OpenAiCompatibleModelCatalogService(
         HttpClient httpClient,
@@ -24,12 +27,14 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
         IOpenAiModelAllowlistCache allowlistCache,
         IDefaultModelSelector defaultModelSelector,
         IApiKeySecretStore secretStore,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         ILogger<OpenAiCompatibleModelCatalogService> logger)
         : base(httpClient, providerOptions, defaultModelSelector, logger)
     {
         _providerOptions = providerOptions ?? throw new ArgumentNullException(nameof(providerOptions));
         _allowlistCache = allowlistCache ?? throw new ArgumentNullException(nameof(allowlistCache));
         _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
     }
 
     protected override LlmProviderType ProviderType => LlmProviderType.OpenAiCompatible;
@@ -62,7 +67,7 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
 
             return Array.Empty<AvailableModelInfo>();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not AirGappedOperationException && (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
         {
             Logger.LogWarning(ex, "Failed to query model catalog from OpenAI-compatible endpoint {Endpoint}", currentOptions.EffectiveEndpoint);
             var manual = OpenAiEndpointProbeService.GetManualAllowedModels(
@@ -102,6 +107,7 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
             Logger,
             request,
             HttpClient.BaseAddress,
+            _securityOptions.CurrentValue.AirGappedMode,
             cancellationToken);
 
         if (result.IsSuccess && result.VerifiedModels is { Count: > 0 })

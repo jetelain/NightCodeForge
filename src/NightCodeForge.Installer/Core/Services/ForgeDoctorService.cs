@@ -53,12 +53,10 @@ public sealed class ForgeDoctorService : IForgeDoctorService
             ? _installationDetector.Detect().NightCodeForge.InstallDirectory
             : NormalizeExplicitInstallDirectory(installDirectory);
 
-        var rawRouterUrl = string.IsNullOrWhiteSpace(routerBaseUrl)
-            ? InstallerConstants.DefaultOllamaRouterEndpoint
-            : routerBaseUrl.Trim().TrimEnd('/');
+        var llmConfig = InstalledAppConfigReader.ReadLlmProviderConfig(effectiveInstallDir);
 
         var probeTask = _environmentProvisioner.ProbeAsync(effectiveDistro, cancellationToken);
-        var routerTask = CheckOllamaRouterAsync(rawRouterUrl, cancellationToken);
+        var routerTask = CheckLlmProviderAsync(llmConfig, routerBaseUrl, cancellationToken);
         var webTask = CheckWebPortAsync(effectiveInstallDir, cancellationToken);
         var dbTask = CheckDatabaseHealthAsync(effectiveInstallDir, cancellationToken);
 
@@ -80,13 +78,15 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         var passed = checks.Count(static c => c.Status == DoctorCheckStatus.Pass);
         var warnings = checks.Count(static c => c.Status == DoctorCheckStatus.Warning);
         var failed = checks.Count(static c => c.Status == DoctorCheckStatus.Fail);
+        var skipped = checks.Count(static c => c.Status == DoctorCheckStatus.Skipped);
 
         return new ForgeDoctorReport(
             CheckedAtUtc: DateTimeOffset.UtcNow,
             Checks: checks,
             PassedCount: passed,
             WarningCount: warnings,
-            FailedCount: failed);
+            FailedCount: failed,
+            SkippedCount: skipped);
     }
 
     private static string NormalizeExplicitInstallDirectory(string installDirectory)
@@ -168,15 +168,108 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 "Ensure Docker Engine inside WSL2 or Docker Desktop/Colima is running.");
     }
 
+    private Task<ForgeDoctorCheckItem> CheckLlmProviderAsync(
+        InstalledLlmProviderConfig llmConfig,
+        string? explicitRouterBaseUrl,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(llmConfig.ProviderType, InstallerConstants.OpenAiCompatibleProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            var detail = string.IsNullOrWhiteSpace(llmConfig.OpenAiCompatibleEndpoint)
+                ? "Local OllamaRouter is not required when ProviderType is OpenAiCompatible."
+                : $"Configured OpenAI-compatible endpoint: {llmConfig.OpenAiCompatibleEndpoint}. Local OllamaRouter is not required.";
+            return Task.FromResult(new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllamaRouter,
+                DoctorCheckStatus.Skipped,
+                "Not applicable (OpenAI-compatible provider configured).",
+                detail));
+        }
+
+        var rawEndpoint = !string.IsNullOrWhiteSpace(explicitRouterBaseUrl)
+            ? explicitRouterBaseUrl.Trim().TrimEnd('/')
+            : (!string.IsNullOrWhiteSpace(llmConfig.Endpoint)
+                ? llmConfig.Endpoint.Trim().TrimEnd('/')
+                : InstallerConstants.DefaultOllamaRouterEndpoint);
+
+        if (string.Equals(llmConfig.ProviderType, InstallerConstants.OllamaProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return CheckStandaloneOllamaAsync(rawEndpoint, cancellationToken);
+        }
+
+        if (string.Equals(llmConfig.ProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return CheckOllamaRouterAsync(rawEndpoint, cancellationToken);
+        }
+
+        return Task.FromResult(new ForgeDoctorCheckItem(
+            InstallerConstants.DoctorCheckOllamaRouter,
+            DoctorCheckStatus.Fail,
+            $"Unsupported LLM provider type '{llmConfig.ProviderType}'.",
+            $"Expected '{InstallerConstants.OllamaRouterProviderTypeName}', '{InstallerConstants.OllamaProviderTypeName}', or '{InstallerConstants.OpenAiCompatibleProviderTypeName}' in LlmProvider:ProviderType."));
+    }
+
+    private async Task<ForgeDoctorCheckItem> CheckStandaloneOllamaAsync(
+        string ollamaBaseUrl,
+        CancellationToken cancellationToken)
+    {
+        if (!InstalledAppConfigReader.TryNormalizeHttpBaseUrl(ollamaBaseUrl, out var normalizedUrl))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllama,
+                DoctorCheckStatus.Fail,
+                $"Invalid Ollama base URL '{ollamaBaseUrl}'.",
+                "Expected an absolute HTTP or HTTPS URL without query or fragment.");
+        }
+
+        var tagsUri = $"{normalizedUrl}{InstallerConstants.OllamaTagsApiPath}";
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linkedCts.CancelAfter(TimeSpan.FromSeconds(InstallerConstants.DoctorProbeTimeoutSeconds));
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, tagsUri);
+            using var response = await _httpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+                .ConfigureAwait(false);
+
+            if (response.IsSuccessStatusCode)
+            {
+                return new ForgeDoctorCheckItem(
+                    InstallerConstants.DoctorCheckOllama,
+                    DoctorCheckStatus.Pass,
+                    $"Ollama reachable at {normalizedUrl}.",
+                    "Verified standalone Ollama /api/tags endpoint.");
+            }
+
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllama,
+                DoctorCheckStatus.Fail,
+                $"Ollama at {normalizedUrl} returned HTTP {(int)response.StatusCode}.",
+                $"GET {tagsUri} failed; ensure standalone Ollama is running at this endpoint.");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllama,
+                DoctorCheckStatus.Fail,
+                $"Timed out connecting to {normalizedUrl}.",
+                "Start the Ollama server or verify LlmProvider:Endpoint.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllama,
+                DoctorCheckStatus.Fail,
+                $"Unreachable at {normalizedUrl}.",
+                ex.Message);
+        }
+    }
+
     private async Task<ForgeDoctorCheckItem> CheckOllamaRouterAsync(
         string routerBaseUrl,
         CancellationToken cancellationToken)
     {
-        if (!Uri.TryCreate(routerBaseUrl, UriKind.Absolute, out var parsedUri) ||
-            (parsedUri.Scheme != Uri.UriSchemeHttp && parsedUri.Scheme != Uri.UriSchemeHttps) ||
-            string.IsNullOrWhiteSpace(parsedUri.Host) ||
-            !string.IsNullOrEmpty(parsedUri.Query) ||
-            !string.IsNullOrEmpty(parsedUri.Fragment))
+        if (!InstalledAppConfigReader.TryNormalizeHttpBaseUrl(routerBaseUrl, out var normalizedUrl))
         {
             return new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckOllamaRouter,
@@ -185,8 +278,8 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 "Expected an absolute HTTP or HTTPS URL without query or fragment.");
         }
 
-        var infoUri = $"{routerBaseUrl}{InstallerConstants.OllamaRouterInfoApiPath}";
-        var probeUri = $"{routerBaseUrl}{InstallerConstants.OllamaRouterRecommendationsApiPath}";
+        var infoUri = $"{normalizedUrl}{InstallerConstants.OllamaRouterInfoApiPath}";
+        var probeUri = $"{normalizedUrl}{InstallerConstants.OllamaRouterRecommendationsApiPath}";
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         linkedCts.CancelAfter(TimeSpan.FromSeconds(InstallerConstants.DoctorProbeTimeoutSeconds));
 
@@ -202,7 +295,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 return new ForgeDoctorCheckItem(
                     InstallerConstants.DoctorCheckOllamaRouter,
                     DoctorCheckStatus.Fail,
-                    $"Endpoint at {routerBaseUrl} did not identify as OllamaRouter (HTTP {(int)infoResponse.StatusCode}).",
+                    $"Endpoint at {normalizedUrl} did not identify as OllamaRouter (HTTP {(int)infoResponse.StatusCode}).",
                     $"GET {infoUri} failed; ensure OllamaRouter (not standalone Ollama) is running on this port.");
             }
 
@@ -220,7 +313,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 return new ForgeDoctorCheckItem(
                     InstallerConstants.DoctorCheckOllamaRouter,
                     DoctorCheckStatus.Fail,
-                    $"Invalid OllamaRouter identity response from {routerBaseUrl}.",
+                    $"Invalid OllamaRouter identity response from {normalizedUrl}.",
                     ex.Message);
             }
 
@@ -229,7 +322,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 return new ForgeDoctorCheckItem(
                     InstallerConstants.DoctorCheckOllamaRouter,
                     DoctorCheckStatus.Fail,
-                    $"Service at {routerBaseUrl} is not OllamaRouter.",
+                    $"Service at {normalizedUrl} is not OllamaRouter.",
                     $"GET {infoUri} returned isRouter=false.");
             }
 
@@ -243,7 +336,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 return new ForgeDoctorCheckItem(
                     InstallerConstants.DoctorCheckOllamaRouter,
                     DoctorCheckStatus.Pass,
-                    $"OllamaRouter reachable at {routerBaseUrl}.",
+                    $"OllamaRouter reachable at {normalizedUrl}.",
                     "Verified OllamaRouter identity and role recommendations endpoint.");
             }
 
@@ -267,7 +360,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
             return new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckOllamaRouter,
                 DoctorCheckStatus.Fail,
-                $"Timed out connecting to {routerBaseUrl}.",
+                $"Timed out connecting to {normalizedUrl}.",
                 "Start OllamaRouter server or run the OllamaRouter Setup Wizard.");
         }
         catch (HttpRequestException ex)
@@ -275,7 +368,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
             return new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckOllamaRouter,
                 DoctorCheckStatus.Fail,
-                $"Unreachable at {routerBaseUrl}.",
+                $"Unreachable at {normalizedUrl}.",
                 ex.Message);
         }
     }

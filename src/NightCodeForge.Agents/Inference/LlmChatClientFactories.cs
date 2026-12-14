@@ -76,6 +76,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     public IChatClient CreateClient(string? modelId, OllamaRoutingTarget routingTarget, string? sessionId)
     {
         var options = _options.Value;
+        ValidateBeforeCreateClient(options);
         var effectiveModel = ResolveEffectiveModelId(modelId, options);
         var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(routingTarget, _routingOverrideProvider.CurrentOverride);
 
@@ -119,6 +120,10 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         }
 
         return null;
+    }
+
+    protected virtual void ValidateBeforeCreateClient(LlmProviderOptions options)
+    {
     }
 
     protected virtual IOpenAiCallCostCalculator? CallCostCalculator => null;

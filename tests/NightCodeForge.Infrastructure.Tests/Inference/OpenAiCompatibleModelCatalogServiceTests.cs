@@ -4,8 +4,10 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Inference;
 using Xunit;
 
@@ -69,7 +71,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
 
         var secretStore = CreateSecretStoreMock(ep => ep == "https://api.test-gateway.com/v1" ? "sk-test-key-123" : null);
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), secretStore, NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), secretStore, new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var models = await catalog.GetAvailableModelsAsync();
 
@@ -121,7 +123,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
                 : null);
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), secretStore, NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), secretStore, new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         // Probe 1: unconfigured key -> Authorization header must be omitted
         var firstProbe = await catalog.VerifyEndpointAsync();
@@ -181,7 +183,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var models = await catalog.GetAvailableModelsAsync();
 
@@ -218,7 +220,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var models = await catalog.GetAvailableModelsAsync();
 
@@ -246,7 +248,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var verify = await catalog.VerifyEndpointAsync();
 
@@ -269,7 +271,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var verify = await catalog.VerifyEndpointAsync();
 
@@ -298,7 +300,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var verify = await catalog.VerifyEndpointAsync();
 
@@ -334,7 +336,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var models = await catalog.GetAvailableModelsAsync();
 
@@ -365,7 +367,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var verify = await catalog.VerifyEndpointAsync();
 
@@ -400,7 +402,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var models = await catalog.GetAvailableModelsAsync();
 
@@ -429,6 +431,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
             new OpenAiModelAllowlistCache(),
             new OpenAiDefaultModelSelector(),
             CreateSecretStoreMock(),
+            new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var verify = await catalog.VerifyEndpointAsync();
@@ -473,6 +476,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
             new OpenAiModelAllowlistCache(),
             new OpenAiDefaultModelSelector(),
             secretStoreMock.Object,
+            new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         // Multiple 404 candidates probed (v1/models, api/v1/models, models) -> key resolved strictly ONCE with BaseAddress
@@ -541,7 +545,7 @@ public class OpenAiCompatibleModelCatalogServiceTests
         });
 
         var cache = new OpenAiModelAllowlistCache();
-        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+        var catalog = new OpenAiCompatibleModelCatalogService(httpClient, options, cache, new OpenAiDefaultModelSelector(), CreateSecretStoreMock(), new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()), NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var models = await catalog.GetAvailableModelsAsync();
 
@@ -561,5 +565,48 @@ public class OpenAiCompatibleModelCatalogServiceTests
         Assert.Null(models[2].SupportsTextOutput);
         Assert.Null(models[2].SupportsTools);
         Assert.True(models[2].IsAgentCompatible);
+    }
+
+    [Fact]
+    public async Task GetAvailableModelsAsync_AndVerifyEndpointAsync_WhenAirGappedModeEnabled_RethrowAirGappedOperationExceptionForNonLoopback()
+    {
+        var stub = new DelegatingHandlerStub(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"data":[{"id":"remote-model"}]}""")
+        });
+        var httpClient = new HttpClient(stub);
+        var options = new MutableOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://openrouter.ai/api/v1",
+                AllowedModels = [new OpenAiAllowedModel { ModelId = "manual-model" }]
+            }
+        });
+        var securityOptions = new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = true });
+
+        var catalog = new OpenAiCompatibleModelCatalogService(
+            httpClient,
+            options,
+            new OpenAiModelAllowlistCache(),
+            new OpenAiDefaultModelSelector(),
+            CreateSecretStoreMock(),
+            securityOptions,
+            NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
+
+        await Assert.ThrowsAsync<AirGappedOperationException>(() => catalog.GetAvailableModelsAsync());
+        await Assert.ThrowsAsync<AirGappedOperationException>(() => catalog.VerifyEndpointAsync());
+        Assert.Empty(stub.CapturedRequests);
+
+        // Explicit loopback remains permitted in AirGappedMode
+        options.CurrentValue = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://127.0.0.1:1234/v1" }
+        };
+        var localModels = await catalog.GetAvailableModelsAsync();
+        Assert.Single(localModels);
+        Assert.Single(stub.CapturedRequests);
     }
 }

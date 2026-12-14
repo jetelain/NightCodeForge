@@ -236,7 +236,8 @@ public enum DoctorCheckStatus
 {
     Pass,
     Warning,
-    Fail
+    Fail,
+    Skipped
 }
 
 public sealed record ForgeDoctorCheckItem(
@@ -250,7 +251,8 @@ public sealed record ForgeDoctorReport(
     IReadOnlyList<ForgeDoctorCheckItem> Checks,
     int PassedCount,
     int WarningCount,
-    int FailedCount);
+    int FailedCount,
+    int SkippedCount = 0);
 
 public sealed record UpgradeAvailabilityResult(
     InstallationDiscoveryResult Discovery,

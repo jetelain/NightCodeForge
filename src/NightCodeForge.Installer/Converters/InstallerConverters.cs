@@ -96,6 +96,7 @@ public sealed class DoctorStatusToBrushConverter : IValueConverter
     private static readonly IBrush PassBrush = new ImmutableSolidColorBrush(Color.Parse(InstallerThemeColors.SuccessHex));
     private static readonly IBrush WarningBrush = new ImmutableSolidColorBrush(Color.Parse(InstallerThemeColors.WarningHex));
     private static readonly IBrush FailBrush = new ImmutableSolidColorBrush(Color.Parse(InstallerThemeColors.DangerHex));
+    private static readonly IBrush SkippedBrush = new ImmutableSolidColorBrush(Color.Parse(InstallerThemeColors.MutedHex));
 
     private DoctorStatusToBrushConverter()
     {
@@ -107,6 +108,7 @@ public sealed class DoctorStatusToBrushConverter : IValueConverter
             DoctorCheckStatus.Pass => PassBrush,
             DoctorCheckStatus.Warning => WarningBrush,
             DoctorCheckStatus.Fail => FailBrush,
+            DoctorCheckStatus.Skipped => SkippedBrush,
             _ => WarningBrush
         };
 

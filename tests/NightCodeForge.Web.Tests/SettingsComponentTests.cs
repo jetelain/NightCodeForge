@@ -128,6 +128,9 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<ILlmConfigurationWriter>(_configWriter);
         Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(_llmOptions));
         Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Security.SecurityOptions()));
+        var securityMonitorMock = new Mock<Microsoft.Extensions.Options.IOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>>();
+        securityMonitorMock.SetupGet(m => m.CurrentValue).Returns(new NightCodeForge.Core.Security.SecurityOptions());
+        Services.AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>>(securityMonitorMock.Object);
         Services.AddSingleton<ICompanionToolInstaller>(new Mock<ICompanionToolInstaller>().Object);
         Services.AddSingleton<IWorkspaceSkillsServiceFactory>(new WorkspaceSkillsServiceFactory(
             new SkillsService(),

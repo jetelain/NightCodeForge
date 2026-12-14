@@ -307,6 +307,9 @@ public class HarnessAgentFactoryTests
             sp.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
 
+        var securityMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+        securityMonitor.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+
         using var chatClientFactory = new OpenAiCompatibleChatClientFactory(
             options,
             NullLoggerFactory.Instance,
@@ -322,7 +325,8 @@ public class HarnessAgentFactoryTests
                 Mock.Of<IApiKeySecretStore>(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
-                coordinator));
+                coordinator,
+                securityMonitor.Object));
 
         var factory = new HarnessAgentFactory(
             chatClientFactory,
@@ -431,6 +435,9 @@ public class HarnessAgentFactoryTests
             sp.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
 
+        var securityMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+        securityMonitor.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+
         using var chatClientFactory = new OpenAiCompatibleChatClientFactory(
             options,
             NullLoggerFactory.Instance,
@@ -446,7 +453,8 @@ public class HarnessAgentFactoryTests
                 Mock.Of<IApiKeySecretStore>(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
-                coordinator));
+                coordinator,
+                securityMonitor.Object));
 
         var gateway = new NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService(
             new HttpClient(),
@@ -492,6 +500,9 @@ public class HarnessAgentFactoryTests
             sp.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
 
+        var securityMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+        securityMonitor.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+
         using var chatClientFactory = new OpenAiCompatibleChatClientFactory(
             options,
             NullLoggerFactory.Instance,
@@ -507,7 +518,8 @@ public class HarnessAgentFactoryTests
                 Mock.Of<IApiKeySecretStore>(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
-                coordinator));
+                coordinator,
+                securityMonitor.Object));
 
         var factory = new HarnessAgentFactory(
             chatClientFactory,

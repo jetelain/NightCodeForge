@@ -8,6 +8,7 @@ using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Infrastructure.Tests.Inference;
 using Xunit;
@@ -148,12 +149,16 @@ public class VisionDiscoveryTests
         optionsMonitor.SetupGet(m => m.CurrentValue).Returns(options.Value);
 
         var allowlistCache = new OpenAiModelAllowlistCache();
+        var securityMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+        securityMonitor.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+
         var catalog = new OpenAiCompatibleModelCatalogService(
             StubHttpHandler.Client(handler),
             optionsMonitor.Object,
             allowlistCache,
             new OpenAiDefaultModelSelector(),
             Mock.Of<IApiKeySecretStore>(),
+            securityMonitor.Object,
             NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
         var listed = await catalog.GetAvailableModelsAsync();

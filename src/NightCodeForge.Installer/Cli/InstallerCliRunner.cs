@@ -63,6 +63,7 @@ public static class InstallerCliRunner
                 plan.EffectiveWslDistroName,
                 createDesktopShortcut: false,
                 progress,
+                includeOllamaRouter: plan.CliOptions.IncludeOllamaRouter,
                 cancellationToken).ConfigureAwait(false);
 
             if (!result.Succeeded)
@@ -93,6 +94,7 @@ public static class InstallerCliRunner
         output.WriteLine($"  {InstallerCliParser.FlagKeepData}                  Preserve {InstallerConstants.ConfigDirectoryName}/, {InstallerConstants.DataDirectoryName}/, and {InstallerConstants.LogsDirectoryName}/ during uninstall");
         output.WriteLine($"  {InstallerCliParser.FlagRemoveTools}               Also uninstall companion .NET global tools");
         output.WriteLine($"  {InstallerCliParser.FlagRemoveOllamaRouter}        Also uninstall {InstallerConstants.ComponentOllamaRouter} and {InstallerConstants.OllamaRouterProtocolScheme}:// handler");
+        output.WriteLine($"  {InstallerCliParser.FlagIncludeOllamaRouter}       Also install or update {InstallerConstants.ComponentOllamaRouter} during upgrade");
         output.WriteLine($"  {InstallerCliParser.FlagQuiet}                      Execute uninstall or upgrade headlessly without opening a UI");
         output.WriteLine($"  {InstallerCliParser.FlagBundle} <dir>               Use an air-gapped local bundle directory");
         output.WriteLine($"  {InstallerCliParser.FlagAirGapped}                 Prefer air-gapped local bundle source");

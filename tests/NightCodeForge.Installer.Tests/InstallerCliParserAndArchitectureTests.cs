@@ -164,6 +164,15 @@ public sealed class InstallerArchitectureTests
         Assert.Equal(true, UiModeToVisibilityConverter.Instance.Convert(InstallerUiMode.MaintenanceHub, typeof(bool), "MaintenanceHub", CultureInfo.InvariantCulture));
         Assert.Equal(false, UiModeToVisibilityConverter.Instance.Convert(InstallerUiMode.OobeWizard, typeof(bool), "MaintenanceHub", CultureInfo.InvariantCulture));
         Assert.NotNull(DoctorStatusToBrushConverter.Instance.Convert(DoctorCheckStatus.Pass, typeof(object), null, CultureInfo.InvariantCulture));
+        var skippedBrush = DoctorStatusToBrushConverter.Instance.Convert(DoctorCheckStatus.Skipped, typeof(object), null, CultureInfo.InvariantCulture);
+        var warningBrush = DoctorStatusToBrushConverter.Instance.Convert(DoctorCheckStatus.Warning, typeof(object), null, CultureInfo.InvariantCulture);
+        Assert.NotNull(skippedBrush);
+        Assert.NotEqual(warningBrush, skippedBrush);
+
+        var defaultUpgradeCli = InstallerCliParser.Parse(["upgrade", "--quiet"]);
+        Assert.False(defaultUpgradeCli.IncludeOllamaRouter);
+        var includeRouterCli = InstallerCliParser.Parse(["upgrade", "--quiet", "--include-ollamarouter"]);
+        Assert.True(includeRouterCli.IncludeOllamaRouter);
         Assert.NotNull(ProvisioningStatusToBrushConverter.Instance.Convert(ProvisioningStatus.RebootRequired, typeof(object), null, CultureInfo.InvariantCulture));
         Assert.Equal(
             ProvisioningStatusToBrushConverter.Instance.Convert(ProvisioningStatus.Completed, typeof(object), null, CultureInfo.InvariantCulture),

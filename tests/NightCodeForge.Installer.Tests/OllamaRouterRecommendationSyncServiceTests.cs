@@ -379,6 +379,40 @@ public sealed class OllamaRouterRecommendationSyncServiceTests
         Assert.Equal("http://127.0.0.1:22435", root["LlmProvider"]?["Endpoint"]?.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData("OpenAiCompatible")]
+    [InlineData("Ollama")]
+    public async Task SyncRecommendationsToConfigAsync_WhenExplicitNonRouterProviderConfigured_IgnoresLlmEndpointAndUsesDefault(string providerType)
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory($"ncf-{providerType}");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, "config")).FullName;
+        var configPath = Path.Combine(configDir, "config.json");
+        await File.WriteAllTextAsync(
+            configPath,
+            $$"""
+            {
+              "LlmProvider": {
+                "ProviderType": "{{providerType}}",
+                "Endpoint": "http://127.0.0.1:22435"
+              }
+            }
+            """);
+
+        Uri? requestedUri = null;
+        using var client = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            requestedUri = req.RequestUri;
+            return Task.FromResult(TestArchiveHelper.JsonResponse(FullRecommendationsJson));
+        }));
+
+        var service = new OllamaRouterRecommendationSyncService(client, CreateDetectorMock(installDir).Object);
+        var summary = await service.SyncRecommendationsToConfigAsync(installDir, routerBaseUrl: null);
+
+        Assert.Equal("http://localhost:11434/api/router/recommendations", requestedUri?.ToString());
+        Assert.Equal(InstallerConstants.DefaultOllamaRouterEndpoint, summary.Endpoint);
+    }
+
     private static Mock<IInstallationDetector> CreateDetectorMock(string installDir)
     {
         var mock = new Mock<IInstallationDetector>();

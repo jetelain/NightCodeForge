@@ -3,10 +3,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Inference;
 
@@ -27,15 +29,18 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
 
     private readonly HttpClient _httpClient;
     private readonly IApiKeySecretStore _secretStore;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
     private readonly ILogger<OpenAiEndpointProbeService> _logger;
 
     public OpenAiEndpointProbeService(
         HttpClient httpClient,
         IApiKeySecretStore secretStore,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         ILogger<OpenAiEndpointProbeService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -44,7 +49,14 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return ProbeAsync(_httpClient, _secretStore, _logger, request, fallbackBaseAddress: null, cancellationToken);
+        return ProbeAsync(
+            _httpClient,
+            _secretStore,
+            _logger,
+            request,
+            fallbackBaseAddress: null,
+            _securityOptions.CurrentValue.AirGappedMode,
+            cancellationToken);
     }
 
     internal static Task<EndpointVerificationResult> ProbeAsync(
@@ -53,8 +65,9 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
         ILogger logger,
         OpenAiEndpointProbeRequest request,
         Uri? fallbackBaseAddress,
+        bool airGappedMode,
         CancellationToken cancellationToken) =>
-        ProbeAsync(httpClient, secretStore, logger, request, fallbackBaseAddress, OpenAiProbeTimeout, cancellationToken);
+        ProbeAsync(httpClient, secretStore, logger, request, fallbackBaseAddress, OpenAiProbeTimeout, airGappedMode, cancellationToken);
 
     internal static async Task<EndpointVerificationResult> ProbeAsync(
         HttpClient httpClient,
@@ -63,6 +76,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
         OpenAiEndpointProbeRequest request,
         Uri? fallbackBaseAddress,
         TimeSpan probeTimeout,
+        bool airGappedMode,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -77,6 +91,14 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                 IsSuccess: false,
                 IsDiscoveryImplemented: false,
                 ErrorMessage: "No valid endpoint URI configured for OpenAI-compatible provider.");
+        }
+
+        if (airGappedMode && !SecurityOptions.IsExplicitLoopbackHttpUri(baseUri))
+        {
+            logger.LogWarning(
+                "Security:AirGappedMode blocked OpenAI-compatible endpoint probe to non-loopback URI {Endpoint}.",
+                baseUri);
+            SecurityOptions.ThrowIfNonLoopbackBlockedByAirGap(airGappedMode, baseUri, "probing OpenAI-compatible endpoints");
         }
 
         var sanitizedEndpoint = baseUri.AbsoluteUri.TrimEnd('/');

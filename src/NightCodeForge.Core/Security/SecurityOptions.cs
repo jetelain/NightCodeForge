@@ -1,3 +1,5 @@
+using NightCodeForge.Core.Exceptions;
+
 namespace NightCodeForge.Core.Security;
 
 /// <summary>
@@ -7,6 +9,9 @@ public class SecurityOptions
 {
     public const string SectionName = "Security";
     public const string AirGappedEnvironmentVariable = "NCF_AIR_GAPPED";
+    public const string LoopbackHostName = "localhost";
+    public const string LoopbackIpv4Address = "127.0.0.1";
+    public const string LoopbackIpv6Address = "::1";
 
     private bool _airGappedMode;
 
@@ -28,6 +33,87 @@ public class SecurityOptions
     /// Default: true.
     /// </summary>
     public bool EnableContentSecurityPolicy { get; set; } = true;
+
+    public static bool IsExplicitLoopbackHttpUri(Uri? uri)
+    {
+        if (uri is not { IsAbsoluteUri: true })
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var host = uri.DnsSafeHost.Trim('[', ']');
+        return string.Equals(host, LoopbackHostName, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(host, LoopbackIpv4Address, StringComparison.Ordinal) ||
+               string.Equals(host, LoopbackIpv6Address, StringComparison.Ordinal);
+    }
+
+    public static bool IsExplicitLoopbackHttpUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        return Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && IsExplicitLoopbackHttpUri(uri);
+    }
+
+    public static void ThrowIfNonLoopbackBlockedByAirGap(
+        bool airGappedMode,
+        Uri? endpoint,
+        string operationDescription)
+    {
+        if (!airGappedMode || IsExplicitLoopbackHttpUri(endpoint))
+        {
+            return;
+        }
+
+        throw CreateAirGappedEndpointException(endpoint?.ToString(), operationDescription);
+    }
+
+    public static void ThrowIfNonLoopbackBlockedByAirGap(
+        bool airGappedMode,
+        string? endpoint,
+        string operationDescription)
+    {
+        if (!airGappedMode || IsExplicitLoopbackHttpUrl(endpoint))
+        {
+            return;
+        }
+
+        throw CreateAirGappedEndpointException(endpoint, operationDescription);
+    }
+
+    private static AirGappedOperationException CreateAirGappedEndpointException(
+        string? endpoint,
+        string operationDescription)
+    {
+        var displayEndpoint = SanitizeEndpointForDisplay(endpoint);
+        return new AirGappedOperationException(
+            $"Air-Gapped mode (Security:AirGappedMode) prohibits {operationDescription} to non-loopback endpoint '{displayEndpoint}'. " +
+            $"Only explicit loopback endpoints ({LoopbackHostName}, {LoopbackIpv4Address}, {LoopbackIpv6Address}) are permitted.");
+    }
+
+    private static string SanitizeEndpointForDisplay(string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return "<empty>";
+        }
+
+        var trimmed = endpoint.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.Unescaped);
+        }
+
+        return trimmed;
+    }
 
     private static bool IsAirGappedEnvironmentVariableSet()
     {

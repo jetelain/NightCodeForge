@@ -11,6 +11,7 @@ public interface IAllComponentUpgradeService
     Task<UpgradeAvailabilityResult> CheckAvailableUpdatesAsync(
         InstallSourceOptions source,
         string? explicitInstallDirectory,
+        bool includeOllamaRouter = false,
         CancellationToken cancellationToken = default);
 
     Task<AllComponentUpgradeResult> UpgradeAllAsync(
@@ -19,5 +20,6 @@ public interface IAllComponentUpgradeService
         string? wslDistroName,
         bool createDesktopShortcut,
         IProgress<InstallerProgressEvent>? progress = null,
+        bool includeOllamaRouter = false,
         CancellationToken cancellationToken = default);
 }

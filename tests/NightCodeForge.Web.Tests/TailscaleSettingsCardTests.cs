@@ -2,6 +2,7 @@ using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Moq;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Web.Components.Settings;
 using NightCodeForge.Web.Services;
 using NightCodeForge.Web.Tailscale;
@@ -14,14 +15,17 @@ public class TailscaleSettingsCardTests : BunitContext
     private readonly Mock<ITailscaleServeService> _serveServiceMock = new();
     private readonly Mock<ITailscaleConfigurationWriter> _configWriterMock = new();
     private readonly Mock<IOptionsMonitor<TailscaleOptions>> _optionsMonitorMock = new();
+    private readonly Mock<IOptionsMonitor<SecurityOptions>> _securityOptionsMonitorMock = new();
     private readonly ToastService _toastService;
     private TailscaleOptions _options = new();
+    private SecurityOptions _securityOptions = new();
 
     public TailscaleSettingsCardTests()
     {
         _toastService = TestServices.CreateToastService();
 
         _optionsMonitorMock.SetupGet(m => m.CurrentValue).Returns(() => _options);
+        _securityOptionsMonitorMock.SetupGet(m => m.CurrentValue).Returns(() => _securityOptions);
 
         _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new TailscaleStatusSnapshot(
@@ -36,6 +40,7 @@ public class TailscaleSettingsCardTests : BunitContext
         Services.AddSingleton<ITailscaleServeService>(_serveServiceMock.Object);
         Services.AddSingleton<ITailscaleConfigurationWriter>(_configWriterMock.Object);
         Services.AddSingleton<IOptionsMonitor<TailscaleOptions>>(_optionsMonitorMock.Object);
+        Services.AddSingleton<IOptionsMonitor<SecurityOptions>>(_securityOptionsMonitorMock.Object);
         Services.AddSingleton(_toastService);
     }
 
@@ -316,5 +321,31 @@ public class TailscaleSettingsCardTests : BunitContext
         Assert.Contains("v0.2", boundaryNotice.TextContent);
         Assert.Contains("12.43", boundaryNotice.TextContent);
         Assert.Contains("/hangfire", boundaryNotice.TextContent);
+    }
+
+    [Fact]
+    public async Task SaveAndApply_WhenAirGappedModeEnabled_ShowsWarningToastInsteadOfGreenSuccessToast()
+    {
+        _options = new TailscaleOptions { AutoServe = false, ServiceName = "svc:ncf", ListenPort = 443 };
+        _securityOptions = new SecurityOptions { AirGappedMode = true };
+        _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(
+                TailscaleDaemonState.Inactive,
+                "tailscale 1.76.0",
+                "mybox.tail1234.ts.net",
+                "tail1234.ts.net",
+                "100.101.102.103",
+                "127.0.0.1:5270",
+                null,
+                TailscaleServeHostedService.AirGappedBlockedMessage));
+
+        var cut = Render<TailscaleSettingsCard>();
+        cut.Find("[data-testid='tailscale-autoserve-toggle']").Change(true);
+
+        var saveBtn = cut.Find("[data-testid='tailscale-save-btn']");
+        await cut.InvokeAsync(() => saveBtn.Click());
+
+        Assert.DoesNotContain(_toastService.Toasts, t => t.Level == ToastLevel.Success);
+        Assert.Contains(_toastService.Toasts, t => t.Level == ToastLevel.Warning && t.Title.Contains("Air-Gapped Mode"));
     }
 }

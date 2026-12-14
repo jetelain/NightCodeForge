@@ -6,6 +6,7 @@ using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Infrastructure.Resilience;
@@ -30,6 +31,7 @@ public static class InferenceServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddOptions<LlmEndpointOptions>();
+        services.AddOptions<SecurityOptions>();
         services.AddMemoryCache();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IMachineRoutingOverrideProvider>(NoOpMachineRoutingOverrideProvider.Instance);

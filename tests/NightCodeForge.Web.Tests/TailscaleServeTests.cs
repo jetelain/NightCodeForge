@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Tailscale;
 using NightCodeForge.Infrastructure.Tailscale;
 using NightCodeForge.Web.Tailscale;
@@ -46,7 +47,8 @@ public class TailscaleServeTests
         string? urlsConfig = null,
         Action<Action<TailscaleOptions, string?>>? registerOnChange = null,
         Func<TailscaleOptions>? currentValueProvider = null,
-        IInstanceOwnershipStore? ownershipStore = null)
+        IInstanceOwnershipStore? ownershipStore = null,
+        IOptionsMonitor<SecurityOptions>? securityMonitor = null)
     {
         var features = new FeatureCollection();
         var feature = new Mock<IServerAddressesFeature>();
@@ -62,6 +64,15 @@ public class TailscaleServeTests
             .Callback<Action<TailscaleOptions, string?>>(listener => registerOnChange?.Invoke(listener))
             .Returns(Mock.Of<IDisposable>());
 
+        if (securityMonitor == null)
+        {
+            var secMock = new Mock<IOptionsMonitor<SecurityOptions>>();
+            secMock.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+            secMock.Setup(m => m.OnChange(It.IsAny<Action<SecurityOptions, string?>>()))
+                .Returns(Mock.Of<IDisposable>());
+            securityMonitor = secMock.Object;
+        }
+
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(urlsConfig is null ? [] : new Dictionary<string, string?> { ["Urls"] = urlsConfig })
             .Build();
@@ -74,6 +85,7 @@ public class TailscaleServeTests
         return new TailscaleServeHostedService(
             monitor.Object, server.Object, config, lifetime.Object, cli,
             ownershipStore ?? StaticActiveInstanceOwnershipStore.Instance,
+            securityMonitor,
             NullLogger<TailscaleServeHostedService>.Instance);
     }
 
@@ -561,6 +573,11 @@ public class TailscaleServeTests
             lifetime.SetupGet(l => l.ApplicationStarted).Returns(startedCts.Token);
             lifetime.SetupGet(l => l.ApplicationStopping).Returns(stoppingCts.Token);
 
+            var secMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+            secMonitor.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+            secMonitor.Setup(m => m.OnChange(It.IsAny<Action<SecurityOptions, string?>>()))
+                .Returns(Mock.Of<IDisposable>());
+
             using var svc = new TailscaleServeHostedService(
                 monitor.Object,
                 server.Object,
@@ -568,6 +585,7 @@ public class TailscaleServeTests
                 lifetime.Object,
                 cli,
                 ownershipStore,
+                secMonitor.Object,
                 NullLogger<TailscaleServeHostedService>.Instance);
 
             await svc.StartAsync(CancellationToken.None);
@@ -628,6 +646,11 @@ public class TailscaleServeTests
         lifetime.SetupGet(l => l.ApplicationStarted).Returns(startedCts.Token);
         lifetime.SetupGet(l => l.ApplicationStopping).Returns(stoppingCts.Token);
 
+        var secMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+        secMonitor.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions());
+        secMonitor.Setup(m => m.OnChange(It.IsAny<Action<SecurityOptions, string?>>()))
+            .Returns(Mock.Of<IDisposable>());
+
         using var svc = new TailscaleServeHostedService(
             monitor.Object,
             server.Object,
@@ -635,6 +658,7 @@ public class TailscaleServeTests
             lifetime.Object,
             cli,
             NightCodeForge.Core.Handoff.StaticActiveInstanceOwnershipStore.Instance,
+            secMonitor.Object,
             NullLogger<TailscaleServeHostedService>.Instance);
 
         await svc.StartAsync(CancellationToken.None);
@@ -655,6 +679,121 @@ public class TailscaleServeTests
                 return;
             }
             await Task.Delay(25);
+        }
+    }
+
+    [Fact]
+    public async Task AirGappedMode_BlocksStart_TearsDownActiveRouteOnRuntimeEnable_BlocksStandbyReturn_AndDisposesSubscription()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-ts-airgap-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var ownershipStore = new NightCodeForge.Infrastructure.Handoff.FileInstanceOwnershipStore(tempDir);
+            var cli = new FakeCli();
+            var options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443, Advertise = true };
+            var secOptions = new SecurityOptions { AirGappedMode = true };
+            Action<SecurityOptions, string?>? secChangeCallback = null;
+            Action<TailscaleOptions, string?>? optChangeCallback = null;
+            var secSubDisposeCount = 0;
+
+            var features = new FeatureCollection();
+            var feature = new Mock<IServerAddressesFeature>();
+            feature.SetupGet(f => f.Addresses).Returns(["http://127.0.0.1:5270"]);
+            features.Set(feature.Object);
+            var server = new Mock<IServer>();
+            server.SetupGet(s => s.Features).Returns(features);
+
+            var monitor = new Mock<IOptionsMonitor<TailscaleOptions>>();
+            monitor.SetupGet(m => m.CurrentValue).Returns(() => options);
+            monitor.Setup(m => m.OnChange(It.IsAny<Action<TailscaleOptions, string?>>()))
+                .Callback<Action<TailscaleOptions, string?>>(cb => optChangeCallback = cb)
+                .Returns(Mock.Of<IDisposable>());
+
+            var secSubMock = new Mock<IDisposable>();
+            secSubMock.Setup(d => d.Dispose()).Callback(() => secSubDisposeCount++);
+            var secMonitor = new Mock<IOptionsMonitor<SecurityOptions>>();
+            secMonitor.SetupGet(m => m.CurrentValue).Returns(() => secOptions);
+            secMonitor.Setup(m => m.OnChange(It.IsAny<Action<SecurityOptions, string?>>()))
+                .Callback<Action<SecurityOptions, string?>>(cb => secChangeCallback = cb)
+                .Returns(secSubMock.Object);
+
+            using var startedCts = new CancellationTokenSource();
+            using var stoppingCts = new CancellationTokenSource();
+            var lifetime = new Mock<IHostApplicationLifetime>();
+            lifetime.SetupGet(l => l.ApplicationStarted).Returns(startedCts.Token);
+            lifetime.SetupGet(l => l.ApplicationStopping).Returns(stoppingCts.Token);
+
+            using var svc = new TailscaleServeHostedService(
+                monitor.Object,
+                server.Object,
+                new ConfigurationBuilder().Build(),
+                lifetime.Object,
+                cli,
+                ownershipStore,
+                secMonitor.Object,
+                NullLogger<TailscaleServeHostedService>.Instance);
+
+            await svc.StartAsync(CancellationToken.None);
+
+            // 1. AirGappedMode == true blocks initial startup, manual ApplyConfigurationAsync, and post-start option changes
+            startedCts.Cancel();
+            await svc.ApplyConfigurationAsync(CancellationToken.None);
+            await svc.OnOptionsChangedAsync();
+            Assert.Empty(cli.Calls);
+
+            var snapshotWhileAirGapped = await svc.GetStatusSnapshotAsync();
+            Assert.Equal(TailscaleDaemonState.Inactive, snapshotWhileAirGapped.State);
+            Assert.Equal(TailscaleServeHostedService.AirGappedBlockedMessage, snapshotWhileAirGapped.LastErrorMessage);
+
+            // 2. Disable AirGappedMode at runtime -> clears blocked message and activates route when Active
+            cli.Calls.Clear();
+            secOptions = new SecurityOptions { AirGappedMode = false };
+            await svc.OnSecurityOptionsChangedAsync();
+            Assert.Contains("serve --service=svc:ncf --https=443 127.0.0.1:5270", cli.Calls);
+            var snapshotWhenRestored = await svc.GetStatusSnapshotAsync();
+            Assert.Equal(TailscaleDaemonState.Active, snapshotWhenRestored.State);
+            Assert.Null(snapshotWhenRestored.LastErrorMessage);
+
+            // 3. Enable AirGappedMode at runtime -> immediately tears down active route
+            cli.Calls.Clear();
+            secOptions = new SecurityOptions { AirGappedMode = true };
+            await svc.OnSecurityOptionsChangedAsync();
+            Assert.Contains("serve drain svc:ncf", cli.Calls);
+            Assert.Contains("serve clear svc:ncf", cli.Calls);
+            Assert.Contains("serve reset", cli.Calls);
+
+            // 4. Transition to Standby and back to Active while AirGappedMode == true -> must NOT reactivate
+            cli.Calls.Clear();
+            var standby = ownershipStore.TransitionToStandby(Guid.NewGuid(), DateTimeOffset.UtcNow, "peer", "host");
+            await svc.HandleOwnershipChangedAsync(standby);
+            var active = ownershipStore.ReclaimOwnership();
+            await svc.HandleOwnershipChangedAsync(active);
+            Assert.Empty(cli.Calls);
+
+            // 5. Transition to Standby, disable AirGappedMode at runtime -> clears blocked message without activating route
+            cli.Calls.Clear();
+            standby = ownershipStore.TransitionToStandby(Guid.NewGuid(), DateTimeOffset.UtcNow, "peer", "host");
+            await svc.HandleOwnershipChangedAsync(standby);
+            secOptions = new SecurityOptions { AirGappedMode = false };
+            await svc.OnSecurityOptionsChangedAsync();
+            Assert.Empty(cli.Calls);
+            var snapshotStandbyUnblocked = await svc.GetStatusSnapshotAsync();
+            Assert.Equal(TailscaleDaemonState.Inactive, snapshotStandbyUnblocked.State);
+            Assert.Null(snapshotStandbyUnblocked.LastErrorMessage);
+
+            // 6. StopAsync disposes SecurityOptions OnChange subscription, and Dispose is idempotent
+            await svc.StopAsync(CancellationToken.None);
+            Assert.Equal(1, secSubDisposeCount);
+            svc.Dispose();
+            Assert.Equal(1, secSubDisposeCount);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
         }
     }
 }

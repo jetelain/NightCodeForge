@@ -1,11 +1,13 @@
 @namespace NightCodeForge.Web.Components.Settings
 @using Microsoft.Extensions.Options
 @using Microsoft.JSInterop
+@using NightCodeForge.Core.Security
 @using NightCodeForge.Web.Services
 @using NightCodeForge.Web.Tailscale
 @inject ITailscaleServeService ServeService
 @inject ITailscaleConfigurationWriter ConfigWriter
 @inject IOptionsMonitor<TailscaleOptions> OptionsMonitor
+@inject IOptionsMonitor<SecurityOptions> SecurityOptionsMonitor
 @inject ToastService ToastService
 @inject IJSRuntime JSRuntime
 
@@ -446,7 +448,14 @@
             await ServeService.ApplyConfigurationAsync(toSave);
             await RefreshStatusAsync();
 
-            if (toSave.AutoServe && _snapshot?.State == TailscaleDaemonState.DaemonOfflineOrUnauthenticated)
+            if (toSave.AutoServe && SecurityOptionsMonitor.CurrentValue.AirGappedMode)
+            {
+                ToastService.Show(
+                    "Tailscale Settings Saved (Air-Gapped Mode)",
+                    _snapshot?.LastErrorMessage ?? TailscaleServeHostedService.AirGappedBlockedMessage,
+                    ToastLevel.Warning);
+            }
+            else if (toSave.AutoServe && _snapshot?.State == TailscaleDaemonState.DaemonOfflineOrUnauthenticated)
             {
                 ToastService.Show(
                     "Tailscale Settings Saved (Daemon Offline)",

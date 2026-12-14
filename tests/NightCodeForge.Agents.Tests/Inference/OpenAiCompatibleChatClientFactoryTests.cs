@@ -100,13 +100,45 @@ public class OpenAiCompatibleChatClientFactoryTests
     private readonly IOptions<LlmRetryPolicyOptions> _retryOptions = Options.Create(new LlmRetryPolicyOptions());
     private readonly IAgentActivityStreamer _activityStreamer = new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly());
 
+    private sealed class MutableSecurityOptionsMonitor(SecurityOptions initialValue) : IOptionsMonitor<SecurityOptions>
+    {
+        private Action<SecurityOptions, string?>? _listener;
+        public SecurityOptions CurrentValue { get; set; } = initialValue;
+        public SecurityOptions Get(string? name) => CurrentValue;
+        public int SubscriptionDisposeCount { get; private set; }
+
+        public IDisposable? OnChange(Action<SecurityOptions, string?> listener)
+        {
+            _listener += listener;
+            return new Subscription(() =>
+            {
+                SubscriptionDisposeCount++;
+                _listener -= listener;
+            });
+        }
+
+        public void TriggerChange(SecurityOptions newValue)
+        {
+            CurrentValue = newValue;
+            _listener?.Invoke(newValue, Options.DefaultName);
+        }
+
+        public bool HasSubscribers => _listener != null;
+
+        private sealed class Subscription(Action disposeAction) : IDisposable
+        {
+            public void Dispose() => disposeAction();
+        }
+    }
+
     private OpenAiCompatibleChatClientFactory CreateFactory(
         LlmProviderOptions options,
         IOpenAiModelAllowlistCache cache,
         IApiKeySecretStore? secretStore = null,
         NightCodeForge.Core.Inference.IOpenAiCallCostCalculator? costCalculator = null,
         NightCodeForge.Core.Inference.IOpenAiSessionUsageStore? sessionUsageStore = null,
-        IOpenAiAllowlistWarmupCoordinator? warmupCoordinator = null) =>
+        IOpenAiAllowlistWarmupCoordinator? warmupCoordinator = null,
+        IOptionsMonitor<SecurityOptions>? securityOptions = null) =>
         new(
             Options.Create(options),
             NullLoggerFactory.Instance,
@@ -122,7 +154,8 @@ public class OpenAiCompatibleChatClientFactoryTests
                 secretStore ?? new FakeSecretStore(),
                 costCalculator ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
                 sessionUsageStore ?? Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
-                warmupCoordinator ?? Mock.Of<IOpenAiAllowlistWarmupCoordinator>()));
+                warmupCoordinator ?? Mock.Of<IOpenAiAllowlistWarmupCoordinator>(),
+                securityOptions ?? new MutableSecurityOptionsMonitor(new SecurityOptions())));
 
     [Fact]
     public void CreateClient_WhenModelNotAllowed_ThrowsModelNotAllowedException()
@@ -698,6 +731,133 @@ public class OpenAiCompatibleChatClientFactoryTests
         Assert.Single(updates);
 
         Assert.Equal(["warm", "create:openai/gpt-4o", "warm", "create:(default)"], callSequence);
+    }
+
+    [Theory]
+    [InlineData("https://api.openai.com/v1")]
+    [InlineData("https://openrouter.ai/api/v1")]
+    [InlineData("http://192.168.1.10:1234/v1")]
+    [InlineData("http://127.0.0.2:1234/v1")]
+    public void CreateClient_WhenAirGappedModeEnabled_ThrowsBeforeAllowlistOrSecretStoreForNonLoopback(string endpoint)
+    {
+        var options = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = endpoint }
+        };
+
+        var secretStore = new FakeSecretStore();
+        var cache = new OpenAiModelAllowlistCache();
+        // Deliberately leave model unallowed/cache empty: air-gap must trigger BEFORE allowlist/keyring lookups.
+        var securityMonitor = new MutableSecurityOptionsMonitor(new SecurityOptions { AirGappedMode = true });
+
+        using var factory = CreateFactory(options, cache, secretStore: secretStore, securityOptions: securityMonitor);
+
+        Assert.Throws<AirGappedOperationException>(() => factory.CreateClient("unlisted-model"));
+        Assert.Throws<AirGappedOperationException>(() => factory.CreateClient("unlisted-model", OllamaRoutingTarget.Auto, "session-1"));
+        Assert.Empty(secretStore.ResolveCalls);
+    }
+
+    [Fact]
+    public void CreateClient_WhenAirGappedModeEnabledAtRuntime_InvalidatesCachedNonLoopbackClientAndDisposesSubscription()
+    {
+        var options = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        };
+
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([new AvailableModelInfo("openai/gpt-4o", "GPT-4o")]);
+
+        var securityMonitor = new MutableSecurityOptionsMonitor(new SecurityOptions { AirGappedMode = false });
+        var factory = CreateFactory(options, cache, securityOptions: securityMonitor);
+        Assert.True(securityMonitor.HasSubscribers);
+
+        // Warm cache while air-gap is off
+        var cachedClient = factory.CreateClient("openai/gpt-4o");
+        Assert.NotNull(cachedClient);
+
+        // Enable AirGappedMode at runtime -> cached non-loopback client must never be reused
+        securityMonitor.TriggerChange(new SecurityOptions { AirGappedMode = true });
+        Assert.Throws<AirGappedOperationException>(() => factory.CreateClient("openai/gpt-4o"));
+
+        // Dispose must unsubscribe OnChange idempotently
+        factory.Dispose();
+        factory.Dispose();
+        Assert.False(securityMonitor.HasSubscribers);
+        Assert.Equal(1, securityMonitor.SubscriptionDisposeCount);
+    }
+
+    [Fact]
+    public async Task EnsureModelCatalogWarmedAsync_WhenAirGappedModeEnabled_ThrowsBeforeInvokingWarmupCoordinatorForNonLoopback()
+    {
+        var options = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        };
+
+        var warmupCoordinatorMock = new Mock<IOpenAiAllowlistWarmupCoordinator>(MockBehavior.Strict);
+        var securityMonitor = new MutableSecurityOptionsMonitor(new SecurityOptions { AirGappedMode = true });
+
+        using var factory = CreateFactory(
+            options,
+            new OpenAiModelAllowlistCache(),
+            warmupCoordinator: warmupCoordinatorMock.Object,
+            securityOptions: securityMonitor);
+
+        await Assert.ThrowsAsync<AirGappedOperationException>(() => factory.EnsureModelCatalogWarmedAsync());
+        warmupCoordinatorMock.Verify(w => w.EnsureWarmedAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OpenAiAllowlistWarmupCoordinator_WhenCatalogThrowsAirGappedOperationException_RethrowsWithoutSwallowing()
+    {
+        var options = Options.Create(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        });
+        var cache = new OpenAiModelAllowlistCache();
+
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock.Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AirGappedOperationException("Blocked by AirGappedMode"));
+
+        var services = new ServiceCollection();
+        services.AddScoped(_ => catalogMock.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var coordinator = new OpenAiAllowlistWarmupCoordinator(
+            options,
+            cache,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OpenAiAllowlistWarmupCoordinator>.Instance);
+
+        await Assert.ThrowsAsync<AirGappedOperationException>(() => coordinator.EnsureWarmedAsync());
+    }
+
+    [Theory]
+    [InlineData("http://localhost:1234/v1")]
+    [InlineData("http://127.0.0.1:8000/v1")]
+    [InlineData("http://[::1]:1234/v1")]
+    public void CreateClient_WhenAirGappedModeEnabled_AllowsExplicitLoopbackEndpoints(string endpoint)
+    {
+        var options = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = endpoint }
+        };
+
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([new AvailableModelInfo("local-model", "Local Model")]);
+
+        var securityMonitor = new MutableSecurityOptionsMonitor(new SecurityOptions { AirGappedMode = true });
+        using var factory = CreateFactory(options, cache, securityOptions: securityMonitor);
+
+        var client = factory.CreateClient("local-model");
+        Assert.NotNull(client);
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(params ChatResponseUpdate[] updates)

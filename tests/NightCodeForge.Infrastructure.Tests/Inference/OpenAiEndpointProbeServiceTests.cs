@@ -2,11 +2,13 @@ using System.Globalization;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Inference;
 
 namespace NightCodeForge.Infrastructure.Tests.Inference;
@@ -45,6 +47,13 @@ public class OpenAiEndpointProbeServiceTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
+    private static IOptionsMonitor<SecurityOptions> CreateSecurityOptions(bool airGappedMode = false)
+    {
+        var mock = new Mock<IOptionsMonitor<SecurityOptions>>();
+        mock.SetupGet(m => m.CurrentValue).Returns(new SecurityOptions { AirGappedMode = airGappedMode });
+        return mock.Object;
+    }
+
     [Fact]
     public async Task ProbeEndpointAsync_WithOpenRouterUrlAndApiKeyOverride_HitsOpenRouterModelsAndSkipsSecretStore()
     {
@@ -68,6 +77,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             httpClient,
             secretStoreMock.Object,
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -113,6 +123,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             httpClient,
             secretStoreMock.Object,
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -140,6 +151,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -174,6 +186,7 @@ public class OpenAiEndpointProbeServiceTests
         var discoveryService = new OpenAiEndpointProbeService(
             new HttpClient(discoveryStub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var filteredResult = await discoveryService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -192,6 +205,7 @@ public class OpenAiEndpointProbeServiceTests
         var fallbackService = new OpenAiEndpointProbeService(
             new HttpClient(notFoundStub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var fallbackResult = await fallbackService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -215,6 +229,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -242,6 +257,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             secretStoreMock.Object,
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var trimmedResult = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -276,6 +292,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var queryResult = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -298,6 +315,7 @@ public class OpenAiEndpointProbeServiceTests
         var httpIoService = new OpenAiEndpointProbeService(
             new HttpClient(httpIoStub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var httpIoResult = await httpIoService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -315,6 +333,7 @@ public class OpenAiEndpointProbeServiceTests
         var bodyService = new OpenAiEndpointProbeService(
             new HttpClient(bodyStub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var bodyResult = await bodyService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -340,6 +359,7 @@ public class OpenAiEndpointProbeServiceTests
             new OpenAiEndpointProbeRequest(Endpoint: "http://localhost:1234"),
             fallbackBaseAddress: null,
             probeTimeout: TimeSpan.FromMilliseconds(50),
+            airGappedMode: false,
             cancellationToken: CancellationToken.None);
 
         Assert.False(timedOutResult.IsSuccess);
@@ -357,6 +377,7 @@ public class OpenAiEndpointProbeServiceTests
                 new OpenAiEndpointProbeRequest(Endpoint: "http://localhost:1234"),
                 fallbackBaseAddress: null,
                 probeTimeout: TimeSpan.FromSeconds(10),
+                airGappedMode: false,
                 cancellationToken: callerCts.Token));
     }
 
@@ -371,6 +392,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -400,6 +422,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var allowedWithNull = new OpenAiAllowedModel[]
@@ -430,6 +453,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(Endpoint: endpoint));
@@ -450,6 +474,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -474,6 +499,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             secretStoreMock.Object,
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -534,6 +560,7 @@ public class OpenAiEndpointProbeServiceTests
         var failureService = new OpenAiEndpointProbeService(
             new HttpClient(failureStub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var failureResult = await failureService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -564,6 +591,7 @@ public class OpenAiEndpointProbeServiceTests
         var fallthroughService = new OpenAiEndpointProbeService(
             new HttpClient(fallthroughStub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var fallthroughResult = await fallthroughService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -586,6 +614,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var blankOnlyAllowed = new OpenAiAllowedModel[]
@@ -610,6 +639,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -634,6 +664,7 @@ public class OpenAiEndpointProbeServiceTests
         var keyringService = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             secretStoreMock.Object,
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var keyringResult = await keyringService.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(
@@ -668,6 +699,7 @@ public class OpenAiEndpointProbeServiceTests
                 new OpenAiEndpointProbeRequest(Endpoint: "http://localhost:1234"),
                 fallbackBaseAddress: null,
                 probeTimeout: TimeSpan.FromMilliseconds(150),
+                airGappedMode: false,
                 cancellationToken: CancellationToken.None);
 
             Assert.False(result.IsSuccess);
@@ -708,6 +740,7 @@ public class OpenAiEndpointProbeServiceTests
         var service = new OpenAiEndpointProbeService(
             new HttpClient(stub),
             Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(),
             NullLogger<OpenAiEndpointProbeService>.Instance);
 
         var allowed = new List<OpenAiAllowedModel>
@@ -735,5 +768,49 @@ public class OpenAiEndpointProbeServiceTests
         Assert.Null(manualOnly["anthropic/claude-sonnet-4"].CachedInputCostPerMillion);
         Assert.Equal(0.99m, manualOnly["openai/gpt-4o"].CachedInputCostPerMillion);
         Assert.Equal(0.15m, manualOnly["custom/unmatched-model"].CachedInputCostPerMillion);
+    }
+
+    [Theory]
+    [InlineData("https://api.openai.com/v1")]
+    [InlineData("https://openrouter.ai/api/v1")]
+    [InlineData("http://192.168.1.50:1234/v1")]
+    [InlineData("http://127.0.0.2:1234/v1")]
+    public async Task ProbeEndpointAsync_WhenAirGappedModeEnabled_ThrowsAirGappedOperationExceptionForNonLoopbackWithoutHttpOrSecretCalls(string endpoint)
+    {
+        var stub = new DelegatingHandlerStub(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var secretStoreMock = new Mock<IApiKeySecretStore>(MockBehavior.Strict);
+        var service = new OpenAiEndpointProbeService(
+            new HttpClient(stub),
+            secretStoreMock.Object,
+            CreateSecurityOptions(airGappedMode: true),
+            NullLogger<OpenAiEndpointProbeService>.Instance);
+
+        await Assert.ThrowsAsync<AirGappedOperationException>(() =>
+            service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(Endpoint: endpoint)));
+
+        Assert.Empty(stub.CapturedRequests);
+        secretStoreMock.Verify(s => s.ResolveEffectiveOpenAiApiKey(It.IsAny<string?>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:1234/v1")]
+    [InlineData("http://127.0.0.1:8000/v1")]
+    [InlineData("http://[::1]:1234/v1")]
+    public async Task ProbeEndpointAsync_WhenAirGappedModeEnabled_AllowsExplicitLoopbackEndpoints(string endpoint)
+    {
+        var stub = new DelegatingHandlerStub(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"data":[{"id":"local-model"}]}""")
+        });
+        var service = new OpenAiEndpointProbeService(
+            new HttpClient(stub),
+            Mock.Of<IApiKeySecretStore>(),
+            CreateSecurityOptions(airGappedMode: true),
+            NullLogger<OpenAiEndpointProbeService>.Instance);
+
+        var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(Endpoint: endpoint));
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(stub.CapturedRequests);
     }
 }

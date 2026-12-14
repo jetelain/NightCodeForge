@@ -163,7 +163,7 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
         Assert.Equal(InstallerConstants.ExitCodeError, uninstallExit);
         Assert.Contains("Locked file", errWriter.ToString(), StringComparison.Ordinal);
 
-        // Quiet Upgrade success -> exit 0
+        // Quiet Upgrade success -> exit 0 (default: includeOllamaRouter = false)
         upgradeService
             .Setup(s => s.UpgradeAllAsync(
                 It.IsAny<InstallSourceOptions>(),
@@ -171,6 +171,7 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
                 It.IsAny<string?>(),
                 false,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                false,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AllComponentUpgradeResult(
                 true,
@@ -186,6 +187,38 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
         var upgradeExit = await InstallerCliRunner.RunHeadlessAsync(upgradePlan, services, outWriter, errWriter, CancellationToken.None);
         Assert.Equal(InstallerConstants.ExitCodeSuccess, upgradeExit);
         Assert.Contains("1.2.0", outWriter.ToString(), StringComparison.Ordinal);
+
+        // Quiet Upgrade with --include-ollamarouter -> forwards includeOllamaRouter = true
+        upgradeService
+            .Setup(s => s.UpgradeAllAsync(
+                It.IsAny<InstallSourceOptions>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                false,
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                true,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AllComponentUpgradeResult(
+                true,
+                new ReleaseDeploymentResult("NightCodeForge-Web", "1.2.0", @"C:\Apps\NightCodeForge", true, false, false, false),
+                new ReleaseDeploymentResult("OllamaRouter", "1.2.0", @"C:\Apps\OllamaRouter", false, false, false, false),
+                [],
+                null));
+
+        var includeRouterPlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse(["upgrade", "--quiet", "--include-ollamarouter"]),
+            CreateDiscovery(ncfInstalled: true),
+            platform);
+        var includeRouterExit = await InstallerCliRunner.RunHeadlessAsync(includeRouterPlan, services, outWriter, errWriter, CancellationToken.None);
+        Assert.Equal(InstallerConstants.ExitCodeSuccess, includeRouterExit);
+        upgradeService.Verify(s => s.UpgradeAllAsync(
+            It.IsAny<InstallSourceOptions>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            false,
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            true,
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -200,8 +233,9 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
                 It.IsAny<string?>(),
                 false,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                false,
                 It.IsAny<CancellationToken>()))
-            .Callback<InstallSourceOptions, string?, string?, bool, IProgress<InstallerProgressEvent>?, CancellationToken>((_, _, _, _, p, _) =>
+            .Callback<InstallSourceOptions, string?, string?, bool, IProgress<InstallerProgressEvent>?, bool, CancellationToken>((_, _, _, _, p, _, _) =>
             {
                 p?.Report(new InstallerProgressEvent("Upgrade", "Verbose step info", InstallerLogLevel.Info, 50));
                 p?.Report(new InstallerProgressEvent("Upgrade", "Visible error", InstallerLogLevel.Error, 50));

@@ -665,7 +665,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         {
             var result = await _setupHandoffService.RunSetupWizardAndSyncAsync(
                 _state.InstallDirectory,
-                InstallerConstants.DefaultOllamaRouterEndpoint,
+                InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(_state.InstallDirectory) ?? InstallerConstants.DefaultOllamaRouterEndpoint,
                 progress,
                 _state.LifetimeToken).ConfigureAwait(false);
 
@@ -731,7 +731,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         {
             var summary = await _recommendationSyncService.SyncRecommendationsToConfigAsync(
                 _state.InstallDirectory,
-                InstallerConstants.DefaultOllamaRouterEndpoint,
+                InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(_state.InstallDirectory) ?? InstallerConstants.DefaultOllamaRouterEndpoint,
                 progress,
                 _state.LifetimeToken).ConfigureAwait(false);
 

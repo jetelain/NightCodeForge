@@ -980,4 +980,58 @@ public sealed class SetupWizardViewModelTests
         Assert.False(WizardStep2ProvisioningViewModel.AreSelectedPrerequisitesSatisfied(healthyExceptGit, optionsWithGit));
         Assert.True(WizardStep2ProvisioningViewModel.AreSelectedPrerequisitesSatisfied(healthyExceptGit, optionsSkipGit));
     }
+
+    [Fact]
+    public async Task WizardStep4_ReadsConfiguredOllamaRouterEndpointInsteadOfHardcodingLocalhost()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("wizard-remote-router");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        var remoteEndpoint = "http://remote-router.local:19434";
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            $$"""
+            {
+              "LlmProvider": {
+                "ProviderType": "OllamaRouter",
+                "Endpoint": "{{remoteEndpoint}}/"
+              }
+            }
+            """);
+
+        var discovery = CreateFreshDiscovery();
+        var summary = new RouterRoleRecommendationsSummary(
+            "OllamaRouter",
+            remoteEndpoint,
+            "qwen3.8:27b",
+            "qwen3.8:27b",
+            "qwen3.8:27b",
+            131072,
+            DateTimeOffset.UtcNow,
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            []);
+
+        var handoffMock = new Mock<IOllamaRouterSetupHandoffService>();
+        handoffMock.Setup(h => h.RunSetupWizardAndSyncAsync(installDir, remoteEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OllamaRouterWizardHandoffResult(true, 0, null, summary));
+
+        var syncMock = new Mock<IOllamaRouterRecommendationSyncService>();
+        syncMock.Setup(s => s.SyncRecommendationsToConfigAsync(installDir, remoteEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(summary);
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            setupHandoff: handoffMock.Object,
+            recommendationSync: syncMock.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.Step1.InstallDirectory = installDir;
+
+        await mainVm.Wizard.Step4.LaunchOllamaRouterWizardCommand.ExecuteAsync(null);
+        await mainVm.Wizard.Step4.SyncRecommendationsOnlyCommand.ExecuteAsync(null);
+
+        handoffMock.Verify(h => h.RunSetupWizardAndSyncAsync(installDir, remoteEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        syncMock.Verify(s => s.SyncRecommendationsToConfigAsync(installDir, remoteEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

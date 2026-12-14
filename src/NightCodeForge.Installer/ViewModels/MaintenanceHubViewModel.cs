@@ -70,6 +70,8 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     private readonly CancellationToken _lifetimeToken;
     private bool _synchronizingSource;
     private InstallationDiscoveryResult _latestDiscovery;
+    private UpgradeAvailabilityResult? _latestAvailability;
+    private bool _latestAvailabilityCheckedOllamaRouter;
 
     public MaintenanceHubViewModel(
         InstallerServiceContainer services,
@@ -108,11 +110,13 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         WebUrl = services.HostAppControl.GetConfiguredWebUrl(startupPlan.EffectiveInstallDirectory);
         OllamaRouterStatusText = FormatOllamaRouterStatus(startupPlan.Discovery.OllamaRouter);
         OllamaRouterVersionText = FormatVersion(startupPlan.Discovery.OllamaRouter.Version);
+        IsOllamaRouterInstalled = startupPlan.Discovery.OllamaRouter.IsInstalled;
+        IncludeOllamaRouterInUpgrade = !startupPlan.Discovery.OllamaRouter.IsInstalled && startupPlan.CliOptions.IncludeOllamaRouter;
         LastSyncedModelsSummary = "Click Sync Role Recommendations to refresh model assignments.";
-        DoctorSummaryText = "Click Run Forge Doctor to verify WSL2, Docker, OllamaRouter, Web port, tools, and DB.";
+        DoctorSummaryText = "Click Run Forge Doctor to verify WSL2, Docker, LLM provider, Web port, tools, and DB.";
         StatusMessage = "Loading installation status...";
         DetectedBundleSummary = string.Empty;
-        UpgradeSummaryText = "Checks NightCodeForge Web, OllamaRouter, and companion NuGet global tools.";
+        UpgradeSummaryText = BuildInitialUpgradeSummary(IsOllamaRouterInstalled, IncludeOllamaRouterInUpgrade);
         RefreshHandoffStatus();
         UpdateSourceState();
     }
@@ -193,6 +197,15 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     public partial bool CanUpgradeFromBundle { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowInstallOllamaRouterOption))]
+    public partial bool IsOllamaRouterInstalled { get; set; }
+
+    public bool ShowInstallOllamaRouterOption => !IsOllamaRouterInstalled;
+
+    [ObservableProperty]
+    public partial bool IncludeOllamaRouterInUpgrade { get; set; }
+
+    [ObservableProperty]
     public partial bool HasDoctorReport { get; set; }
 
     [ObservableProperty]
@@ -211,7 +224,11 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         IsAirGappedSource ? LocalBundleUpgradeLabel : OnlineUpgradeLabel;
 
     public bool CanExecuteUpgrade =>
-        !IsBusy && (IsNightCodeForgeUpdateAvailable || IsOllamaRouterUpdateAvailable || CanUpgradeFromBundle);
+        !IsBusy &&
+        (IsNightCodeForgeUpdateAvailable ||
+         IsOllamaRouterUpdateAvailable ||
+         CanUpgradeFromBundle ||
+         (ShowInstallOllamaRouterOption && IncludeOllamaRouterInUpgrade));
 
     public InstallSourceOptions CurrentSourceOptions =>
         IsAirGappedSource
@@ -288,6 +305,24 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     partial void OnIsNightCodeForgeUpdateAvailableChanged(bool value) => NotifyUpgradeStateChanged();
     partial void OnIsOllamaRouterUpdateAvailableChanged(bool value) => NotifyUpgradeStateChanged();
     partial void OnCanUpgradeFromBundleChanged(bool value) => NotifyUpgradeStateChanged();
+
+    partial void OnIsOllamaRouterInstalledChanged(bool value)
+    {
+        if (value && IncludeOllamaRouterInUpgrade)
+        {
+            IncludeOllamaRouterInUpgrade = false;
+        }
+
+        NotifyUpgradeStateChanged();
+    }
+
+    partial void OnIncludeOllamaRouterInUpgradeChanged(bool value)
+    {
+        UpgradeSummaryText = _latestAvailability is not null
+            ? BuildUpgradeSummary(_latestAvailability, value, _latestAvailabilityCheckedOllamaRouter)
+            : BuildInitialUpgradeSummary(IsOllamaRouterInstalled, value);
+        NotifyUpgradeStateChanged();
+    }
 
     public void ApplyWizardConfiguration(InstallSourceOptions source, string? installDirectory)
     {
@@ -607,11 +642,14 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             return;
         }
 
+        var includeRouterInRun = IsOllamaRouterInstalled || IncludeOllamaRouterInUpgrade;
         _dispatcher.Post(() =>
         {
             IsBusy = true;
             ProgressPercent = 5.0;
-            StatusMessage = "Upgrading NightCodeForge, OllamaRouter, and companion NuGet tools...";
+            StatusMessage = includeRouterInRun
+                ? "Upgrading NightCodeForge, OllamaRouter, and companion NuGet tools..."
+                : "Upgrading NightCodeForge and companion NuGet tools...";
             LogLines.Clear();
         });
 
@@ -633,6 +671,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
                 _startupPlan.EffectiveWslDistroName,
                 createDesktopShortcut: false,
                 progress,
+                includeOllamaRouter: IncludeOllamaRouterInUpgrade,
                 _lifetimeToken).ConfigureAwait(false);
 
             if (result.Succeeded)
@@ -825,7 +864,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         {
             var result = await _services.OllamaRouterSetupHandoff.RunSetupWizardAndSyncAsync(
                 InstallDirectory,
-                InstallerConstants.DefaultOllamaRouterEndpoint,
+                InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(InstallDirectory) ?? InstallerConstants.DefaultOllamaRouterEndpoint,
                 progress,
                 _lifetimeToken).ConfigureAwait(false);
 
@@ -884,7 +923,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         {
             var summary = await _services.OllamaRouterRecommendationSync.SyncRecommendationsToConfigAsync(
                 InstallDirectory,
-                InstallerConstants.DefaultOllamaRouterEndpoint,
+                InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(InstallDirectory) ?? InstallerConstants.DefaultOllamaRouterEndpoint,
                 progress,
                 _lifetimeToken).ConfigureAwait(false);
 
@@ -939,7 +978,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             var report = await _services.ForgeDoctor.RunDiagnosticsAsync(
                 InstallDirectory,
                 _startupPlan.EffectiveWslDistroName,
-                InstallerConstants.DefaultOllamaRouterEndpoint,
+                InstalledAppConfigReader.ResolveDoctorEndpointOverride(InstallDirectory),
                 _lifetimeToken).ConfigureAwait(false);
 
             _dispatcher.Post(() =>
@@ -951,8 +990,9 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
                 }
 
                 HasDoctorReport = true;
-                DoctorSummaryText =
-                    $"{report.PassedCount} passed, {report.WarningCount} warning(s), {report.FailedCount} failed (checked {report.CheckedAtUtc:HH:mm:ss} UTC).";
+                DoctorSummaryText = report.SkippedCount > 0
+                    ? $"{report.PassedCount} passed, {report.WarningCount} warning(s), {report.FailedCount} failed, {report.SkippedCount} skipped (checked {report.CheckedAtUtc:HH:mm:ss} UTC)."
+                    : $"{report.PassedCount} passed, {report.WarningCount} warning(s), {report.FailedCount} failed (checked {report.CheckedAtUtc:HH:mm:ss} UTC).";
                 StatusMessage = $"Forge Doctor complete: {DoctorSummaryText}";
             });
         }
@@ -980,12 +1020,16 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     private async Task RefreshStatusAndUpdatesCoreAsync()
     {
         var source = CurrentSourceOptions;
+        var includeRouter = IncludeOllamaRouterInUpgrade;
         var availability = await _services.UpgradeService.CheckAvailableUpdatesAsync(
             source,
             InstallDirectory,
+            includeOllamaRouter: includeRouter,
             _lifetimeToken).ConfigureAwait(false);
 
         _latestDiscovery = availability.Discovery;
+        _latestAvailability = availability;
+        _latestAvailabilityCheckedOllamaRouter = availability.Discovery.OllamaRouter.IsInstalled || includeRouter;
         var wslDistro = await ResolveActiveWslDistroAsync().ConfigureAwait(false);
         await RefreshCompanionToolsCoreAsync(wslDistro).ConfigureAwait(false);
 
@@ -999,6 +1043,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
             InstalledVersion = FormatVersion(ncf.Version);
             IsLegacyPublishInstall = ncf.IsLegacyPublishInstall;
+            IsOllamaRouterInstalled = availability.Discovery.OllamaRouter.IsInstalled;
             OllamaRouterStatusText = FormatOllamaRouterStatus(availability.Discovery.OllamaRouter);
             OllamaRouterVersionText = FormatVersion(availability.Discovery.OllamaRouter.Version);
             WebUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory);
@@ -1012,7 +1057,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             IsOllamaRouterUpdateAvailable = availability.IsOllamaRouterUpdateAvailable;
             CanUpgradeFromBundle = availability.CanUpgradeFromBundle;
 
-            UpgradeSummaryText = BuildUpgradeSummary(availability);
+            UpgradeSummaryText = BuildUpgradeSummary(availability, IncludeOllamaRouterInUpgrade, _latestAvailabilityCheckedOllamaRouter);
             StatusMessage = availability.ResolutionWarning ?? "Installation status refreshed.";
         });
     }
@@ -1087,6 +1132,8 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
     private void ResetStaleUpdateAvailability()
     {
+        _latestAvailability = null;
+        _latestAvailabilityCheckedOllamaRouter = false;
         IsNightCodeForgeUpdateAvailable = false;
         IsOllamaRouterUpdateAvailable = false;
         AvailableVersion = "Click Refresh Status to check";
@@ -1113,16 +1160,49 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         UpgradeAllCommand.NotifyCanExecuteChanged();
     }
 
-    private static string BuildUpgradeSummary(UpgradeAvailabilityResult availability)
+    private static string BuildInitialUpgradeSummary(bool isOllamaRouterInstalled, bool includeOllamaRouter) =>
+        isOllamaRouterInstalled || includeOllamaRouter
+            ? "Checks NightCodeForge Web, OllamaRouter, and companion NuGet global tools."
+            : "Checks NightCodeForge Web and companion NuGet global tools (OllamaRouter not installed; skipped unless opted in).";
+
+    private static string BuildUpgradeSummary(
+        UpgradeAvailabilityResult availability,
+        bool includeOllamaRouter,
+        bool routerReleaseChecked)
     {
+        var trackRouter = availability.Discovery.OllamaRouter.IsInstalled || includeOllamaRouter;
         if (availability.CanUpgradeFromBundle)
         {
-            return $"Local bundle ready: NightCodeForge v{availability.NightCodeForgeRelease?.Version ?? "?"}, OllamaRouter v{availability.OllamaRouterRelease?.Version ?? "missing"}.";
+            if (!trackRouter)
+            {
+                return $"Local bundle ready: NightCodeForge v{availability.NightCodeForgeRelease?.Version ?? "?"} (OllamaRouter skipped).";
+            }
+
+            if (availability.OllamaRouterRelease is not null)
+            {
+                return $"Local bundle ready: NightCodeForge v{availability.NightCodeForgeRelease?.Version ?? "?"}, OllamaRouter v{availability.OllamaRouterRelease.Version}.";
+            }
+
+            return routerReleaseChecked
+                ? $"Local bundle ready: NightCodeForge v{availability.NightCodeForgeRelease?.Version ?? "?"}, OllamaRouter vmissing."
+                : $"Local bundle ready: NightCodeForge v{availability.NightCodeForgeRelease?.Version ?? "?"}; OllamaRouter opted in (click Refresh Status to check bundle version).";
         }
 
         if (availability.IsNightCodeForgeUpdateAvailable || availability.IsOllamaRouterUpdateAvailable)
         {
-            return $"Update available: NightCodeForge {FormatVersion(availability.NightCodeForgeRelease?.Version)}, OllamaRouter {FormatVersion(availability.OllamaRouterRelease?.Version)}.";
+            if (!trackRouter)
+            {
+                return $"Update available: NightCodeForge {FormatVersion(availability.NightCodeForgeRelease?.Version)}.";
+            }
+
+            return availability.OllamaRouterRelease is not null
+                ? $"Update available: NightCodeForge {FormatVersion(availability.NightCodeForgeRelease?.Version)}, OllamaRouter {FormatVersion(availability.OllamaRouterRelease.Version)}."
+                : $"Update available: NightCodeForge {FormatVersion(availability.NightCodeForgeRelease?.Version)}; OllamaRouter opted in.";
+        }
+
+        if (!availability.Discovery.OllamaRouter.IsInstalled && includeOllamaRouter)
+        {
+            return "Opted in to install OllamaRouter along with NightCodeForge and companion tools.";
         }
 
         if (!string.IsNullOrWhiteSpace(availability.ResolutionWarning))
@@ -1130,7 +1210,9 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             return availability.ResolutionWarning;
         }
 
-        return "NightCodeForge and OllamaRouter are up to date.";
+        return trackRouter
+            ? "NightCodeForge and OllamaRouter are up to date."
+            : "NightCodeForge is up to date (OllamaRouter not installed).";
     }
 
     private static string FormatSyncedModels(RouterRoleRecommendationsSummary summary) =>

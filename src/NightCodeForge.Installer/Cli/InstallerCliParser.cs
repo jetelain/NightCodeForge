@@ -18,7 +18,8 @@ public sealed record InstallerCliOptions(
     bool AirGappedRequested,
     string? BundleDirectory,
     string? InstallDirectory,
-    string WslDistroName);
+    string WslDistroName,
+    bool IncludeOllamaRouter = false);
 
 /// <summary>
 /// Deterministic command-line parser for <c>NightCodeForge.Installer</c> (<c>uninstall</c>,
@@ -34,6 +35,7 @@ public static class InstallerCliParser
     public const string FlagKeepData = "--keep-data";
     public const string FlagRemoveTools = "--remove-tools";
     public const string FlagRemoveOllamaRouter = "--remove-ollamarouter";
+    public const string FlagIncludeOllamaRouter = "--include-ollamarouter";
     public const string FlagQuiet = "--quiet";
     public const string FlagAirGapped = "--air-gapped";
     public const string FlagBundle = "--bundle";
@@ -52,6 +54,7 @@ public static class InstallerCliParser
         var keepData = false;
         var removeTools = false;
         var removeOllamaRouter = false;
+        var includeOllamaRouter = false;
         var quiet = false;
         var airGapped = false;
         string? bundleDir = null;
@@ -93,6 +96,10 @@ public static class InstallerCliParser
             else if (EqualsIgnoreCase(arg, FlagRemoveOllamaRouter))
             {
                 removeOllamaRouter = true;
+            }
+            else if (EqualsIgnoreCase(arg, FlagIncludeOllamaRouter))
+            {
+                includeOllamaRouter = true;
             }
             else if (EqualsIgnoreCase(arg, FlagQuiet))
             {
@@ -144,7 +151,8 @@ public static class InstallerCliParser
             AirGappedRequested: airGapped,
             BundleDirectory: string.IsNullOrWhiteSpace(bundleDir) ? null : bundleDir.Trim(),
             InstallDirectory: string.IsNullOrWhiteSpace(installDir) ? null : installDir.Trim(),
-            WslDistroName: string.IsNullOrWhiteSpace(wslDistro) ? InstallerConstants.DefaultWslDistro : wslDistro.Trim());
+            WslDistroName: string.IsNullOrWhiteSpace(wslDistro) ? InstallerConstants.DefaultWslDistro : wslDistro.Trim(),
+            IncludeOllamaRouter: includeOllamaRouter);
     }
 
     private static void SetExplicitMode(ref InstallerLaunchMode? currentMode, InstallerLaunchMode requestedMode)

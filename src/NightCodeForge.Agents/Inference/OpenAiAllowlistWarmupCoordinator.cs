@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Agents.Inference;
@@ -103,7 +104,7 @@ public sealed class OpenAiAllowlistWarmupCoordinator : IOpenAiAllowlistWarmupCoo
                 _allowlistCache.SetDiscoveredModels(models);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not AirGappedOperationException)
         {
             _logger.LogWarning(
                 ex,

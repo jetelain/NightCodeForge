@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `M1`, `M2`, `M3`, `M4`, `L7` (Installer subset)  
 > *Target Release:* `v0.1.1` / `v0.2`  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Installer`](../../src/NightCodeForge.Installer), [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`install.ps1`](../../install.ps1), [`tests/NightCodeForge.Installer.Tests`](../../tests/NightCodeForge.Installer.Tests), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -56,8 +56,9 @@ Installer/maintenance utilities currently assume every user runs a local `Ollama
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Installer.Tests`, `NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Web.Tests`):**
-   - `M1`: Verify `ForgeDoctorService` does not return `Fail` on `OpenAiCompatible` configurations, probes custom non-localhost `OllamaRouter` endpoints, probes `/api/tags` (not `/api/router/info`) for standalone `Ollama`, and both `MaintenanceHubViewModel` and `WizardStep4AiFleetViewModel` pass configured endpoints instead of hardcoded `localhost:11434`.
-   - `M2`: Verify `AllComponentUpgradeService` (`CheckAvailableUpdatesAsync` and `UpgradeAllAsync`) skips OllamaRouter when `!discovery.OllamaRouter.IsInstalled` unless explicitly opted in (both CLI `--include-ollamarouter` and Maintenance Hub toggle).
-   - `M4`: Verify `AirGappedMode == true` throws `AirGappedOperationException` for non-loopback `OpenAiCompatible` endpoints in `OpenAiEndpointProbeService`, `OpenAiCompatibleModelCatalogService` (rethrows `AirGappedOperationException`), and `OpenAiCompatibleChatClientFactory` (including invalidating cached non-loopback clients on runtime enablement, while allowing loopback), prevents and tears down `TailscaleServeHostedService` (including across Standby transitions), and filters non-loopback/invalid remote MCP URLs in `McpClientManager` while allowing local stdio and explicit loopback MCP servers.
-   - `L7`: Verify `OllamaRouterRecommendationSyncService` treats omitted `ProviderType` as `OllamaRouter` and ignores `LlmProvider:Endpoint` when an explicit non-`OllamaRouter` `ProviderType` is configured.
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] `M1`: Verify `ForgeDoctorService` does not return `Fail` on `OpenAiCompatible` configurations, probes custom non-localhost `OllamaRouter` endpoints, probes `/api/tags` (not `/api/router/info`) for standalone `Ollama`, and both `MaintenanceHubViewModel` and `WizardStep4AiFleetViewModel` pass configured endpoints instead of hardcoded `localhost:11434`.
+   - [x] `M2`: Verify `AllComponentUpgradeService` (`CheckAvailableUpdatesAsync` and `UpgradeAllAsync`) skips OllamaRouter when `!discovery.OllamaRouter.IsInstalled` unless explicitly opted in (both CLI `--include-ollamarouter` and Maintenance Hub toggle).
+   - [x] `M4`: Verify `AirGappedMode == true` throws `AirGappedOperationException` for non-loopback `OpenAiCompatible` endpoints in `OpenAiEndpointProbeService`, `OpenAiCompatibleModelCatalogService` (rethrows `AirGappedOperationException`), and `OpenAiCompatibleChatClientFactory` (including invalidating cached non-loopback clients on runtime enablement, while allowing loopback), prevents and tears down `TailscaleServeHostedService` (including across Standby transitions), and filters non-loopback/invalid remote MCP URLs in `McpClientManager` while allowing local stdio and explicit loopback MCP servers.
+   - [x] `L7`: Verify `OllamaRouterRecommendationSyncService` treats omitted `ProviderType` as `OllamaRouter` and ignores `LlmProvider:Endpoint` when an explicit non-`OllamaRouter` `ProviderType` is configured.
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

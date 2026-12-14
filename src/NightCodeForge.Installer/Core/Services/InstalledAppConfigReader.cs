@@ -4,6 +4,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using NightCodeForge.Installer.Core.Constants;
 
+internal readonly record struct InstalledLlmProviderConfig(
+    string ProviderType,
+    string? Endpoint,
+    string? OpenAiCompatibleEndpoint);
+
 /// <summary>
 /// Reads NightCodeForge configuration layers in host precedence order
 /// (<c>config/config.json</c> &gt; <c>appsettings.Production.json</c> &gt; <c>appsettings.json</c>)
@@ -76,6 +81,115 @@ internal static class InstalledAppConfigReader
             {
                 return value.Trim();
             }
+        }
+
+        return null;
+    }
+
+    public static InstalledLlmProviderConfig ReadLlmProviderConfig(string? installDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(installDirectory) || !Directory.Exists(installDirectory))
+        {
+            return new InstalledLlmProviderConfig(
+                ProviderType: InstallerConstants.OllamaRouterProviderTypeName,
+                Endpoint: null,
+                OpenAiCompatibleEndpoint: null);
+        }
+
+        var rawProviderType = ReadFirstNonEmptyString(
+            installDirectory,
+            InstallerConstants.LlmProviderSectionName,
+            InstallerConstants.LlmProviderTypeKey);
+        var providerType = string.IsNullOrWhiteSpace(rawProviderType)
+            ? InstallerConstants.OllamaRouterProviderTypeName
+            : rawProviderType.Trim();
+
+        if (string.Equals(providerType, InstallerConstants.OpenAiCompatibleProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            var openAiEndpoint = ReadFirstNonEmptyString(
+                installDirectory,
+                InstallerConstants.LlmProviderSectionName,
+                InstallerConstants.LlmOpenAiCompatibleSectionName,
+                InstallerConstants.LlmEndpointKey);
+            return new InstalledLlmProviderConfig(
+                ProviderType: InstallerConstants.OpenAiCompatibleProviderTypeName,
+                Endpoint: null,
+                OpenAiCompatibleEndpoint: openAiEndpoint);
+        }
+
+        if (string.Equals(providerType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(providerType, InstallerConstants.OllamaProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            var endpoint = ReadFirstNonEmptyString(
+                installDirectory,
+                InstallerConstants.LlmProviderSectionName,
+                InstallerConstants.LlmEndpointKey);
+            var normalizedProviderType = string.Equals(providerType, InstallerConstants.OllamaProviderTypeName, StringComparison.OrdinalIgnoreCase)
+                ? InstallerConstants.OllamaProviderTypeName
+                : InstallerConstants.OllamaRouterProviderTypeName;
+            return new InstalledLlmProviderConfig(
+                ProviderType: normalizedProviderType,
+                Endpoint: endpoint,
+                OpenAiCompatibleEndpoint: null);
+        }
+
+        return new InstalledLlmProviderConfig(
+            ProviderType: providerType,
+            Endpoint: null,
+            OpenAiCompatibleEndpoint: null);
+    }
+
+    public static bool TryNormalizeHttpBaseUrl(string? rawUrl, out string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            normalized = string.Empty;
+            return false;
+        }
+
+        var trimmed = rawUrl.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+        {
+            normalized = string.Empty;
+            return false;
+        }
+
+        normalized = trimmed;
+        return true;
+    }
+
+    public static string? ReadConfiguredOllamaRouterEndpoint(string? installDirectory)
+    {
+        var config = ReadLlmProviderConfig(installDirectory);
+        return string.Equals(config.ProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase) &&
+               TryNormalizeHttpBaseUrl(config.Endpoint, out var normalized)
+            ? normalized
+            : null;
+    }
+
+    public static string? ResolveDoctorEndpointOverride(string? installDirectory)
+    {
+        var config = ReadLlmProviderConfig(installDirectory);
+        if (string.Equals(config.ProviderType, InstallerConstants.OpenAiCompatibleProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (string.Equals(config.ProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(config.ProviderType, InstallerConstants.OllamaProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(config.Endpoint))
+            {
+                return InstallerConstants.DefaultOllamaRouterEndpoint;
+            }
+
+            return TryNormalizeHttpBaseUrl(config.Endpoint, out var normalized)
+                ? normalized
+                : config.Endpoint.Trim();
         }
 
         return null;

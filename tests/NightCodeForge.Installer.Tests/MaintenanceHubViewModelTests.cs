@@ -51,7 +51,7 @@ public sealed class MaintenanceHubViewModelTests
             ResolutionWarning: null);
 
         var upgradeService = new Mock<IAllComponentUpgradeService>();
-        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), @"C:\NCF", It.IsAny<CancellationToken>()))
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), @"C:\NCF", false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(availability);
         upgradeService.Setup(u => u.UpgradeAllAsync(
                 It.IsAny<InstallSourceOptions>(),
@@ -59,6 +59,7 @@ public sealed class MaintenanceHubViewModelTests
                 InstallerConstants.DefaultWslDistro,
                 false,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                false,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new AllComponentUpgradeResult(
                 true,
@@ -140,6 +141,7 @@ public sealed class MaintenanceHubViewModelTests
             InstallerConstants.DefaultWslDistro,
             false,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            false,
             It.IsAny<CancellationToken>()), Times.Once);
 
         // Companion tools & OllamaRouter actions
@@ -289,5 +291,265 @@ public sealed class MaintenanceHubViewModelTests
             "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors.",
             hub.StatusMessage);
         hostControl.Verify(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_ReadsConfiguredEndpointsForDoctorWizardSync_AndExposesOptionalOllamaRouterToggle()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("hub-cloud-remote");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        var remoteRouter = "http://router-host.internal:22434";
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            $$"""
+            {
+              "LlmProvider": {
+                "ProviderType": "OllamaRouter",
+                "Endpoint": "{{remoteRouter}}/"
+              }
+            }
+            """);
+
+        var discoveryWithoutRouter = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, Path.Combine(installDir, "NightCodeForge.Web.exe")),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var upgradeService = new Mock<IAllComponentUpgradeService>();
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), installDir, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((InstallSourceOptions src, string? _, bool includeRouter, CancellationToken _) => new UpgradeAvailabilityResult(
+                discoveryWithoutRouter,
+                src,
+                new ComponentReleaseAsset("NightCodeForge-Web", "1.0.0", "https://example.com/ncf.zip", null, 100, false),
+                includeRouter ? new ComponentReleaseAsset("OllamaRouter", "2.0.0", "https://example.com/or.zip", null, 100, false) : null,
+                IsNightCodeForgeUpdateAvailable: false,
+                IsOllamaRouterUpdateAvailable: includeRouter,
+                CanUpgradeFromBundle: false,
+                ResolutionWarning: null));
+        upgradeService.Setup(u => u.UpgradeAllAsync(
+                It.IsAny<InstallSourceOptions>(),
+                installDir,
+                InstallerConstants.DefaultWslDistro,
+                false,
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                true,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AllComponentUpgradeResult(
+                true,
+                new ReleaseDeploymentResult("NightCodeForge-Web", "1.0.0", installDir, true, false, false, false),
+                new ReleaseDeploymentResult("OllamaRouter", "2.0.0", @"C:\OR", false, false, false, false),
+                [],
+                null));
+
+        var doctor = new Mock<IForgeDoctorService>();
+        doctor.Setup(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, remoteRouter, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ForgeDoctorReport(
+                DateTimeOffset.UtcNow,
+                [new ForgeDoctorCheckItem(InstallerConstants.DoctorCheckOllamaRouter, DoctorCheckStatus.Skipped, "Not applicable", null)],
+                PassedCount: 5,
+                WarningCount: 0,
+                FailedCount: 0,
+                SkippedCount: 1));
+
+        var handoff = new Mock<IOllamaRouterSetupHandoffService>();
+        handoff.Setup(h => h.RunSetupWizardAndSyncAsync(installDir, remoteRouter, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OllamaRouterWizardHandoffResult(
+                true,
+                0,
+                null,
+                new RouterRoleRecommendationsSummary("OllamaRouter", remoteRouter, "arch", "coder", "def", 131072, null, Path.Combine(configDir, "config.json"), [])));
+
+        var sync = new Mock<IOllamaRouterRecommendationSyncService>();
+        sync.Setup(s => s.SyncRecommendationsToConfigAsync(installDir, remoteRouter, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RouterRoleRecommendationsSummary("OllamaRouter", remoteRouter, "arch", "coder", "def", 131072, null, Path.Combine(configDir, "config.json"), []));
+
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(installDir)).Returns("http://localhost:5270");
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discoveryWithoutRouter),
+            setupHandoff: handoff.Object,
+            recommendationSync: sync.Object,
+            upgradeService: upgradeService.Object,
+            hostAppControl: hostControl.Object,
+            forgeDoctor: doctor.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", installDir]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        await mainVm.InitializeAsync();
+
+        // OllamaRouter not installed -> toggle visible, unchecked by default, upgrade disabled since NCF is up to date
+        Assert.True(hub.ShowInstallOllamaRouterOption);
+        Assert.False(hub.IncludeOllamaRouterInUpgrade);
+        Assert.False(hub.CanExecuteUpgrade);
+
+        // Opt-in enables upgrade and updates summary text
+        hub.IncludeOllamaRouterInUpgrade = true;
+        Assert.True(hub.CanExecuteUpgrade);
+        Assert.Contains("OllamaRouter", hub.UpgradeSummaryText, StringComparison.OrdinalIgnoreCase);
+
+        await hub.UpgradeAllCommand.ExecuteAsync(null);
+        upgradeService.Verify(u => u.UpgradeAllAsync(
+            It.IsAny<InstallSourceOptions>(),
+            installDir,
+            InstallerConstants.DefaultWslDistro,
+            false,
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            true,
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        // Wizard, Sync, and Doctor use configured remote endpoint (never hardcoded localhost:11434)
+        await hub.RunOllamaRouterWizardCommand.ExecuteAsync(null);
+        await hub.SyncRecommendationsCommand.ExecuteAsync(null);
+        await hub.RunForgeDoctorCommand.ExecuteAsync(null);
+
+        handoff.Verify(h => h.RunSetupWizardAndSyncAsync(installDir, remoteRouter, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        sync.Verify(s => s.SyncRecommendationsToConfigAsync(installDir, remoteRouter, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        doctor.Verify(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, remoteRouter, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Contains("1 skipped", hub.DoctorSummaryText, StringComparison.Ordinal);
+
+        // Switching config to OpenAiCompatible -> Doctor passes null endpoint override
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """
+            {
+              "LlmProvider": {
+                "ProviderType": "OpenAiCompatible",
+                "Endpoint": "http://stale:11434",
+                "OpenAiCompatible": { "Endpoint": "https://api.openai.com/v1" }
+              }
+            }
+            """);
+        doctor.Setup(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ForgeDoctorReport(DateTimeOffset.UtcNow, [], 5, 0, 0, 1));
+        await hub.RunForgeDoctorCommand.ExecuteAsync(null);
+        doctor.Verify(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_TogglingIncludeOllamaRouterAfterRefresh_AvoidsMisleadingMissingOrUnknownSummaries()
+    {
+        var discoveryWithoutRouter = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, @"C:\NCF", "1.0.0", false, true, true, true, @"C:\NCF\NightCodeForge.Web.exe"),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.AirGappedBundle,
+            @"D:\bundle",
+            ["NightCodeForge-Web-win-x64.zip"]);
+
+        var upgradeService = new Mock<IAllComponentUpgradeService>();
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), @"C:\NCF", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((InstallSourceOptions src, string? _, bool includeRouter, CancellationToken _) => new UpgradeAvailabilityResult(
+                discoveryWithoutRouter,
+                src,
+                new ComponentReleaseAsset("NightCodeForge-Web", "2.0.0", @"D:\bundle\ncf.zip", null, 100, true),
+                OllamaRouterRelease: null,
+                IsNightCodeForgeUpdateAvailable: src.Mode == InstallSourceMode.Online,
+                IsOllamaRouterUpdateAvailable: false,
+                CanUpgradeFromBundle: src.Mode == InstallSourceMode.AirGappedBundle,
+                ResolutionWarning: null));
+
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.ScanBundleDirectoryAssets(@"D:\bundle")).Returns(["NightCodeForge-Web-win-x64.zip"]);
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discoveryWithoutRouter),
+            upgradeService: upgradeService.Object,
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", @"C:\NCF"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        // Air-Gapped Bundle mode: initial refresh skips OllamaRouter (OllamaRouterRelease is null)
+        await mainVm.InitializeAsync();
+        Assert.Contains("OllamaRouter skipped", hub.UpgradeSummaryText, StringComparison.Ordinal);
+
+        // Toggling opt-in AFTER a skipped refresh must NOT say "vmissing"
+        hub.IncludeOllamaRouterInUpgrade = true;
+        Assert.DoesNotContain("vmissing", hub.UpgradeSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("opted in", hub.UpgradeSummaryText, StringComparison.OrdinalIgnoreCase);
+
+        // Refreshing while opted in and OllamaRouterRelease still null DOES report "vmissing"
+        await hub.RefreshAllCommand.ExecuteAsync(null);
+        Assert.Contains("vmissing", hub.UpgradeSummaryText, StringComparison.OrdinalIgnoreCase);
+
+        // Online mode with NCF update available and OllamaRouterRelease == null: toggling opt-in must NOT say "Unknown"
+        hub.IncludeOllamaRouterInUpgrade = false;
+        hub.IsOnlineSource = true;
+        await hub.RefreshAllCommand.ExecuteAsync(null);
+        hub.IncludeOllamaRouterInUpgrade = true;
+        Assert.DoesNotContain("Unknown", hub.UpgradeSummaryText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("opted in", hub.UpgradeSummaryText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_UpgradeAllAsync_WhenOllamaRouterNotInstalledAndNotOptedIn_OmitsOllamaRouterFromStatusMessage()
+    {
+        var discoveryWithoutRouter = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, @"C:\NCF", "1.0.0", false, true, true, true, @"C:\NCF\NightCodeForge.Web.exe"),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var availability = new UpgradeAvailabilityResult(
+            discoveryWithoutRouter,
+            new InstallSourceOptions(InstallSourceMode.Online, null),
+            new ComponentReleaseAsset("NightCodeForge-Web", "2.0.0", "https://example.com/ncf.zip", null, 100, false),
+            null,
+            IsNightCodeForgeUpdateAvailable: true,
+            IsOllamaRouterUpdateAvailable: false,
+            CanUpgradeFromBundle: false,
+            ResolutionWarning: null);
+
+        var observedStatuses = new List<string>();
+        var upgradeService = new Mock<IAllComponentUpgradeService>();
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), @"C:\NCF", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(availability);
+        upgradeService.Setup(u => u.UpgradeAllAsync(
+                It.IsAny<InstallSourceOptions>(),
+                @"C:\NCF",
+                InstallerConstants.DefaultWslDistro,
+                false,
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AllComponentUpgradeResult(
+                false,
+                null,
+                null,
+                [],
+                "Stopped early"));
+
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discoveryWithoutRouter),
+            upgradeService: upgradeService.Object,
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", @"C:\NCF"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+        hub.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MaintenanceHubViewModel.StatusMessage))
+            {
+                observedStatuses.Add(hub.StatusMessage);
+            }
+        };
+
+        await mainVm.InitializeAsync();
+        await hub.UpgradeAllCommand.ExecuteAsync(null);
+
+        Assert.Contains(observedStatuses, s => s.Contains("Upgrading NightCodeForge and companion NuGet tools", StringComparison.Ordinal));
+        Assert.DoesNotContain(observedStatuses, s => s.Contains("Upgrading NightCodeForge, OllamaRouter", StringComparison.Ordinal));
     }
 }

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Tailscale;
 using NightCodeForge.Infrastructure.Tailscale;
 
@@ -29,6 +30,9 @@ public interface ITailscaleServeService
 /// </summary>
 public class TailscaleServeHostedService : IHostedService, ITailscaleServeService, IDisposable
 {
+    public const string AirGappedBlockedMessage =
+        "Tailscale Serve remote access is blocked because Air-Gapped mode (Security:AirGappedMode) is enabled.";
+
     private const int ProbeTimeoutSeconds = 10;
     private const int ConfigureTimeoutSeconds = 30;
     private const int DrainTimeoutSeconds = 3;
@@ -42,10 +46,12 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     private readonly IHostApplicationLifetime _lifetime;
     private readonly ITailscaleCliRunner _cli;
     private readonly IInstanceOwnershipStore _ownershipStore;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
     private readonly ILogger<TailscaleServeHostedService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private IDisposable? _optionsSubscription;
+    private IDisposable? _securityOptionsSubscription;
     private CancellationTokenRegistration _startedRegistration;
     private bool _serverStarted;
     private bool _routeActive;
@@ -63,6 +69,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         IHostApplicationLifetime lifetime,
         ITailscaleCliRunner cli,
         IInstanceOwnershipStore ownershipStore,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         ILogger<TailscaleServeHostedService> logger)
     {
         _options = options;
@@ -71,6 +78,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         _lifetime = lifetime;
         _cli = cli;
         _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _logger = logger;
     }
 
@@ -81,6 +89,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         // Kestrel addresses are only known once the server is listening.
         _startedRegistration = _lifetime.ApplicationStarted.Register(() => _ = OnServerStartedAsync());
         _optionsSubscription = _options.OnChange(changed => { _ = OnOptionsChangedAsync(); });
+        _securityOptionsSubscription = _securityOptions.OnChange(changed => { _ = OnSecurityOptionsChangedAsync(); });
         _ownershipStore.OwnershipChanged += OnOwnershipChanged;
         return Task.CompletedTask;
     }
@@ -88,7 +97,8 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
-        _optionsSubscription?.Dispose();
+        Interlocked.Exchange(ref _optionsSubscription, null)?.Dispose();
+        Interlocked.Exchange(ref _securityOptionsSubscription, null)?.Dispose();
         _startedRegistration.Dispose();
 
         if (!_routeActive && cancellationToken.IsCancellationRequested)
@@ -235,7 +245,8 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     public void Dispose()
     {
         _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
-        _optionsSubscription?.Dispose();
+        Interlocked.Exchange(ref _optionsSubscription, null)?.Dispose();
+        Interlocked.Exchange(ref _securityOptionsSubscription, null)?.Dispose();
         _startedRegistration.Dispose();
         _gate.Dispose();
     }
@@ -266,6 +277,19 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
 
                 if (record.State == InstanceOwnershipState.Active && _serverStarted)
                 {
+                    if (_securityOptions.CurrentValue.AirGappedMode)
+                    {
+                        if (_routeActive)
+                        {
+                            await TeardownAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                        }
+
+                        _logger.LogWarning("Instance returned to Active ownership while Security:AirGappedMode is enabled; keeping Tailscale serve disabled.");
+                        _currentState = TailscaleDaemonState.Inactive;
+                        _lastErrorMessage = GetCurrentOptions().AutoServe ? AirGappedBlockedMessage : null;
+                        return;
+                    }
+
                     if (_routeActive && GetCurrentOptions().AutoServe)
                     {
                         return;
@@ -296,7 +320,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         await ApplySafelyAsync();
     }
 
-    private async Task OnOptionsChangedAsync()
+    internal async Task OnOptionsChangedAsync()
     {
         if (!_serverStarted)
         {
@@ -317,6 +341,21 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
                         await TeardownAsync(_lifetime.ApplicationStopping);
                     }
                     _currentState = TailscaleDaemonState.Inactive;
+                    return;
+                }
+
+                if (_securityOptions.CurrentValue.AirGappedMode)
+                {
+                    _optionsOverride = null;
+                    if (_routeActive)
+                    {
+                        await TeardownAsync(_lifetime.ApplicationStopping);
+                    }
+
+                    _logger.LogWarning("Security:AirGappedMode is enabled; suppressing Tailscale serve configuration change.");
+                    _lastAppliedOptions = monitorOptions.Clone();
+                    _currentState = TailscaleDaemonState.Inactive;
+                    _lastErrorMessage = monitorOptions.AutoServe ? AirGappedBlockedMessage : null;
                     return;
                 }
 
@@ -362,6 +401,58 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         }
     }
 
+    internal async Task OnSecurityOptionsChangedAsync()
+    {
+        try
+        {
+            await _gate.WaitAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+            try
+            {
+                var currentOptions = GetCurrentOptions();
+                if (_securityOptions.CurrentValue.AirGappedMode)
+                {
+                    if (_routeActive)
+                    {
+                        _logger.LogWarning("Security:AirGappedMode was enabled at runtime; tearing down active Tailscale serve route immediately.");
+                        await TeardownAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Security:AirGappedMode was enabled at runtime; Tailscale serve remains disabled.");
+                    }
+
+                    _lastAppliedOptions = currentOptions.Clone();
+                    _currentState = TailscaleDaemonState.Inactive;
+                    _lastErrorMessage = currentOptions.AutoServe ? AirGappedBlockedMessage : null;
+                    return;
+                }
+
+                if (string.Equals(_lastErrorMessage, AirGappedBlockedMessage, StringComparison.Ordinal))
+                {
+                    _lastErrorMessage = null;
+                }
+
+                if (_serverStarted && !_ownershipStore.IsStandby && currentOptions.AutoServe && !_routeActive)
+                {
+                    _logger.LogInformation("Security:AirGappedMode was disabled at runtime; re-applying Tailscale serve configuration.");
+                    await ApplyUnderGateAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogDebug("Tailscale serve security policy transition cancelled (application stopping).");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Tailscale serve failed to react to Security:AirGappedMode change.");
+        }
+    }
+
     private async Task ApplyCoreAsync(CancellationToken ct)
     {
         var options = _optionsOverride ?? _options.CurrentValue;
@@ -369,6 +460,15 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         if (_routeActive)
         {
             await TeardownAsync(ct);
+        }
+
+        if (_securityOptions.CurrentValue.AirGappedMode)
+        {
+            _logger.LogWarning("Security:AirGappedMode is enabled; suppressing Tailscale serve activation.");
+            _lastAppliedOptions = options.Clone();
+            _currentState = TailscaleDaemonState.Inactive;
+            _lastErrorMessage = options.AutoServe ? AirGappedBlockedMessage : null;
+            return;
         }
 
         if (_ownershipStore.IsStandby)
