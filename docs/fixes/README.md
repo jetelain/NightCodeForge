@@ -41,7 +41,7 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 > [!NOTE]
 > **Recommended Implementation Sequencing & Constructor Guardrails (`AGENTS.md`):**
 > - **Cross-Step Ordering:** Land **11.79** before **11.80**, **11.82**, and **11.83** (shared `WslMetadataService`, `GitMirrorSyncService`, `DevSkimSastRunner`/`DiffGuardCliRunner`, and `ContainerMountAndDriftBuilder` foundations); land **11.78** before **11.84** and **11.86** (shared `OllamaRouterGatewayCard.razor`, `Program.cs`, and `OpenAiChatClientDependencies`); land **11.81** before **11.86** (`install.ps1` and installer provisioning); and land **11.82** + **11.84** before **11.88** (shared `WorkspaceHygieneWriter`, `WorkspaceTemplateService`, `TopNavBar.razor`, `Ideation.razor`, and `AuditCommand.cs`).
-> - **Constructor Ceiling (`<= 10` params, no optional params):** `TaskWorkspacePreparer`, `DiffGuardCliRunner`, `CrucibleAgentHarness`, and `AcpAgentHarness` are already at `10/10` parameters, and `OpenAiCompatibleChatClientFactory` and `ContainerEnvironmentFactory` are at `9/10`. Use the designated collaborator/chokepoint designs specified in each step (`OpenAiChatClientDependencies`, `ContainerExecutorOptions`, `McpClientManager`, `EfCoreTaskRepository`, `SignalRActivityBridgeService`, etc.) rather than adding constructor parameters directly to capped classes.
+> - **Constructor Ceiling (`<= 10` params, no optional params):** `TaskWorkspacePreparer`, `DiffGuardCliRunner`, `CrucibleAgentHarness`, `AcpAgentHarness`, and `IdeationConversationCoordinator` are already at `10/10` parameters, and `OpenAiCompatibleChatClientFactory` and `ContainerEnvironmentFactory` are at `9/10`. Use the designated collaborator/chokepoint designs specified in each step (`OpenAiChatClientDependencies`, `ContainerExecutorOptions`, `McpClientManager`, `EfCoreTaskRepository`, `SignalRActivityBridgeService`, etc.) rather than adding constructor parameters directly to capped classes.
 
 ### 🌐 `v0.2` / Deferred Fixes
 
@@ -101,12 +101,12 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 - [ ] **Step 11.86 (Cloud-Aware Doctor/Upgrade/`install.ps1` & Full `AirGappedMode` Enforcement — `v0.1.1` / `v0.2`):**
   - [ ] Make `ForgeDoctorService` (`/api/tags` for standalone `Ollama`, non-fail for `OpenAiCompatible`), `MaintenanceHubViewModel`, `AllComponentUpgradeService` (`--include-ollamarouter`), `install.ps1`, and `OllamaRouterRecommendationSyncService` provider-aware.
-  - [ ] Enforce `AirGappedMode` across `OpenAiEndpointProbeService`, `OpenAiCompatibleModelCatalogService` (rethrow `SecurityException`), `OpenAiCompatibleChatClientFactory` (via `OpenAiChatClientDependencies`), `TailscaleServeHostedService` (`IOptionsMonitor<SecurityOptions>`), and `McpClientManager` (staying under `AcpAgentHarness`'s 10-param ceiling).
+  - [ ] Enforce `AirGappedMode` across `OpenAiEndpointProbeService`, `OpenAiCompatibleModelCatalogService` (rethrow `AirGappedOperationException`), `OpenAiCompatibleChatClientFactory` (via `OpenAiChatClientDependencies`), `TailscaleServeHostedService` (`IOptionsMonitor<SecurityOptions>`), and `McpClientManager` (staying under `AcpAgentHarness`'s 10-param ceiling).
   - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
 - [ ] **Step 11.87 (SQLite PRAGMAs, Hangfire Standby Isolation & Persistent Cloud Usage — `v0.1.1` / `v0.2`):**
   - [ ] Add EF Core `DbConnectionInterceptor` for per-connection SQLite PRAGMAs across `UseSqlite` sites and configure Hangfire `SQLiteDbConnectionFactory` with 30s `BusyTimeout` preserving `SQLiteOpenFlags.FullMutex`.
-  - [ ] Skip Hangfire servers in `Standby` mode (without triggering irreversible `NotifyHostShuttingDown()` on runtime transitions), guard `IdeationDraftPruningService` with `IsStandby || IsPaused`, and persist/rehydrate incremental `OpenAiSessionUsageStore` checkpoints in SQLite via an EF Core migration without `SessionUsageDelta` zeroing or double-counting.
+  - [ ] Skip Hangfire servers in `Standby` mode (stopping/disposing without triggering irreversible `NotifyHostShuttingDown()` on `Active → Standby` and recreating/restarting in-process on `Standby → Active`), guard `IdeationDraftPruningService` with `IsStandby || IsPaused`, and persist/rehydrate incremental `OpenAiSessionUsageStore` checkpoints in SQLite via an EF Core migration without `SessionUsageDelta` zeroing or double-counting.
   - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
 - [ ] **Step 11.88 (`ncf` CLI Hardening & Web UI / CSS Cleanup — `v0.1.1` / `v0.2`):**
