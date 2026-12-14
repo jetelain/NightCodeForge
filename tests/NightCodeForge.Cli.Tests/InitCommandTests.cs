@@ -212,4 +212,116 @@ public class InitCommandTests
             Directory.Delete(tempDir, true);
         }
     }
+
+    [Fact]
+    public async Task InitCommand_DotNetRepo_RunsRestoreBeforeFormatNoRestore()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-init-restore-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(Path.Combine(tempDir, ".git"));
+        File.WriteAllText(Path.Combine(tempDir, "App.sln"), "");
+
+        var executedCommands = new List<string>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) =>
+            {
+                executedCommands.Add($"{spec.FileName} {spec.Arguments}".Trim());
+            })
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (spec.Arguments != null && spec.Arguments.Contains("is-inside-work-tree"))
+                    return new ProcessExecutionResult(0, "true\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("branch --show-current"))
+                    return new ProcessExecutionResult(0, "main\n", "");
+                return new ProcessExecutionResult(0, "", "");
+            });
+
+        var cmd = new InitCommand(runner.Object);
+        var options = new InitOptions { TargetPath = tempDir };
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(options);
+            Assert.Equal(0, exitCode);
+
+            var restoreIdx = executedCommands.FindIndex(c => c == "dotnet restore");
+            var formatIdx = executedCommands.FindIndex(c => c == "dotnet format --no-restore");
+            Assert.True(restoreIdx >= 0, "Expected dotnet restore to be executed.");
+            Assert.True(formatIdx > restoreIdx, "Expected dotnet format --no-restore to run after dotnet restore.");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task InitCommand_DotNetRepo_SkipsFormatWhenRestoreFails()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-init-restorefail-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(Path.Combine(tempDir, ".git"));
+        File.WriteAllText(Path.Combine(tempDir, "App.sln"), "");
+
+        var logs = new List<string>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (spec.Arguments != null && spec.Arguments.Contains("is-inside-work-tree"))
+                    return new ProcessExecutionResult(0, "true\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("branch --show-current"))
+                    return new ProcessExecutionResult(0, "main\n", "");
+                if (spec.FileName == "dotnet" && spec.Arguments == "restore")
+                    return new ProcessExecutionResult(1, "", "NU1101: Unable to find package");
+                return new ProcessExecutionResult(0, "", "");
+            });
+
+        var cmd = new InitCommand(runner.Object);
+        var options = new InitOptions { TargetPath = tempDir };
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(options, logs.Add);
+            Assert.Equal(0, exitCode);
+            Assert.Contains(logs, l => l.Contains("Initial dotnet restore exited with code 1. Skipping initial format pass."));
+            runner.Verify(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.FileName == "dotnet" && s.Arguments != null && s.Arguments.Contains("format")),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task InitCommand_DryRun_DotNetRepo_ReportsRestoreAndFormatWithoutExecuting()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-init-dryrun-dotnet-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(Path.Combine(tempDir, ".git"));
+        File.WriteAllText(Path.Combine(tempDir, "App.sln"), "");
+
+        var logs = new List<string>();
+        var runner = CreateGitProcessRunner();
+        var cmd = new InitCommand(runner.Object);
+        var options = new InitOptions { TargetPath = tempDir, DryRun = true };
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(options, logs.Add);
+            Assert.Equal(0, exitCode);
+            Assert.Contains(logs, l => l.Contains("[dry-run] Would run initial restore command: dotnet restore"));
+            Assert.Contains(logs, l => l.Contains("[dry-run] Would run initial format command: dotnet format --no-restore"));
+            runner.Verify(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.FileName == "dotnet"),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
 }

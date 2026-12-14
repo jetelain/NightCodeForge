@@ -706,6 +706,22 @@ textarea.forge-input { min-height: 100px; resize: vertical; }
     animation: forge-spin 0.85s linear infinite, spinner-pulse-glow 1.6s ease-in-out infinite;
 }
 div.spinner-pulse { display: block; width: 48px; height: 48px; margin: 0 auto; border-width: 3px; }
+.forge-spinner {
+    display: inline-block;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    border: 0.16em solid var(--border-subtle);
+    border-top-color: var(--accent-indigo);
+    vertical-align: -0.125em;
+    flex-shrink: 0;
+    animation: forge-spin 0.75s linear infinite;
+}
+.forge-spinner-sm {
+    width: 0.875rem;
+    height: 0.875rem;
+    border-width: 0.15em;
+}
 
 /* 10. Lean Single-Purpose Utility Classes */
 .visually-hidden {

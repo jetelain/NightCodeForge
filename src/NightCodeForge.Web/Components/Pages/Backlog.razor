@@ -31,8 +31,8 @@
     {
         @if (OperationsControl.IsPaused)
         {
-            <div class="alert alert-warning d-flex align-items-center mb-3" role="alert" id="backlog-paused-banner" style="background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); color: #fbbf24; border-radius: var(--radius-md); padding: 0.75rem 1rem;">
-                <span class="me-2" style="font-size: 1.25rem;">⏸️</span>
+            <div class="alert alert-warning d-flex align-items-center mb-3 backlog-paused-banner" role="alert" id="backlog-paused-banner">
+                <span class="me-2 backlog-paused-icon">⏸️</span>
                 <div>
                     <strong>Global Operations Paused (Gamer / Dedicated Workload Mode):</strong> Task execution and queue advancement are currently suspended. Host GPU VRAM is reclaimed. Click "Resume Operations" in the top bar to resume execution.
                 </div>
@@ -42,13 +42,13 @@
         <!-- Page Header & Action Controls -->
         <div class="backlog-header">
             <div class="backlog-header-left">
-                <div style="display: flex; align-items: center; gap: 0.75rem;">
-                    <span style="font-size: 1.85rem;">📋</span>
+                <div class="backlog-title-row">
+                    <span class="backlog-title-icon">📋</span>
                     <div>
-                        <h1 style="margin: 0; font-size: 1.5rem; font-weight: 700; color: var(--text-primary);">Backlog &amp; Visual DAG</h1>
-                        <p style="margin: 0.2rem 0 0 0; font-size: 0.875rem; color: var(--text-secondary);">
+                        <h1 class="backlog-title">Backlog &amp; Visual DAG</h1>
+                        <p class="backlog-subtitle">
                             Interactive dependency graphs, priority queues, and deterministic execution pipelines for
-                            <strong style="color: var(--accent-indigo);">@WorkspaceState.ActiveWorkspace.Name</strong>
+                            <strong class="backlog-workspace-name">@WorkspaceState.ActiveWorkspace.Name</strong>
                         </p>
                     </div>
                 </div>
@@ -70,7 +70,7 @@
                     </button>
                 </div>
 
-                <a href="@WorkspaceState.GetPath("tasks/new")" class="forge-btn forge-btn-primary" id="btn-create-task" style="text-decoration: none;">
+                <a href="@WorkspaceState.GetPath("tasks/new")" class="forge-btn forge-btn-primary backlog-create-task-link" id="btn-create-task">
                     ➕ New Task
                 </a>
 
@@ -86,7 +86,7 @@
                         title="Immediate bidirectional synchronization with docs/tasks/*.md">
                     @if (_isSyncing)
                     {
-                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true" style="width: 0.85rem; height: 0.85rem; border-width: 0.15em; margin-right: 0.35rem; display: inline-block;"></span>
+                        <span class="forge-spinner forge-spinner-sm me-1" role="status" aria-hidden="true"></span>
                         <span>Syncing...</span>
                     }
                     else
@@ -134,8 +134,7 @@
 
             <a href="@WorkspaceState.GetPath("tasks")"
                id="backlog-all-tasks-link"
-               class="stat-chip"
-               style="text-decoration: none; color: var(--accent-indigo); margin-left: auto; display: inline-flex; align-items: center; gap: 0.35rem;"
+               class="stat-chip backlog-all-tasks-link"
                title="View full historical task archive on the All Tasks page">
                 <span>📜 View All Tasks @(ArchivedCutoffCount > 0 ? $"({ArchivedCutoffCount} archived >7d)" : "") ➔</span>
             </a>
@@ -157,38 +156,34 @@
             </div>
 
             <!-- Priority Filter Chips -->
-            <div class="priority-filter-chips" style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+            <div class="priority-filter-chips">
                 <button type="button"
                         class="stat-chip priority-filter-btn @(_priorityFilter == PriorityFilterMode.All ? "active" : "")"
                         @onclick="() => FilterByPriority(PriorityFilterMode.All)">
                     All
                 </button>
                 <button type="button"
-                        class="stat-chip priority-filter-btn @(_priorityFilter == PriorityFilterMode.P1Critical ? "active" : "")"
-                        @onclick="() => FilterByPriority(PriorityFilterMode.P1Critical)"
-                        style="@(_priorityFilter == PriorityFilterMode.P1Critical ? "border-color: #ef4444; color: #fca5a5;" : "")">
-                    <span class="badge-dot" style="width: 7px; height: 7px; border-radius: 50%; background: #ef4444; display: inline-block;"></span>
+                        class="stat-chip priority-filter-btn priority-p1 @(_priorityFilter == PriorityFilterMode.P1Critical ? "active" : "")"
+                        @onclick="() => FilterByPriority(PriorityFilterMode.P1Critical)">
+                    <span class="badge-dot badge-dot-p1"></span>
                     P1 Critical
                 </button>
                 <button type="button"
-                        class="stat-chip priority-filter-btn @(_priorityFilter == PriorityFilterMode.P1P2HighPlus ? "active" : "")"
-                        @onclick="() => FilterByPriority(PriorityFilterMode.P1P2HighPlus)"
-                        style="@(_priorityFilter == PriorityFilterMode.P1P2HighPlus ? "border-color: #f97316; color: #fed7aa;" : "")">
-                    <span class="badge-dot" style="width: 7px; height: 7px; border-radius: 50%; background: #f97316; display: inline-block;"></span>
+                        class="stat-chip priority-filter-btn priority-p2 @(_priorityFilter == PriorityFilterMode.P1P2HighPlus ? "active" : "")"
+                        @onclick="() => FilterByPriority(PriorityFilterMode.P1P2HighPlus)">
+                    <span class="badge-dot badge-dot-p2"></span>
                     P1–P2 High+
                 </button>
                 <button type="button"
-                        class="stat-chip priority-filter-btn @(_priorityFilter == PriorityFilterMode.P3Normal ? "active" : "")"
-                        @onclick="() => FilterByPriority(PriorityFilterMode.P3Normal)"
-                        style="@(_priorityFilter == PriorityFilterMode.P3Normal ? "border-color: #3b82f6; color: #93c5fd;" : "")">
-                    <span class="badge-dot" style="width: 7px; height: 7px; border-radius: 50%; background: #3b82f6; display: inline-block;"></span>
+                        class="stat-chip priority-filter-btn priority-p3 @(_priorityFilter == PriorityFilterMode.P3Normal ? "active" : "")"
+                        @onclick="() => FilterByPriority(PriorityFilterMode.P3Normal)">
+                    <span class="badge-dot badge-dot-p3"></span>
                     P3 Normal
                 </button>
                 <button type="button"
-                        class="stat-chip priority-filter-btn @(_priorityFilter == PriorityFilterMode.P4P5Low ? "active" : "")"
-                        @onclick="() => FilterByPriority(PriorityFilterMode.P4P5Low)"
-                        style="@(_priorityFilter == PriorityFilterMode.P4P5Low ? "border-color: #64748b; color: #cbd5e1;" : "")">
-                    <span class="badge-dot" style="width: 7px; height: 7px; border-radius: 50%; background: #64748b; display: inline-block;"></span>
+                        class="stat-chip priority-filter-btn priority-p4 @(_priorityFilter == PriorityFilterMode.P4P5Low ? "active" : "")"
+                        @onclick="() => FilterByPriority(PriorityFilterMode.P4P5Low)">
+                    <span class="badge-dot badge-dot-p4"></span>
                     P4–P5 Low
                 </button>
             </div>

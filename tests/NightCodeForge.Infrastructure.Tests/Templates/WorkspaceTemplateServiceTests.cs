@@ -830,6 +830,48 @@ public class WorkspaceTemplateServiceTests : IDisposable
         Assert.True(retryResult.LocalScaffoldCompleted);
     }
 
+    [Theory]
+    [InlineData(TemplateStackCategory.DotNet, CodeStack.DotNet)]
+    [InlineData(TemplateStackCategory.TypeScriptNode, CodeStack.Node)]
+    [InlineData(TemplateStackCategory.Rust, CodeStack.Rust)]
+    [InlineData(TemplateStackCategory.Python, CodeStack.Python)]
+    public void WorkspaceHygieneWriter_ResolveCodeStackPreset_MapsAllStackCategories(
+        TemplateStackCategory category,
+        string expectedStack)
+    {
+        var preset = WorkspaceHygieneWriter.ResolveCodeStackPreset(category);
+        Assert.Equal(expectedStack, preset.Name);
+    }
+
+    [Fact]
+    public async Task WorkspaceHygieneWriter_WriteAsync_BootstrapsLfConfigAndAllRequiredSkills()
+    {
+        var targetDir = Path.Combine(_tempRoot, "hygiene-pillar5");
+        Directory.CreateDirectory(targetDir);
+        var template = WorkspaceTemplateCatalog.BuiltInTemplates[0];
+
+        await WorkspaceHygieneWriter.WriteAsync(targetDir, "PillarFiveApp", template);
+
+        var configPath = Path.Combine(targetDir, ".nightcodeforge", "config.json");
+        Assert.True(File.Exists(configPath));
+        var configJson = await File.ReadAllTextAsync(configPath);
+        Assert.DoesNotContain("\r\n", configJson);
+        Assert.Contains($"\"ncfVersion\": \"{NcfConstants.NcfVersion}\"", configJson);
+        Assert.Contains($"\"baseBranch\": \"{WorkspaceTemplateConstants.DefaultBranch}\"", configJson);
+        Assert.Contains("\"codeStack\": \"dotnet\"", configJson);
+
+        foreach (var skillName in SkillsInstaller.GetRequiredSkillNames())
+        {
+            var skillFile = Path.Combine(targetDir, ".agents", "skills", skillName, "SKILL.md");
+            Assert.True(File.Exists(skillFile), $"Missing scaffolded skill '{skillName}'.");
+        }
+
+        var templateAsset = Path.Combine(targetDir, ".agents", "skills", "ncf-backlog-migrator", "assets", "TASK_TEMPLATE.md");
+        Assert.True(File.Exists(templateAsset));
+        var templateAssetContent = await File.ReadAllTextAsync(templateAsset);
+        Assert.DoesNotContain("\r\n", templateAssetContent);
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

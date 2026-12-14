@@ -3,9 +3,9 @@ namespace NightCodeForge.Cli.Tests;
 using Moq;
 using NightCodeForge.Cli.Commands;
 using NightCodeForge.Cli.Common;
-using NightCodeForge.Cli.Services;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Services;
 
 public class AuditCommandTests
 {
@@ -383,6 +383,186 @@ public class SampleTests {
 
             Assert.Contains("NCF Configuration", report);
             Assert.Contains("Skills excluded in config.json: codecondenser", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("dotnet test --filter \"Category!=Acceptance&Category!=E2E\" --nologo", false)]
+    [InlineData("dotnet test --filter \"Name=\\\"A&B\\\"\"", false)]
+    [InlineData("dotnet build 'My App.sln'", false)]
+    [InlineData("dotnet build \"C:\\\\repo\\\\\" && dotnet test", true)]
+    [InlineData("dotnet restore && dotnet build --no-restore", true)]
+    [InlineData("npm run lint || npm run fix", true)]
+    [InlineData("pytest; echo done", true)]
+    [InlineData("cargo test | tee out.log", true)]
+    [InlineData("dotnet test > test.log", true)]
+    public void CliProcessHelper_ContainsUnquotedShellOperators_DistinguishesQuotedFromUnquoted(string commandLine, bool expected)
+    {
+        Assert.Equal(expected, CliProcessHelper.ContainsUnquotedShellOperators(commandLine));
+    }
+
+    [Fact]
+    public void CliProcessHelper_CreateCommandSpec_WrapsCompoundCommandsInPlatformShell()
+    {
+        var compound = "dotnet restore && dotnet test --filter \"Category!=E2E\"";
+
+        var winSpec = CliProcessHelper.CreateCommandSpec(compound, "C:\\repo", 120, isWindows: true);
+        Assert.Equal("cmd.exe", winSpec.FileName);
+        Assert.Equal($"/d /s /c \"{compound}\"", winSpec.Arguments);
+        Assert.Null(winSpec.ArgumentList);
+
+        var unixSpec = CliProcessHelper.CreateCommandSpec(compound, "/repo", 120, isWindows: false);
+        Assert.Equal("/bin/sh", unixSpec.FileName);
+        Assert.Null(unixSpec.Arguments);
+        Assert.Equal(["-c", compound], unixSpec.ArgumentList);
+    }
+
+    [Fact]
+    public async Task AuditCommand_ExecutesCompoundBuildAndTestCommandsViaShell_WithoutAppendingDotNetFlags()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-compound-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+
+        var compoundBuild = "dotnet restore && dotnet build --no-restore";
+        var compoundTest = "dotnet test --filter \"Category!=E2E\" && echo ok";
+        var configJson = $@"{{
+  ""codeStack"": ""dotnet"",
+  ""buildCommand"": ""{compoundBuild.Replace("\"", "\\\"")}"",
+  ""testCommand"": ""{compoundTest.Replace("\"", "\\\"")}"",
+  ""ncfVersion"": ""{Constants.NcfVersion}"",
+  ""baseBranch"": ""main""
+}}";
+        await File.WriteAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "config.json"), configJson);
+
+        var capturedSpecs = new List<ProcessStartSpec>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => capturedSpecs.Add(spec))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (spec.Arguments != null && spec.Arguments.Contains("is-inside-work-tree"))
+                    return new ProcessExecutionResult(0, "true\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("rev-parse --verify HEAD"))
+                    return new ProcessExecutionResult(0, "abc123\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("branch --show-current"))
+                    return new ProcessExecutionResult(0, "main\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("status --porcelain"))
+                    return new ProcessExecutionResult(0, "", "");
+                var cmdText = spec.ArgumentList != null ? string.Join(' ', spec.ArgumentList) : (spec.Arguments ?? "");
+                if (cmdText.Contains("dotnet test", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, "Passed! - Failed: 0, Passed: 4, Total: 4\n", "");
+                return new ProcessExecutionResult(0, "Build succeeded.\n", "");
+            });
+
+        var cmd = new AuditCommand(runner.Object);
+        var options = new AuditOptions { TargetPath = tempDir };
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(options);
+            Assert.Equal(0, exitCode);
+
+            var expectedShell = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            var shellSpecs = capturedSpecs.Where(s => s.FileName == expectedShell).ToList();
+            Assert.Equal(2, shellSpecs.Count);
+
+            var buildCmdText = shellSpecs[0].ArgumentList != null
+                ? shellSpecs[0].ArgumentList!.Last()
+                : shellSpecs[0].Arguments!;
+            Assert.Contains(compoundBuild, buildCmdText);
+            Assert.DoesNotContain("--nologo", buildCmdText);
+
+            var testCmdText = shellSpecs[1].ArgumentList != null
+                ? shellSpecs[1].ArgumentList!.Last()
+                : shellSpecs[1].Arguments!;
+            Assert.Contains(compoundTest, testCmdText);
+            Assert.DoesNotContain("--nologo", testCmdText);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_Pillar5_PassesCleanlyOnWorkspaceHygieneWriterOutput()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-template-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        Directory.CreateDirectory(Path.Combine(tempDir, ".git"));
+
+        var template = NightCodeForge.Infrastructure.Templates.WorkspaceTemplateCatalog.BuiltInTemplates[0];
+        await NightCodeForge.Infrastructure.Templates.WorkspaceHygieneWriter.WriteAsync(tempDir, "SampleApp", template);
+
+        var runner = CreateCleanProcessRunner();
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(0, exitCode);
+
+            var report = await File.ReadAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "audit-report.md"));
+            Assert.Contains("| **NCF Configuration** | 🟢 |", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_DoesNotAppendDotNetFlags_ToPrefixCollidingSubcommands()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-subcmd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+
+        var configJson = $@"{{
+  ""codeStack"": ""dotnet"",
+  ""buildCommand"": ""dotnet build-server"",
+  ""testCommand"": ""dotnet test-tool"",
+  ""ncfVersion"": ""{Constants.NcfVersion}"",
+  ""baseBranch"": ""main""
+}}";
+        await File.WriteAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "config.json"), configJson);
+
+        var capturedSpecs = new List<ProcessStartSpec>();
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => capturedSpecs.Add(spec))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (spec.Arguments != null && spec.Arguments.Contains("is-inside-work-tree"))
+                    return new ProcessExecutionResult(0, "true\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("rev-parse --verify HEAD"))
+                    return new ProcessExecutionResult(0, "abc123\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("branch --show-current"))
+                    return new ProcessExecutionResult(0, "main\n", "");
+                if (spec.Arguments != null && spec.Arguments.Contains("status --porcelain"))
+                    return new ProcessExecutionResult(0, "", "");
+                if (spec.Arguments == "test-tool")
+                    return new ProcessExecutionResult(0, "Passed! - Failed: 0, Passed: 2, Total: 2\n", "");
+                return new ProcessExecutionResult(0, "Build succeeded.\n", "");
+            });
+
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(0, exitCode);
+
+            var buildSpec = Assert.Single(capturedSpecs, s => s.FileName == "dotnet" && s.Arguments!.StartsWith("build-server", StringComparison.Ordinal));
+            Assert.Equal("build-server", buildSpec.Arguments);
+
+            var testSpec = Assert.Single(capturedSpecs, s => s.FileName == "dotnet" && s.Arguments!.StartsWith("test-tool", StringComparison.Ordinal));
+            Assert.Equal("test-tool", testSpec.Arguments);
         }
         finally
         {

@@ -34,14 +34,14 @@
     @if (_isLoading)
     {
         <div class="loading-spinner text-muted" id="inbox-loading">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+            <div class="forge-spinner forge-spinner-sm me-2" role="status"></div>
             Loading questions...
         </div>
     }
     else if (_pendingQuestions.Count == 0)
     {
         <div class="empty-inbox card-surface text-center p-5" id="inbox-empty-state">
-            <span class="empty-icon" style="font-size: 3rem; display: block; margin-bottom: 1rem;">🎉</span>
+            <span class="empty-icon">🎉</span>
             <h3>All clear! No questions pending.</h3>
             <p class="text-muted">Agents are progressing autonomously without any human blockers.</p>
         </div>

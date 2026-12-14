@@ -1,6 +1,6 @@
 namespace NightCodeForge.Cli.Commands;
 
-using NightCodeForge.Cli.Services;
+using NightCodeForge.Core.Services;
 
 public enum SkillsAction
 {

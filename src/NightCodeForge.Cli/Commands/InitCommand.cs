@@ -1,9 +1,9 @@
 namespace NightCodeForge.Cli.Commands;
 
 using NightCodeForge.Cli.Common;
-using NightCodeForge.Cli.Services;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Services;
 
 public class InitOptions
 {
@@ -15,6 +15,9 @@ public class InitOptions
 
 public class InitCommand
 {
+    private const string DotNetRestoreCommand = "dotnet restore";
+    private const string DotNetFormatNoRestoreCommand = "dotnet format --no-restore";
+
     private readonly IProcessRunner _processRunner;
 
     public InitCommand(IProcessRunner processRunner)
@@ -137,7 +140,19 @@ public class InitCommand
         // 8. Initial format pass
         if (options.DryRun)
         {
-            log($"[dry-run] Would run initial format command: {preset.FormatCommand ?? "none"}");
+            if (options.SkipFormat)
+            {
+                log("[dry-run] Would skip initial format pass (--skip-format specified).");
+            }
+            else if (preset.Name == CodeStack.DotNet)
+            {
+                log($"[dry-run] Would run initial restore command: {DotNetRestoreCommand}");
+                log($"[dry-run] Would run initial format command: {DotNetFormatNoRestoreCommand}");
+            }
+            else
+            {
+                log($"[dry-run] Would run initial format command: {preset.FormatCommand ?? "none"}");
+            }
         }
         else if (options.SkipFormat)
         {
@@ -145,16 +160,31 @@ public class InitCommand
         }
         else if (!string.IsNullOrWhiteSpace(preset.FormatCommand))
         {
-            var formatCmd = preset.Name == "dotnet" ? "dotnet format --no-restore" : preset.FormatCommand;
-            log($"[ncf] Running initial format pass ({formatCmd})...");
-            var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, formatCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken);
-            if (formatResult.ExitCode == 0)
+            var canRunFormat = true;
+            if (preset.Name == CodeStack.DotNet)
             {
-                log("[ncf] Initial format pass succeeded.");
+                log($"[ncf] Restoring .NET dependencies ({DotNetRestoreCommand})...");
+                var restoreResult = await CliProcessHelper.RunCommandAsync(_processRunner, DotNetRestoreCommand, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken);
+                if (restoreResult.ExitCode != 0)
+                {
+                    log($"[ncf] Warning: Initial dotnet restore exited with code {restoreResult.ExitCode}. Skipping initial format pass.");
+                    canRunFormat = false;
+                }
             }
-            else
+
+            if (canRunFormat)
             {
-                log($"[ncf] Warning: Initial format command exited with code {formatResult.ExitCode}.");
+                var formatCmd = preset.Name == CodeStack.DotNet ? DotNetFormatNoRestoreCommand : preset.FormatCommand;
+                log($"[ncf] Running initial format pass ({formatCmd})...");
+                var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, formatCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken);
+                if (formatResult.ExitCode == 0)
+                {
+                    log("[ncf] Initial format pass succeeded.");
+                }
+                else
+                {
+                    log($"[ncf] Warning: Initial format command exited with code {formatResult.ExitCode}.");
+                }
             }
         }
 

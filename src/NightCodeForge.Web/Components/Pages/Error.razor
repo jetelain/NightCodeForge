@@ -1,30 +1,33 @@
-﻿@page "/Error"
+@page "/Error"
+@layout MainLayout
 @using System.Diagnostics
 
-<PageTitle>Error</PageTitle>
+<PageTitle>Error - NightCodeForge</PageTitle>
 
-<h1 class="text-danger">Error.</h1>
-<h2 class="text-danger">An error occurred while processing your request.</h2>
+<div class="fallback-page">
+    <div class="forge-card fallback-card" id="error-page-card" role="alert">
+        <div class="fallback-icon" aria-hidden="true">⚠️</div>
+        <span class="forge-badge badge-crimson font-mono fallback-code-badge">SYSTEM ERROR</span>
+        <h1 class="fallback-title">Unexpected Application Error</h1>
+        <p class="fallback-desc">
+            An unexpected error occurred while processing your request. Check server diagnostics or return to the dashboard.
+        </p>
+        @if (ShowRequestId)
+        {
+            <div class="fallback-request-id font-mono" id="error-request-id">
+                <span class="fallback-request-label">Request ID:</span>
+                <code>@RequestId</code>
+            </div>
+        }
+        <div class="fallback-actions">
+            <a href="/" id="error-home-link" class="forge-btn forge-btn-primary fallback-home-link">
+                Return to Dashboard
+            </a>
+        </div>
+    </div>
+</div>
 
-@if (ShowRequestId)
-{
-    <p>
-        <strong>Request ID:</strong> <code>@RequestId</code>
-    </p>
-}
-
-<h3>Development Mode</h3>
-<p>
-    Swapping to <strong>Development</strong> environment will display more detailed information about the error that occurred.
-</p>
-<p>
-    <strong>The Development environment shouldn't be enabled for deployed applications.</strong>
-    It can result in displaying sensitive information from exceptions to end users.
-    For local debugging, enable the <strong>Development</strong> environment by setting the <strong>ASPNETCORE_ENVIRONMENT</strong> environment variable to <strong>Development</strong>
-    and restarting the app.
-</p>
-
-@code{
+@code {
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
 

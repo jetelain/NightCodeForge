@@ -858,4 +858,231 @@ public class MonitoringPageTests : BunitContext
         Assert.DoesNotContain("Cache Read:", modalNan.Markup);
         Assert.DoesNotContain("Cost:", modalNan.Markup);
     }
+
+    [Theory]
+    [InlineData(LlmProviderType.OllamaRouter, "OllamaRouter gateway is offline or unreachable")]
+    [InlineData(LlmProviderType.OpenAiCompatible, "Remote OpenAI-compatible endpoint is offline or unreachable")]
+    public void ClusterMonitor_WhenGatewayOffline_RendersUnreachableStateWithRetry(
+        LlmProviderType providerType,
+        string expectedBannerText)
+    {
+        var callCount = 0;
+        _mockGatewayService.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return new GatewayStatusReport(
+                    IsConnected: false,
+                    ProviderType: providerType,
+                    BaseUrl: "http://localhost:11434",
+                    Version: string.Empty,
+                    FleetTargets: Array.Empty<FleetTargetStatus>());
+            });
+        _mockGatewayService.Setup(g => g.GetResidentModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<ResidentModelInfo>());
+
+        var cut = Render<OllamaRouterClusterMonitor>();
+
+        var unreachable = cut.Find("#or-targets-unreachable");
+        Assert.Contains(expectedBannerText, unreachable.TextContent);
+        Assert.DoesNotContain("Checking cluster targets...", cut.Markup);
+        Assert.DoesNotContain("Checking remote endpoint...", cut.Markup);
+
+        var retryBtn = cut.Find("#or-retry-btn");
+        retryBtn.Click();
+        Assert.True(callCount >= 2);
+    }
+
+    [Fact]
+    public void ClusterMonitor_WhenStatusQueryThrows_RendersUnreachableErrorStateWithRetry()
+    {
+        _mockGatewayService.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Connection refused"));
+
+        var cut = Render<OllamaRouterClusterMonitor>();
+
+        var unreachable = cut.Find("#or-targets-unreachable");
+        Assert.Contains("Connection refused", unreachable.TextContent);
+        Assert.DoesNotContain("Checking cluster targets...", cut.Markup);
+        Assert.NotNull(cut.Find("#or-retry-btn"));
+    }
+
+    [Fact]
+    public async Task MonitoringPage_AfterDisposal_IgnoresTelemetryAndConnectionCallbacksSafely()
+    {
+        var cut = Render<Monitoring>();
+
+        await cut.Instance.DisposeAsync();
+
+        var ex = Record.Exception(() =>
+        {
+            _hubConnection.TriggerLlmCallStarted(new LlmCallRecord(
+                CallId: "after-dispose",
+                Model: "qwen2.5-coder:32b",
+                TargetBackend: "Local",
+                StartTime: DateTime.UtcNow,
+                DurationMs: 0,
+                PromptTokens: 10,
+                CompletionTokens: 0,
+                TokensPerSecond: 0,
+                PromptPreview: "test",
+                CompletionPreview: null,
+                Status: LlmCallStatus.Running,
+                ErrorMessage: null));
+        });
+
+        Assert.Null(ex);
+    }
+
+    [Fact]
+    public async Task MonitoringPage_WhenManualReconnectFails_LogsErrorAndShowsVisibleErrorBanner()
+    {
+        var loggerMock = new Mock<Microsoft.Extensions.Logging.ILogger<Monitoring>>();
+        var failingHub = new Mock<OrchestratorHubClientConnection>(
+            new TestNavigationManager(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorHubClientConnection>.Instance,
+            _workerState);
+        failingHub.Setup(h => h.StartAsync()).ThrowsAsync(new InvalidOperationException("Hub unreachable"));
+
+        Services.AddSingleton<OrchestratorHubClientConnection>(failingHub.Object);
+        Services.AddSingleton(loggerMock.Object);
+
+        var cut = Render<Monitoring>();
+
+        var reconnectBtn = cut.Find("#monitoring-reconnect-btn");
+        await reconnectBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        var errorBanner = cut.Find("#monitoring-reconnect-error");
+        Assert.Contains("SignalR reconnect failed: Hub unreachable", errorBanner.TextContent);
+
+        loggerMock.Verify(
+            l => l.Log(
+                Microsoft.Extensions.Logging.LogLevel.Error,
+                It.IsAny<Microsoft.Extensions.Logging.EventId>(),
+                It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains("Manual SignalR reconnect failed")),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void NotFoundAndErrorPages_RenderForgeLayoutAndReturnToDashboardLink()
+    {
+        var notFoundCut = Render<NotFound>();
+        Assert.NotNull(notFoundCut.Find("#not-found-card"));
+        var notFoundLink = notFoundCut.Find("#not-found-home-link");
+        Assert.Equal("/", notFoundLink.GetAttribute("href"));
+        Assert.Contains("Return to Dashboard", notFoundLink.TextContent);
+
+        var errorCut = Render<Error>();
+        Assert.NotNull(errorCut.Find("#error-page-card"));
+        var errorLink = errorCut.Find("#error-home-link");
+        Assert.Equal("/", errorLink.GetAttribute("href"));
+        Assert.Contains("Return to Dashboard", errorLink.TextContent);
+        Assert.DoesNotContain("ASPNETCORE_ENVIRONMENT", errorCut.Markup);
+        Assert.DoesNotContain("Development Mode", errorCut.Markup);
+    }
+
+    [Theory]
+    [InlineData(LlmProviderType.OpenAiCompatible, "Remote OpenAI-compatible endpoint is offline or unreachable")]
+    [InlineData(LlmProviderType.Ollama, "Inference gateway is offline or unreachable")]
+    public void ClusterMonitor_WhenGatewayOfflineWithOfflineFleetTarget_StillRendersUnreachableStateWithRetry(
+        LlmProviderType providerType,
+        string expectedBannerText)
+    {
+        _mockGatewayService.Setup(g => g.ProviderType).Returns(providerType);
+        _mockGatewayService.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(
+                IsConnected: false,
+                ProviderType: providerType,
+                BaseUrl: "http://localhost:11434",
+                Version: string.Empty,
+                FleetTargets:
+                [
+                    new FleetTargetStatus(
+                        Name: "localhost:11434",
+                        Url: "http://localhost:11434",
+                        Enabled: true,
+                        Liveness: FleetLiveness.Offline,
+                        LatencyMs: null,
+                        Hardware: new FleetTargetHardware(null, FleetTargetHardware.UnknownGpuVendor, [], null, null),
+                        Execution: new FleetTargetExecution(0, null, null))
+                ]));
+        _mockGatewayService.Setup(g => g.GetResidentModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<ResidentModelInfo>());
+
+        var cut = Render<OllamaRouterClusterMonitor>();
+
+        var unreachable = cut.Find("#or-targets-unreachable");
+        Assert.Contains(expectedBannerText, unreachable.TextContent);
+        Assert.NotNull(cut.Find("#or-retry-btn"));
+        Assert.Empty(cut.FindAll(".or-target-card"));
+    }
+
+    [Fact]
+    public void ClusterMonitor_WhenOpenAiCompatibleStatusQueryThrows_UsesGatewayProviderTypeAndSuppressesGpuControls()
+    {
+        _mockGatewayService.Setup(g => g.ProviderType).Returns(LlmProviderType.OpenAiCompatible);
+        _mockGatewayService.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Upstream timeout"));
+
+        var cut = Render<OllamaRouterClusterMonitor>();
+
+        Assert.Contains("OpenAI Compatible Endpoint Monitor", cut.Markup);
+        var unreachable = cut.Find("#or-targets-unreachable");
+        Assert.Contains("Remote OpenAI-compatible endpoint is offline or unreachable", unreachable.TextContent);
+        Assert.Contains("Upstream timeout", unreachable.TextContent);
+        Assert.NotNull(cut.Find("#or-retry-btn"));
+        Assert.Empty(cut.FindAll("#reclaim-vram-btn"));
+        Assert.DoesNotContain("Resident GPU Models In Memory", cut.Markup);
+    }
+
+    [Fact]
+    public void MonitoringPage_WhenInitialHubStartFails_LogsWarning()
+    {
+        var loggerMock = new Mock<Microsoft.Extensions.Logging.ILogger<Monitoring>>();
+        var failingHub = new Mock<OrchestratorHubClientConnection>(
+            new TestNavigationManager(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorHubClientConnection>.Instance,
+            _workerState);
+        failingHub.Setup(h => h.StartAsync()).ThrowsAsync(new InvalidOperationException("Initial handshake failed"));
+
+        Services.AddSingleton<OrchestratorHubClientConnection>(failingHub.Object);
+        Services.AddSingleton(loggerMock.Object);
+
+        var cut = Render<Monitoring>();
+
+        Assert.NotNull(cut.Find("#signalr-connection-badge"));
+        loggerMock.Verify(
+            l => l.Log(
+                Microsoft.Extensions.Logging.LogLevel.Warning,
+                It.IsAny<Microsoft.Extensions.Logging.EventId>(),
+                It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains("Failed to connect OrchestratorHub on Monitoring page initialization")),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task MonitoringPage_WhenConnectionRecoversAfterManualReconnectFailure_ClearsReconnectErrorBanner()
+    {
+        var failingHub = new Mock<OrchestratorHubClientConnection>(
+            new TestNavigationManager(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorHubClientConnection>.Instance,
+            _workerState);
+        failingHub.Setup(h => h.StartAsync()).ThrowsAsync(new InvalidOperationException("Hub unreachable"));
+
+        Services.AddSingleton<OrchestratorHubClientConnection>(failingHub.Object);
+
+        var cut = Render<Monitoring>();
+
+        var reconnectBtn = cut.Find("#monitoring-reconnect-btn");
+        await reconnectBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        Assert.NotEmpty(cut.FindAll("#monitoring-reconnect-error"));
+
+        failingHub.Object.TriggerConnectionStateChanged(Microsoft.AspNetCore.SignalR.Client.HubConnectionState.Connected);
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("#monitoring-reconnect-error")));
+    }
 }

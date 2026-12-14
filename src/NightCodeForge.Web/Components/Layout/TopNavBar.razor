@@ -117,10 +117,9 @@
 
         @if (OperationsControl.ReclaimStatus == NightCodeForge.Core.Domain.OperationsReclaimStatus.Failed && GatewayService.ProviderType != NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible)
         {
-            <span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1"
+            <span class="forge-badge nav-reclaim-failed-badge ms-1"
                   id="nav-badge-reclaim-failed"
-                  title="@(OperationsControl.LastReclaimError ?? "VRAM reclaim incomplete")"
-                  style="font-size: 0.75rem; padding: 0.25rem 0.5rem; display: inline-flex; align-items: center; gap: 0.25rem;">
+                  title="@(OperationsControl.LastReclaimError ?? "VRAM reclaim incomplete")">
                 <span>⚠️</span>
                 <span>GPU Reclaim Incomplete</span>
             </span>

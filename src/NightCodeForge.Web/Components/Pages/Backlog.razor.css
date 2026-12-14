@@ -186,6 +186,99 @@
     gap: 0.35rem;
 }
 
+.backlog-paused-banner {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--border-amber);
+    color: var(--text-amber);
+    border-radius: var(--radius-md);
+    padding: 0.75rem 1rem;
+}
+
+.backlog-paused-icon {
+    font-size: 1.25rem;
+}
+
+.backlog-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.backlog-title-icon {
+    font-size: 1.85rem;
+}
+
+.backlog-title {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.backlog-subtitle {
+    margin: 0.2rem 0 0 0;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.backlog-workspace-name {
+    color: var(--accent-indigo);
+}
+
+.backlog-create-task-link {
+    text-decoration: none;
+}
+
+.priority-filter-chips {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.priority-filter-btn.priority-p1.active {
+    border-color: var(--accent-crimson);
+    color: var(--text-crimson-soft);
+}
+
+.priority-filter-btn.priority-p2.active {
+    border-color: var(--accent-orange);
+    color: var(--text-orange-soft);
+}
+
+.priority-filter-btn.priority-p3.active {
+    border-color: var(--accent-blue);
+    color: var(--text-blue-soft);
+}
+
+.priority-filter-btn.priority-p4.active {
+    border-color: var(--status-idle);
+    color: var(--text-slate-light);
+}
+
+.badge-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.badge-dot-p1 {
+    background: var(--accent-crimson);
+}
+
+.badge-dot-p2 {
+    background: var(--accent-orange);
+}
+
+.badge-dot-p3 {
+    background: var(--accent-blue);
+}
+
+.badge-dot-p4 {
+    background: var(--status-idle);
+}
+
 @media (max-width: 767.98px) {
     .backlog-header {
         flex-direction: column;

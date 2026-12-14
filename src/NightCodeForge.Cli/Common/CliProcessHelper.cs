@@ -33,6 +33,113 @@ public static class CliProcessHelper
         return (trimmed.Substring(0, spaceIndex), trimmed.Substring(spaceIndex + 1).Trim());
     }
 
+    public static bool ContainsUnquotedShellOperators(string commandLine)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine))
+        {
+            return false;
+        }
+
+        bool inSingleQuote = false;
+        bool inDoubleQuote = false;
+
+        for (int i = 0; i < commandLine.Length; i++)
+        {
+            var ch = commandLine[i];
+
+            if (inDoubleQuote)
+            {
+                if (ch == '\\' && i + 1 < commandLine.Length && commandLine[i + 1] is '"' or '\\')
+                {
+                    i++;
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inDoubleQuote = false;
+                }
+
+                continue;
+            }
+
+            if (inSingleQuote)
+            {
+                if (ch == '\'')
+                {
+                    inSingleQuote = false;
+                }
+
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                inDoubleQuote = true;
+                continue;
+            }
+
+            if (ch == '\'')
+            {
+                inSingleQuote = true;
+                continue;
+            }
+
+            if (ch is ';' or '|' or '&' or '>' or '<')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static ProcessStartSpec CreateCommandSpec(
+        string commandLine,
+        string workingDirectory,
+        int timeoutSeconds = Constants.DefaultCliCommandTimeoutSeconds) =>
+        CreateCommandSpec(commandLine, workingDirectory, timeoutSeconds, OperatingSystem.IsWindows());
+
+    internal static ProcessStartSpec CreateCommandSpec(
+        string commandLine,
+        string workingDirectory,
+        int timeoutSeconds,
+        bool isWindows)
+    {
+        var trimmed = (commandLine ?? string.Empty).Trim();
+
+        if (ContainsUnquotedShellOperators(trimmed))
+        {
+            if (isWindows)
+            {
+                return new ProcessStartSpec
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/d /s /c \"{trimmed}\"",
+                    WorkingDirectory = workingDirectory,
+                    TimeoutSeconds = timeoutSeconds
+                };
+            }
+
+            return new ProcessStartSpec
+            {
+                FileName = "/bin/sh",
+                ArgumentList = ["-c", trimmed],
+                WorkingDirectory = workingDirectory,
+                TimeoutSeconds = timeoutSeconds
+            };
+        }
+
+        var (fileName, arguments) = SplitCommandLine(trimmed);
+        return new ProcessStartSpec
+        {
+            FileName = fileName,
+            Arguments = arguments,
+            WorkingDirectory = workingDirectory,
+            TimeoutSeconds = timeoutSeconds
+        };
+    }
+
     public static async Task<ProcessExecutionResult> RunCommandAsync(
         IProcessRunner runner,
         string commandLine,
@@ -40,15 +147,7 @@ public static class CliProcessHelper
         int timeoutSeconds = Constants.DefaultCliCommandTimeoutSeconds,
         CancellationToken cancellationToken = default)
     {
-        var (fileName, arguments) = SplitCommandLine(commandLine);
-        var spec = new ProcessStartSpec
-        {
-            FileName = fileName,
-            Arguments = arguments,
-            WorkingDirectory = workingDirectory,
-            TimeoutSeconds = timeoutSeconds
-        };
-
+        var spec = CreateCommandSpec(commandLine, workingDirectory, timeoutSeconds);
         return await runner.RunAsync(spec, cancellationToken);
     }
 }

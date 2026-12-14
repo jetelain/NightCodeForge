@@ -26,7 +26,7 @@
                     <code>receive.denyCurrentBranch updateInstead</code> to prevent overwriting your host work.
                 </p>
                 <p class="mb-0 small text-secondary">
-                    <em>Cross-Platform Note:</em> In Windows/WSL2 environments, line-ending mismatches (CRLF vs LF) can cause Git to perceive files as modified even without code changes. Check that your repository has <code>.gitattributes</code> (<code>* text=auto eol=lf</code>) and <code>.editorconfig</code> (<code>end_of_line = lf</code>). If line endings caused ghost diffs, run <code class="text-light">git add --renormalize .</code> in your host terminal to re-index them cleanly.
+                    <em>Cross-Platform Note:</em> In Windows/WSL2 environments, line-ending mismatches (CRLF vs LF) can cause Git to perceive files as modified even without code changes. Check that your repository has <code>.gitattributes</code> (<code>* text=auto eol=lf</code>) and <code>.editorconfig</code> (<code>end_of_line = lf</code>). If line endings caused ghost diffs, run <code class="text-primary">git add --renormalize .</code> in your host terminal to re-index them cleanly.
                 </p>
             </div>
 
@@ -58,7 +58,7 @@
                         </div>
                         <span class="badge-tag">Automated</span>
                     </div>
-                    <button type="button" class="forge-btn forge-btn-primary forge-btn-sm forge-btn forge-btn-sm forge-btn-primary mt-2" id="strategy-stash-and-merge-btn"
+                    <button type="button" class="forge-btn forge-btn-primary forge-btn-sm mt-2" id="strategy-stash-and-merge-btn"
                             @onclick="ExecuteStashAndMergeAsync" disabled="@_isExecuting">
                         @(_isExecuting ? "Executing Reconcile..." : "Stash Host Edits & Fast-Forward ➔")
                     </button>
@@ -76,8 +76,8 @@
                         <span class="badge-tag">Manual</span>
                     </div>
                     <div class="d-flex align-items-center gap-2 mt-2">
-                        <code class="p-2 font-mono flex-grow-1 bg-dark text-info rounded border border-subtle" id="manual-merge-command">git merge @Alert.BranchName-ncf</code>
-                        <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm forge-btn forge-btn-sm forge-btn-secondary" id="copy-merge-command-btn" @onclick="CopyCommandToClipboard">
+                        <code class="manual-merge-command font-mono flex-grow-1" id="manual-merge-command">git merge @Alert.BranchName-ncf</code>
+                        <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm" id="copy-merge-command-btn" @onclick="CopyCommandToClipboard">
                             📋 Copy
                         </button>
                     </div>
@@ -89,7 +89,7 @@
                     <p class="text-secondary small mb-2 mt-1">
                         Acknowledge the alert. The rescue branch will remain available on host-origin for manual branch switching later.
                     </p>
-                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm forge-btn forge-btn-sm forge-btn-secondary mt-2" id="strategy-dismiss-btn"
+                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm mt-2" id="strategy-dismiss-btn"
                             @onclick="DismissAlert" disabled="@_isExecuting">
                         Acknowledge &amp; Dismiss Alert
                     </button>
@@ -98,7 +98,7 @@
         </div>
 
         <div class="modal-footer d-flex justify-content-end gap-2 mt-3">
-            <button type="button" class="forge-btn forge-btn-secondary forge-btn forge-btn-secondary" id="cancel-dirty-drawer-btn" @onclick="Close">Close</button>
+            <button type="button" class="forge-btn forge-btn-secondary" id="cancel-dirty-drawer-btn" @onclick="Close">Close</button>
         </div>
     </div>
 </div>

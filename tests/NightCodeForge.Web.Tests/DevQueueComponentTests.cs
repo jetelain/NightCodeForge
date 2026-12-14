@@ -22,6 +22,7 @@ public class DevQueueComponentTests : BunitContext
 
         Services.AddSingleton<IDevQueueService>(_queueService);
         Services.AddSingleton(new WorkspaceStateService());
+        Services.AddSingleton(WorkerStateTestHelper.Create(new Moq.Mock<IOperationsTelemetryService>().Object));
         Services.AddSingleton(_toastService);
         Services.AddSingleton(TestServices.CreateOperationsControlService());
         Services.AddSingleton<IBackgroundTaskRunner>(new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance));
@@ -330,5 +331,40 @@ public class DevQueueComponentTests : BunitContext
         var cut = Render<FailedJobsTable>(p => p.Add(x => x.FailedJobs, jobs));
 
         Assert.Equal(expectedLocal, cut.Find("td[data-label='Failed At']").TextContent.Trim());
+    }
+
+    [Fact]
+    public void DevQueuePage_BindsGpuWorkerCountAndBadgesToWorkerStateService_AndUpdatesOnChange()
+    {
+        var workerState = Services.GetRequiredService<WorkerStateService>();
+        var cut = Render<DevQueue>();
+
+        Assert.Contains("WorkerCount = 1", cut.Markup);
+        Assert.Contains("sequential GPU inference queue", cut.Markup);
+        Assert.Contains("Worker: 1", cut.Markup);
+        Assert.Contains("Workers: 4", cut.Markup);
+
+        workerState.SetConfiguredWorkerCountOverride(3);
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("WorkerCount = 3", cut.Markup);
+            Assert.Contains("concurrent GPU inference queue", cut.Markup);
+            Assert.Contains("Workers: 3", cut.Markup);
+            Assert.Contains("Workers: 4", cut.Markup);
+            Assert.DoesNotContain("Worker: 1", cut.Markup);
+        });
+    }
+
+    [Fact]
+    public void DevQueuePage_AfterDisposal_IgnoresWorkerStateChangesSafely()
+    {
+        var workerState = Services.GetRequiredService<WorkerStateService>();
+        var cut = Render<DevQueue>();
+
+        cut.Instance.Dispose();
+
+        var ex = Record.Exception(() => workerState.SetConfiguredWorkerCountOverride(2));
+        Assert.Null(ex);
     }
 }

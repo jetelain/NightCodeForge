@@ -83,6 +83,10 @@ public class WorkspaceTemplateScaffoldingIntegrationTests : IDisposable
         Assert.True(File.Exists(Path.Combine(targetDir, ".editorconfig")));
         Assert.True(File.Exists(Path.Combine(targetDir, ".gitattributes")));
         Assert.True(File.Exists(Path.Combine(targetDir, "README.md")));
+        Assert.True(File.Exists(Path.Combine(targetDir, ".nightcodeforge", "config.json")));
+        Assert.True(File.Exists(Path.Combine(targetDir, ".agents", "skills", "ncf-backlog", "SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(targetDir, ".agents", "skills", "ncf-backlog-migrator", "SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(targetDir, ".agents", "skills", "ncf-project-readiness", "SKILL.md")));
         Assert.True(Directory.Exists(Path.Combine(targetDir, ".git")));
 
         var branchResult = await gitCliRunner.ExecuteAsync(targetDir, ["branch", "--show-current"]);

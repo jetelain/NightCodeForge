@@ -30,13 +30,13 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 | **11.84** | [🔄 Step 11.84: Gateway Restart UX, SignalR Recovery & Error/Startup Hygiene](STEP_11_84_GATEWAY_RESTART_UX_SIGNALR_RECOVERY_AND_ERROR_HYGIENE.md) | `H4`, `H12`, `L4`, `L5`, `L7` (Web) — Detect all Gateway edits + add 1-click Restart button, fix `#components-reconnect-modal` recovery & Standby hero button, surface offline gateway banner, remove bare `catch` blocks & sync-over-async, and eliminate duplicate config writes / HTTPS warnings. | Completed (`v0.1.0` OOBE) |
 | **11.85** | [🔒 Step 11.85: Transcript Secret Redaction & `v0.1.0` Documentation Sync](STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) | `H11`, `H13` — Add unified `ISecretRedactor` across tool outputs, `ConversationTurns`, SignalR, transcripts & Handoff bundles; sync `README.md`, `docs/PLAN.md`, and `docs/ARCHITECTURE.md` (fixing broken links, stale `PiRpc` refs, and 43 local URIs). | Completed (`v0.1.0` OOBE) |
 
-### 🛠️ `v0.1.1` / `v0.2` Audit Follow-Up Fixes (Proposed)
+### 🛠️ `v0.1.1` / `v0.2` Audit Follow-Up Fixes (Completed)
 
 | Step | Specification | Audit IDs & Focus | Status |
 | :--- | :--- | :--- | :--- |
 | **11.86** | [🌐 Step 11.86: Cloud-Aware Doctor/Upgrade/`install.ps1` & Full `AirGappedMode` Enforcement](STEP_11_86_CLOUD_AWARE_DOCTOR_UPGRADE_AND_AIRGAP_ENFORCEMENT.md) | `M1`, `M2`, `M3`, `M4`, `L7` (Installer) — Make Forge Doctor, Upgrade All, `install.ps1`, and recommendation sync provider-aware; enforce `AirGappedMode` on `OpenAiCompatible`, Tailscale Serve, and remote MCP servers. | Completed (`v0.1.1` / `v0.2`) |
 | **11.87** | [🗄️ Step 11.87: SQLite PRAGMAs, Hangfire Standby Isolation & Persistent Cloud Usage](STEP_11_87_SQLITE_PRAGMAS_HANGFIRE_STANDBY_AND_COST_PERSISTENCE.md) | `M5`, `M6`, `M7` — Apply EF Core per-connection PRAGMAs + 30s Hangfire `BusyTimeout`, skip Hangfire servers in `Standby` + guard `IdeationDraftPruningService`, and persist incremental cloud USD spend across crashes. | Completed (`v0.1.1` / `v0.2`) |
-| **11.88** | [🎨 Step 11.88: `ncf` CLI Hardening & Web UI / CSS Cleanup](STEP_11_88_NCF_CLI_HARDENING_AND_WEB_UI_CSS_CLEANUP.md) | `M10`, `M11`, `M13`, `M14`, `L3` — Restore before `ncf init` format & fix `.editorconfig` precedence, shell-wrap compound `ncf audit` commands & scaffold Pillar 5 config, fix UI version/worker/offline/disposal polish, replace `.spinner-border` & undefined Bootstrap classes, and style `NotFound`/`Error`. | Proposed (`v0.1.1` / `v0.2`) |
+| **11.88** | [🎨 Step 11.88: `ncf` CLI Hardening & Web UI / CSS Cleanup](STEP_11_88_NCF_CLI_HARDENING_AND_WEB_UI_CSS_CLEANUP.md) | `M10`, `M11`, `M13`, `M14`, `L3` — Restore before `ncf init` format & fix `.editorconfig` precedence, shell-wrap compound `ncf audit` commands & scaffold Pillar 5 config, fix UI version/worker/offline/disposal polish, replace `.spinner-border` & undefined Bootstrap classes, and style `NotFound`/`Error`. | Completed (`v0.1.1` / `v0.2`) |
 
 > [!NOTE]
 > **Recommended Implementation Sequencing & Constructor Guardrails (`AGENTS.md`):**
@@ -109,10 +109,10 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
   - [x] Skip Hangfire servers in `Standby` mode (stopping/disposing without triggering irreversible `NotifyHostShuttingDown()` on `Active → Standby` and recreating/restarting in-process on `Standby → Active`), guard `IdeationDraftPruningService` with `IsStandby || IsPaused`, and persist/rehydrate incremental `OpenAiSessionUsageStore` checkpoints in SQLite via an EF Core migration without `SessionUsageDelta` zeroing or double-counting.
   - [x] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
-- [ ] **Step 11.88 (`ncf` CLI Hardening & Web UI / CSS Cleanup — `v0.1.1` / `v0.2`):**
-  - [ ] Run `dotnet restore` before `ncf init` formatting, preserve `ManagedBlockConstants.Header` while fixing `.editorconfig` precedence, shell-wrap compound `ncf audit` commands, and lift shared Pillar 5 skills/`NcfVersion` into `Core` so template scaffolding passes Pillar 5.
-  - [ ] Fix `NavMenu` version, `DevQueue` worker badges, `OllamaRouterClusterMonitor` offline state, `Ideation` empty-workspace layout, `Monitoring` `_disposed`/error state, all six `.spinner-border` components, `GitSync`/`HostDirtyReconcileDrawer` duplicate classes, `MaxInlineStyleAttributes` CSS hygiene, and `NotFound` / `Error` styling.
-  - [ ] Verify CLI/bUnit/CSS guardrail tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+- [x] **Step 11.88 (`ncf` CLI Hardening & Web UI / CSS Cleanup — `v0.1.1` / `v0.2`):**
+  - [x] Run `dotnet restore` before `ncf init` formatting, preserve `ManagedBlockConstants.Header` while fixing `.editorconfig` precedence, shell-wrap compound `ncf audit` commands, and lift shared Pillar 5 skills/`NcfVersion` into `Core` so template scaffolding passes Pillar 5.
+  - [x] Fix `NavMenu` version, `DevQueue` worker badges, `OllamaRouterClusterMonitor` offline state, `Ideation` empty-workspace layout, `Monitoring` `_disposed`/error state, all six `.spinner-border` components, `GitSync`/`HostDirtyReconcileDrawer` duplicate classes, `MaxInlineStyleAttributes` CSS hygiene, and `NotFound` / `Error` styling.
+  - [x] Verify CLI/bUnit/CSS guardrail tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
 - [ ] **Step 11.68 (Clean Offline Benchmark Pre-Warm, Isolated Caches & Host Tool/Mount Hardening — `v0.2` alongside `12.45A/B`):**
   - [ ] Phase A (`main`, merged into `feat/bench`): mount host user `.dotnet` root `:ro` with container-local `DOTNET_CLI_HOME=/tmp/ncf-dotnet-home`, allowlist host `.dotnet/tools` (`csnav`, `codecondenser`, `mdfetch`) to stop `ilspycmd` exposure, and support per-scope isolated package cache root overrides and `:ro` cache mounts with symmetric drift detection and unit tests.

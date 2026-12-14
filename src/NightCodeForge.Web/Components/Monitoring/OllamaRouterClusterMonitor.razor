@@ -1,4 +1,5 @@
 @namespace NightCodeForge.Web.Components.Monitoring
+@using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Web.Services
 @inject ILlmGatewayService GatewayService
@@ -11,28 +12,28 @@
             <div class="or-title-row">
                 <span class="or-header-icon">🦙</span>
                 <h3 class="or-title">
-                    @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "OpenAI Compatible Endpoint Monitor" : "OllamaRouter Cluster & VRAM Monitor")
+                    @(EffectiveProviderType == LlmProviderType.OpenAiCompatible ? "OpenAI Compatible Endpoint Monitor" : "OllamaRouter Cluster & VRAM Monitor")
                 </h3>
                 @if (_status != null)
                 {
                     <span class="forge-badge @(_status.IsConnected ? "badge-teal" : "badge-gray") or-status-badge">
                         @(_status.IsConnected ? "🟢 Gateway Connected" : "🔴 Gateway Offline")
                     </span>
-                    <span class="forge-badge @(_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "badge-teal" : (_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "badge-indigo" : "badge-teal")) or-status-badge">
-                        @(_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "OpenAI Compatible Active" : (_status.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "Fleet Routing Active" : "Standalone Ollama Active"))
+                    <span class="forge-badge @(_status.ProviderType == LlmProviderType.OpenAiCompatible ? "badge-teal" : (_status.ProviderType == LlmProviderType.OllamaRouter ? "badge-indigo" : "badge-teal")) or-status-badge">
+                        @(_status.ProviderType == LlmProviderType.OpenAiCompatible ? "OpenAI Compatible Active" : (_status.ProviderType == LlmProviderType.OllamaRouter ? "Fleet Routing Active" : "Standalone Ollama Active"))
                     </span>
                 }
             </div>
             <p class="or-subtitle">
-                @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible
+                @(EffectiveProviderType == LlmProviderType.OpenAiCompatible
                     ? "Remote OpenAI-compatible completions endpoint status, connectivity, and model inference metrics."
-                    : (_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter
+                    : (EffectiveProviderType == LlmProviderType.OllamaRouter
                         ? "Multi-node fleet hardware topology, target backends, resident GPU models (/api/ps), and memory reclaim."
                         : "Direct standalone host inference, local resident GPU models (/api/ps), and instant memory release."))
             </p>
         </div>
         <div class="or-header-actions">
-            @if (_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter)
+            @if (EffectiveProviderType == LlmProviderType.OllamaRouter)
             {
                 <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline or-link-btn">
                     🖥️ Open OllamaRouter App
@@ -41,7 +42,7 @@
             <button type="button" class="forge-btn forge-btn-outline or-refresh-btn" @onclick="RefreshAsync" disabled="@_isLoading">
                 @(_isLoading ? "Refreshing..." : "🔄 Refresh")
             </button>
-            @if (_status?.ProviderType != NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible)
+            @if (EffectiveProviderType != LlmProviderType.OpenAiCompatible)
             {
                 <button id="reclaim-vram-btn" type="button" class="forge-btn forge-btn-primary or-reclaim-btn" @onclick="ReclaimVramAsync" disabled="@_isReclaiming">
                     @(_isReclaiming ? "Reclaiming VRAM..." : "🧹 Reclaim GPU VRAM")
@@ -53,10 +54,10 @@
     <!-- Target Routing Endpoints & Latencies -->
     <div class="or-targets-section">
         <label class="or-section-label">
-            @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "Remote Inference Endpoint & Status" : (_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "Cluster Fleet Nodes & Hardware Latencies" : "Host Inference Backend & Latency"))
+            @(EffectiveProviderType == LlmProviderType.OpenAiCompatible ? "Remote Inference Endpoint & Status" : (EffectiveProviderType == LlmProviderType.OllamaRouter ? "Cluster Fleet Nodes & Hardware Latencies" : "Host Inference Backend & Latency"))
         </label>
         <div class="or-targets-grid">
-            @if (_status?.FleetTargets != null && _status.FleetTargets.Count > 0)
+            @if (_status?.IsConnected == true && _status.FleetTargets != null && _status.FleetTargets.Count > 0)
             {
                 @foreach (var target in _status.FleetTargets)
                 {
@@ -93,16 +94,50 @@
                     </div>
                 }
             }
+            else if (_isLoading)
+            {
+                <div class="or-targets-empty" id="or-targets-loading">
+                    @(EffectiveProviderType == LlmProviderType.OpenAiCompatible ? "Checking remote endpoint..." : "Checking cluster targets...")
+                </div>
+            }
+            else if (_status == null || !_status.IsConnected || !string.IsNullOrWhiteSpace(_lastError))
+            {
+                <div class="or-targets-empty or-targets-unreachable" id="or-targets-unreachable" role="status">
+                    <div class="or-unreachable-title">
+                        @(EffectiveProviderType == LlmProviderType.OpenAiCompatible
+                            ? "🔴 Remote OpenAI-compatible endpoint is offline or unreachable."
+                            : (EffectiveProviderType == LlmProviderType.OllamaRouter
+                                ? "🔴 OllamaRouter gateway is offline or unreachable."
+                                : "🔴 Inference gateway is offline or unreachable."))
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(_status?.BaseUrl) || !string.IsNullOrWhiteSpace(_lastError))
+                    {
+                        <div class="or-unreachable-detail font-mono">
+                            @if (!string.IsNullOrWhiteSpace(_status?.BaseUrl))
+                            {
+                                <span>Endpoint: @_status.BaseUrl</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_lastError))
+                            {
+                                <span>@(!string.IsNullOrWhiteSpace(_status?.BaseUrl) ? " — " : string.Empty)@_lastError</span>
+                            }
+                        </div>
+                    }
+                    <button type="button" id="or-retry-btn" class="forge-btn forge-btn-outline or-retry-btn" @onclick="RefreshAsync" disabled="@_isLoading">
+                        🔄 Retry Connection
+                    </button>
+                </div>
+            }
             else
             {
-                <div class="or-targets-empty">
-                    @(_status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible ? "Checking remote endpoint..." : "Checking cluster targets...")
+                <div class="or-targets-empty" id="or-targets-none">
+                    Gateway connected, no target backends reported.
                 </div>
             }
         </div>
     </div>
 
-    @if (_status?.ProviderType != NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible)
+    @if (EffectiveProviderType != LlmProviderType.OpenAiCompatible)
     {
         <!-- Resident GPU Models Table -->
         <div class="or-resident-section">
@@ -130,7 +165,11 @@
                         {
                             <tr>
                                 <td colspan="4" class="or-empty-cell">
-                                    @(_status?.IsConnected == true ? "No models currently resident in GPU VRAM." : "Gateway unreachable at " + (_status?.BaseUrl ?? "configured endpoint"))
+                                    @(_isLoading
+                                        ? "Checking resident GPU models..."
+                                        : (_status?.IsConnected == true
+                                            ? "No models currently resident in GPU VRAM."
+                                            : "Gateway unreachable at " + (_status?.BaseUrl ?? "configured endpoint")))
                                 </td>
                             </tr>
                         }
@@ -166,8 +205,11 @@
 @code {
     private GatewayStatusReport? _status;
     private List<ResidentModelInfo> _residentModels = new();
-    private bool _isLoading;
+    private bool _isLoading = true;
     private bool _isReclaiming;
+    private string? _lastError;
+
+    private LlmProviderType EffectiveProviderType => _status?.ProviderType ?? GatewayService.ProviderType;
 
     protected override async Task OnInitializedAsync()
     {
@@ -177,10 +219,11 @@
     public async Task RefreshAsync()
     {
         _isLoading = true;
+        _lastError = null;
         try
         {
             _status = await GatewayService.GetGatewayStatusAsync();
-            if (_status?.ProviderType != NightCodeForge.Core.Domain.LlmProviderType.OpenAiCompatible)
+            if (EffectiveProviderType != LlmProviderType.OpenAiCompatible)
             {
                 var models = await GatewayService.GetResidentModelsAsync();
                 _residentModels = models.ToList();
@@ -192,7 +235,23 @@
         }
         catch (Exception ex)
         {
-            ToastService.Show("OllamaRouter Query Error", ex.Message, ToastLevel.Warning);
+            _lastError = ex.Message;
+            _residentModels.Clear();
+            if (_status?.IsConnected == true)
+            {
+                _status = _status with
+                {
+                    IsConnected = false,
+                    FleetTargets = Array.Empty<FleetTargetStatus>()
+                };
+            }
+            var errorTitle = EffectiveProviderType switch
+            {
+                LlmProviderType.OpenAiCompatible => "OpenAI-Compatible Query Error",
+                LlmProviderType.OllamaRouter => "OllamaRouter Query Error",
+                _ => "Ollama Query Error"
+            };
+            ToastService.Show(errorTitle, ex.Message, ToastLevel.Warning);
         }
         finally
         {
@@ -208,7 +267,7 @@
             var success = await GatewayService.ReclaimVramAsync();
             if (success)
             {
-                var providerName = _status?.ProviderType == NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter ? "OllamaRouter" : "Ollama";
+                var providerName = EffectiveProviderType == LlmProviderType.OllamaRouter ? "OllamaRouter" : "Ollama";
                 ToastService.Show("VRAM Reclaim Triggered", $"Sent non-destructive memory reclaim command to {providerName}.", ToastLevel.Success);
             }
             else

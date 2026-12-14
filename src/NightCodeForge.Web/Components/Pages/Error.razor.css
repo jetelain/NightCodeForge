@@ -1,0 +1,67 @@
+.fallback-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 60vh;
+    padding: 2rem 1rem;
+}
+
+.fallback-card {
+    max-width: 560px;
+    width: 100%;
+    padding: 2.5rem 2rem;
+    text-align: center;
+    background: var(--bg-card);
+    border: 1px solid var(--border-crimson);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+}
+
+.fallback-icon {
+    font-size: 2.75rem;
+    margin-bottom: 0.85rem;
+}
+
+.fallback-code-badge {
+    margin-bottom: 1rem;
+}
+
+.fallback-title {
+    margin: 0 0 0.6rem 0;
+    font-size: 1.65rem;
+    font-weight: 700;
+    color: var(--text-crimson-soft);
+}
+
+.fallback-desc {
+    margin: 0 0 1.25rem 0;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    line-height: 1.55;
+}
+
+.fallback-request-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.8rem;
+    margin-bottom: 1.5rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.fallback-request-label {
+    color: var(--text-muted);
+}
+
+.fallback-actions {
+    display: flex;
+    justify-content: center;
+}
+
+.fallback-home-link {
+    text-decoration: none;
+}

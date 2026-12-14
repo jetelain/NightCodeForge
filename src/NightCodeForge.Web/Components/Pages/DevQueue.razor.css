@@ -1,5 +1,53 @@
 .devqueue-container {
     width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+.devqueue-title {
+    font-weight: 800;
+    font-size: 1.75rem;
+    color: var(--text-primary);
+}
+
+.devqueue-subtitle {
+    font-size: 0.95rem;
+}
+
+.devqueue-action-btn {
+    font-size: 0.9rem;
+    padding: 0.5rem 1rem;
+}
+
+.devqueue-refresh-btn {
+    font-size: 0.9rem;
+    padding: 0.5rem 1.25rem;
+    font-weight: 600;
+}
+
+.devqueue-skipped-banner {
+    background: var(--tint-amber-sm);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    padding: 1rem 1.25rem;
+}
+
+.devqueue-skipped-icon {
+    font-size: 1.25rem;
+}
+
+.devqueue-skipped-desc {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+}
+
+.devqueue-skipped-list {
+    font-size: 0.85rem;
+}
+
+.devqueue-skipped-reason {
+    font-weight: 500;
 }
 
 .devqueue-metrics-grid {

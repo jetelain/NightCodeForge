@@ -15,19 +15,19 @@
 <PageTitle>Live Operations Telemetry - NightCodeForge</PageTitle>
 
 <!-- Page Header -->
-<div class="page-header" style="margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-    <div style="display: flex; align-items: center; gap: 0.75rem;">
-        <span style="font-size: 1.75rem;">⚡</span>
+<div class="page-header monitoring-page-header">
+    <div class="monitoring-title-group">
+        <span class="monitoring-header-icon">⚡</span>
         <div>
-            <h1 style="margin: 0; font-size: 1.5rem;">Live Developer Operations &amp; Hardware Telemetry</h1>
-            <p style="margin: 0.25rem 0 0 0; color: var(--text-secondary); font-size: 0.88rem;">
+            <h1 class="monitoring-title">Live Developer Operations &amp; Hardware Telemetry</h1>
+            <p class="monitoring-subtitle">
                 System-wide real-time visibility into LLM inference calls, deterministic CLI execution, and OllamaRouter VRAM topology.
             </p>
         </div>
     </div>
 
     <!-- Connection State & Controls -->
-    <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+    <div class="monitoring-controls">
         <!-- SignalR Connection Status Pill -->
         <div class="forge-badge @GetConnectionBadgeClass()" id="signalr-connection-badge">
             <span>@GetConnectionDot()</span>
@@ -36,17 +36,24 @@
 
         @if (HubClient.State == Microsoft.AspNetCore.SignalR.Client.HubConnectionState.Disconnected)
         {
-            <button class="forge-btn forge-btn-secondary" style="padding: 0.25rem 0.65rem; font-size: 0.78rem;" @onclick="ReconnectAsync">
-                Reconnect
+            <button type="button" id="monitoring-reconnect-btn" class="forge-btn forge-btn-secondary monitoring-action-btn" @onclick="ReconnectAsync" disabled="@_isReconnecting">
+                @(_isReconnecting ? "Reconnecting..." : "Reconnect")
             </button>
         }
 
         <!-- Link to Task-Centric Inspector -->
-        <a href="@WorkspaceState.GetPath("inspector")" class="forge-btn forge-btn-secondary" style="padding: 0.25rem 0.65rem; font-size: 0.78rem; text-decoration: none;">
+        <a href="@WorkspaceState.GetPath("inspector")" class="forge-btn forge-btn-secondary monitoring-action-btn monitoring-inspector-link">
             🔎 Task Inspector
         </a>
     </div>
 </div>
+
+@if (!string.IsNullOrWhiteSpace(_reconnectError))
+{
+    <div id="monitoring-reconnect-error" class="alert alert-danger monitoring-reconnect-error" role="alert">
+        <span>⚠️ @_reconnectError</span>
+    </div>
+}
 
 <!-- 1. Active Operations Hero (Live in-flight LLM + Shell command) -->
 <ActiveOperationsHero />
@@ -55,18 +62,18 @@
 <OllamaRouterClusterMonitor />
 
 <!-- 3. Operations History Streams (Tabs: LLM Inference Calls vs Shell CLI Commands) -->
-<div class="forge-card" style="padding: 1.5rem; margin-bottom: 2rem;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 1rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.75rem;">
-        <div style="display: flex; gap: 0.5rem;" class="nav-tabs" role="tablist">
-            <button id="tab-llm-calls" type="button" class="forge-tab @(_activeTab == "llm" ? "active" : "")" style="padding: 0.45rem 1rem; font-size: 0.88rem; font-weight: 600;" @onclick="@(() => _activeTab = "llm")">
+<div class="forge-card monitoring-history-card">
+    <div class="monitoring-history-toolbar">
+        <div class="nav-tabs monitoring-tabs" role="tablist">
+            <button id="tab-llm-calls" type="button" class="forge-tab monitoring-tab-btn @(_activeTab == "llm" ? "active" : "")" @onclick="@(() => _activeTab = "llm")">
                 🧠 LLM Inference Stream (@TelemetryUi.RecentLlmCalls.Count)
             </button>
-            <button id="tab-shell-ops" type="button" class="forge-tab @(_activeTab == "shell" ? "active" : "")" style="padding: 0.45rem 1rem; font-size: 0.88rem; font-weight: 600;" @onclick="@(() => _activeTab = "shell")">
+            <button id="tab-shell-ops" type="button" class="forge-tab monitoring-tab-btn @(_activeTab == "shell" ? "active" : "")" @onclick="@(() => _activeTab = "shell")">
                 💻 Shell &amp; CLI Executions (@TelemetryUi.RecentShellCommands.Count)
             </button>
         </div>
 
-        <button type="button" class="forge-btn forge-btn-outline" style="padding: 0.35rem 0.75rem; font-size: 0.8rem;" @onclick="() => TelemetryUi.HydrateFromService()">
+        <button type="button" class="forge-btn forge-btn-outline monitoring-refresh-history-btn" @onclick="() => TelemetryUi.HydrateFromService()">
             🔄 Refresh History
         </button>
     </div>
@@ -90,6 +97,9 @@
     [Parameter] public int? TaskId { get; set; }
 
     private string _activeTab = "llm";
+    private bool _disposed;
+    private bool _isReconnecting;
+    private string? _reconnectError;
 
     protected override async Task OnInitializedAsync()
     {
@@ -102,7 +112,7 @@
         }
         catch (Exception ex)
         {
-            Logger.LogDebug(ex, "Failed to connect OrchestratorHub on Monitoring page initialization; will retry on demand or reconnect.");
+            Logger.LogWarning(ex, "Failed to connect OrchestratorHub on Monitoring page initialization; will retry on demand or reconnect.");
         }
     }
 
@@ -121,12 +131,47 @@
 
     private void HandleTelemetryChanged()
     {
-        InvokeAsync(StateHasChanged);
+        _ = SafeStateHasChangedAsync();
     }
 
     private void HandleConnectionStateChanged(Microsoft.AspNetCore.SignalR.Client.HubConnectionState state)
     {
-        InvokeAsync(StateHasChanged);
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = SafeStateHasChangedAsync(() =>
+        {
+            if (state == Microsoft.AspNetCore.SignalR.Client.HubConnectionState.Connected)
+            {
+                _reconnectError = null;
+            }
+        });
+    }
+
+    private async Task SafeStateHasChangedAsync(Action? beforeRender = null)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (!_disposed)
+                {
+                    beforeRender?.Invoke();
+                    StateHasChanged();
+                }
+            });
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            Logger.LogDebug(ex, "Ignoring StateHasChanged callback after Monitoring page disposal.");
+        }
     }
 
     private void HandleSelectLlmCall(LlmCallRecord call)
@@ -143,15 +188,27 @@
 
     private async Task ReconnectAsync()
     {
+        if (_disposed || _isReconnecting)
+        {
+            return;
+        }
+
+        _isReconnecting = true;
+        _reconnectError = null;
         try
         {
             await HubClient.StartAsync();
         }
         catch (Exception ex)
         {
-            Logger.LogDebug(ex, "Manual SignalR reconnect failed on Monitoring page.");
+            Logger.LogError(ex, "Manual SignalR reconnect failed on Monitoring page.");
+            _reconnectError = $"SignalR reconnect failed: {ex.Message}";
         }
-        StateHasChanged();
+        finally
+        {
+            _isReconnecting = false;
+            await SafeStateHasChangedAsync();
+        }
     }
 
     private string GetConnectionBadgeClass() => HubClient.State switch
@@ -178,9 +235,11 @@
         _ => "SignalR Offline"
     };
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
+        _disposed = true;
         TelemetryUi.OnChange -= HandleTelemetryChanged;
         HubClient.OnConnectionStateChanged -= HandleConnectionStateChanged;
+        return ValueTask.CompletedTask;
     }
 }

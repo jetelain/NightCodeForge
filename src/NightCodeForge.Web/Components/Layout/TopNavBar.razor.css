@@ -1,3 +1,14 @@
+.nav-reclaim-failed-badge {
+    font-size: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    background: var(--tint-crimson-sm);
+    color: var(--text-crimson);
+    border: 1px solid var(--border-crimson);
+}
+
 .nav-quick-note-btn {
     display: inline-flex;
     align-items: center;

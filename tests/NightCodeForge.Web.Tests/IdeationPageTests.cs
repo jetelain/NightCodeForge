@@ -54,8 +54,24 @@ public class IdeationPageTests : BunitContext
     }
 
     [Fact]
+    public void WhenNoActiveWorkspace_RendersWorkspaceEmptyStateHeroExclusively()
+    {
+        var cut = Render<Ideation>();
+
+        Assert.NotEmpty(cut.FindAll(".ideation-empty-workspace-wrap"));
+        Assert.Empty(cut.FindAll(".ideation-grid"));
+        Assert.Empty(cut.FindAll(".ideation-mobile-switcher"));
+        Assert.Empty(cut.FindAll("button.prompt-chip"));
+        Assert.Empty(cut.FindAll(".workspace-warning-callout"));
+    }
+
+    [Fact]
     public void InitialState_RendersEmptyStateAndQuickPrompts()
     {
+        var ws = new Workspace { Id = 1, Name = "Repo", RepositoryPath = "/repos/repo", DefaultBaseBranch = "main" };
+        _workspaceState.SetActiveWorkspace(ws);
+        _sessionState.BoundWorkspaceId = ws.Id;
+
         var cut = Render<Ideation>();
 
         Assert.Contains("Codebase Discovery", cut.Find(".chat-empty-title").TextContent);
@@ -69,6 +85,10 @@ public class IdeationPageTests : BunitContext
     [Fact]
     public void ClickQuickPrompt_PopulatesUserInputTextarea()
     {
+        var ws = new Workspace { Id = 1, Name = "Repo", RepositoryPath = "/repos/repo", DefaultBaseBranch = "main" };
+        _workspaceState.SetActiveWorkspace(ws);
+        _sessionState.BoundWorkspaceId = ws.Id;
+
         var cut = Render<Ideation>();
 
         var archChip = cut.FindAll("button.prompt-chip")[0];

@@ -5,10 +5,10 @@ namespace NightCodeForge.Core.Domain;
 /// </summary>
 public static class EditorConfigConstants
 {
-    public const string BaselineEditorConfigContent =
-@"root = true
+    public const string RootTrueDirective = "root = true";
 
-[*]
+    public const string BaselineEditorConfigRules =
+@"[*]
 end_of_line = lf
 insert_final_newline = true
 trim_trailing_whitespace = true
@@ -42,4 +42,7 @@ indent_size = 4
 
 [*.{bat,cmd}]
 end_of_line = crlf";
+
+    public const string BaselineEditorConfigContent =
+        RootTrueDirective + "\n\n" + BaselineEditorConfigRules;
 }

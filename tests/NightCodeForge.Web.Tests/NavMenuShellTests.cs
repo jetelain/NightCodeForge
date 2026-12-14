@@ -363,4 +363,30 @@ public class NavMenuShellTests : BunitContext
         Assert.Equal("w/5/files", filesLink.GetAttribute("href"));
         Assert.Contains("Repository Files", filesLink.TextContent);
     }
+
+    [Theory]
+    [InlineData("1.0.0+abcdef123456", "v1.0.0")]
+    [InlineData("0.1.0-beta.1+sha999", "v0.1.0-beta.1")]
+    [InlineData("v0.2.0+meta", "v0.2.0")]
+    [InlineData("v", "v0.0.0")]
+    [InlineData("V+sha123", "v0.0.0")]
+    [InlineData(null, "v0.0.0")]
+    [InlineData("   ", "v0.0.0")]
+    public void ProductVersionHelper_FormatDisplayVersion_StripsBuildMetadata(string? raw, string expected)
+    {
+        Assert.Equal(expected, ProductVersionHelper.FormatDisplayVersion(raw));
+    }
+
+    [Fact]
+    public void NavMenu_RendersDynamicProductVersion_WithoutHardcodedRcOrBuildMetadata()
+    {
+        var cut = Render<NavMenu>();
+
+        var versionEl = cut.Find("#nav-product-version");
+        var text = versionEl.TextContent.Trim();
+        Assert.Equal(ProductVersionHelper.CurrentDisplayVersion, text);
+        Assert.StartsWith("v", text);
+        Assert.DoesNotContain("v1.0.0-rc", text);
+        Assert.DoesNotContain("+", text);
+    }
 }

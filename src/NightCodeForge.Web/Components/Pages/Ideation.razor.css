@@ -615,6 +615,81 @@
     font-size: 0.76rem;
 }
 
+.transcript-modal-icon {
+    font-size: 1.25rem;
+}
+
+.transcript-file-path {
+    font-size: 0.75rem;
+}
+
+.transcript-empty-state {
+    padding: 2rem;
+    text-align: center;
+}
+
+.system-prompt-hint {
+    font-size: 0.75rem;
+}
+
+.ideation-config-row {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.ideation-config-info {
+    flex: 1;
+    min-width: 260px;
+}
+
+.ideation-config-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.ideation-config-icon {
+    font-size: 1.1rem;
+}
+
+.ideation-config-title {
+    font-size: 0.92rem;
+    color: var(--text-primary);
+}
+
+.ideation-config-desc {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.ideation-config-control {
+    width: auto;
+    min-width: 280px;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.88rem;
+}
+
+.ideation-empty-workspace-wrap {
+    margin-bottom: 1.5rem;
+}
+
+.turn-ask-tool {
+    width: 100%;
+}
+
+.think-trace-dot {
+    margin-left: 0.25rem;
+}
+
 @media (max-width: 1024px) {
     .ideation-page-layout {
         height: auto;

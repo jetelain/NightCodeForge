@@ -103,7 +103,7 @@
             <div class="transcript-modal-dialog" @onclick:stopPropagation="true">
                 <div class="transcript-modal-header">
                     <div class="transcript-modal-title">
-                        <span style="font-size: 1.25rem;">📄</span>
+                        <span class="transcript-modal-icon">📄</span>
                         <h3>Ideation Session Transcript</h3>
                         @if (!string.IsNullOrEmpty(Session.LatestTranscriptPath))
                         {
@@ -121,14 +121,14 @@
                             </button>
                             @if (!string.IsNullOrEmpty(Session.LatestTranscriptPath))
                             {
-                                <span class="font-mono text-muted" style="font-size: 0.75rem;">File: @Session.LatestTranscriptPath</span>
+                                <span class="font-mono text-muted transcript-file-path">File: @Session.LatestTranscriptPath</span>
                             }
                         </div>
                         <pre class="transcript-pre font-mono">@Session.LatestFullTranscriptMarkdown</pre>
                     }
                     else
                     {
-                        <div class="text-muted" style="padding: 2rem; text-align: center;">
+                        <div class="text-muted transcript-empty-state">
                             No transcript generated yet for this session. Send a message to the architect agent to generate a full turn-by-turn markdown transcript.
                         </div>
                     }
@@ -143,7 +143,7 @@
         <div class="system-prompt-card">
             <div class="system-prompt-header">
                 <span class="system-prompt-title">Custom Architect System Prompt (Optional)</span>
-                <span class="font-mono text-muted" style="font-size: 0.75rem;">Overrides default discovery instructions</span>
+                <span class="font-mono text-muted system-prompt-hint">Overrides default discovery instructions</span>
             </div>
             <textarea class="forge-input font-mono system-prompt-textarea" 
                       rows="2" 
@@ -151,18 +151,17 @@
                       @bind:after="HandleConfigChangedAsync"
                       placeholder="e.g. Focus exclusively on performance optimizations in src/NightCodeForge.Core..."></textarea>
             
-            <div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-                <div style="flex: 1; min-width: 260px;">
-                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                        <span style="font-size: 1.1rem;">🔀</span>
-                        <strong style="font-size: 0.92rem; color: var(--text-primary);">OllamaRouter Target Backend</strong>
+            <div class="ideation-config-row">
+                <div class="ideation-config-info">
+                    <div class="ideation-config-heading">
+                        <span class="ideation-config-icon">🔀</span>
+                        <strong class="ideation-config-title">OllamaRouter Target Backend</strong>
                     </div>
-                    <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="ideation-config-desc">
                         Select <strong>Host GPU</strong> to chat concurrently without waiting if a background task is occupying the LAN server. Select <strong>Cloud Overflow</strong> for complex chats with zero local VRAM.
                     </p>
                 </div>
-                <select class="forge-input font-mono"
-                        style="width: auto; min-width: 280px; padding: 0.45rem 0.75rem; font-size: 0.88rem;"
+                <select class="forge-input font-mono ideation-config-control"
                         @bind="Session.SelectedRoutingTarget"
                         @bind:after="HandleConfigChangedAsync">
                     <option value="@OllamaRoutingTarget.Auto">🔀 Auto (Dynamic Routing)</option>
@@ -172,20 +171,19 @@
                 </select>
             </div>
 
-            <div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-                <div style="flex: 1; min-width: 260px;">
-                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-                        <span style="font-size: 1.1rem;">🧠</span>
-                        <strong style="font-size: 0.92rem; color: var(--text-primary);">Model Override (Optional)</strong>
+            <div class="ideation-config-row">
+                <div class="ideation-config-info">
+                    <div class="ideation-config-heading">
+                        <span class="ideation-config-icon">🧠</span>
+                        <strong class="ideation-config-title">Model Override (Optional)</strong>
                     </div>
-                    <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary); line-height: 1.4;">
+                    <p class="ideation-config-desc">
                         Override the workspace's configured Ideation model for this session (leave blank for workspace profile default).
                     </p>
                 </div>
                 <input id="ideation-model-override-input"
                        type="text"
-                       class="forge-input font-mono"
-                       style="width: auto; min-width: 280px; padding: 0.45rem 0.75rem; font-size: 0.88rem;"
+                       class="forge-input font-mono ideation-config-control"
                        @bind="Session.SelectedModelOverride"
                        @bind:after="HandleConfigChangedAsync"
                        placeholder="Workspace profile default"
@@ -196,16 +194,15 @@
 
     @if (WorkspaceState.ActiveWorkspace == null)
     {
-        <div style="margin-bottom: 1.5rem;">
+        <div class="ideation-empty-workspace-wrap">
             <WorkspaceEmptyStateHero />
         </div>
     }
-
-    <!-- Mobile Pane Switcher (visible < 768px) -->
-    @{
+    else
+    {
+        <!-- Mobile Pane Switcher (visible < 768px) -->
         var suggestionCount = IdeationBacklogFilterHelper.CountSuggestions(Session.WorkspaceTasks);
-    }
-    <div class="ideation-mobile-switcher" role="tablist" aria-label="Ideation panes">
+        <div class="ideation-mobile-switcher" role="tablist" aria-label="Ideation panes">
         <button type="button" role="tab" id="ideation-tab-chat" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Chat ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Chat ? "true" : "false")" @onclick="() => _mobilePane = IdeationMobilePane.Chat">💬 Chat</button>
         <button type="button" role="tab" id="ideation-tab-proposals" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Proposals ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Proposals ? "true" : "false")" @onclick="() => SelectMobileSideTab(IdeationSideTab.Proposals)">📋 Proposals (@Session.Proposals.Count)</button>
         <button type="button" role="tab" id="ideation-tab-suggestions" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Suggestions ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Suggestions ? "true" : "false")" @onclick="() => SelectMobileSideTab(IdeationSideTab.Suggestions)">💡 Suggestions (@suggestionCount)</button>
@@ -245,12 +242,6 @@
                             Ask architectural questions, explore code structure with read-only tools, or brainstorm new features.
                             Any backlog tasks formulated by the agent will appear in the <strong>Discovered Proposals</strong> panel.
                         </p>
-                        @if (WorkspaceState.ActiveWorkspace == null)
-                        {
-                            <div class="workspace-warning-callout">
-                                ⚠️ No active workspace selected. Please select a workspace from the top bar to begin.
-                            </div>
-                        }
                     </div>
                 }
 
@@ -298,7 +289,7 @@
                                     }
                                     else if (part is QuestionContentPart qp)
                                     {
-                                        <div class="turn-ask-tool" style="width: 100%;">
+                                        <div class="turn-ask-tool">
                                             <AgentQuestionTurnCard Questions="@qp.EffectiveQuestions"
                                                                    Answer="@qp.Answer"
                                                                    MetadataJson="@qp.MetadataJson"
@@ -395,7 +386,7 @@
                                                 title="@chip.SourceRef">
                                             @if (!string.IsNullOrWhiteSpace(chip.ThumbnailDataUri))
                                             {
-                                                <img src="@chip.ThumbnailDataUri" alt="@chip.Title" class="attachment-chip-thumb" style="width: 24px; height: 24px; object-fit: cover; border-radius: 3px;" />
+                                                <img src="@chip.ThumbnailDataUri" alt="@chip.Title" class="attachment-chip-thumb" />
                                             }
                                             @if (chip.AttachmentId.HasValue)
                                             {
@@ -435,7 +426,7 @@
                                                 <span>🧠 Reasoning Trace</span>
                                                 @if (part == Session.CurrentParts.LastOrDefault())
                                                 {
-                                                    <span class="status-dot running" style="margin-left: 0.25rem;"></span>
+                                                    <span class="status-dot running think-trace-dot"></span>
                                                 }
                                             </summary>
                                             <div class="think-content font-mono">@thinkPart.Thinking @(part == Session.CurrentParts.LastOrDefault() ? "▌" : "")</div>
@@ -457,7 +448,7 @@
                                     }
                                     else if (part is QuestionContentPart qp)
                                     {
-                                        <div class="turn-ask-tool" style="width: 100%;">
+                                        <div class="turn-ask-tool">
                                             <AgentQuestionTurnCard Questions="@qp.EffectiveQuestions"
                                                                    Answer="@qp.Answer"
                                                                    MetadataJson="@qp.MetadataJson"
@@ -576,7 +567,7 @@
                 }
                 @if (!string.IsNullOrWhiteSpace(ideationVisionWarning))
                 {
-                    <div id="ideation-vision-warning" class="forge-alert forge-alert-amber vision-gating-warning" style="margin: 0.45rem 0; padding: 0.5rem 0.75rem; font-size: 0.82rem;">
+                    <div id="ideation-vision-warning" class="forge-alert forge-alert-amber vision-gating-warning">
                         ⚠️ @ideationVisionWarning
                     </div>
                 }
@@ -594,7 +585,7 @@
                                         title="@chip.SourceRef">
                                     @if (!string.IsNullOrWhiteSpace(chip.ThumbnailDataUri))
                                     {
-                                        <img src="@chip.ThumbnailDataUri" alt="@chip.Title" class="attachment-chip-thumb" style="width: 24px; height: 24px; object-fit: cover; border-radius: 3px;" />
+                                        <img src="@chip.ThumbnailDataUri" alt="@chip.Title" class="attachment-chip-thumb" />
                                     }
                                     @if (chip.AttachmentId.HasValue)
                                     {
@@ -837,6 +828,7 @@
                              OnClose="CloseAttachmentPreview"
                              OnDeleted="HandleAttachmentDeletedAsync"
                              OnCiteInChat="CiteAttachmentInChat" />
+    }
 </div>
 
 @code {
@@ -907,6 +899,7 @@
     private bool _showTranscriptModal;
     private const string ComposerTextareaElementId = "ideation-chat-textarea";
     private DotNetObjectReference<Ideation>? _dotNetRef;
+    private bool _composerJsInitialized;
 
     protected override async Task OnInitializedAsync()
     {
@@ -998,7 +991,13 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        if (WorkspaceState.ActiveWorkspace == null)
+        {
+            _composerJsInitialized = false;
+            return;
+        }
+
+        if (!_composerJsInitialized)
         {
             try
             {
@@ -1013,6 +1012,7 @@
                     ComposerTextareaElementId,
                     _dotNetRef,
                     VisionConstants.MaxVisionImageBytes);
+                _composerJsInitialized = true;
             }
             catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
             {

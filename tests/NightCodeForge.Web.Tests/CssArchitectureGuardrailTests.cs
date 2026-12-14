@@ -6,7 +6,7 @@ namespace NightCodeForge.Web.Tests;
 public sealed partial class CssArchitectureGuardrailTests
 {
     private const int MaxGlobalCssLines = 1000;
-    private const int MaxInlineStyleAttributes = 782;
+    private const int MaxInlineStyleAttributes = 414;
 
     private static readonly string[] ExpectedCascadeOrder =
     [
@@ -56,6 +56,9 @@ public sealed partial class CssArchitectureGuardrailTests
     [GeneratedRegex(@"\bclass\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex HtmlClassAttributeRegex();
 
+    [GeneratedRegex(@"\bclass\s*=\s*([""'])", RegexOptions.IgnoreCase)]
+    private static partial Regex HtmlClassAttributeStartRegex();
+
     [GeneratedRegex(@"@\((?:[^()""']|""[^""]*""|'[^']*')*\)", RegexOptions.Singleline)]
     private static partial Regex RazorExplicitExpressionRegex();
 
@@ -64,6 +67,9 @@ public sealed partial class CssArchitectureGuardrailTests
 
     [GeneratedRegex(@"\.([a-zA-Z_-][a-zA-Z0-9_-]*)", RegexOptions.None)]
     private static partial Regex CssClassSelectorTokenRegex();
+
+    [GeneratedRegex(@"\bspinner-border(?:-sm)?\b", RegexOptions.None)]
+    private static partial Regex UndefinedSpinnerBorderRegex();
 
     [Fact]
     public void AppRazor_LoadsLayeredStylesheetsInStrictOrder_WithoutAppCssOrBootstrap()
@@ -347,7 +353,9 @@ public sealed partial class CssArchitectureGuardrailTests
             ".cursor-blink",
             ".task-metadata-grid",
             ".meta-item",
-            ".btn-chip-remove"
+            ".btn-chip-remove",
+            ".forge-spinner",
+            ".forge-spinner-sm"
         ];
 
         foreach (var selector in requiredPrimitives)
@@ -439,6 +447,206 @@ public sealed partial class CssArchitectureGuardrailTests
         Assert.True(
             violations.Count == 0,
             $"Scoped CSS targeting child Blazor component classes must use '::deep' so Blazor CSS isolation matches the child component's rendered DOM: {string.Join("; ", violations)}");
+    }
+
+    [Fact]
+    public void RazorComponents_ContainZeroDuplicateClassTokens()
+    {
+        var componentsDir = Path.Combine(WebProjectTestHelper.FindWebProjectRoot(), "Components");
+        var razorFiles = Directory.GetFiles(componentsDir, "*.razor", SearchOption.AllDirectories);
+        Assert.NotEmpty(razorFiles);
+
+        var violations = new List<string>();
+        foreach (var file in razorFiles)
+        {
+            var relativePath = Path.GetRelativePath(componentsDir, file);
+            var content = File.ReadAllText(file, Encoding.UTF8);
+            violations.AddRange(FindDuplicateClassTokenViolations(content, relativePath));
+        }
+
+        Assert.True(
+            violations.Count == 0,
+            $"Found duplicate CSS class tokens in Razor components: {string.Join("; ", violations)}");
+    }
+
+    [Fact]
+    public void FindDuplicateClassTokenViolations_DetectsDuplicatesAfterRazorExpressionsWithQuotes_AndIgnoresTernaryBranches()
+    {
+        const string razorWithDuplicateAfterExpression =
+            """
+            <button class="forge-tab @(_activeTab == "llm" ? "active" : "") forge-tab">LLM</button>
+            """;
+        var dupViolations = FindDuplicateClassTokenViolations(razorWithDuplicateAfterExpression, "Sample.razor");
+        Assert.Single(dupViolations);
+        Assert.Contains("forge-tab", dupViolations[0]);
+
+        const string razorWithTernaryAndComments =
+            """
+            @* <div class="dup dup"></div> *@
+            <!-- <div class="dup dup"></div> -->
+            <div class="card @(flag ? "active card-lg" : "inactive")"></div>
+            """;
+        Assert.Empty(FindDuplicateClassTokenViolations(razorWithTernaryAndComments, "Clean.razor"));
+    }
+
+    internal static List<string> FindDuplicateClassTokenViolations(string razorContent, string relativePath)
+    {
+        var sanitized = RazorCommentRegex().Replace(razorContent, string.Empty);
+        var violations = new List<string>();
+
+        foreach (Match match in HtmlClassAttributeStartRegex().Matches(sanitized))
+        {
+            var quote = match.Groups[1].Value[0];
+            var pos = match.Index + match.Length;
+            var rawValue = new StringBuilder();
+            var staticRemainder = new StringBuilder();
+
+            while (pos < sanitized.Length)
+            {
+                var ch = sanitized[pos];
+                if (ch == '@' && pos + 1 < sanitized.Length && sanitized[pos + 1] == '(')
+                {
+                    var exprStart = pos;
+                    pos = SkipBalancedRazorExpression(sanitized, pos + 1);
+                    rawValue.Append(sanitized, exprStart, pos - exprStart);
+                    staticRemainder.Append(' ');
+                    continue;
+                }
+
+                if (ch == quote)
+                {
+                    break;
+                }
+
+                rawValue.Append(ch);
+                staticRemainder.Append(ch);
+                pos++;
+            }
+
+            var tokens = staticRemainder.ToString()
+                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Where(t => !t.StartsWith('@') && CssClassIdentifierRegex().IsMatch(t))
+                .ToList();
+
+            var duplicates = tokens
+                .GroupBy(t => t, StringComparer.Ordinal)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToList();
+
+            if (duplicates.Count > 0)
+            {
+                violations.Add($"{relativePath}: duplicate class token(s) [{string.Join(", ", duplicates)}] in class=\"{rawValue}\"");
+            }
+        }
+
+        return violations;
+    }
+
+    private static int SkipBalancedRazorExpression(string text, int openParenIndex)
+    {
+        var pos = openParenIndex;
+        var depth = 0;
+
+        while (pos < text.Length)
+        {
+            var ch = text[pos];
+            if (ch == '@' && pos + 1 < text.Length && text[pos + 1] == '"')
+            {
+                pos = SkipVerbatimStringLiteral(text, pos + 2);
+                continue;
+            }
+
+            if (ch is '"' or '\'')
+            {
+                pos = SkipQuotedLiteral(text, pos + 1, ch);
+                continue;
+            }
+
+            if (ch == '(')
+            {
+                depth++;
+            }
+            else if (ch == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return pos + 1;
+                }
+            }
+
+            pos++;
+        }
+
+        return pos;
+    }
+
+    private static int SkipVerbatimStringLiteral(string text, int contentStartIndex)
+    {
+        var pos = contentStartIndex;
+        while (pos < text.Length)
+        {
+            if (text[pos] == '"')
+            {
+                if (pos + 1 < text.Length && text[pos + 1] == '"')
+                {
+                    pos += 2;
+                    continue;
+                }
+
+                return pos + 1;
+            }
+
+            pos++;
+        }
+
+        return pos;
+    }
+
+    private static int SkipQuotedLiteral(string text, int contentStartIndex, char quoteChar)
+    {
+        var pos = contentStartIndex;
+        while (pos < text.Length)
+        {
+            var ch = text[pos];
+            if (ch == '\\' && pos + 1 < text.Length)
+            {
+                pos += 2;
+                continue;
+            }
+
+            if (ch == quoteChar)
+            {
+                return pos + 1;
+            }
+
+            pos++;
+        }
+
+        return pos;
+    }
+
+    [Fact]
+    public void RazorComponents_ContainZeroUndefinedSpinnerBorderReferences()
+    {
+        var componentsDir = Path.Combine(WebProjectTestHelper.FindWebProjectRoot(), "Components");
+        var razorFiles = Directory.GetFiles(componentsDir, "*.razor", SearchOption.AllDirectories);
+        Assert.NotEmpty(razorFiles);
+
+        var offendingFiles = new List<string>();
+        foreach (var file in razorFiles)
+        {
+            var content = File.ReadAllText(file, Encoding.UTF8);
+            if (UndefinedSpinnerBorderRegex().IsMatch(content))
+            {
+                offendingFiles.Add(Path.GetRelativePath(componentsDir, file));
+            }
+        }
+
+        Assert.True(
+            offendingFiles.Count == 0,
+            $"Found undefined Bootstrap .spinner-border references in Razor components (use .forge-spinner instead): {string.Join(", ", offendingFiles)}");
     }
 
     private static (HashSet<string> ChildComponentClasses, HashSet<string> NativeElementClasses) ExtractRazorTagClassSets(string razorContent)

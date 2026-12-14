@@ -80,7 +80,23 @@ artifacts/";
         await WriteLfTextAsync(Path.Combine(targetDirectoryPath, ".editorconfig"), editorConfigContent, cancellationToken).ConfigureAwait(false);
         await WriteLfTextAsync(Path.Combine(targetDirectoryPath, ".gitattributes"), gitAttributesContent, cancellationToken).ConfigureAwait(false);
         await WriteLfTextAsync(Path.Combine(targetDirectoryPath, "README.md"), readmeContent, cancellationToken).ConfigureAwait(false);
+
+        var codeStackPreset = ResolveCodeStackPreset(template.StackCategory);
+        ConfigBootstrapper.BootstrapConfig(targetDirectoryPath, codeStackPreset, WorkspaceTemplateConstants.DefaultBranch);
+        SkillsInstaller.InstallSkills(targetDirectoryPath);
     }
+
+    /// <summary>
+    /// Maps a workspace template stack category to its corresponding <see cref="CodeStackPreset"/>.
+    /// </summary>
+    public static CodeStackPreset ResolveCodeStackPreset(TemplateStackCategory stackCategory) => stackCategory switch
+    {
+        TemplateStackCategory.DotNet => CodeStackPresets.DotNet,
+        TemplateStackCategory.TypeScriptNode => CodeStackPresets.Node,
+        TemplateStackCategory.Rust => CodeStackPresets.Rust,
+        TemplateStackCategory.Python => CodeStackPresets.Python,
+        _ => throw new ArgumentOutOfRangeException(nameof(stackCategory), stackCategory, $"Unsupported template stack category '{stackCategory}'.")
+    };
 
     private static string BuildArchitectureMarkdown(
         string projectName,

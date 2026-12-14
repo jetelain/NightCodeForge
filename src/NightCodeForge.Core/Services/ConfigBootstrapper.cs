@@ -1,12 +1,17 @@
-namespace NightCodeForge.Cli.Services;
+namespace NightCodeForge.Core.Services;
 
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using NightCodeForge.Cli.Common;
 using NightCodeForge.Core.Domain;
 
+/// <summary>
+/// Generates and bootstraps <c>.nightcodeforge/config.json</c> with deterministic LF line endings.
+/// </summary>
 public static class ConfigBootstrapper
 {
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -40,12 +45,12 @@ public static class ConfigBootstrapper
         config.TestCommand ??= preset.TestCommand;
         config.FormatCommand ??= preset.FormatCommand;
         config.IgnoreFormatFailures ??= true;
-        config.BuildTimeoutSeconds ??= Constants.DefaultCliCommandTimeoutSeconds;
-        config.TestTimeoutSeconds ??= Constants.DefaultCliCommandTimeoutSeconds;
-        config.NcfVersion = Constants.NcfVersion;
+        config.BuildTimeoutSeconds ??= NcfConstants.DefaultCliCommandTimeoutSeconds;
+        config.TestTimeoutSeconds ??= NcfConstants.DefaultCliCommandTimeoutSeconds;
+        config.NcfVersion = NcfConstants.NcfVersion;
         config.BaseBranch = baseBranch;
 
-        return JsonSerializer.Serialize(config, JsonOptions) + "\n";
+        return JsonSerializer.Serialize(config, JsonOptions).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
     }
 
     public static void BootstrapConfig(string workspaceRoot, CodeStackPreset preset, string baseBranch, bool dryRun = false, Action<string>? log = null)
@@ -71,7 +76,7 @@ public static class ConfigBootstrapper
             {
                 Directory.CreateDirectory(configDir);
             }
-            File.WriteAllText(configPath, json);
+            File.WriteAllText(configPath, json, Utf8NoBom);
             log?.Invoke($"[ncf] Bootstrapped configuration at {configPath}");
         }
     }

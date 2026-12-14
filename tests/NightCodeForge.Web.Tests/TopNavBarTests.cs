@@ -96,8 +96,11 @@ public class TopNavBarTests : BunitContext
 
         var cut = Render<TopNavBar>();
 
-        var badge = cut.Find("span.badge.bg-danger-subtle");
+        var badge = cut.Find("#nav-badge-reclaim-failed");
         Assert.NotNull(badge);
+        Assert.Contains("forge-badge", badge.ClassList);
+        Assert.Contains("nav-reclaim-failed-badge", badge.ClassList);
+        Assert.DoesNotContain("bg-danger-subtle", badge.ClassName);
         Assert.Contains("GPU Reclaim Incomplete", badge.TextContent);
         Assert.Equal("Connection refused to OllamaRouter", badge.GetAttribute("title"));
     }
@@ -112,7 +115,7 @@ public class TopNavBarTests : BunitContext
 
         var cut = Render<TopNavBar>();
 
-        Assert.Empty(cut.FindAll("span.badge.bg-danger-subtle"));
+        Assert.Empty(cut.FindAll("#nav-badge-reclaim-failed"));
         Assert.DoesNotContain("GPU Reclaim Incomplete", cut.Markup);
     }
 

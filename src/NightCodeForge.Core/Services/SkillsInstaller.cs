@@ -1,9 +1,13 @@
-namespace NightCodeForge.Cli.Services;
+namespace NightCodeForge.Core.Services;
 
 using System.Reflection;
+using System.Text;
 using System.Text.RegularExpressions;
-using NightCodeForge.Cli.Common;
+using NightCodeForge.Core.Domain;
 
+/// <summary>
+/// Installs and synchronizes embedded NightCodeForge agent skills into repository or global skill directories.
+/// </summary>
 public class SkillsInstaller
 {
     public const string WorkspaceAgentsFolder = ".agents";
@@ -14,6 +18,11 @@ public class SkillsInstaller
     private const string SkillsResourcePrefix = "skills/";
     private const string SkillFileName = "SKILL.md";
 
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    private static readonly HashSet<string> TextAssetExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".md", ".txt", ".json", ".yaml", ".yml"
+    };
     private static readonly Assembly Assembly = typeof(SkillsInstaller).Assembly;
     public static readonly string[] RequiredSkills = ["ncf-backlog", "ncf-backlog-migrator", "ncf-project-readiness"];
 
@@ -33,7 +42,7 @@ public class SkillsInstaller
 
         if (skillNames.Count == 0)
         {
-            throw new InvalidOperationException("No embedded skills found in NightCodeForge.Cli assembly.");
+            throw new InvalidOperationException("No embedded skills found in NightCodeForge.Core assembly.");
         }
 
         return skillNames;
@@ -158,7 +167,7 @@ public class SkillsInstaller
 
         if (allResourceNames.Count == 0)
         {
-            throw new InvalidOperationException("No embedded skills found in NightCodeForge.Cli assembly.");
+            throw new InvalidOperationException("No embedded skills found in NightCodeForge.Core assembly.");
         }
 
         foreach (var rawResourceName in allResourceNames)
@@ -186,29 +195,53 @@ public class SkillsInstaller
                         Directory.CreateDirectory(targetDir);
                     }
 
-                    File.WriteAllText(targetFilePath, transformed);
+                    File.WriteAllText(targetFilePath, transformed, Utf8NoBom);
                     log?.Invoke($"[ncf] Installed skill: {targetFilePath}");
                 }
             }
             else
             {
                 // Non-SKILL.md assets (e.g. TASK_TEMPLATE.md)
-                var bytes = ReadEmbeddedResourceBytes(rawResourceName)
-                    ?? throw new InvalidOperationException($"Failed to read embedded resource '{rawResourceName}'.");
-
-                if (dryRun)
+                if (TextAssetExtensions.Contains(Path.GetExtension(relativePath)))
                 {
-                    log?.Invoke($"[dry-run] Would write asset {targetFilePath}");
+                    var rawAsset = ReadEmbeddedResource(rawResourceName)
+                        ?? throw new InvalidOperationException($"Failed to read embedded resource '{rawResourceName}'.");
+                    var normalizedAsset = rawAsset.TrimStart('\uFEFF').Replace("\r\n", "\n", StringComparison.Ordinal);
+
+                    if (dryRun)
+                    {
+                        log?.Invoke($"[dry-run] Would write asset {targetFilePath}");
+                    }
+                    else
+                    {
+                        if (targetDir != null && !Directory.Exists(targetDir))
+                        {
+                            Directory.CreateDirectory(targetDir);
+                        }
+
+                        File.WriteAllText(targetFilePath, normalizedAsset, Utf8NoBom);
+                        log?.Invoke($"[ncf] Installed skill asset: {targetFilePath}");
+                    }
                 }
                 else
                 {
-                    if (targetDir != null && !Directory.Exists(targetDir))
-                    {
-                        Directory.CreateDirectory(targetDir);
-                    }
+                    var bytes = ReadEmbeddedResourceBytes(rawResourceName)
+                        ?? throw new InvalidOperationException($"Failed to read embedded resource '{rawResourceName}'.");
 
-                    File.WriteAllBytes(targetFilePath, bytes);
-                    log?.Invoke($"[ncf] Installed skill asset: {targetFilePath}");
+                    if (dryRun)
+                    {
+                        log?.Invoke($"[dry-run] Would write asset {targetFilePath}");
+                    }
+                    else
+                    {
+                        if (targetDir != null && !Directory.Exists(targetDir))
+                        {
+                            Directory.CreateDirectory(targetDir);
+                        }
+
+                        File.WriteAllBytes(targetFilePath, bytes);
+                        log?.Invoke($"[ncf] Installed skill asset: {targetFilePath}");
+                    }
                 }
             }
         }
@@ -242,27 +275,27 @@ public class SkillsInstaller
 
         if (string.IsNullOrWhiteSpace(existingContent))
         {
-            var sb = new System.Text.StringBuilder();
+            var sb = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(frontmatter))
             {
                 sb.Append(frontmatter).Append("\n\n");
             }
-            sb.Append(Constants.ManagedBlockHeader).Append('\n');
+            sb.Append(ManagedBlockConstants.Header).Append('\n');
             sb.Append(body).Append('\n');
-            sb.Append(Constants.ManagedBlockFooter).Append('\n');
+            sb.Append(ManagedBlockConstants.Footer).Append('\n');
             return sb.ToString();
         }
 
         // Existing file exists: preserve any user modifications outside the managed block
-        var startIndex = existingContent.IndexOf(Constants.ManagedBlockHeader, StringComparison.Ordinal);
+        var startIndex = existingContent.IndexOf(ManagedBlockConstants.Header, StringComparison.Ordinal);
         var endIndex = startIndex >= 0
-            ? existingContent.IndexOf(Constants.ManagedBlockFooter, startIndex, StringComparison.Ordinal)
+            ? existingContent.IndexOf(ManagedBlockConstants.Footer, startIndex, StringComparison.Ordinal)
             : -1;
 
         if (startIndex >= 0 && endIndex >= startIndex)
         {
             var before = existingContent.Substring(0, startIndex);
-            var afterIndex = endIndex + Constants.ManagedBlockFooter.Length;
+            var afterIndex = endIndex + ManagedBlockConstants.Footer.Length;
             var after = afterIndex < existingContent.Length ? existingContent.Substring(afterIndex) : string.Empty;
 
             var existingFmMatch = Regex.Match(before, @"\A---\s*\n(.*?)\n---\s*(.*)\z", RegexOptions.Singleline);
@@ -271,7 +304,7 @@ public class SkillsInstaller
                 : before.Trim();
             var userAfter = after.Trim();
 
-            var sb = new System.Text.StringBuilder();
+            var sb = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(frontmatter))
             {
                 sb.Append(frontmatter).Append("\n\n");
@@ -282,9 +315,9 @@ public class SkillsInstaller
                 sb.Append(userBefore).Append("\n\n");
             }
 
-            sb.Append(Constants.ManagedBlockHeader).Append('\n');
+            sb.Append(ManagedBlockConstants.Header).Append('\n');
             sb.Append(body).Append('\n');
-            sb.Append(Constants.ManagedBlockFooter).Append('\n');
+            sb.Append(ManagedBlockConstants.Footer).Append('\n');
 
             if (!string.IsNullOrWhiteSpace(userAfter))
             {
@@ -301,14 +334,14 @@ public class SkillsInstaller
                 ? existingFmMatch.Groups[2].Value.Trim()
                 : existingContent.Trim();
 
-            var sb = new System.Text.StringBuilder();
+            var sb = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(frontmatter))
             {
                 sb.Append(frontmatter).Append("\n\n");
             }
-            sb.Append(Constants.ManagedBlockHeader).Append('\n');
+            sb.Append(ManagedBlockConstants.Header).Append('\n');
             sb.Append(body).Append('\n');
-            sb.Append(Constants.ManagedBlockFooter).Append('\n');
+            sb.Append(ManagedBlockConstants.Footer).Append('\n');
 
             if (!string.IsNullOrWhiteSpace(userExistingBody))
             {

@@ -174,9 +174,9 @@ public class WorkspaceTemplateService : IWorkspaceTemplateService
                 }
             }
 
-            // 2. Write canonical hygiene files & docs/
+            // 2. Write canonical hygiene files, NCF config/skills & docs/
             progress?.Report(new TemplateScaffoldingProgress(
-                CurrentStep: "Writing repository hygiene files (.gitignore, .editorconfig, .gitattributes, docs/)...",
+                CurrentStep: "Writing repository hygiene files (.gitignore, .editorconfig, .gitattributes, .nightcodeforge/config.json, .agents/skills/, docs/)...",
                 Percentage: 70,
                 IsCompleted: false,
                 ErrorMessage: null,

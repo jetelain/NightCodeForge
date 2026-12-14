@@ -1,7 +1,7 @@
 namespace NightCodeForge.Cli.Tests;
 
 using NightCodeForge.Cli.Common;
-using NightCodeForge.Cli.Services;
+using NightCodeForge.Core.Services;
 
 public class SkillsInstallerTests
 {

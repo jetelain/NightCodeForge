@@ -4,9 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using NightCodeForge.Cli.Common;
-using NightCodeForge.Cli.Services;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 
 public class AuditOptions
@@ -224,7 +224,9 @@ public class AuditCommand
             return new PillarResult("Build Determinism", PillarStatus.Blocker, "No build command configured", details);
         }
 
-        if (buildCommand.StartsWith("dotnet build", StringComparison.OrdinalIgnoreCase) && !buildCommand.Contains("--nologo", StringComparison.OrdinalIgnoreCase))
+        if (!CliProcessHelper.ContainsUnquotedShellOperators(buildCommand) &&
+            IsDotNetSubcommand(buildCommand, "build") &&
+            !buildCommand.Contains("--nologo", StringComparison.OrdinalIgnoreCase))
         {
             buildCommand += " --nologo";
         }
@@ -265,7 +267,8 @@ public class AuditCommand
         }
 
         // Apply fast filter for dotnet
-        if (testCommand.StartsWith("dotnet test", StringComparison.OrdinalIgnoreCase))
+        if (!CliProcessHelper.ContainsUnquotedShellOperators(testCommand) &&
+            IsDotNetSubcommand(testCommand, "test"))
         {
             if (!testCommand.Contains("--filter", StringComparison.OrdinalIgnoreCase))
             {
@@ -709,6 +712,14 @@ public class AuditCommand
         PillarStatus.Warning => "🟡",
         _ => "🔴"
     };
+
+    private static bool IsDotNetSubcommand(string commandLine, string subcommand)
+    {
+        var trimmed = commandLine.TrimStart();
+        var prefix = $"dotnet {subcommand}";
+        return trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+               (trimmed.Length == prefix.Length || char.IsWhiteSpace(trimmed[prefix.Length]));
+    }
 
     private static string Truncate(string text, int maxLength)
     {

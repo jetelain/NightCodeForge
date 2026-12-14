@@ -22,3 +22,12 @@
     color: var(--text-crimson);
     font-weight: 700;
 }
+
+.manual-merge-command {
+    padding: 0.5rem 0.75rem;
+    background: var(--bg-terminal);
+    color: var(--text-sky);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    overflow-x: auto;
+}

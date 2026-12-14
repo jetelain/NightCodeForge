@@ -154,6 +154,32 @@
     font-size: 0.9rem;
 }
 
+.or-targets-unreachable {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    border-color: var(--border-crimson);
+    background: var(--tint-crimson-xs);
+    color: var(--text-primary);
+}
+
+.or-unreachable-title {
+    font-weight: 600;
+    color: var(--text-crimson-soft);
+}
+
+.or-unreachable-detail {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.or-retry-btn {
+    padding: 0.4rem 0.9rem;
+    font-size: 0.82rem;
+}
+
 .or-resident-section {
     margin-bottom: 1.25rem;
 }
