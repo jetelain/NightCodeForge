@@ -5,7 +5,7 @@
 > *Source Audit:* [v0.1.0 Mainstream Readiness Audit](../V0_1_MAINSTREAM_READINESS_AUDIT.md)  
 > *Audit IDs:* `M5`, `M6`, `M7`  
 > *Target Release:* `v0.1.1` / `v0.2`  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Proposed  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -62,7 +62,8 @@ Under concurrent inference (`MaxConcurrentInferenceTasks > 1`), Handoff Standby 
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Core.Tests`, `NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Agents.Tests`):**
-   - `M5`: Verify `DbConnectionInterceptor` applies `synchronous = NORMAL`, `busy_timeout = 30000`, and `foreign_keys = ON` on both sync and async newly opened EF Core SQLite connections across `UseSqlite` configurations (with zero `ManyServiceProvidersCreatedWarning`), and Hangfire storage configures a 30s `BusyTimeout` while preserving `SQLiteOpenFlags.FullMutex`, `storeDateTimeAsTicks: true`, and `:memory:` support.
-   - `M6`: Verify `GracefulHangfireServerHostedService` does not start Hangfire servers in `Standby` mode, runtime `Active → Standby` stops Hangfire without calling `NotifyHostShuttingDown()` (keeping `TaskCancellationManager.IsHostShuttingDown == false`), runtime `Standby → Active` recreates and starts fresh Hangfire server instances, and `IdeationDraftPruningService` becomes a no-op when `IsStandby` or `IsPaused` is `true`.
-   - `M7`: Verify simulated crash-and-resume and HITL pause-and-resume preserve pre-crash `OpenAiSessionUsageStore` USD totals from SQLite via the EF-migrated checkpoint store (even past 24h for unflushed checkpoints) without `SessionUsageDelta` zeroing or double-counting in `CrucibleConversationCoordinator`, `IdeationConversationCoordinator`, or `StageExecutionRecord`, and verify DB-free hosts using `AddNightCodeForgeInference` / `AddNightCodeForgeAgents` continue working without `IDbContextFactory<AppDbContext>`.
-2. **Regression Gate:** Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] `M5`: Verify `DbConnectionInterceptor` applies `synchronous = NORMAL`, `busy_timeout = 30000`, and `foreign_keys = ON` on both sync and async newly opened EF Core SQLite connections across `UseSqlite` configurations (with zero `ManyServiceProvidersCreatedWarning`), and Hangfire storage configures a 30s `BusyTimeout` while preserving `SQLiteOpenFlags.FullMutex`, `storeDateTimeAsTicks: true`, and `:memory:` support.
+   - [x] `M6`: Verify `GracefulHangfireServerHostedService` does not start Hangfire servers in `Standby` mode, runtime `Active → Standby` stops Hangfire without calling `NotifyHostShuttingDown()` (keeping `TaskCancellationManager.IsHostShuttingDown == false`), runtime `Standby → Active` recreates and starts fresh Hangfire server instances, and `IdeationDraftPruningService` becomes a no-op when `IsStandby` or `IsPaused` is `true`.
+   - [x] `M7`: Verify simulated crash-and-resume and HITL pause-and-resume preserve pre-crash `OpenAiSessionUsageStore` USD totals from SQLite via the EF-migrated checkpoint store (even past 24h for unflushed checkpoints) without `SessionUsageDelta` zeroing or double-counting in `CrucibleConversationCoordinator`, `IdeationConversationCoordinator`, or `StageExecutionRecord`, and verify DB-free hosts using `AddNightCodeForgeInference` / `AddNightCodeForgeAgents` continue working without `IDbContextFactory<AppDbContext>`.
+2. **Regression Gate:**
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

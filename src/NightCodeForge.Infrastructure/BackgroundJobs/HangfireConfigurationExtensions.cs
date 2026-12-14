@@ -8,7 +8,9 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Handoff;
+using SQLite;
 
 namespace NightCodeForge.Infrastructure.BackgroundJobs;
 
@@ -40,12 +42,43 @@ public static class HangfireConfigurationExtensions
     public static readonly TimeSpan DefaultHostShutdownTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>
+    /// Default SQLite busy timeout configured on Hangfire SQLite-net connections.
+    /// </summary>
+    public static readonly TimeSpan DefaultHangfireBusyTimeout = TimeSpan.FromSeconds(AppDbContext.SqliteBusyTimeoutSeconds);
+
+    /// <summary>
+    /// Default SQLite-net open flags preserving full mutex thread safety across Hangfire workers.
+    /// </summary>
+    public const SQLiteOpenFlags DefaultHangfireOpenFlags =
+        SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex;
+
+    /// <summary>
     /// Configures Hangfire with SQLite storage and registers the task job queue service.
     /// </summary>
     public static IServiceCollection AddNightCodeForgeHangfire(
         this IServiceCollection services,
         string sqliteConnectionString = "Data Source=nightcodeforge_hangfire.db;",
         SQLiteStorageOptions? storageOptions = null)
+    {
+        services.AddHangfire(config =>
+        {
+            config
+                .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+                .UseSimpleAssemblyNameTypeSerializer()
+                .UseRecommendedSerializerSettings()
+                .UseSQLiteStorage(
+                    CreateSqliteConnectionFactory(sqliteConnectionString),
+                    storageOptions ?? CreateDefaultStorageOptions());
+        });
+
+        services.AddScoped<ITaskJobQueue, HangfireTaskJobQueue>();
+        services.TryAddScoped<IIdeationDraftPruningService, IdeationDraftPruningService>();
+        services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceActivityProbe, HangfireInferenceActivityProbe>());
+
+        return services;
+    }
+
+    internal static string ExtractSqliteDatabasePath(string sqliteConnectionString)
     {
         var dbPath = sqliteConnectionString;
         if (dbPath.Contains("Data Source=", StringComparison.OrdinalIgnoreCase))
@@ -61,20 +94,23 @@ public static class HangfireConfigurationExtensions
             }
         }
 
-        services.AddHangfire(config =>
+        return dbPath;
+    }
+
+    public static SQLiteDbConnectionFactory CreateSqliteConnectionFactory(string sqliteConnectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sqliteConnectionString);
+        var dbPath = ExtractSqliteDatabasePath(sqliteConnectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dbPath, nameof(sqliteConnectionString));
+        return new SQLiteDbConnectionFactory(() => CreateSqliteConnection(dbPath));
+    }
+
+    internal static SQLiteConnection CreateSqliteConnection(string dbPath)
+    {
+        return new SQLiteConnection(dbPath, DefaultHangfireOpenFlags, storeDateTimeAsTicks: true)
         {
-            config
-                .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
-                .UseSimpleAssemblyNameTypeSerializer()
-                .UseRecommendedSerializerSettings()
-                .UseSQLiteStorage(dbPath, storageOptions ?? CreateDefaultStorageOptions());
-        });
-
-        services.AddScoped<ITaskJobQueue, HangfireTaskJobQueue>();
-        services.TryAddScoped<IIdeationDraftPruningService, IdeationDraftPruningService>();
-        services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceActivityProbe, HangfireInferenceActivityProbe>());
-
-        return services;
+            BusyTimeout = DefaultHangfireBusyTimeout
+        };
     }
 
     /// <summary>
@@ -85,6 +121,8 @@ public static class HangfireConfigurationExtensions
     /// </summary>
     public static IServiceCollection AddNightCodeForgeHangfireServers(this IServiceCollection services, int inferenceWorkerCount = DefaultInferenceWorkerCount)
     {
+        var startIndex = services.Count;
+
         services.AddHangfireServer(options =>
         {
             CopyServerOptions(options, CreateLlmInferenceServerOptions(inferenceWorkerCount));
@@ -95,7 +133,7 @@ public static class HangfireConfigurationExtensions
             CopyServerOptions(options, CreateUtilityServerOptions());
         });
 
-        WrapHangfireHostedServices(services);
+        WrapHangfireHostedServices(services, startIndex);
 
         return services;
     }
@@ -140,9 +178,9 @@ public static class HangfireConfigurationExtensions
         target.StopTimeout = source.StopTimeout;
     }
 
-    private static void WrapHangfireHostedServices(IServiceCollection services)
+    private static void WrapHangfireHostedServices(IServiceCollection services, int startIndex)
     {
-        for (int i = 0; i < services.Count; i++)
+        for (int i = startIndex; i < services.Count; i++)
         {
             var descriptor = services[i];
             if (descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationFactory != null)
@@ -150,17 +188,11 @@ public static class HangfireConfigurationExtensions
                 var originalFactory = descriptor.ImplementationFactory;
                 services[i] = ServiceDescriptor.Describe(
                     typeof(IHostedService),
-                    sp =>
-                    {
-                        var instance = (IHostedService)originalFactory(sp);
-                        if (instance is BackgroundJobServerHostedService && instance is not GracefulHangfireServerHostedService)
-                        {
-                            var logger = sp.GetRequiredService<ILogger<GracefulHangfireServerHostedService>>();
-                            var cancellationManager = sp.GetRequiredService<ITaskCancellationManager>();
-                            return new GracefulHangfireServerHostedService(instance, cancellationManager, logger);
-                        }
-                        return instance;
-                    },
+                    sp => new GracefulHangfireServerHostedService(
+                        () => (IHostedService)originalFactory(sp),
+                        sp.GetRequiredService<ITaskCancellationManager>(),
+                        sp.GetRequiredService<IInstanceOwnershipStore>(),
+                        sp.GetRequiredService<ILogger<GracefulHangfireServerHostedService>>()),
                     descriptor.Lifetime);
             }
         }

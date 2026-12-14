@@ -164,6 +164,7 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
                 sqliteOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
                 sqliteOptions.CommandTimeout(AppDbContext.SqliteBusyTimeoutSeconds);
             })
+            .AddInterceptors(SqlitePragmaConnectionInterceptor.Instance)
             .Options;
 
         try

@@ -248,6 +248,8 @@ public interface ILlmGatewayService
     Task<bool> ReclaimVramAsync(CancellationToken cancellationToken = default);
     Task<bool> ReclaimVramAsync(string? targetName, CancellationToken cancellationToken = default);
     Task<RouterSessionUsage?> GetSessionUsageAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<RouterSessionUsage?> GetSessionUsageBaselineAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task MarkSessionUsageFlushedAsync(string sessionId, RouterSessionUsage flushedUsage, CancellationToken cancellationToken = default);
     Task<bool> ReleaseSessionAffinityAsync(string sessionId, CancellationToken cancellationToken = default);
     Task<RouterRecommendationsDto?> GetRecommendationsAsync(CancellationToken cancellationToken = default);
 }

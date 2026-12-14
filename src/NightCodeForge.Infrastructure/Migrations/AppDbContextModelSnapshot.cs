@@ -497,6 +497,58 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.ToTable("TaskHistories", (string)null);
                 });
 
+            modelBuilder.Entity("NightCodeForge.Core.Domain.OpenAiSessionUsageCheckpoint", b =>
+                {
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("AccumulatedCachedInputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("AccumulatedElapsedMs")
+                        .HasColumnType("REAL");
+
+                    b.Property<long>("AccumulatedInputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("AccumulatedOutputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AccumulatedRequests")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal?>("AccumulatedTotalCostUsd")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FlushedCachedInputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("FlushedElapsedMs")
+                        .HasColumnType("REAL");
+
+                    b.Property<long>("FlushedInputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("FlushedOutputTokens")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FlushedRequests")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal?>("FlushedTotalCostUsd")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("LastSeenAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SessionId");
+
+                    b.HasIndex("LastSeenAtUtc");
+
+                    b.ToTable("OpenAiSessionUsageCheckpoints");
+                });
+
             modelBuilder.Entity("NightCodeForge.Core.Domain.Question", b =>
                 {
                     b.Property<int>("Id")

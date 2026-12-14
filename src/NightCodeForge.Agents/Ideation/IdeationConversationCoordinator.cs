@@ -1786,6 +1786,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         NotifyTurnActivityStarted();
 
         RouterSessionUsage? baselineUsage = null;
+        bool baselineCaptured = false;
         SessionUsageDelta? usageDelta = null;
         bool deltaCaptured = false;
         ThinkingAndActivityTracingChatClient? tracingClient = null;
@@ -1902,6 +1903,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             };
 
             baselineUsage = await TryGetBaselineUsageAsync(session.RouterSessionId, turnCt).ConfigureAwait(false);
+            baselineCaptured = true;
             await BroadcastActivityAsync(
                 session.RouterSessionId,
                 0,
@@ -2506,7 +2508,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
             await session.TurnQueue.DrainAsync().ConfigureAwait(false);
 
-            if (!deltaCaptured)
+            if (!deltaCaptured && baselineCaptured)
             {
                 long turnMeasuredInput = tracingClient != null
                     ? Math.Max(0, tracingClient.TotalMeasuredInputTokens - baselineInputTokens)
@@ -2669,7 +2671,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 session.ToolsetSession.Tools.AskHandler = null;
             }
 
-            if (!deltaCaptured)
+            if (!deltaCaptured && baselineCaptured)
             {
                 long turnMeasuredInput = tracingClient != null
                     ? Math.Max(0, tracingClient.TotalMeasuredInputTokens - baselineInputTokens)
@@ -3371,7 +3373,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         {
             await using var scope = _scopeFactory.CreateAsyncScope();
             var gateway = scope.ServiceProvider.GetRequiredService<ILlmGatewayService>();
-            return await gateway.GetSessionUsageAsync(routerSessionId, cancellationToken).ConfigureAwait(false);
+            return await gateway.GetSessionUsageBaselineAsync(routerSessionId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -3387,13 +3389,14 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         long measuredInputTokens,
         long measuredOutputTokens)
     {
+        RouterSessionUsage? finalUsage = null;
         SessionUsageDelta? usageDelta = null;
         try
         {
             await using var scope = _scopeFactory.CreateAsyncScope();
             var gateway = scope.ServiceProvider.GetRequiredService<ILlmGatewayService>();
             using var costCts = new CancellationTokenSource(SessionTelemetryTimeout);
-            var finalUsage = await gateway.GetSessionUsageAsync(routerSessionId, costCts.Token).ConfigureAwait(false);
+            finalUsage = await gateway.GetSessionUsageAsync(routerSessionId, costCts.Token).ConfigureAwait(false);
             usageDelta = SessionUsageDelta.Compute(finalUsage, baselineUsage);
         }
         catch (Exception ex)
@@ -3424,15 +3427,32 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
         if (usageDelta != null && conversationId > 0)
         {
+            bool usagePersisted = false;
             try
             {
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
                 await taskRepo.UpdateConversationUsageAsync(conversationId, usageDelta, CancellationToken.None).ConfigureAwait(false);
+                usagePersisted = true;
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to accumulate conversation usage delta for ideation conversation #{ConversationId}", conversationId);
+            }
+
+            if (usagePersisted && finalUsage != null)
+            {
+                try
+                {
+                    await using var flushScope = _scopeFactory.CreateAsyncScope();
+                    var gateway = flushScope.ServiceProvider.GetRequiredService<ILlmGatewayService>();
+                    using var flushCts = new CancellationTokenSource(SessionTelemetryTimeout);
+                    await gateway.MarkSessionUsageFlushedAsync(routerSessionId, finalUsage, flushCts.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to advance flushed usage watermark for ideation session '{SessionId}'", routerSessionId);
+                }
             }
         }
 

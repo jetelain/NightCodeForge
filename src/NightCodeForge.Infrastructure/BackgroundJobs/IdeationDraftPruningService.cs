@@ -2,6 +2,7 @@ using Hangfire;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -15,11 +16,16 @@ namespace NightCodeForge.Infrastructure.BackgroundJobs;
 /// </summary>
 public sealed class IdeationDraftPruningService : IIdeationDraftPruningService
 {
+    private const string PruningPhaseEntry = "entry";
+    private const string PruningPhaseLoop = "loop";
+
     private readonly ITaskRepository _taskRepository;
     private readonly ITaskDependencyStore _dependencyStore;
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly ITaskMarkdownSyncService _markdownSyncService;
     private readonly IIdeationConversationCoordinator _coordinator;
+    private readonly IOperationsControlService _operationsControlService;
+    private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<IdeationDraftPruningService> _logger;
 
@@ -29,6 +35,8 @@ public sealed class IdeationDraftPruningService : IIdeationDraftPruningService
         IWorkspaceRepository workspaceRepository,
         ITaskMarkdownSyncService markdownSyncService,
         IIdeationConversationCoordinator coordinator,
+        IOperationsControlService operationsControlService,
+        IInstanceOwnershipStore ownershipStore,
         TimeProvider timeProvider,
         ILogger<IdeationDraftPruningService> logger)
     {
@@ -37,6 +45,8 @@ public sealed class IdeationDraftPruningService : IIdeationDraftPruningService
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
         _markdownSyncService = markdownSyncService ?? throw new ArgumentNullException(nameof(markdownSyncService));
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        _operationsControlService = operationsControlService ?? throw new ArgumentNullException(nameof(operationsControlService));
+        _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -63,6 +73,11 @@ public sealed class IdeationDraftPruningService : IIdeationDraftPruningService
     [DisableConcurrentExecution(timeoutInSeconds: IdeationLifecycleConstants.DraftPruningConcurrentTimeoutSeconds)]
     public async Task<int> PruneExpiredDraftsAsync(CancellationToken cancellationToken = default)
     {
+        if (ShouldSkipPruning(PruningPhaseEntry))
+        {
+            return 0;
+        }
+
         var cutoffUtc = _timeProvider.GetUtcNow().UtcDateTime - IdeationLifecycleConstants.DefaultDraftTtl;
         var drafts = await _taskRepository.GetByStatusAsync(TaskOverallStatus.Draft, cancellationToken);
         if (drafts.Count == 0)
@@ -80,6 +95,11 @@ public sealed class IdeationDraftPruningService : IIdeationDraftPruningService
             foreach (var draft in drafts)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                if (ShouldSkipPruning(PruningPhaseLoop))
+                {
+                    break;
+                }
 
                 if (draft.Status != TaskOverallStatus.Draft || draft.HasExecutionRun)
                 {
@@ -149,6 +169,23 @@ public sealed class IdeationDraftPruningService : IIdeationDraftPruningService
         }
 
         return prunedCount;
+    }
+
+    private bool ShouldSkipPruning(string phase)
+    {
+        if (_ownershipStore.IsStandby)
+        {
+            _logger.LogDebug("Skipping ideation draft pruning ({Phase}): instance is in Standby mode.", phase);
+            return true;
+        }
+
+        if (_operationsControlService.IsPaused)
+        {
+            _logger.LogDebug("Skipping ideation draft pruning ({Phase}): global operations are currently paused.", phase);
+            return true;
+        }
+
+        return false;
     }
 
     private async Task<bool> HasActiveNonDraftDependentsAsync(

@@ -11,6 +11,7 @@ using Xunit;
 
 namespace NightCodeForge.Infrastructure.Tests;
 
+[Collection("Hangfire")]
 public class HangfireQueuePriorityTests
 {
     [Theory]

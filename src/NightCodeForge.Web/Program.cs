@@ -324,7 +324,7 @@ try
         else if (scope.ServiceProvider.GetRequiredService<IInstanceOwnershipStore>().IsStandby)
         {
             app.Logger.LogInformation(
-                "Instance ownership is Standby; skipping startup recovery, inference queue reordering, disk sync, and GitHub recurring jobs.");
+                "Instance ownership is Standby; skipping startup recovery, inference queue reordering, disk sync, recurring jobs, and Hangfire processing servers.");
         }
         else
         {

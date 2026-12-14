@@ -8,6 +8,7 @@ using Pmad.LocalApi.Security;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -44,7 +45,8 @@ public static class ServiceCollectionExtensions
                 {
                     sqliteOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
                     sqliteOptions.CommandTimeout(Data.AppDbContext.SqliteBusyTimeoutSeconds);
-                }));
+                })
+                .AddInterceptors(Data.SqlitePragmaConnectionInterceptor.Instance));
         services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
 
         // 2. Repositories & Stores
@@ -96,6 +98,12 @@ public static class ServiceCollectionExtensions
         {
             services.RemoveAll<IOperationsTelemetryService>();
             services.AddSingleton<IOperationsTelemetryService, Telemetry.OperationsTelemetryService>();
+        }
+        var existingUsageStore = services.LastOrDefault(d => d.ServiceType == typeof(IOpenAiSessionUsageStore));
+        if (existingUsageStore == null || existingUsageStore.ImplementationType == typeof(Core.Inference.OpenAiSessionUsageStore))
+        {
+            services.RemoveAll<IOpenAiSessionUsageStore>();
+            services.AddSingleton<IOpenAiSessionUsageStore, Inference.SqliteOpenAiSessionUsageStore>();
         }
         services.TryAddScoped<IGitRepositoryBrowserService, GitRepositoryBrowserService>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Domain.LocalDiscoveryOptions>(

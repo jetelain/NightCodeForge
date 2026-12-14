@@ -70,7 +70,7 @@ public class CrucibleConversationCoordinatorLifecycleTests
             Currency: "$",
             PerTarget: null);
 
-        _mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+        _mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(baselineUsage);
 
         var coordinator = CreateCoordinator();
@@ -79,7 +79,7 @@ public class CrucibleConversationCoordinatorLifecycleTests
         Assert.Equal(expectedSessionId, state.SessionId);
         Assert.NotNull(state.BaselineUsage);
         Assert.Equal(1200, state.BaselineUsage.InputTokens);
-        _mockGateway.Verify(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()), Times.Once);
+        _mockGateway.Verify(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -126,7 +126,7 @@ public class CrucibleConversationCoordinatorLifecycleTests
             Currency: "$",
             PerTarget: null);
 
-        _mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+        _mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(baselineUsage);
 
         var coordinator = CreateCoordinator();
@@ -259,8 +259,9 @@ public class CrucibleConversationCoordinatorLifecycleTests
                 Currency: "$",
                 PerTarget: null);
 
-            _mockGateway.SetupSequence(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
-                .ReturnsAsync((RouterSessionUsage?)null)
+            _mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null);
+            _mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(finalUsage);
             _mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(expectedSessionId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
@@ -378,8 +379,9 @@ public class CrucibleConversationCoordinatorLifecycleTests
             Currency: "$",
             PerTarget: null);
 
-        _mockGateway.SetupSequence(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((RouterSessionUsage?)null)
+        _mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RouterSessionUsage?)null);
+        _mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(finalUsage);
         _mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
@@ -582,8 +584,9 @@ public class CrucibleConversationCoordinatorLifecycleTests
                 Currency: "$",
                 PerTarget: null);
 
-            _mockGateway.SetupSequence(g => g.GetSessionUsageAsync(session3, It.IsAny<CancellationToken>()))
-                .ReturnsAsync((RouterSessionUsage?)null)
+            _mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(session3, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RouterSessionUsage?)null);
+            _mockGateway.Setup(g => g.GetSessionUsageAsync(session3, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(routerFinal);
             _mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(session3, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);

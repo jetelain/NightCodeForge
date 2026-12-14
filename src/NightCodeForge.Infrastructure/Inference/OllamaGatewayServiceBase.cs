@@ -58,6 +58,12 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
     public virtual Task<RouterSessionUsage?> GetSessionUsageAsync(string sessionId, CancellationToken cancellationToken = default) =>
         Task.FromResult<RouterSessionUsage?>(null);
 
+    public virtual Task<RouterSessionUsage?> GetSessionUsageBaselineAsync(string sessionId, CancellationToken cancellationToken = default) =>
+        GetSessionUsageAsync(sessionId, cancellationToken);
+
+    public virtual Task MarkSessionUsageFlushedAsync(string sessionId, RouterSessionUsage flushedUsage, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     public virtual Task<bool> ReleaseSessionAffinityAsync(string sessionId, CancellationToken cancellationToken = default) =>
         Task.FromResult(false);
 

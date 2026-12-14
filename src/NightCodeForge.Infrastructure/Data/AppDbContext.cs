@@ -29,6 +29,7 @@ public class AppDbContext : DbContext
     public DbSet<ForgeTaskHistory> TaskHistories => Set<ForgeTaskHistory>();
     public DbSet<TaskAttachment> TaskAttachments => Set<TaskAttachment>();
     public DbSet<TaskAttachmentLink> TaskAttachmentLinks => Set<TaskAttachmentLink>();
+    public DbSet<OpenAiSessionUsageCheckpoint> OpenAiSessionUsageCheckpoints => Set<OpenAiSessionUsageCheckpoint>();
 
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
@@ -522,6 +523,29 @@ public class AppDbContext : DbContext
                 .HasForeignKey(l => l.TaskAttachmentId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+
+        // 17. OpenAiSessionUsageCheckpoint (no foreign keys: transient session IDs & independent TTL pruning)
+        modelBuilder.Entity<OpenAiSessionUsageCheckpoint>(b =>
+        {
+            b.HasKey(c => c.SessionId);
+            b.Property(c => c.SessionId)
+                .IsRequired()
+                .HasMaxLength(OpenAiSessionUsageCheckpoint.MaxSessionIdLength);
+            b.Property(c => c.AccumulatedRequests).IsRequired();
+            b.Property(c => c.AccumulatedInputTokens).IsRequired();
+            b.Property(c => c.AccumulatedCachedInputTokens).IsRequired();
+            b.Property(c => c.AccumulatedOutputTokens).IsRequired();
+            b.Property(c => c.AccumulatedElapsedMs).IsRequired();
+            b.Property(c => c.AccumulatedTotalCostUsd);
+            b.Property(c => c.FlushedRequests).IsRequired();
+            b.Property(c => c.FlushedInputTokens).IsRequired();
+            b.Property(c => c.FlushedCachedInputTokens).IsRequired();
+            b.Property(c => c.FlushedOutputTokens).IsRequired();
+            b.Property(c => c.FlushedElapsedMs).IsRequired();
+            b.Property(c => c.FlushedTotalCostUsd);
+            b.Property(c => c.LastSeenAtUtc).IsRequired();
+            b.HasIndex(c => c.LastSeenAtUtc);
+        });
     }
 
     /// <summary>
@@ -615,6 +639,11 @@ public class AppDbContext : DbContext
     /// Migration identifier adding immutable cross-machine Workspace.Uid.
     /// </summary>
     public const string AddWorkspaceUidMigrationId = "20261210132121_AddWorkspaceUid";
+
+    /// <summary>
+    /// Migration identifier adding durable OpenAI session usage and cost checkpoints.
+    /// </summary>
+    public const string AddOpenAiSessionUsageCheckpointsMigrationId = "20261214162848_AddOpenAiSessionUsageCheckpoints";
 
     /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
@@ -843,6 +872,17 @@ VALUES ('" + AddTaskAttachmentsAndLinksMigrationId + @"', '10.0.12');";
                 {
                     cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
 VALUES ('" + AddWorkspaceUidMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'OpenAiSessionUsageCheckpoints';";
+                var hasOpenAiSessionUsageCheckpointsTable = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken)) > 0;
+
+                if (hasOpenAiSessionUsageCheckpointsTable)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddOpenAiSessionUsageCheckpointsMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
             }

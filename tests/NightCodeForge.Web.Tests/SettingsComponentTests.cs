@@ -2652,6 +2652,12 @@ public class SettingsComponentTests : BunitContext, IDisposable
         public Task<RouterSessionUsage?> GetSessionUsageAsync(string sessionId, CancellationToken cancellationToken = default) =>
             Task.FromResult<RouterSessionUsage?>(null);
 
+        public Task<RouterSessionUsage?> GetSessionUsageBaselineAsync(string sessionId, CancellationToken cancellationToken = default) =>
+            GetSessionUsageAsync(sessionId, cancellationToken);
+
+        public Task MarkSessionUsageFlushedAsync(string sessionId, RouterSessionUsage flushedUsage, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
         public Task<bool> ReleaseSessionAffinityAsync(string sessionId, CancellationToken cancellationToken = default) =>
             Task.FromResult(true);
 

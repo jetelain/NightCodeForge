@@ -233,7 +233,7 @@ public class OpenAiCompatibleGatewayServiceTests
 
         Assert.Null(await gateway.GetSessionUsageAsync("ncf-task1-stage-1"));
 
-        sessionStore.RecordCall("ncf-task1-stage-1", new OpenAiSessionCallUsage(
+        await sessionStore.RecordCallAsync("ncf-task1-stage-1", new OpenAiSessionCallUsage(
             InputTokens: 1_200,
             CachedInputTokens: 300,
             OutputTokens: 150,
@@ -268,7 +268,7 @@ public class OpenAiCompatibleGatewayServiceTests
         var store = provider.GetRequiredService<IOpenAiSessionUsageStore>();
         var gateway = provider.GetRequiredService<ILlmGatewayService>();
 
-        store.RecordCall("di-sess-1", new OpenAiSessionCallUsage(500, 100, 50, 200, 0.002m));
+        await store.RecordCallAsync("di-sess-1", new OpenAiSessionCallUsage(500, 100, 50, 200, 0.002m));
         var usage = await gateway.GetSessionUsageAsync("di-sess-1");
 
         Assert.NotNull(usage);

@@ -230,7 +230,7 @@ public class TelemetryChatClient : DelegatingChatClient
             };
 
             _telemetryService.RecordLlmCallCompleted(completedRecord);
-            RecordOpenAiSessionUsage(finalPromptTokens, cachedTokens, billingOutputTokens, durationMs, callCostUsd);
+            await RecordOpenAiSessionUsageAsync(finalPromptTokens, cachedTokens, billingOutputTokens, durationMs, callCostUsd, CancellationToken.None).ConfigureAwait(false);
             return response;
         }
         catch (Exception ex)
@@ -686,7 +686,7 @@ public class TelemetryChatClient : DelegatingChatClient
                 _telemetryService.RecordLlmCallCompleted(completedRecord);
                 if (hasStreamUsageOrOutput)
                 {
-                    RecordOpenAiSessionUsage(finalPromptTokens, clampedCached, billingOutputTokens, durationMs, callCostUsd);
+                    await RecordOpenAiSessionUsageAsync(finalPromptTokens, clampedCached, billingOutputTokens, durationMs, callCostUsd, CancellationToken.None).ConfigureAwait(false);
                 }
             }
         }
@@ -815,12 +815,13 @@ public class TelemetryChatClient : DelegatingChatClient
             providerReportedCostUsd);
     }
 
-    private void RecordOpenAiSessionUsage(
+    private async Task RecordOpenAiSessionUsageAsync(
         int promptTokens,
         long? cachedInputTokens,
         int completionTokens,
         double durationMs,
-        decimal? callCostUsd)
+        decimal? callCostUsd,
+        CancellationToken cancellationToken)
     {
         if (_providerType != LlmProviderType.OpenAiCompatible
             || _openAiSessionUsageStore == null
@@ -832,14 +833,22 @@ public class TelemetryChatClient : DelegatingChatClient
         var cachedCount = cachedInputTokens.HasValue
             ? (int)Math.Min(int.MaxValue, Math.Max(0L, cachedInputTokens.Value))
             : 0;
-        _openAiSessionUsageStore.RecordCall(
-            _sessionId,
-            new OpenAiSessionCallUsage(
-                InputTokens: Math.Max(0, promptTokens),
-                CachedInputTokens: cachedCount,
-                OutputTokens: Math.Max(0, completionTokens),
-                ElapsedMs: durationMs,
-                CostUsd: callCostUsd));
+        try
+        {
+            await _openAiSessionUsageStore.RecordCallAsync(
+                _sessionId,
+                new OpenAiSessionCallUsage(
+                    InputTokens: Math.Max(0, promptTokens),
+                    CachedInputTokens: cachedCount,
+                    OutputTokens: Math.Max(0, completionTokens),
+                    ElapsedMs: durationMs,
+                    CostUsd: callCostUsd),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to persist OpenAI session usage checkpoint for session '{SessionId}'", _sessionId);
+        }
     }
 
     private string ResolveTarget(ChatOptions? options)

@@ -76,8 +76,9 @@ public class IdeationLifecycleTests
             Currency: "$",
             PerTarget: null);
 
-        mockGateway.SetupSequence(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(baselineUsage)
+        mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(baselineUsage);
+        mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(finalUsage);
 
         mockGateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -172,8 +173,9 @@ public class IdeationLifecycleTests
             Currency: "$",
             PerTarget: null);
 
-        mockGateway.SetupSequence(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((RouterSessionUsage?)null)
+        mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RouterSessionUsage?)null);
+        mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(finalUsage);
 
         mockGateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

@@ -98,7 +98,13 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         Task.FromResult<IReadOnlyList<ResidentModelInfo>>(Array.Empty<ResidentModelInfo>());
 
     public Task<RouterSessionUsage?> GetSessionUsageAsync(string sessionId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(_sessionUsageStore.GetSessionUsage(sessionId));
+        _sessionUsageStore.GetSessionUsageAsync(sessionId, cancellationToken);
+
+    public Task<RouterSessionUsage?> GetSessionUsageBaselineAsync(string sessionId, CancellationToken cancellationToken = default) =>
+        _sessionUsageStore.GetFlushedSessionUsageAsync(sessionId, cancellationToken);
+
+    public Task MarkSessionUsageFlushedAsync(string sessionId, RouterSessionUsage flushedUsage, CancellationToken cancellationToken = default) =>
+        _sessionUsageStore.MarkFlushedAsync(sessionId, flushedUsage, cancellationToken);
 
     public Task<bool> ReleaseSessionAffinityAsync(string sessionId, CancellationToken cancellationToken = default) =>
         Task.FromResult(false);

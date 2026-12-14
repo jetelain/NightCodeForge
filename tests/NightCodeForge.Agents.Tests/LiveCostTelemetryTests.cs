@@ -77,16 +77,13 @@ public class LiveCostTelemetryTests : IDisposable
             Currency: "$",
             PerTarget: null);
 
-        int crucibleCallCount = 0;
         var mockGateway = new Mock<ILlmGatewayService>();
         mockGateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(32768);
+        mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(expectedSessionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RouterSessionUsage?)null);
         mockGateway.Setup(g => g.GetSessionUsageAsync(expectedSessionId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
-            {
-                crucibleCallCount++;
-                return crucibleCallCount == 1 ? null : finalUsage;
-            });
+            .ReturnsAsync(finalUsage);
         mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(expectedSessionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
@@ -163,16 +160,13 @@ public class LiveCostTelemetryTests : IDisposable
             Currency: "$",
             PerTarget: null);
 
-        int ideationCallCount = 0;
         var mockGateway = new Mock<ILlmGatewayService>();
         mockGateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(32768);
+        mockGateway.Setup(g => g.GetSessionUsageBaselineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RouterSessionUsage?)null);
         mockGateway.Setup(g => g.GetSessionUsageAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
-            {
-                ideationCallCount++;
-                return ideationCallCount == 1 ? null : finalUsage;
-            });
+            .ReturnsAsync(finalUsage);
         mockGateway.Setup(g => g.ReleaseSessionAffinityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 

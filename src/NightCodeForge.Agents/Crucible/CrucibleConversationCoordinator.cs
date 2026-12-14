@@ -444,7 +444,7 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
         RouterSessionUsage? baselineUsage = null;
         try
         {
-            baselineUsage = await _llmGatewayService.GetSessionUsageAsync(sessionId, cancellationToken);
+            baselineUsage = await _llmGatewayService.GetSessionUsageBaselineAsync(sessionId, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -864,11 +864,12 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
         SessionUsageDelta? routerUsageDelta = null;
         if (!string.IsNullOrWhiteSpace(state.SessionId))
         {
+            RouterSessionUsage? finalUsage = null;
             SessionUsageDelta? usageDeltaToPersist = null;
             try
             {
                 using var costCts = new CancellationTokenSource(SessionTelemetryTimeout);
-                var finalUsage = await _llmGatewayService.GetSessionUsageAsync(state.SessionId, costCts.Token);
+                finalUsage = await _llmGatewayService.GetSessionUsageAsync(state.SessionId, costCts.Token);
                 routerUsageDelta = SessionUsageDelta.Compute(finalUsage, state.BaselineUsage);
             }
             catch (Exception ex)
@@ -913,13 +914,28 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
 
             if (usageDeltaToPersist != null)
             {
+                bool usagePersisted = false;
                 try
                 {
                     await _taskRepository.UpdateConversationUsageAsync(state.Conversation.Id, usageDeltaToPersist, CancellationToken.None);
+                    usagePersisted = true;
                 }
                 catch (Exception ex)
                 {
                     _logger.LogWarning(ex, "Failed to accumulate conversation usage delta for conversation #{ConversationId}", state.Conversation.Id);
+                }
+
+                if (usagePersisted && finalUsage != null)
+                {
+                    try
+                    {
+                        using var flushCts = new CancellationTokenSource(SessionTelemetryTimeout);
+                        await _llmGatewayService.MarkSessionUsageFlushedAsync(state.SessionId, finalUsage, flushCts.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to advance flushed usage watermark for session '{SessionId}'", state.SessionId);
+                    }
                 }
             }
         }

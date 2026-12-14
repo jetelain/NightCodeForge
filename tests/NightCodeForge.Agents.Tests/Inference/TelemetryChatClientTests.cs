@@ -1390,7 +1390,7 @@ public class TelemetryChatClientTests
             [new ChatMessage(ChatRole.User, "2")],
             new ChatOptions { ModelId = "summarizer/model" })) { }
 
-        var usage = sessionStore.GetSessionUsage("task-77-stage-implementation");
+        var usage = await sessionStore.GetSessionUsageAsync("task-77-stage-implementation");
         Assert.NotNull(usage);
         Assert.Equal(2, usage!.Requests);
         Assert.Equal(2_000, usage.InputTokens);
@@ -1428,7 +1428,7 @@ public class TelemetryChatClientTests
             await foreach (var _ in cancelClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "abort")], cancellationToken: cts.Token)) { }
         });
 
-        Assert.Null(sessionStore.GetSessionUsage("task-88-cancelled"));
+        Assert.Null(await sessionStore.GetSessionUsageAsync("task-88-cancelled"));
         Assert.Null(completedRecords.Last().Cost);
 
         // Ollama provider never records into OpenAI session store
@@ -1449,7 +1449,7 @@ public class TelemetryChatClientTests
                 sessionStore));
 
         await ollamaClient.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
-        Assert.Null(sessionStore.GetSessionUsage("task-99-ollama"));
+        Assert.Null(await sessionStore.GetSessionUsageAsync("task-99-ollama"));
 
         static async IAsyncEnumerable<ChatResponseUpdate> EmptyCancelledStream()
         {
@@ -1514,7 +1514,7 @@ public class TelemetryChatClientTests
         Assert.Equal(0.0020, completedRecords[0].Cost);
         Assert.Equal(0.0010, completedRecords[1].Cost);
 
-        var sessionUsage = sessionStore.GetSessionUsage("sess-auth-output");
+        var sessionUsage = await sessionStore.GetSessionUsageAsync("sess-auth-output");
         Assert.NotNull(sessionUsage);
         Assert.Equal(20, sessionUsage!.OutputTokens);
         Assert.Equal(0.0030, sessionUsage.Cost);
@@ -1623,7 +1623,7 @@ public class TelemetryChatClientTests
         Assert.Equal(100, completedRecords[1].CachedInputTokens);
         Assert.Equal(0.0011, completedRecords[1].Cost);
 
-        var sessionUsage = sessionStore.GetSessionUsage("sess-raw-stream");
+        var sessionUsage = await sessionStore.GetSessionUsageAsync("sess-raw-stream");
         Assert.NotNull(sessionUsage);
         Assert.Equal(1_000, sessionUsage!.InputTokens);
         Assert.Equal(250, sessionUsage.CachedInputTokens);
@@ -1672,7 +1672,7 @@ public class TelemetryChatClientTests
         var record = Assert.Single(completedRecords);
         Assert.Equal(LlmCallStatus.Cancelled, record.Status);
         Assert.Null(record.Cost);
-        Assert.Null(sessionStore.GetSessionUsage("sess-early-break"));
+        Assert.Null(await sessionStore.GetSessionUsageAsync("sess-early-break"));
         costCalculator.VerifyNoOtherCalls();
 
         static async IAsyncEnumerable<ChatResponseUpdate> MetadataOnlyThenWaitStream()

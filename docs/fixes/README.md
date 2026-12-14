@@ -35,7 +35,7 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 | Step | Specification | Audit IDs & Focus | Status |
 | :--- | :--- | :--- | :--- |
 | **11.86** | [🌐 Step 11.86: Cloud-Aware Doctor/Upgrade/`install.ps1` & Full `AirGappedMode` Enforcement](STEP_11_86_CLOUD_AWARE_DOCTOR_UPGRADE_AND_AIRGAP_ENFORCEMENT.md) | `M1`, `M2`, `M3`, `M4`, `L7` (Installer) — Make Forge Doctor, Upgrade All, `install.ps1`, and recommendation sync provider-aware; enforce `AirGappedMode` on `OpenAiCompatible`, Tailscale Serve, and remote MCP servers. | Completed (`v0.1.1` / `v0.2`) |
-| **11.87** | [🗄️ Step 11.87: SQLite PRAGMAs, Hangfire Standby Isolation & Persistent Cloud Usage](STEP_11_87_SQLITE_PRAGMAS_HANGFIRE_STANDBY_AND_COST_PERSISTENCE.md) | `M5`, `M6`, `M7` — Apply EF Core per-connection PRAGMAs + 30s Hangfire `BusyTimeout`, skip Hangfire servers in `Standby` + guard `IdeationDraftPruningService`, and persist incremental cloud USD spend across crashes. | Proposed (`v0.1.1` / `v0.2`) |
+| **11.87** | [🗄️ Step 11.87: SQLite PRAGMAs, Hangfire Standby Isolation & Persistent Cloud Usage](STEP_11_87_SQLITE_PRAGMAS_HANGFIRE_STANDBY_AND_COST_PERSISTENCE.md) | `M5`, `M6`, `M7` — Apply EF Core per-connection PRAGMAs + 30s Hangfire `BusyTimeout`, skip Hangfire servers in `Standby` + guard `IdeationDraftPruningService`, and persist incremental cloud USD spend across crashes. | Completed (`v0.1.1` / `v0.2`) |
 | **11.88** | [🎨 Step 11.88: `ncf` CLI Hardening & Web UI / CSS Cleanup](STEP_11_88_NCF_CLI_HARDENING_AND_WEB_UI_CSS_CLEANUP.md) | `M10`, `M11`, `M13`, `M14`, `L3` — Restore before `ncf init` format & fix `.editorconfig` precedence, shell-wrap compound `ncf audit` commands & scaffold Pillar 5 config, fix UI version/worker/offline/disposal polish, replace `.spinner-border` & undefined Bootstrap classes, and style `NotFound`/`Error`. | Proposed (`v0.1.1` / `v0.2`) |
 
 > [!NOTE]
@@ -104,10 +104,10 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
   - [x] Enforce `AirGappedMode` across `OpenAiEndpointProbeService`, `OpenAiCompatibleModelCatalogService` (rethrow `AirGappedOperationException`), `OpenAiCompatibleChatClientFactory` (via `OpenAiChatClientDependencies`), `TailscaleServeHostedService` (`IOptionsMonitor<SecurityOptions>`), and `McpClientManager` (staying under `AcpAgentHarness`'s 10-param ceiling).
   - [x] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
-- [ ] **Step 11.87 (SQLite PRAGMAs, Hangfire Standby Isolation & Persistent Cloud Usage — `v0.1.1` / `v0.2`):**
-  - [ ] Add EF Core `DbConnectionInterceptor` for per-connection SQLite PRAGMAs across `UseSqlite` sites and configure Hangfire `SQLiteDbConnectionFactory` with 30s `BusyTimeout` preserving `SQLiteOpenFlags.FullMutex`.
-  - [ ] Skip Hangfire servers in `Standby` mode (stopping/disposing without triggering irreversible `NotifyHostShuttingDown()` on `Active → Standby` and recreating/restarting in-process on `Standby → Active`), guard `IdeationDraftPruningService` with `IsStandby || IsPaused`, and persist/rehydrate incremental `OpenAiSessionUsageStore` checkpoints in SQLite via an EF Core migration without `SessionUsageDelta` zeroing or double-counting.
-  - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+- [x] **Step 11.87 (SQLite PRAGMAs, Hangfire Standby Isolation & Persistent Cloud Usage — `v0.1.1` / `v0.2`):**
+  - [x] Add EF Core `DbConnectionInterceptor` for per-connection SQLite PRAGMAs across `UseSqlite` sites and configure Hangfire `SQLiteDbConnectionFactory` with 30s `BusyTimeout` preserving `SQLiteOpenFlags.FullMutex`.
+  - [x] Skip Hangfire servers in `Standby` mode (stopping/disposing without triggering irreversible `NotifyHostShuttingDown()` on `Active → Standby` and recreating/restarting in-process on `Standby → Active`), guard `IdeationDraftPruningService` with `IsStandby || IsPaused`, and persist/rehydrate incremental `OpenAiSessionUsageStore` checkpoints in SQLite via an EF Core migration without `SessionUsageDelta` zeroing or double-counting.
+  - [x] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
 - [ ] **Step 11.88 (`ncf` CLI Hardening & Web UI / CSS Cleanup — `v0.1.1` / `v0.2`):**
   - [ ] Run `dotnet restore` before `ncf init` formatting, preserve `ManagedBlockConstants.Header` while fixing `.editorconfig` precedence, shell-wrap compound `ncf audit` commands, and lift shared Pillar 5 skills/`NcfVersion` into `Core` so template scaffolding passes Pillar 5.

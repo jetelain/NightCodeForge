@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -96,6 +97,8 @@ public class IdeationDraftPruningServiceTests
                 workspaceRepo,
                 markdownSyncMock.Object,
                 coordinatorMock.Object,
+                Mock.Of<IOperationsControlService>(),
+                StaticActiveInstanceOwnershipStore.Instance,
                 timeProvider,
                 loggerMock.Object);
 
@@ -175,6 +178,8 @@ public class IdeationDraftPruningServiceTests
             workspaceRepo,
             markdownSyncMock.Object,
             coordinatorMock.Object,
+            Mock.Of<IOperationsControlService>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             timeProvider,
             loggerMock.Object);
 
@@ -228,6 +233,8 @@ public class IdeationDraftPruningServiceTests
             workspaceRepo,
             markdownSyncMock.Object,
             coordinatorMock.Object,
+            Mock.Of<IOperationsControlService>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             timeProvider,
             loggerMock.Object);
 
@@ -273,6 +280,8 @@ public class IdeationDraftPruningServiceTests
                 workspaceRepo,
                 markdownSyncMock.Object,
                 coordinatorMock.Object,
+                Mock.Of<IOperationsControlService>(),
+                StaticActiveInstanceOwnershipStore.Instance,
                 timeProvider,
                 loggerMock.Object);
 
@@ -320,6 +329,8 @@ public class IdeationDraftPruningServiceTests
             workspaceRepo,
             markdownSyncMock.Object,
             coordinatorMock.Object,
+            Mock.Of<IOperationsControlService>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             timeProvider,
             loggerMock.Object);
 
@@ -376,6 +387,8 @@ public class IdeationDraftPruningServiceTests
             workspaceRepo,
             markdownSyncMock.Object,
             coordinatorMock.Object,
+            Mock.Of<IOperationsControlService>(),
+            StaticActiveInstanceOwnershipStore.Instance,
             timeProvider,
             loggerMock.Object);
 
@@ -399,5 +412,161 @@ public class IdeationDraftPruningServiceTests
                 IdeationLifecycleConstants.DraftPruningCronSchedule,
                 It.Is<RecurringJobOptions>(o => o.TimeZone == TimeZoneInfo.Utc)),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task PruneExpiredDraftsAsync_WhenInstanceIsStandby_IsNoOpWithoutMutatingDbOrDisk()
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var timeProvider = new FakeTimeProvider(now);
+        var taskRepo = new InMemoryTaskRepository();
+        var depStore = new InMemoryTaskDependencyStore();
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var markdownSyncMock = new Mock<ITaskMarkdownSyncService>();
+        var coordinatorMock = new Mock<IIdeationConversationCoordinator>();
+        var operationsControlMock = new Mock<IOperationsControlService>();
+        var ownershipMock = new Mock<IInstanceOwnershipStore>();
+        ownershipMock.SetupGet(o => o.IsStandby).Returns(true);
+        var loggerMock = new Mock<ILogger<IdeationDraftPruningService>>();
+
+        var ws = await workspaceRepo.CreateAsync(new Workspace { Id = 41, Name = "StandbyWS", RepositoryPath = Path.GetTempPath() });
+        var expiredDraft = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Expired Draft On Standby",
+            Status = TaskOverallStatus.Draft,
+            CreatedAt = now.UtcDateTime.AddHours(-48),
+            UpdatedAt = now.UtcDateTime.AddHours(-48)
+        });
+
+        var service = new IdeationDraftPruningService(
+            taskRepo,
+            depStore,
+            workspaceRepo,
+            markdownSyncMock.Object,
+            coordinatorMock.Object,
+            operationsControlMock.Object,
+            ownershipMock.Object,
+            timeProvider,
+            loggerMock.Object);
+
+        var pruned = await service.PruneExpiredDraftsAsync();
+
+        Assert.Equal(0, pruned);
+        Assert.NotNull(await taskRepo.GetByIdAsync(expiredDraft.Id));
+        markdownSyncMock.Verify(m => m.ArchiveOrCleanupTaskFileAsync(It.IsAny<ForgeTask>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        coordinatorMock.Verify(c => c.MarkWorkspaceContextDirty(It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PruneExpiredDraftsAsync_WhenOperationsArePaused_IsNoOpWithoutMutatingDbOrDisk()
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var timeProvider = new FakeTimeProvider(now);
+        var taskRepo = new InMemoryTaskRepository();
+        var depStore = new InMemoryTaskDependencyStore();
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var markdownSyncMock = new Mock<ITaskMarkdownSyncService>();
+        var coordinatorMock = new Mock<IIdeationConversationCoordinator>();
+        var operationsControlMock = new Mock<IOperationsControlService>();
+        operationsControlMock.SetupGet(o => o.IsPaused).Returns(true);
+        var loggerMock = new Mock<ILogger<IdeationDraftPruningService>>();
+
+        var ws = await workspaceRepo.CreateAsync(new Workspace { Id = 42, Name = "PausedWS", RepositoryPath = Path.GetTempPath() });
+        var expiredDraft = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Expired Draft While Paused",
+            Status = TaskOverallStatus.Draft,
+            CreatedAt = now.UtcDateTime.AddHours(-48),
+            UpdatedAt = now.UtcDateTime.AddHours(-48)
+        });
+
+        var service = new IdeationDraftPruningService(
+            taskRepo,
+            depStore,
+            workspaceRepo,
+            markdownSyncMock.Object,
+            coordinatorMock.Object,
+            operationsControlMock.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
+            timeProvider,
+            loggerMock.Object);
+
+        var pruned = await service.PruneExpiredDraftsAsync();
+
+        Assert.Equal(0, pruned);
+        Assert.NotNull(await taskRepo.GetByIdAsync(expiredDraft.Id));
+        markdownSyncMock.Verify(m => m.ArchiveOrCleanupTaskFileAsync(It.IsAny<ForgeTask>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        coordinatorMock.Verify(c => c.MarkWorkspaceContextDirty(It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PruneExpiredDraftsAsync_WhenTransitioningToStandbyMidLoop_HaltsRemainingDeletes()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), $"ncf-prune-midloop-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRepo);
+        try
+        {
+            var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+            var timeProvider = new FakeTimeProvider(now);
+            var taskRepo = new InMemoryTaskRepository();
+            var depStore = new InMemoryTaskDependencyStore();
+            var workspaceRepo = new InMemoryWorkspaceRepository();
+            var markdownSyncMock = new Mock<ITaskMarkdownSyncService>();
+            var coordinatorMock = new Mock<IIdeationConversationCoordinator>();
+            var operationsControlMock = new Mock<IOperationsControlService>();
+            bool isStandby = false;
+            var ownershipMock = new Mock<IInstanceOwnershipStore>();
+            ownershipMock.SetupGet(o => o.IsStandby).Returns(() => isStandby);
+            var loggerMock = new Mock<ILogger<IdeationDraftPruningService>>();
+
+            var ws = await workspaceRepo.CreateAsync(new Workspace { Id = 43, Name = "MidLoopWS", RepositoryPath = tempRepo });
+            var draft1 = await taskRepo.CreateAsync(new ForgeTask
+            {
+                WorkspaceId = ws.Id,
+                Title = "Expired Draft 1",
+                Status = TaskOverallStatus.Draft,
+                CreatedAt = now.UtcDateTime.AddHours(-48),
+                UpdatedAt = now.UtcDateTime.AddHours(-48)
+            });
+            var draft2 = await taskRepo.CreateAsync(new ForgeTask
+            {
+                WorkspaceId = ws.Id,
+                Title = "Expired Draft 2",
+                Status = TaskOverallStatus.Draft,
+                CreatedAt = now.UtcDateTime.AddHours(-48),
+                UpdatedAt = now.UtcDateTime.AddHours(-48)
+            });
+
+            markdownSyncMock
+                .Setup(m => m.ArchiveOrCleanupTaskFileAsync(It.IsAny<ForgeTask>(), tempRepo, false, It.IsAny<CancellationToken>()))
+                .Callback(() => isStandby = true)
+                .Returns(Task.CompletedTask);
+
+            var service = new IdeationDraftPruningService(
+                taskRepo,
+                depStore,
+                workspaceRepo,
+                markdownSyncMock.Object,
+                coordinatorMock.Object,
+                operationsControlMock.Object,
+                ownershipMock.Object,
+                timeProvider,
+                loggerMock.Object);
+
+            var pruned = await service.PruneExpiredDraftsAsync();
+
+            Assert.Equal(1, pruned);
+            Assert.Null(await taskRepo.GetByIdAsync(draft1.Id));
+            Assert.NotNull(await taskRepo.GetByIdAsync(draft2.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo))
+            {
+                Directory.Delete(tempRepo, recursive: true);
+            }
+        }
     }
 }

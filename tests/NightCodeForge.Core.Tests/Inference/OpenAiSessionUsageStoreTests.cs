@@ -19,24 +19,25 @@ public sealed class OpenAiSessionUsageStoreTests
     }
 
     [Fact]
-    public void RecordCall_AndGetSessionUsage_AccumulatesCallsClampsCachedTokensAndPreservesUnpricedVsZeroCost()
+    public async Task RecordCallAsync_AndGetSessionUsageAsync_AccumulatesCallsClampsCachedTokensAndPreservesUnpricedVsZeroCost()
     {
         var timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
         var store = new OpenAiSessionUsageStore(timeProvider);
 
-        Assert.Null(store.GetSessionUsage(null));
-        Assert.Null(store.GetSessionUsage("   "));
-        Assert.Null(store.GetSessionUsage("unknown-session"));
+        Assert.Null(await store.GetSessionUsageAsync(null));
+        Assert.Null(await store.GetSessionUsageAsync("   "));
+        Assert.Null(await store.GetSessionUsageAsync("unknown-session"));
+        Assert.Null(await store.GetFlushedSessionUsageAsync("sess-1"));
 
         // 1. Unpriced call records tokens & clamped cache read without fabricating Cost or Currency
-        store.RecordCall("  sess-1  ", new OpenAiSessionCallUsage(
+        await store.RecordCallAsync("  sess-1  ", new OpenAiSessionCallUsage(
             InputTokens: 1_000,
             CachedInputTokens: 1_500, // clamped to 1_000
             OutputTokens: 200,
             ElapsedMs: 350.5,
             CostUsd: null));
 
-        var afterUnpriced = store.GetSessionUsage("sess-1");
+        var afterUnpriced = await store.GetSessionUsageAsync("sess-1");
         Assert.NotNull(afterUnpriced);
         Assert.Equal("sess-1", afterUnpriced!.SessionId);
         Assert.Equal(1, afterUnpriced.Requests);
@@ -47,16 +48,17 @@ public sealed class OpenAiSessionUsageStoreTests
         Assert.Null(afterUnpriced.Cost);
         Assert.Null(afterUnpriced.ActualCloudCost);
         Assert.Null(afterUnpriced.Currency);
+        Assert.Null(await store.GetFlushedSessionUsageAsync("sess-1"));
 
         // 2. Priced call transitions Cost & Currency to "$"
-        store.RecordCall("sess-1", new OpenAiSessionCallUsage(
+        await store.RecordCallAsync("sess-1", new OpenAiSessionCallUsage(
             InputTokens: 500,
             CachedInputTokens: 200,
             OutputTokens: 50,
             ElapsedMs: 149.5,
             CostUsd: 0.0050m));
 
-        var baseline = store.GetSessionUsage("SESS-1");
+        var baseline = await store.GetSessionUsageAsync("SESS-1");
         Assert.NotNull(baseline);
         Assert.Equal(2, baseline!.Requests);
         Assert.Equal(1_500, baseline.InputTokens);
@@ -67,16 +69,21 @@ public sealed class OpenAiSessionUsageStoreTests
         Assert.Equal(0.005, baseline.ActualCloudCost);
         Assert.Equal(TaskCostSummary.DefaultCurrency, baseline.Currency);
 
+        await store.MarkFlushedAsync("sess-1", baseline);
+        var flushedBaseline = await store.GetFlushedSessionUsageAsync("SESS-1");
+        Assert.NotNull(flushedBaseline);
+        Assert.Equal(0.005, flushedBaseline!.Cost);
+
         // 3. Explicit $0.00 turn after priced turn produces exact 0.0 delta via SessionUsageDelta.Compute
-        store.RecordCall("sess-1", new OpenAiSessionCallUsage(
+        await store.RecordCallAsync("sess-1", new OpenAiSessionCallUsage(
             InputTokens: 400,
             CachedInputTokens: 0,
             OutputTokens: 40,
             ElapsedMs: 100.0,
             CostUsd: 0m));
 
-        var finalUsage = store.GetSessionUsage("sess-1");
-        var delta = SessionUsageDelta.Compute(finalUsage, baseline);
+        var finalUsage = await store.GetSessionUsageAsync("sess-1");
+        var delta = SessionUsageDelta.Compute(finalUsage, flushedBaseline);
         Assert.NotNull(delta);
         Assert.Equal(400, delta!.InputTokens);
         Assert.Equal(0, delta.CachedInputTokens);
@@ -87,25 +94,41 @@ public sealed class OpenAiSessionUsageStoreTests
     }
 
     [Fact]
-    public void SlidingTtl_ExpiresInactiveSessionsAndResetsOnReuse()
+    public async Task SlidingTtl_PreservesUnflushedSessionsPast24h_AndExpiresFlushedInactiveSessions()
     {
         var timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
         var store = new OpenAiSessionUsageStore(timeProvider);
 
-        store.RecordCall("ttl-sess", new OpenAiSessionCallUsage(500, 100, 50, 100, 0.002m));
-        Assert.NotNull(store.GetSessionUsage("ttl-sess"));
+        await store.RecordCallAsync("ttl-sess", new OpenAiSessionCallUsage(500, 100, 50, 100, 0.002m));
+        var recorded = await store.GetSessionUsageAsync("ttl-sess");
+        Assert.NotNull(recorded);
 
-        // Sliding window: 20h < 24h TTL still alive
+        // Unflushed crash checkpoint must survive past 24h DefaultSessionTtl
+        timeProvider.Advance(TimeSpan.FromHours(30));
+        var stillAliveUnflushed = await store.GetSessionUsageAsync("ttl-sess");
+        Assert.NotNull(stillAliveUnflushed);
+        Assert.Equal(0.002, stillAliveUnflushed!.Cost);
+
+        // Once flushed while still >24h since LastSeenAt, it becomes eligible to expire immediately
+        await store.MarkFlushedAsync("ttl-sess", stillAliveUnflushed);
+        Assert.Null(await store.GetSessionUsageAsync("ttl-sess"));
+
+        // Re-record to refresh LastSeenAt, flush it, then test 20h alive / 25h expired
+        await store.RecordCallAsync("ttl-sess", new OpenAiSessionCallUsage(100, 0, 10, 50, 0.001m));
+        var updated = await store.GetSessionUsageAsync("ttl-sess");
+        await store.MarkFlushedAsync("ttl-sess", updated!);
+        Assert.NotNull(await store.GetFlushedSessionUsageAsync("ttl-sess"));
+
         timeProvider.Advance(TimeSpan.FromHours(20));
-        Assert.NotNull(store.GetSessionUsage("ttl-sess"));
+        Assert.NotNull(await store.GetSessionUsageAsync("ttl-sess"));
 
-        // Past 24h since last RecordCall -> expired and pruned
         timeProvider.Advance(TimeSpan.FromHours(5));
-        Assert.Null(store.GetSessionUsage("ttl-sess"));
+        Assert.Null(await store.GetSessionUsageAsync("ttl-sess"));
+        Assert.Null(await store.GetFlushedSessionUsageAsync("ttl-sess"));
 
         // Re-recording on expired session starts fresh
-        store.RecordCall("ttl-sess", new OpenAiSessionCallUsage(200, 25, 10, 50, 0.001m));
-        var fresh = store.GetSessionUsage("ttl-sess");
+        await store.RecordCallAsync("ttl-sess", new OpenAiSessionCallUsage(200, 25, 10, 50, 0.001m));
+        var fresh = await store.GetSessionUsageAsync("ttl-sess");
         Assert.NotNull(fresh);
         Assert.Equal(1, fresh!.Requests);
         Assert.Equal(200, fresh.InputTokens);
@@ -113,32 +136,41 @@ public sealed class OpenAiSessionUsageStoreTests
     }
 
     [Fact]
-    public void RecordCall_EvictsOldestSessionsBeyondMaxTrackedSessions()
+    public async Task RecordCallAsync_EvictsOldestFlushedSessionsBeyondMaxTrackedSessions_WhilePreservingUnflushed()
     {
         var timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
         var store = new OpenAiSessionUsageStore(timeProvider);
 
+        await store.RecordCallAsync("unflushed-survivor", new OpenAiSessionCallUsage(100, 0, 20, 10, 0.005m));
+        timeProvider.Advance(TimeSpan.FromSeconds(1));
+
         int total = OpenAiSessionUsageStore.MaxTrackedSessions + 10;
         for (int i = 0; i < total; i++)
         {
-            store.RecordCall($"session-{i}", new OpenAiSessionCallUsage(10, 0, 5, 10, 0.0001m));
+            var key = $"session-{i}";
+            await store.RecordCallAsync(key, new OpenAiSessionCallUsage(10, 0, 5, 10, 0.0001m));
+            var usage = await store.GetSessionUsageAsync(key);
+            await store.MarkFlushedAsync(key, usage!);
             timeProvider.Advance(TimeSpan.FromSeconds(1));
         }
 
-        // Oldest 10 sessions were evicted, newest sessions remain intact
-        for (int i = 0; i < 10; i++)
+        // Unflushed session survives eviction regardless of age
+        Assert.NotNull(await store.GetSessionUsageAsync("unflushed-survivor"));
+
+        // Oldest 11 flushed sessions were evicted, newest sessions remain intact
+        for (int i = 0; i < 11; i++)
         {
-            Assert.Null(store.GetSessionUsage($"session-{i}"));
+            Assert.Null(await store.GetSessionUsageAsync($"session-{i}"));
         }
 
-        for (int i = 10; i < total; i++)
+        for (int i = 11; i < total; i++)
         {
-            Assert.NotNull(store.GetSessionUsage($"session-{i}"));
+            Assert.NotNull(await store.GetSessionUsageAsync($"session-{i}"));
         }
     }
 
     [Fact]
-    public async Task RecordCall_ConcurrentWithGetAndEviction_NeverLosesRecordedCalls()
+    public async Task RecordCallAsync_ConcurrentWithGetAndEviction_NeverLosesRecordedCalls()
     {
         var store = new OpenAiSessionUsageStore(TimeProvider.System);
         const int rounds = 5;
@@ -154,11 +186,11 @@ public sealed class OpenAiSessionUsageStoreTests
 
             for (int w = 0; w < writerCount; w++)
             {
-                roundTasks.Add(Task.Run(() =>
+                roundTasks.Add(Task.Run(async () =>
                 {
                     for (int i = 0; i < callsPerWriterPerRound; i++)
                     {
-                        store.RecordCall("hot-session", new OpenAiSessionCallUsage(100, 25, 10, 5.0, 0.001m));
+                        await store.RecordCallAsync("hot-session", new OpenAiSessionCallUsage(100, 25, 10, 5.0, 0.001m));
                     }
                 }));
             }
@@ -166,14 +198,20 @@ public sealed class OpenAiSessionUsageStoreTests
             for (int c = 0; c < churnWorkers; c++)
             {
                 int churnWorker = c;
-                roundTasks.Add(Task.Run(() =>
+                roundTasks.Add(Task.Run(async () =>
                 {
                     for (int i = 0; i < coldSessionsPerWorkerPerRound; i++)
                     {
-                        store.RecordCall($"cold-{currentRound}-{churnWorker}-{i}", new OpenAiSessionCallUsage(10, 0, 2, 1.0, 0.0001m));
+                        var coldKey = $"cold-{currentRound}-{churnWorker}-{i}";
+                        await store.RecordCallAsync(coldKey, new OpenAiSessionCallUsage(10, 0, 2, 1.0, 0.0001m));
+                        var coldUsage = await store.GetSessionUsageAsync(coldKey);
+                        if (coldUsage != null)
+                        {
+                            await store.MarkFlushedAsync(coldKey, coldUsage);
+                        }
                         if (i % 10 == 0)
                         {
-                            _ = store.GetSessionUsage("hot-session");
+                            _ = await store.GetSessionUsageAsync("hot-session");
                         }
                     }
                 }));
@@ -183,7 +221,7 @@ public sealed class OpenAiSessionUsageStoreTests
         }
 
         const int totalHotCalls = rounds * writerCount * callsPerWriterPerRound;
-        var hot = store.GetSessionUsage("hot-session");
+        var hot = await store.GetSessionUsageAsync("hot-session");
         Assert.NotNull(hot);
         Assert.Equal(totalHotCalls, hot!.Requests);
         Assert.Equal(totalHotCalls * 100, hot.InputTokens);
@@ -193,20 +231,86 @@ public sealed class OpenAiSessionUsageStoreTests
     }
 
     [Fact]
-    public void RecordCall_OutOfRangeOrNegativeCostUsd_DoesNotOverflowOrCorruptTotals()
+    public async Task RecordCallAsync_OutOfRangeOrNegativeCostUsd_DoesNotOverflowOrCorruptTotals()
     {
         var store = new OpenAiSessionUsageStore(TimeProvider.System);
 
-        store.RecordCall("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, 0.25m));
-        store.RecordCall("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, decimal.MaxValue));
-        store.RecordCall("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, -5.0m));
-        store.RecordCall("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, 0.75m));
+        await store.RecordCallAsync("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, 0.25m));
+        await store.RecordCallAsync("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, decimal.MaxValue));
+        await store.RecordCallAsync("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, -5.0m));
+        await store.RecordCallAsync("safe-sess", new OpenAiSessionCallUsage(100, 0, 10, 10.0, 0.75m));
 
-        var usage = store.GetSessionUsage("safe-sess");
+        var usage = await store.GetSessionUsageAsync("safe-sess");
         Assert.NotNull(usage);
         Assert.Equal(4, usage!.Requests);
         Assert.Equal(400, usage.InputTokens);
         Assert.Equal(40, usage.OutputTokens);
         Assert.Equal(1.0, usage.Cost);
+    }
+
+    [Fact]
+    public async Task MarkFlushedAsync_WithMatchingTokensButLowerOrNullCost_DoesNotPrematurelyFlushCost_AndExactRepeatingDecimalFlushesCleanly()
+    {
+        var timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero));
+        var store = new OpenAiSessionUsageStore(timeProvider);
+
+        const string partialCostSession = "partial-cost-sess";
+        await store.RecordCallAsync(partialCostSession, new OpenAiSessionCallUsage(
+            InputTokens: 1_000,
+            CachedInputTokens: 100,
+            OutputTokens: 100,
+            ElapsedMs: 250.0,
+            CostUsd: 0.010m));
+
+        // 1. Matching tokens & requests, but Cost == null -> must NOT flush Cost
+        var usageWithNullCost = new RouterSessionUsage(
+            SessionId: partialCostSession,
+            Requests: 1,
+            InputTokens: 1_000,
+            CachedInputTokens: 100,
+            OutputTokens: 100,
+            ElapsedMs: 250.0,
+            LastSeenAt: timeProvider.GetUtcNow(),
+            CloudValue: null,
+            ElectricityCost: null,
+            Savings: null,
+            ActualCloudCost: null,
+            Cost: null,
+            Currency: null,
+            PerTarget: null);
+        await store.MarkFlushedAsync(partialCostSession, usageWithNullCost);
+
+        var flushedAfterNull = await store.GetFlushedSessionUsageAsync(partialCostSession);
+        Assert.NotNull(flushedAfterNull);
+        Assert.Null(flushedAfterNull!.Cost);
+
+        timeProvider.Advance(TimeSpan.FromHours(30));
+        Assert.NotNull(await store.GetSessionUsageAsync(partialCostSession));
+
+        // 2. Matching tokens & requests, but Cost == 0.004 (< 0.010) -> must clamp to 0.004 and remain unflushed
+        var usageWithPartialCost = usageWithNullCost with { Cost = 0.004, ActualCloudCost = 0.004, Currency = "$" };
+        await store.MarkFlushedAsync(partialCostSession, usageWithPartialCost);
+
+        var flushedAfterPartial = await store.GetFlushedSessionUsageAsync(partialCostSession);
+        Assert.NotNull(flushedAfterPartial);
+        Assert.Equal(0.004, flushedAfterPartial!.Cost!.Value, precision: 6);
+
+        timeProvider.Advance(TimeSpan.FromHours(30));
+        Assert.NotNull(await store.GetSessionUsageAsync(partialCostSession));
+
+        // 3. Repeating decimal cost (1m / 3m): round-tripping through BuildRouterSessionUsage (double) flushes cleanly
+        const string repeatingDecimalSession = "repeating-decimal-sess";
+        await store.RecordCallAsync(repeatingDecimalSession, new OpenAiSessionCallUsage(
+            InputTokens: 500,
+            CachedInputTokens: 0,
+            OutputTokens: 50,
+            ElapsedMs: 100.0,
+            CostUsd: 1m / 3m));
+        var repeatingUsage = await store.GetSessionUsageAsync(repeatingDecimalSession);
+        Assert.NotNull(repeatingUsage);
+        await store.MarkFlushedAsync(repeatingDecimalSession, repeatingUsage!);
+
+        timeProvider.Advance(TimeSpan.FromHours(25));
+        Assert.Null(await store.GetSessionUsageAsync(repeatingDecimalSession));
     }
 }

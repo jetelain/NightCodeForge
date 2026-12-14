@@ -155,6 +155,12 @@ public sealed class ShowcaseLlmGatewayService : ILlmGatewayService
     public Task<RouterSessionUsage?> GetSessionUsageAsync(string sessionId, CancellationToken cancellationToken = default) =>
         Task.FromResult<RouterSessionUsage?>(null);
 
+    public Task<RouterSessionUsage?> GetSessionUsageBaselineAsync(string sessionId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RouterSessionUsage?>(null);
+
+    public Task MarkSessionUsageFlushedAsync(string sessionId, RouterSessionUsage flushedUsage, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     public Task<bool> ReleaseSessionAffinityAsync(string sessionId, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation("Suppressed ReleaseSessionAffinityAsync in showcase mode (SessionId: {SessionId}).", sessionId);

@@ -40,7 +40,12 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>, ID
         var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();
         optionsBuilder.UseSqlite(
             "Data Source=nightcodeforge.db;Cache=Shared;Mode=ReadWriteCreate;",
-            sqliteOptions => sqliteOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
+            sqliteOptions =>
+            {
+                sqliteOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
+                sqliteOptions.CommandTimeout(AppDbContext.SqliteBusyTimeoutSeconds);
+            })
+            .AddInterceptors(SqlitePragmaConnectionInterceptor.Instance);
         return new AppDbContext(optionsBuilder.Options);
     }
 }
