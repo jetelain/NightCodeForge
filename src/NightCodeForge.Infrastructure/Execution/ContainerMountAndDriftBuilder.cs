@@ -80,6 +80,20 @@ public class ContainerMountAndDriftBuilder
     private const int ImageRefreshMaxAgeDays = 30;
     private const int DockerBuildTimeoutSeconds = 600;
     private static readonly TimeSpan ImageClockSkewTolerance = TimeSpan.FromMinutes(5);
+    private static readonly string[] ManagedHostSdkEnvVarNames =
+    [
+        ContainerExecutorOptions.RustupHomeEnvVarName,
+        ContainerExecutorOptions.JavaHomeEnvVarName,
+        ContainerExecutorOptions.AndroidHomeEnvVarName,
+        ContainerExecutorOptions.AndroidSdkRootEnvVarName
+    ];
+
+    private sealed record SdkMountCandidate(
+        string ResolvedHostSdk,
+        string NormResolvedHostSdk,
+        string TrimmedSdk,
+        string NormSdk,
+        bool IsUserDotnetRoot);
 
     /// <summary>
     /// Appends the '-ro' suffix to a container name when the security tier is <see cref="SandboxSecurityTier.RestrictedReadOnly"/>.
@@ -345,77 +359,12 @@ public class ContainerMountAndDriftBuilder
         // 3. Host SDKs (ReadOnly, or writable container ~/.dotnet mapped to host user root when not RestrictedReadOnly)
         if (options.MountHostSdks && options.SdkMountPaths != null)
         {
-            var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
             var containerHomeDotnet = GetUserDotnetContainerPath(options);
             var hasMappedHomeDotnet = false;
-            var userDotnetRoots = options.SdkMountPaths
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p =>
-                {
-                    var resolvedContainer = ResolveContainerSdkPath(p, options);
-                    if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
-                    {
-                        return resolvedContainer;
-                    }
+            var (candidateSdkMounts, readOnlySdkRoots) = ResolveSdkMountCandidates(options, mountedContainerPaths);
 
-                    var rawTrimmed = p.Trim().TrimEnd('/');
-                    return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
-                })
-                .Where(p => p != null)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
-            var rustupHomes = options.SdkMountPaths
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p => NormalizeContainerPath(ResolveHostPath(p, options)))
-                .Where(IsRustupHomePath)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var sdkPath in options.SdkMountPaths)
+            foreach (var (resolvedHostSdk, normResolvedHostSdk, trimmedSdk, normSdk, isUserDotnetRoot) in candidateSdkMounts)
             {
-                if (string.IsNullOrWhiteSpace(sdkPath))
-                {
-                    continue;
-                }
-
-                var rawTrimmed = sdkPath.Trim().TrimEnd('/');
-                var containerSdkPath = ResolveContainerSdkPath(sdkPath, options);
-                var trimmedSdk = containerSdkPath ?? (IsNonRootUserDotnetRoot(rawTrimmed) || rawTrimmed.Equals($"~{DotnetToolsDirectorySuffix}", StringComparison.OrdinalIgnoreCase)
-                    ? rawTrimmed
-                    : null);
-                if (trimmedSdk == null)
-                {
-                    continue;
-                }
-
-                var normSdk = NormalizeContainerPath(trimmedSdk);
-                if (!isManagedBaseImage && IsHostMultiarchSharedLibraryPath(normSdk))
-                {
-                    continue;
-                }
-
-                if (trimmedSdk.EndsWith(DotnetToolsDirectorySuffix, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!options.MountHostDotnetTools)
-                    {
-                        continue;
-                    }
-
-                    var parentDotnet = trimmedSdk[..^DotnetToolsSubdirectorySuffix.Length];
-                    if (userDotnetRoots.Contains(parentDotnet) || !trimmedSdk.StartsWith('/'))
-                    {
-                        continue;
-                    }
-                }
-
-                var resolvedHostSdk = ResolveHostPath(sdkPath, options);
-                var normResolvedHostSdk = NormalizeContainerPath(resolvedHostSdk);
-                if (!IsRustupHomePath(normResolvedHostSdk) &&
-                    rustupHomes.Any(home => normResolvedHostSdk.StartsWith(home + "/", StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                var isUserDotnetRoot = userDotnetRoots.Contains(trimmedSdk);
-
                 if (isUserDotnetRoot)
                 {
                     if (!hasMappedHomeDotnet)
@@ -423,6 +372,14 @@ public class ContainerMountAndDriftBuilder
                         AddMount(resolvedHostSdk, containerHomeDotnet, isReadOnly: options.IsRestrictedReadOnly);
                         hasMappedHomeDotnet = true;
                     }
+                    continue;
+                }
+
+                if (normResolvedHostSdk.Equals(normSdk, StringComparison.OrdinalIgnoreCase) &&
+                    readOnlySdkRoots.Any(parent =>
+                        !normSdk.Equals(parent, StringComparison.OrdinalIgnoreCase) &&
+                        normSdk.StartsWith(parent + "/", StringComparison.OrdinalIgnoreCase)))
+                {
                     continue;
                 }
 
@@ -671,7 +628,6 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
-        var expectedRustupHome = ResolveRustupHomePath(options);
         var expectCargoHome = options.MountPackageCaches && !string.IsNullOrWhiteSpace(options.CargoCachePath);
         var expectOfflineNpmEnv = networkExpectedNone;
         var expectFallbackNpmCacheEnv = networkExpectedNone && options.MountPackageCaches;
@@ -701,15 +657,35 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(expectedRustupHome))
+        var expectedHostSdkEnvVars = ResolveHostSdkEnvironmentVariables(options);
+        var expectedHostSdkEnvNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (envVarName, expectedValue) in expectedHostSdkEnvVars)
         {
-            var rustupDrift = EvaluateRequiredEnvVarDrift(
+            expectedHostSdkEnvNames.Add(envVarName);
+            var sdkEnvDrift = EvaluateRequiredEnvVarDrift(
                 envResult.StandardOutput,
-                ContainerExecutorOptions.RustupHomeEnvVarName,
-                expectedRustupHome);
-            if (rustupDrift != null)
+                envVarName,
+                expectedValue);
+            if (sdkEnvDrift != null)
             {
-                return rustupDrift;
+                return sdkEnvDrift;
+            }
+        }
+
+        if (IsManagedBaseImage(options.ContainerImage))
+        {
+            foreach (var sdkEnvVarName in ManagedHostSdkEnvVarNames)
+            {
+                if (expectedHostSdkEnvNames.Contains(sdkEnvVarName))
+                {
+                    continue;
+                }
+
+                var staleSdkEnvDrift = EvaluateUnexpectedEnvVarDrift(envResult.StandardOutput, sdkEnvVarName);
+                if (staleSdkEnvDrift != null)
+                {
+                    return staleSdkEnvDrift;
+                }
             }
         }
 
@@ -1228,6 +1204,32 @@ public class ContainerMountAndDriftBuilder
         return null;
     }
 
+    private static string? EvaluateUnexpectedEnvVarDrift(string envInspectOutput, string envVarName)
+    {
+        var envEntries = (envInspectOutput ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var entry in envEntries)
+        {
+            var trimmed = entry.Trim();
+            var eqIdx = trimmed.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            var name = trimmed[..eqIdx];
+            var value = trimmed[(eqIdx + 1)..];
+            if (string.Equals(name, envVarName, StringComparison.Ordinal) &&
+                !string.IsNullOrEmpty(value))
+            {
+                return $"Environment mismatch: stale {envVarName}='{value}'";
+            }
+        }
+
+        return null;
+    }
+
     private static List<string> NormalizeBlockedHosts(IEnumerable<string>? blockedHosts)
     {
         var result = new List<string>();
@@ -1480,6 +1482,21 @@ public class ContainerMountAndDriftBuilder
 
         if (options.MountHostSdks && options.SdkMountPaths != null)
         {
+            var resolvedJavaHome = ResolveJavaHomePath(options);
+            if (!string.IsNullOrWhiteSpace(resolvedJavaHome))
+            {
+                pathEntries.Add(resolvedJavaHome.EndsWith("/bin", StringComparison.OrdinalIgnoreCase)
+                    ? resolvedJavaHome
+                    : $"{resolvedJavaHome}/bin");
+            }
+
+            var resolvedAndroidHome = ResolveAndroidHomePath(options);
+            if (!string.IsNullOrWhiteSpace(resolvedAndroidHome))
+            {
+                pathEntries.Add($"{resolvedAndroidHome}/platform-tools");
+                pathEntries.Add($"{resolvedAndroidHome}/cmdline-tools/latest/bin");
+            }
+
             var containerHomeDotnet = GetUserDotnetContainerPath(options);
             var userDotnetRoots = options.SdkMountPaths
                 .Where(p => !string.IsNullOrWhiteSpace(p))
@@ -1565,7 +1582,8 @@ public class ContainerMountAndDriftBuilder
                         pathEntries.Add("/root/.dotnet/tools");
                     }
                 }
-                else if (trimmedSdk.Contains("jvm", StringComparison.OrdinalIgnoreCase))
+                else if (trimmedSdk.Contains("jvm", StringComparison.OrdinalIgnoreCase) ||
+                         trimmedSdk.Contains("jdk", StringComparison.OrdinalIgnoreCase))
                 {
                     if (trimmedSdk.Equals("/usr/lib/jvm", StringComparison.OrdinalIgnoreCase))
                     {
@@ -1573,7 +1591,9 @@ public class ContainerMountAndDriftBuilder
                     }
                     else
                     {
-                        pathEntries.Add($"{trimmedSdk}/bin");
+                        pathEntries.Add(trimmedSdk.EndsWith("/bin", StringComparison.OrdinalIgnoreCase)
+                            ? trimmedSdk
+                            : $"{trimmedSdk}/bin");
                     }
                 }
                 else if (trimmedSdk.Contains("android", StringComparison.OrdinalIgnoreCase))
@@ -1685,6 +1705,161 @@ public class ContainerMountAndDriftBuilder
         return null;
     }
 
+    public static string? ResolveJavaHomePath(ContainerExecutorOptions options) =>
+        ResolveMountedSdkHomePath(options.JavaHomePath, options);
+
+    public static string? ResolveAndroidHomePath(ContainerExecutorOptions options) =>
+        ResolveMountedSdkHomePath(options.AndroidHomePath, options);
+
+    public static IReadOnlyList<(string Name, string Value)> ResolveHostSdkEnvironmentVariables(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var envVars = new List<(string Name, string Value)>();
+
+        var rustupHome = ResolveRustupHomePath(options);
+        if (!string.IsNullOrWhiteSpace(rustupHome))
+        {
+            envVars.Add((ContainerExecutorOptions.RustupHomeEnvVarName, rustupHome));
+        }
+
+        var javaHome = ResolveJavaHomePath(options);
+        if (!string.IsNullOrWhiteSpace(javaHome))
+        {
+            envVars.Add((ContainerExecutorOptions.JavaHomeEnvVarName, javaHome));
+        }
+
+        var androidHome = ResolveAndroidHomePath(options);
+        if (!string.IsNullOrWhiteSpace(androidHome))
+        {
+            envVars.Add((ContainerExecutorOptions.AndroidHomeEnvVarName, androidHome));
+            envVars.Add((ContainerExecutorOptions.AndroidSdkRootEnvVarName, androidHome));
+        }
+
+        return envVars;
+    }
+
+    private static string? ResolveMountedSdkHomePath(string? configuredPath, ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (!options.MountHostSdks || string.IsNullOrWhiteSpace(configuredPath) || options.SdkMountPaths == null)
+        {
+            return null;
+        }
+
+        var resolved = ResolveContainerSdkPath(configuredPath, options);
+        if (string.IsNullOrEmpty(resolved))
+        {
+            return null;
+        }
+
+        var normResolved = NormalizeContainerPath(resolved);
+        var (candidates, _) = ResolveSdkMountCandidates(options, existingContainerPaths: null);
+        foreach (var candidate in candidates)
+        {
+            if (candidate.IsUserDotnetRoot)
+            {
+                continue;
+            }
+
+            if (normResolved.Equals(candidate.NormSdk, StringComparison.OrdinalIgnoreCase) ||
+                normResolved.StartsWith(candidate.NormSdk + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                return normResolved;
+            }
+        }
+
+        return null;
+    }
+
+    private static (List<SdkMountCandidate> Candidates, HashSet<string> ReadOnlySdkRoots) ResolveSdkMountCandidates(
+        ContainerExecutorOptions options,
+        HashSet<string>? existingContainerPaths)
+    {
+        var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
+        var userDotnetRoots = options.SdkMountPaths!
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p =>
+            {
+                var resolvedContainer = ResolveContainerSdkPath(p, options);
+                if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+                {
+                    return resolvedContainer;
+                }
+
+                var rawTrimmed = p.Trim().TrimEnd('/');
+                return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
+            })
+            .Where(p => p != null)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
+        var rustupHomes = options.SdkMountPaths!
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => NormalizeContainerPath(ResolveHostPath(p, options)))
+            .Where(IsRustupHomePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var candidateSdkMounts = new List<SdkMountCandidate>();
+        var readOnlySdkRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sdkPath in options.SdkMountPaths!)
+        {
+            if (string.IsNullOrWhiteSpace(sdkPath))
+            {
+                continue;
+            }
+
+            var rawTrimmed = sdkPath.Trim().TrimEnd('/');
+            var containerSdkPath = ResolveContainerSdkPath(sdkPath, options);
+            var trimmedSdk = containerSdkPath ?? (IsNonRootUserDotnetRoot(rawTrimmed) || rawTrimmed.Equals($"~{DotnetToolsDirectorySuffix}", StringComparison.OrdinalIgnoreCase)
+                ? rawTrimmed
+                : null);
+            if (trimmedSdk == null)
+            {
+                continue;
+            }
+
+            var normSdk = NormalizeContainerPath(trimmedSdk);
+            if (!isManagedBaseImage && IsHostMultiarchSharedLibraryPath(normSdk))
+            {
+                continue;
+            }
+
+            if (trimmedSdk.EndsWith(DotnetToolsDirectorySuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!options.MountHostDotnetTools)
+                {
+                    continue;
+                }
+
+                var parentDotnet = trimmedSdk[..^DotnetToolsSubdirectorySuffix.Length];
+                if (userDotnetRoots.Contains(parentDotnet) || !trimmedSdk.StartsWith('/'))
+                {
+                    continue;
+                }
+            }
+
+            var resolvedHostSdk = ResolveHostPath(sdkPath, options);
+            var normResolvedHostSdk = NormalizeContainerPath(resolvedHostSdk);
+            if (!IsRustupHomePath(normResolvedHostSdk) &&
+                rustupHomes.Any(home => normResolvedHostSdk.StartsWith(home + "/", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var isUserDotnetRoot = userDotnetRoots.Contains(trimmedSdk);
+            candidateSdkMounts.Add(new SdkMountCandidate(resolvedHostSdk, normResolvedHostSdk, trimmedSdk, normSdk, isUserDotnetRoot));
+
+            if (!isUserDotnetRoot &&
+                (existingContainerPaths == null || !existingContainerPaths.Contains(normSdk)) &&
+                normResolvedHostSdk.Equals(normSdk, StringComparison.OrdinalIgnoreCase))
+            {
+                readOnlySdkRoots.Add(normSdk);
+            }
+        }
+
+        return (candidateSdkMounts, readOnlySdkRoots);
+    }
+
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="path"/> is a host OS multiarch shared-library directory
     /// (such as <c>/usr/lib/x86_64-linux-gnu</c>, <c>/usr/lib/aarch64-linux-gnu</c>, or <c>/lib/*-linux-gnu*</c>).
@@ -1772,10 +1947,9 @@ public class ContainerMountAndDriftBuilder
 
         args.AddRange(["-e", $"{ContainerExecutorOptions.DotNetRootEnvVarName}={ResolveDotnetRootPath(options)}"]);
 
-        var rustupHome = ResolveRustupHomePath(options);
-        if (!string.IsNullOrWhiteSpace(rustupHome))
+        foreach (var (envVarName, envValue) in ResolveHostSdkEnvironmentVariables(options))
         {
-            args.AddRange(["-e", $"{ContainerExecutorOptions.RustupHomeEnvVarName}={rustupHome}"]);
+            args.AddRange(["-e", $"{envVarName}={envValue}"]);
         }
 
         if (options.MountPackageCaches)

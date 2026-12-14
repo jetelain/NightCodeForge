@@ -585,4 +585,179 @@ npm=/home/user/.nvm/versions/node/v20.10.0/bin/npm=/home/user/.nvm/versions/node
             _output?.WriteLine($"  Cmd: {k} => {v}");
         }
     }
+
+    [Fact]
+    public void ProbeScript_ChecksNonEmptyJvmAndAndroidSdkSubdirectoriesBeforeEmitting()
+    {
+        Assert.Contains("elif [ \"$d\" = \"/usr/lib/jvm\" ]; then", HostSdkDiscoveryService.ProbeScript, StringComparison.Ordinal);
+        Assert.Contains("[ -n \"$(ls -A \"$d\" 2>/dev/null)\" ] && echo \"$d\"", HostSdkDiscoveryService.ProbeScript, StringComparison.Ordinal);
+        Assert.Contains("[ -d \"$d/platforms\" ] || [ -d \"$d/platform-tools\" ] || [ -d \"$d/cmdline-tools\" ] || [ -d \"$d/build-tools\" ]", HostSdkDiscoveryService.ProbeScript, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ResolveMountableJavaHome_PrefersEnvThenCommandThenSpecificJdkMount()
+    {
+        var envPreferred = new HostSdkDiscoveryDetails(
+            MountPaths: ["/usr/lib/jvm", "/opt/jdk-17"],
+            EnvironmentVariables: new Dictionary<string, string> { ["JAVA_HOME"] = "/usr/lib/jvm/default-java" },
+            CommandPaths: new Dictionary<string, string> { ["java"] = "/usr/lib/jvm/java-17-openjdk-amd64/bin/java" });
+        Assert.Equal("/usr/lib/jvm/default-java", HostSdkDiscoveryService.ResolveMountableJavaHome(envPreferred));
+
+        var cmdFallback = new HostSdkDiscoveryDetails(
+            MountPaths: ["/usr/lib/jvm"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string> { ["javac"] = "/usr/lib/jvm/java-21-openjdk-amd64/bin/javac" });
+        Assert.Equal("/usr/lib/jvm/java-21-openjdk-amd64", HostSdkDiscoveryService.ResolveMountableJavaHome(cmdFallback));
+
+        var mountFallback = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/ssl/certs", "/usr/lib/jvm/java-21-openjdk-amd64"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Equal("/usr/lib/jvm/java-21-openjdk-amd64", HostSdkDiscoveryService.ResolveMountableJavaHome(mountFallback));
+
+        var bareJvmOnly = new HostSdkDiscoveryDetails(
+            MountPaths: ["/usr/lib/jvm"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableJavaHome(bareJvmOnly));
+
+        var unmountedEnv = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/ssl/certs"],
+            EnvironmentVariables: new Dictionary<string, string> { ["JAVA_HOME"] = "/usr/lib/jvm/default-java" },
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableJavaHome(unmountedEnv));
+    }
+
+    [Fact]
+    public void ResolveMountableAndroidHome_PrefersEnvThenCommandThenAndroidMount()
+    {
+        var envPreferred = new HostSdkDiscoveryDetails(
+            MountPaths: ["/opt/android-sdk"],
+            EnvironmentVariables: new Dictionary<string, string>
+            {
+                ["ANDROID_HOME"] = "/opt/android-sdk/",
+                ["ANDROID_SDK_ROOT"] = "/home/user/Android/Sdk"
+            },
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Equal("/opt/android-sdk", HostSdkDiscoveryService.ResolveMountableAndroidHome(envPreferred));
+
+        var sdkRootEnvFallback = new HostSdkDiscoveryDetails(
+            MountPaths: ["/home/user/Android/Sdk"],
+            EnvironmentVariables: new Dictionary<string, string> { ["ANDROID_SDK_ROOT"] = "/home/user/Android/Sdk" },
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Equal("/home/user/Android/Sdk", HostSdkDiscoveryService.ResolveMountableAndroidHome(sdkRootEnvFallback));
+
+        var cmdFallback = new HostSdkDiscoveryDetails(
+            MountPaths: ["/opt/android-sdk"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string> { ["sdkmanager"] = "/opt/android-sdk/cmdline-tools/latest/bin/sdkmanager" });
+        Assert.Equal("/opt/android-sdk", HostSdkDiscoveryService.ResolveMountableAndroidHome(cmdFallback));
+
+        var mountFallback = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/ssl/certs", "/opt/android-sdk"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Equal("/opt/android-sdk", HostSdkDiscoveryService.ResolveMountableAndroidHome(mountFallback));
+
+        var unmounted = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/ssl/certs"],
+            EnvironmentVariables: new Dictionary<string, string> { ["ANDROID_HOME"] = "/opt/android-sdk" },
+            CommandPaths: new Dictionary<string, string> { ["adb"] = "/opt/android-sdk/platform-tools/adb" });
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableAndroidHome(unmounted));
+    }
+
+    [Fact]
+    public void ResolveMountableJavaHome_IgnoresEtcConfigDirsAndBareJvmRoot()
+    {
+        var configDirOnly = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/ssl/certs", "/etc/java-21-openjdk", "/usr/lib/jvm"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableJavaHome(configDirOnly));
+
+        var bareJvmEnvAndEtcEnv = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/java-21-openjdk", "/usr/lib/jvm"],
+            EnvironmentVariables: new Dictionary<string, string> { ["JAVA_HOME"] = "/usr/lib/jvm" },
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableJavaHome(bareJvmEnvAndEtcEnv));
+
+        var etcJavaHomeEnv = new HostSdkDiscoveryDetails(
+            MountPaths: ["/etc/java-21-openjdk"],
+            EnvironmentVariables: new Dictionary<string, string> { ["JAVA_HOME"] = "/etc/java-21-openjdk" },
+            CommandPaths: new Dictionary<string, string>());
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableJavaHome(etcJavaHomeEnv));
+    }
+
+    [Fact]
+    public void ParseDiscoveryOutput_SymlinkedJavaAndAndroidBinaries_ResolvesCanonicalHomesWithoutChangingCommandPaths()
+    {
+        const string probeOutput = """
+            ---CMD---
+            java=/usr/bin/java=/opt/temurin-21/bin/java
+            javac=/usr/bin/javac=/opt/temurin-21/bin/javac
+            adb=/usr/bin/adb=/opt/custom-android/platform-tools/adb
+            ---DIR---
+            /opt/temurin-21
+            /opt/custom-android
+            /etc/java-21-openjdk
+            """;
+
+        var details = HostSdkDiscoveryService.ParseDiscoveryOutput(probeOutput);
+
+        Assert.Equal("/usr/bin/java", details.CommandPaths["java"]);
+        Assert.Equal("/usr/bin/javac", details.CommandPaths["javac"]);
+        Assert.Equal("/usr/bin/adb", details.CommandPaths["adb"]);
+        Assert.NotNull(details.ResolvedCommandPaths);
+        Assert.Equal("/opt/temurin-21/bin/java", details.ResolvedCommandPaths["java"]);
+        Assert.Equal("/opt/temurin-21/bin/javac", details.ResolvedCommandPaths["javac"]);
+        Assert.Equal("/opt/custom-android/platform-tools/adb", details.ResolvedCommandPaths["adb"]);
+
+        Assert.Equal("/opt/temurin-21", HostSdkDiscoveryService.ResolveMountableJavaHome(details));
+        Assert.Equal("/opt/custom-android", HostSdkDiscoveryService.ResolveMountableAndroidHome(details));
+    }
+
+    [Fact]
+    public void ResolveMountableJavaHome_PrefersJavacOverJreJavaBinary()
+    {
+        const string jdk8ProbeOutput = """
+            ---CMD---
+            java=/usr/bin/java=/usr/lib/jvm/java-8-openjdk-amd64/jre/bin/java
+            javac=/usr/bin/javac=/usr/lib/jvm/java-8-openjdk-amd64/bin/javac
+            ---DIR---
+            /usr/lib/jvm
+            /etc/java-8-openjdk
+            """;
+
+        var details = HostSdkDiscoveryService.ParseDiscoveryOutput(jdk8ProbeOutput);
+
+        Assert.Equal("/usr/lib/jvm/java-8-openjdk-amd64", HostSdkDiscoveryService.ResolveMountableJavaHome(details));
+    }
+
+    [Fact]
+    public void DeriveSdkRootFromBinary_AndResolveMountableAndroidHome_HandleVersionedAndLegacyCmdlineToolsAndIgnoreWrappers()
+    {
+        Assert.Equal(
+            "/opt/android-sdk",
+            HostSdkDiscoveryService.DeriveSdkRootFromBinary("sdkmanager", "/opt/android-sdk/cmdline-tools/11.0/bin/sdkmanager"));
+        Assert.Equal(
+            "/opt/android-sdk",
+            HostSdkDiscoveryService.DeriveSdkRootFromBinary("sdkmanager", "/opt/android-sdk/tools/bin/sdkmanager"));
+
+        var versionedCmdlineTools = new HostSdkDiscoveryDetails(
+            MountPaths: ["/opt/android-sdk"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string> { ["sdkmanager"] = "/usr/local/bin/sdkmanager" },
+            ResolvedCommandPaths: new Dictionary<string, string> { ["sdkmanager"] = "/opt/android-sdk/cmdline-tools/11.0/bin/sdkmanager" });
+        Assert.Equal("/opt/android-sdk", HostSdkDiscoveryService.ResolveMountableAndroidHome(versionedCmdlineTools));
+
+        var wrapperOnly = new HostSdkDiscoveryDetails(
+            MountPaths: ["/home/user", "/home/user/.local"],
+            EnvironmentVariables: new Dictionary<string, string>(),
+            CommandPaths: new Dictionary<string, string>
+            {
+                ["adb"] = "/home/user/.local/bin/adb",
+                ["sdkmanager"] = "/home/user/bin/sdkmanager"
+            });
+        Assert.Null(HostSdkDiscoveryService.ResolveMountableAndroidHome(wrapperOnly));
+    }
 }

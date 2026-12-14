@@ -344,6 +344,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             MountHostSdks = true,
             MountHostDotnetTools = scope.MountHostDotnetTools,
             SdkMountPaths = sdkMountPaths?.ToList() ?? new List<string>(),
+            JavaHomePath = HostSdkDiscoveryService.ResolveMountableJavaHome(sdkDetails),
+            AndroidHomePath = HostSdkDiscoveryService.ResolveMountableAndroidHome(sdkDetails),
             AdditionalVolumeMounts = additionalMounts,
             ExtraPathDirectories = extraPathDirectories,
             AutoStartContainer = true,

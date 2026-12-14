@@ -6,10 +6,12 @@ namespace NightCodeForge.Core.Interfaces;
 /// <param name="MountPaths">Deduplicated list of host directories suitable for read-only volume mounting.</param>
 /// <param name="EnvironmentVariables">Map of discovered SDK environment variables (e.g. ANDROID_HOME, JAVA_HOME).</param>
 /// <param name="CommandPaths">Map of discovered tool command paths (e.g. dotnet, node, java).</param>
+/// <param name="ResolvedCommandPaths">Optional map of resolved canonical binary paths (via readlink/realpath) for discovered commands.</param>
 public record HostSdkDiscoveryDetails(
     IReadOnlyList<string> MountPaths,
     IReadOnlyDictionary<string, string> EnvironmentVariables,
-    IReadOnlyDictionary<string, string> CommandPaths);
+    IReadOnlyDictionary<string, string> CommandPaths,
+    IReadOnlyDictionary<string, string>? ResolvedCommandPaths = null);
 
 /// <summary>
 /// Service responsible for discovering and caching SDK and toolchain directories on the host system (WSL2 or Bare Unix).

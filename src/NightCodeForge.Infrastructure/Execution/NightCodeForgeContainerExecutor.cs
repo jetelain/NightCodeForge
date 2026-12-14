@@ -44,6 +44,9 @@ public class ContainerExecutorOptions
     public const string CustomImageFallbackLocale = "C.UTF-8";
     public const string CargoHomeEnvVarName = "CARGO_HOME";
     public const string RustupHomeEnvVarName = "RUSTUP_HOME";
+    public const string JavaHomeEnvVarName = "JAVA_HOME";
+    public const string AndroidHomeEnvVarName = "ANDROID_HOME";
+    public const string AndroidSdkRootEnvVarName = "ANDROID_SDK_ROOT";
     public const string ContainerCargoCachePath = "/cache/cargo";
     public const string DefaultCargoCachePath = "~/.cache/ncf-cargo";
     public const string DotNetRollForwardEnvVar = "DOTNET_ROLL_FORWARD";
@@ -243,6 +246,8 @@ ENV CARGO_HOME=/cache/cargo
     };
 
     public IList<string> SdkMountPaths { get; set; } = new List<string>(DefaultSdkMountPaths);
+    public string? JavaHomePath { get; set; }
+    public string? AndroidHomePath { get; set; }
     public IList<ContainerVolumeMount> AdditionalVolumeMounts { get; set; } = new List<ContainerVolumeMount>();
     public IList<string> ExtraPathDirectories { get; set; } = new List<string>();
     public bool ExpandTildeInMounts { get; set; } = false;

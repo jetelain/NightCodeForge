@@ -17,6 +17,7 @@ namespace NightCodeForge.Infrastructure.Execution;
 public class HostSdkDiscoveryService : IHostSdkDiscoveryService
 {
     public const int DefaultDiscoveryTimeoutSeconds = 30;
+    private const string DefaultJvmRootPath = "/usr/lib/jvm";
 
     internal const string ProbeScript =
 @"[ -f /etc/profile ] && . /etc/profile 2>/dev/null
@@ -68,6 +69,10 @@ for d in /usr/share/dotnet /usr/lib/dotnet /usr/lib/jvm /opt/android-sdk /etc/ss
   if [ -d ""$d"" ]; then
     if [ ""$d"" = ""/usr/share/dotnet"" ] || [ ""$d"" = ""/usr/lib/dotnet"" ]; then
       ([ -f ""$d/dotnet"" ] || [ -d ""$d/shared"" ]) && echo ""$d""
+    elif [ ""$d"" = ""/usr/lib/jvm"" ]; then
+      [ -n ""$(ls -A ""$d"" 2>/dev/null)"" ] && echo ""$d""
+    elif [ ""$d"" = ""/opt/android-sdk"" ] || [ ""$d"" = ""$HOME/Android/Sdk"" ] || [ ""$d"" = ""$HOME/android-sdk"" ]; then
+      ([ -d ""$d/platforms"" ] || [ -d ""$d/platform-tools"" ] || [ -d ""$d/cmdline-tools"" ] || [ -d ""$d/build-tools"" ]) && echo ""$d""
     else
       echo ""$d""
     fi
@@ -294,6 +299,7 @@ done";
         var mountPaths = new List<string>();
         var envVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var commands = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var resolvedCommands = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         if (string.IsNullOrWhiteSpace(output))
         {
@@ -354,6 +360,11 @@ done";
                             commands[cmdName] = cmdPath;
                         }
 
+                        if (!string.IsNullOrWhiteSpace(cmdReal))
+                        {
+                            resolvedCommands[cmdName] = cmdReal;
+                        }
+
                         var candidate = DeriveSdkRootFromBinary(cmdName, cmdReal);
                         if (!string.IsNullOrWhiteSpace(candidate) && IsValidMountPath(candidate))
                         {
@@ -377,7 +388,7 @@ done";
             distinctPaths = ContainerExecutorOptions.DefaultSdkMountPaths.ToList();
         }
 
-        return new HostSdkDiscoveryDetails(distinctPaths, envVars, commands);
+        return new HostSdkDiscoveryDetails(distinctPaths, envVars, commands, resolvedCommands);
     }
 
     public static string? DeriveSdkRootFromBinary(string cmdName, string realPath)
@@ -393,9 +404,23 @@ done";
             return null;
         }
 
-        if (dir.EndsWith("/cmdline-tools/latest/bin", StringComparison.OrdinalIgnoreCase))
+        var cmdlineToolsIdx = dir.IndexOf("/cmdline-tools/", StringComparison.OrdinalIgnoreCase);
+        if (cmdlineToolsIdx > 0 && dir.EndsWith("/bin", StringComparison.OrdinalIgnoreCase))
         {
-            var androidRoot = dir[..^"/cmdline-tools/latest/bin".Length];
+            var versionSegment = dir[(cmdlineToolsIdx + "/cmdline-tools/".Length)..^"/bin".Length];
+            if (!string.IsNullOrEmpty(versionSegment) && !versionSegment.Contains('/'))
+            {
+                var androidRoot = dir[..cmdlineToolsIdx];
+                return !string.IsNullOrWhiteSpace(androidRoot) && !IsExcludedDirectory(androidRoot)
+                    ? androidRoot
+                    : null;
+            }
+        }
+
+        if (string.Equals(cmdName, "sdkmanager", StringComparison.OrdinalIgnoreCase) &&
+            dir.EndsWith("/tools/bin", StringComparison.OrdinalIgnoreCase))
+        {
+            var androidRoot = dir[..^"/tools/bin".Length];
             return !string.IsNullOrWhiteSpace(androidRoot) && !IsExcludedDirectory(androidRoot)
                 ? androidRoot
                 : null;
@@ -441,17 +466,8 @@ done";
     /// </summary>
     public static IReadOnlyList<string> ResolveMountableRustToolchainBinDirectories(HostSdkDiscoveryDetails? details)
     {
-        if (details == null || details.CommandPaths.Count == 0 || details.MountPaths.Count == 0)
-        {
-            return Array.Empty<string>();
-        }
-
-        var mountablePrefixes = details.MountPaths
-            .Where(p => !string.IsNullOrWhiteSpace(p) && !IsExcludedDirectory(p))
-            .Select(NormalizePath)
-            .ToList();
-
-        if (mountablePrefixes.Count == 0)
+        var mountablePrefixes = GetMountablePrefixes(details);
+        if (details == null || details.CommandPaths.Count == 0 || mountablePrefixes.Count == 0)
         {
             return Array.Empty<string>();
         }
@@ -476,16 +492,198 @@ done";
                 continue;
             }
 
-            bool isMountable = mountablePrefixes.Any(prefix =>
-                normCmd.StartsWith(prefix + "/", StringComparison.Ordinal) ||
-                string.Equals(normCmd, prefix, StringComparison.Ordinal));
-            if (isMountable && seen.Add(binDir))
+            if (IsPathCoveredByMount(normCmd, mountablePrefixes) && seen.Add(binDir))
             {
                 binDirs.Add(binDir);
             }
         }
 
         return binDirs;
+    }
+
+    /// <summary>
+    /// Resolves a mountable host <c>JAVA_HOME</c> directory from discovered environment variables, commands, or JDK mount paths.
+    /// </summary>
+    public static string? ResolveMountableJavaHome(HostSdkDiscoveryDetails? details)
+    {
+        var mountablePrefixes = GetMountablePrefixes(details);
+        if (details == null || mountablePrefixes.Count == 0)
+        {
+            return null;
+        }
+
+        var resolved = ResolveMountableHomeFromKeysAndCommands(
+            details,
+            mountablePrefixes,
+            [ContainerExecutorOptions.JavaHomeEnvVarName],
+            ["javac", "java"],
+            IsValidJavaHomeCandidate);
+        if (resolved != null)
+        {
+            return resolved;
+        }
+
+        foreach (var prefix in mountablePrefixes)
+        {
+            if (IsValidJavaHomeCandidate(prefix) &&
+                (prefix.StartsWith(DefaultJvmRootPath + "/", StringComparison.OrdinalIgnoreCase) ||
+                 prefix.Contains("/jdk", StringComparison.OrdinalIgnoreCase) ||
+                 prefix.Contains("openjdk", StringComparison.OrdinalIgnoreCase)))
+            {
+                return prefix;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves a mountable host Android SDK root directory (<c>ANDROID_HOME</c> / <c>ANDROID_SDK_ROOT</c>)
+    /// from discovered environment variables, commands, or Android SDK mount paths.
+    /// </summary>
+    public static string? ResolveMountableAndroidHome(HostSdkDiscoveryDetails? details)
+    {
+        var mountablePrefixes = GetMountablePrefixes(details);
+        if (details == null || mountablePrefixes.Count == 0)
+        {
+            return null;
+        }
+
+        var resolved = ResolveMountableHomeFromKeysAndCommands(
+            details,
+            mountablePrefixes,
+            [ContainerExecutorOptions.AndroidHomeEnvVarName, ContainerExecutorOptions.AndroidSdkRootEnvVarName],
+            ["adb", "sdkmanager"],
+            candidate => !IsNonSdkConfigOrSystemAssetPath(candidate),
+            IsAndroidSdkCommandBinary);
+        if (resolved != null)
+        {
+            return resolved;
+        }
+
+        foreach (var prefix in mountablePrefixes)
+        {
+            if (!IsNonSdkConfigOrSystemAssetPath(prefix) &&
+                (prefix.EndsWith("/android-sdk", StringComparison.OrdinalIgnoreCase) ||
+                 prefix.EndsWith("/Android/Sdk", StringComparison.OrdinalIgnoreCase)))
+            {
+                return prefix;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsValidJavaHomeCandidate(string normalizedPath) =>
+        !normalizedPath.Equals(DefaultJvmRootPath, StringComparison.OrdinalIgnoreCase) &&
+        !IsNonSdkConfigOrSystemAssetPath(normalizedPath);
+
+    private static bool IsNonSdkConfigOrSystemAssetPath(string normalizedPath) =>
+        normalizedPath.Equals("/etc", StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.StartsWith("/etc/", StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.Equals("/usr/share/fonts", StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.StartsWith("/usr/share/fonts/", StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.Equals("/usr/share/doc", StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.StartsWith("/usr/share/doc/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAndroidSdkCommandBinary(string cmdName, string normalizedCmdPath)
+    {
+        if (string.Equals(cmdName, "adb", StringComparison.OrdinalIgnoreCase))
+        {
+            return normalizedCmdPath.EndsWith("/platform-tools/adb", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.Equals(cmdName, "sdkmanager", StringComparison.OrdinalIgnoreCase))
+        {
+            return normalizedCmdPath.EndsWith("/bin/sdkmanager", StringComparison.OrdinalIgnoreCase) &&
+                   (normalizedCmdPath.Contains("/cmdline-tools/", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedCmdPath.EndsWith("/tools/bin/sdkmanager", StringComparison.OrdinalIgnoreCase));
+        }
+
+        return true;
+    }
+
+    private static List<string> GetMountablePrefixes(HostSdkDiscoveryDetails? details)
+    {
+        if (details == null || details.MountPaths.Count == 0)
+        {
+            return [];
+        }
+
+        return details.MountPaths
+            .Where(p => !string.IsNullOrWhiteSpace(p) && !IsExcludedDirectory(p))
+            .Select(NormalizePath)
+            .ToList();
+    }
+
+    private static bool IsPathCoveredByMount(string normalizedPath, IReadOnlyList<string> mountablePrefixes) =>
+        mountablePrefixes.Any(prefix =>
+            string.Equals(normalizedPath, prefix, StringComparison.Ordinal) ||
+            normalizedPath.StartsWith(prefix + "/", StringComparison.Ordinal));
+
+    private static string? ResolveMountableHomeFromKeysAndCommands(
+        HostSdkDiscoveryDetails details,
+        IReadOnlyList<string> mountablePrefixes,
+        string[] envKeys,
+        string[] commandNames,
+        Func<string, bool>? isValidCandidate = null,
+        Func<string, string, bool>? isAllowedCommandBinary = null)
+    {
+        foreach (var envKey in envKeys)
+        {
+            if (details.EnvironmentVariables.TryGetValue(envKey, out var envValue) && IsValidMountPath(envValue))
+            {
+                var normEnv = NormalizePath(envValue);
+                if ((isValidCandidate == null || isValidCandidate(normEnv)) &&
+                    IsPathCoveredByMount(normEnv, mountablePrefixes))
+                {
+                    return normEnv;
+                }
+            }
+        }
+
+        foreach (var cmdName in commandNames)
+        {
+            foreach (var candidatePath in EnumerateCommandPaths(details, cmdName))
+            {
+                var normCmdPath = NormalizePath(candidatePath);
+                if (isAllowedCommandBinary != null && !isAllowedCommandBinary(cmdName, normCmdPath))
+                {
+                    continue;
+                }
+
+                var derived = DeriveSdkRootFromBinary(cmdName, normCmdPath);
+                if (!string.IsNullOrWhiteSpace(derived) && IsValidMountPath(derived))
+                {
+                    var normDerived = NormalizePath(derived);
+                    if ((isValidCandidate == null || isValidCandidate(normDerived)) &&
+                        IsPathCoveredByMount(normDerived, mountablePrefixes))
+                    {
+                        return normDerived;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> EnumerateCommandPaths(HostSdkDiscoveryDetails details, string cmdName)
+    {
+        string? primaryPath = null;
+        if (details.CommandPaths.TryGetValue(cmdName, out var cmdPath) && !string.IsNullOrWhiteSpace(cmdPath))
+        {
+            primaryPath = cmdPath;
+            yield return cmdPath;
+        }
+
+        if (details.ResolvedCommandPaths != null &&
+            details.ResolvedCommandPaths.TryGetValue(cmdName, out var realPath) &&
+            !string.IsNullOrWhiteSpace(realPath) &&
+            !string.Equals(realPath, primaryPath, StringComparison.Ordinal))
+        {
+            yield return realPath;
+        }
     }
 
     private static string? GetDirectory(string path)
@@ -588,7 +786,7 @@ done";
         var distinct = FilterAndDeduplicate(currentMounts);
         if (distinct.Count != details.MountPaths.Count || !distinct.SequenceEqual(details.MountPaths))
         {
-            return new HostSdkDiscoveryDetails(distinct, details.EnvironmentVariables, details.CommandPaths);
+            return new HostSdkDiscoveryDetails(distinct, details.EnvironmentVariables, details.CommandPaths, details.ResolvedCommandPaths);
         }
 
         return details;
@@ -598,6 +796,7 @@ done";
     {
         return new HostSdkDiscoveryDetails(
             ContainerExecutorOptions.DefaultSdkMountPaths,
+            new Dictionary<string, string>(),
             new Dictionary<string, string>(),
             new Dictionary<string, string>());
     }

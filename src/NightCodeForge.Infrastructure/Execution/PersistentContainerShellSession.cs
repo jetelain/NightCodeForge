@@ -219,11 +219,12 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         {
             await _stdin.WriteLineAsync("if [ -d \"$HOME/.cargo/bin\" ]; then case \":$PATH:\" in *\":$HOME/.cargo/bin:\"*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac; fi");
         }
-        var rustupHome = ContainerMountAndDriftBuilder.ResolveRustupHomePath(_options);
-        if (!string.IsNullOrWhiteSpace(rustupHome) &&
-            (environmentVariables == null || !environmentVariables.ContainsKey(ContainerExecutorOptions.RustupHomeEnvVarName)))
+        foreach (var (sdkEnvName, sdkEnvValue) in ContainerMountAndDriftBuilder.ResolveHostSdkEnvironmentVariables(_options))
         {
-            await _stdin.WriteLineAsync($"export {ContainerExecutorOptions.RustupHomeEnvVarName}={ShellQuoting.QuotePosix(rustupHome)}");
+            if (environmentVariables == null || !environmentVariables.ContainsKey(sdkEnvName))
+            {
+                await _stdin.WriteLineAsync($"export {sdkEnvName}={ShellQuoting.QuotePosix(sdkEnvValue)}");
+            }
         }
         await _stdin.WriteLineAsync($"mkdir -p \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" 2>/dev/null || true");
         await _stdin.WriteLineAsync($"if [ -d \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ] && [ -w \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ]; then export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\"; else export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{FallbackHomePathExpression}/{ContainerExecutorOptions.VsTestArtifactsSubDirectoryName}\"; mkdir -p \"${ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}\" 2>/dev/null || true; fi");
