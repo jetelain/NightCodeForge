@@ -77,7 +77,8 @@ public sealed class HandoffGitWorkspaceEngineWslStagingTests : IDisposable
         Assert.EndsWith(".bundle", localhostHost, StringComparison.Ordinal);
         Assert.StartsWith("/tmp/ncf-handoff-", localhostArg, StringComparison.Ordinal);
         Assert.EndsWith(".bundle", localhostArg, StringComparison.Ordinal);
-        Assert.Equal(Path.GetFileName(localhostHost), localhostArg["/tmp/".Length..]);
+        var localhostFileName = localhostHost[(localhostHost.LastIndexOf('\\') + 1)..];
+        Assert.Equal(localhostFileName, localhostArg["/tmp/".Length..]);
 
         var (legacyHost, legacyArg) = engine.ResolveWslStagingPaths(
             @"\\wsl$\Debian\home\dev\repo",
@@ -104,6 +105,7 @@ public sealed class HandoffGitWorkspaceEngineWslStagingTests : IDisposable
         var stagedHostPath = Path.Combine(stagingDir, "ncf-handoff-input.bundle");
         const string expectedGitArg = "/tmp/ncf-handoff-input.bundle";
         engine.WslStagingPathFactoryOverride = (_, _) => (stagedHostPath, expectedGitArg);
+        engine.ShouldStageInWslOverride = (repo, _) => WslPathConverter.IsWslPath(repo);
 
         var sourceBundlePath = Path.Combine(_tempRoot, "clone.bundle");
         var payload = new byte[] { 1, 2, 3, 4, 5, 42, 99 };
@@ -136,6 +138,7 @@ public sealed class HandoffGitWorkspaceEngineWslStagingTests : IDisposable
 
         var stagedHostPath = Path.Combine(_tempRoot, "wsl-tmp", "ncf-handoff-fail.bundle");
         engine.WslStagingPathFactoryOverride = (_, _) => (stagedHostPath, "/tmp/ncf-handoff-fail.bundle");
+        engine.ShouldStageInWslOverride = (repo, _) => WslPathConverter.IsWslPath(repo);
 
         var sourceBundlePath = Path.Combine(_tempRoot, "clone.bundle");
         await File.WriteAllTextAsync(sourceBundlePath, "bundle-content");
@@ -165,6 +168,7 @@ public sealed class HandoffGitWorkspaceEngineWslStagingTests : IDisposable
         var stagedHostPath = Path.Combine(_tempRoot, "wsl-tmp", "ncf-handoff-export.bundle");
         const string expectedGitArg = "/tmp/ncf-handoff-export.bundle";
         engine.WslStagingPathFactoryOverride = (_, _) => (stagedHostPath, expectedGitArg);
+        engine.ShouldStageInWslOverride = (repo, _) => WslPathConverter.IsWslPath(repo);
 
         var windowsOutputBundle = Path.Combine(_tempRoot, "staging", "clone.bundle");
         var expectedBundleBytes = new byte[] { 0x23, 0x20, 0x76, 0x32, 0x20, 0x67, 0x69, 0x74 };

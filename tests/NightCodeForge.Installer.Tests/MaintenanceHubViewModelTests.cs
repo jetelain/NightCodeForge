@@ -434,19 +434,24 @@ public sealed class MaintenanceHubViewModelTests
     [Fact]
     public async Task MaintenanceHub_TogglingIncludeOllamaRouterAfterRefresh_AvoidsMisleadingMissingOrUnknownSummaries()
     {
+        var installDir = OperatingSystem.IsWindows() ? @"C:\NCF" : "/opt/ncf";
+        var bundleDir = OperatingSystem.IsWindows() ? @"D:\bundle" : "/opt/bundle";
+        var webExe = Path.Combine(installDir, "NightCodeForge.Web.exe");
+        var bundleZip = Path.Combine(bundleDir, "ncf.zip");
+
         var discoveryWithoutRouter = new InstallationDiscoveryResult(
-            new InstalledComponentInfo(true, @"C:\NCF", "1.0.0", false, true, true, true, @"C:\NCF\NightCodeForge.Web.exe"),
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, webExe),
             new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
             InstallSourceMode.AirGappedBundle,
-            @"D:\bundle",
+            bundleDir,
             ["NightCodeForge-Web-win-x64.zip"]);
 
         var upgradeService = new Mock<IAllComponentUpgradeService>();
-        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), @"C:\NCF", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), installDir, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((InstallSourceOptions src, string? _, bool includeRouter, CancellationToken _) => new UpgradeAvailabilityResult(
                 discoveryWithoutRouter,
                 src,
-                new ComponentReleaseAsset("NightCodeForge-Web", "2.0.0", @"D:\bundle\ncf.zip", null, 100, true),
+                new ComponentReleaseAsset("NightCodeForge-Web", "2.0.0", bundleZip, null, 100, true),
                 OllamaRouterRelease: null,
                 IsNightCodeForgeUpdateAvailable: src.Mode == InstallSourceMode.Online,
                 IsOllamaRouterUpdateAvailable: false,
@@ -454,17 +459,18 @@ public sealed class MaintenanceHubViewModelTests
                 ResolutionWarning: null));
 
         var hostControl = new Mock<IHostAppControlService>();
-        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
-        hostControl.Setup(h => h.ScanBundleDirectoryAssets(@"D:\bundle")).Returns(["NightCodeForge-Web-win-x64.zip"]);
+        hostControl.Setup(h => h.GetConfiguredWebUrl(installDir)).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.ScanBundleDirectoryAssets(bundleDir)).Returns(["NightCodeForge-Web-win-x64.zip"]);
 
         using var container = InstallerTestFactory.CreateContainer(
             installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discoveryWithoutRouter),
             upgradeService: upgradeService.Object,
             hostAppControl: hostControl.Object);
 
-        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", @"C:\NCF"]);
+        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", installDir]);
         var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
         var hub = mainVm.MaintenanceHub;
+        Assert.Equal(InstallerUiMode.MaintenanceHub, mainVm.CurrentMode);
 
         // Air-Gapped Bundle mode: initial refresh skips OllamaRouter (OllamaRouterRelease is null)
         await mainVm.InitializeAsync();
@@ -491,8 +497,11 @@ public sealed class MaintenanceHubViewModelTests
     [Fact]
     public async Task MaintenanceHub_UpgradeAllAsync_WhenOllamaRouterNotInstalledAndNotOptedIn_OmitsOllamaRouterFromStatusMessage()
     {
+        var installDir = OperatingSystem.IsWindows() ? @"C:\NCF" : "/opt/ncf";
+        var webExe = Path.Combine(installDir, "NightCodeForge.Web.exe");
+
         var discoveryWithoutRouter = new InstallationDiscoveryResult(
-            new InstalledComponentInfo(true, @"C:\NCF", "1.0.0", false, true, true, true, @"C:\NCF\NightCodeForge.Web.exe"),
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, webExe),
             new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
             InstallSourceMode.Online,
             null,
@@ -510,11 +519,11 @@ public sealed class MaintenanceHubViewModelTests
 
         var observedStatuses = new List<string>();
         var upgradeService = new Mock<IAllComponentUpgradeService>();
-        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), @"C:\NCF", false, It.IsAny<CancellationToken>()))
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), installDir, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(availability);
         upgradeService.Setup(u => u.UpgradeAllAsync(
                 It.IsAny<InstallSourceOptions>(),
-                @"C:\NCF",
+                installDir,
                 InstallerConstants.DefaultWslDistro,
                 false,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
@@ -528,16 +537,17 @@ public sealed class MaintenanceHubViewModelTests
                 "Stopped early"));
 
         var hostControl = new Mock<IHostAppControlService>();
-        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.GetConfiguredWebUrl(installDir)).Returns("http://localhost:5270");
 
         using var container = InstallerTestFactory.CreateContainer(
             installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discoveryWithoutRouter),
             upgradeService: upgradeService.Object,
             hostAppControl: hostControl.Object);
 
-        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", @"C:\NCF"]);
+        var plan = InstallerTestFactory.CreateStartupPlan(discoveryWithoutRouter, ["--install-dir", installDir]);
         var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
         var hub = mainVm.MaintenanceHub;
+        Assert.Equal(InstallerUiMode.MaintenanceHub, mainVm.CurrentMode);
         hub.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(MaintenanceHubViewModel.StatusMessage))
@@ -551,5 +561,13 @@ public sealed class MaintenanceHubViewModelTests
 
         Assert.Contains(observedStatuses, s => s.Contains("Upgrading NightCodeForge and companion NuGet tools", StringComparison.Ordinal));
         Assert.DoesNotContain(observedStatuses, s => s.Contains("Upgrading NightCodeForge, OllamaRouter", StringComparison.Ordinal));
+        upgradeService.Verify(u => u.UpgradeAllAsync(
+            It.IsAny<InstallSourceOptions>(),
+            installDir,
+            InstallerConstants.DefaultWslDistro,
+            false,
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            false,
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

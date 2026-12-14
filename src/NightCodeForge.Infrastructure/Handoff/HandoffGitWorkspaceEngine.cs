@@ -33,6 +33,8 @@ public sealed class HandoffGitWorkspaceEngine
 
     internal Func<string, string, (string HostStagingPath, string GitCliArgPath)>? WslStagingPathFactoryOverride { get; set; }
 
+    internal Func<string, string, bool>? ShouldStageInWslOverride { get; set; }
+
     public HandoffGitWorkspaceEngine(
         IGitCliRunner gitCliRunner,
         IWorkspacePathResolver pathResolver,
@@ -1309,9 +1311,11 @@ public sealed class HandoffGitWorkspaceEngine
     }
 
     internal bool ShouldStageInWsl(string repoPath, string hostFilePath) =>
-        (IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) &&
-        WslPathConverter.IsWslPath(repoPath) &&
-        !WslPathConverter.IsWslPath(hostFilePath);
+        ShouldStageInWslOverride is not null
+            ? ShouldStageInWslOverride(repoPath, hostFilePath)
+            : (IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) &&
+              WslPathConverter.IsWslPath(repoPath) &&
+              !WslPathConverter.IsWslPath(hostFilePath);
 
     internal (string HostStagingPath, string GitCliArgPath) ResolveWslStagingPaths(string repoPath, string hostFilePath)
     {
