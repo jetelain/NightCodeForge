@@ -30,6 +30,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}-")]
     private static partial Regex DatePrefixRegex();
 
+    private const int MaxCommonMarkIndentSpaces = 3;
+    private const int MinCodeFenceLength = 3;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     public static bool IsArchivedStatus(TaskOverallStatus status) =>
@@ -149,12 +151,13 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
         var bodySb = new StringBuilder();
         bodySb.Append($"# {task.Title}\n\n");
-        bodySb.Append("## 📋 Requirements & Description\n");
+        bodySb.Append($"{TaskSyncConstants.RequirementsSectionHeading}\n");
         bodySb.Append(task.Description).Append('\n');
 
         if (task.Questions != null && task.Questions.Count > 0)
         {
-            bodySb.Append("\n## ❓ Human Clarifications (Q&A)\n");
+            bodySb.Append($"\n{TaskSyncConstants.HumanClarificationsStartMarker}\n");
+            bodySb.Append($"{TaskSyncConstants.HumanClarificationsSectionHeading}\n");
             int qIndex = 1;
             foreach (var q in task.Questions)
             {
@@ -162,6 +165,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 bodySb.Append($"**Prompt:** {q.Prompt}\n");
                 bodySb.Append($"**Answer:** {q.Answer ?? "_Awaiting response_"}\n\n");
             }
+            bodySb.Append($"{TaskSyncConstants.HumanClarificationsEndMarker}\n");
         }
 
         var bodyText = bodySb.ToString().Replace("\r\n", "\n");
@@ -2924,50 +2928,400 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
     {
         if (string.IsNullOrWhiteSpace(body)) return string.Empty;
 
-        var lines = body.Split('\n');
-        var descLines = new List<string>();
-        bool inRequirements = false;
+        var rawLines = NormalizeLineEndings(body)!.Split('\n');
+        int requirementsIndex = FindRequirementsHeadingIndex(rawLines);
 
-        foreach (var rawLine in lines)
+        int startIndex;
+        if (requirementsIndex >= 0)
         {
-            var line = rawLine.TrimEnd('\r');
-            if (line.StartsWith("## 📋 Requirements & Description", StringComparison.OrdinalIgnoreCase))
+            startIndex = requirementsIndex + 1;
+        }
+        else
+        {
+            int firstNonBlank = 0;
+            while (firstNonBlank < rawLines.Length && string.IsNullOrWhiteSpace(rawLines[firstNonBlank]))
             {
-                inRequirements = true;
+                firstNonBlank++;
+            }
+
+            startIndex = firstNonBlank < rawLines.Length && IsLevel1Heading(rawLines[firstNonBlank])
+                ? firstNonBlank + 1
+                : 0;
+        }
+
+        return StripHumanClarifications(rawLines, startIndex);
+    }
+
+    private static int FindRequirementsHeadingIndex(string[] lines)
+    {
+        int fenceCloseIndex = -1;
+        bool inClarifications = false;
+        int clarificationsEndMarkerIndex = -1;
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (TryConsumeClarificationsLine(
+                    lines,
+                    i,
+                    ref fenceCloseIndex,
+                    ref inClarifications,
+                    ref clarificationsEndMarkerIndex,
+                    out bool inFence,
+                    out _))
+            {
                 continue;
             }
-            if (inRequirements && line.StartsWith("## ❓ Human Clarifications", StringComparison.OrdinalIgnoreCase))
+
+            if (!inFence && IsRequirementsHeading(lines[i]))
             {
-                break;
-            }
-            if (inRequirements)
-            {
-                descLines.Add(line);
+                return i;
             }
         }
 
-        if (descLines.Count > 0)
+        return -1;
+    }
+
+    private static int FindMatchingEndMarkerIndex(string[] lines, int blockStartIndex, bool enteredViaStartMarker)
+    {
+        int fenceCloseIndex = -1;
+        if (enteredViaStartMarker)
         {
-            return string.Join("\n", descLines).Trim();
+            for (int j = blockStartIndex + 1; j < lines.Length; j++)
+            {
+                if (IsInsideClosedFence(lines, j, ref fenceCloseIndex))
+                {
+                    continue;
+                }
+
+                if (IsHumanClarificationsEndMarker(lines[j]))
+                {
+                    return j;
+                }
+
+                if (IsHumanClarificationsStartMarker(lines[j]))
+                {
+                    break;
+                }
+            }
+
+            // Fallback when an unclosed code fence inside the marked Q&A block masked its end marker.
+            for (int j = blockStartIndex + 1; j < lines.Length; j++)
+            {
+                if (IsHumanClarificationsEndMarker(lines[j]))
+                {
+                    return j;
+                }
+
+                if (IsHumanClarificationsStartMarker(lines[j]))
+                {
+                    return -1;
+                }
+            }
+
+            return -1;
         }
 
-        var qnaIndex = body.IndexOf("## ❓ Human Clarifications", StringComparison.OrdinalIgnoreCase);
-        var trimmedBody = qnaIndex >= 0 ? body.Substring(0, qnaIndex).Trim() : body.Trim();
-
-        if (trimmedBody.StartsWith("# "))
+        for (int j = blockStartIndex + 1; j < lines.Length; j++)
         {
-            var newlineIdx = trimmedBody.IndexOf('\n');
-            if (newlineIdx >= 0)
+            if (IsInsideClosedFence(lines, j, ref fenceCloseIndex))
             {
-                trimmedBody = trimmedBody.Substring(newlineIdx + 1).Trim();
+                continue;
             }
-            else
+
+            if (IsHumanClarificationsEndMarker(lines[j]))
             {
-                trimmedBody = string.Empty;
+                return j;
+            }
+
+            if (IsHumanClarificationsStartMarker(lines[j]) ||
+                (IsLevel1Or2Heading(lines[j]) && !IsHumanClarificationsHeading(lines[j])))
+            {
+                return -1;
             }
         }
 
-        return trimmedBody;
+        return -1;
+    }
+
+    private static string StripHumanClarifications(string[] lines, int startIndex)
+    {
+        var descLines = new List<string>(Math.Max(0, lines.Length - startIndex));
+        int fenceCloseIndex = -1;
+        bool inClarifications = false;
+        int clarificationsEndMarkerIndex = -1;
+        bool pendingSectionSeparator = false;
+
+        for (int i = startIndex; i < lines.Length; i++)
+        {
+            if (TryConsumeClarificationsLine(
+                    lines,
+                    i,
+                    ref fenceCloseIndex,
+                    ref inClarifications,
+                    ref clarificationsEndMarkerIndex,
+                    out _,
+                    out bool exitedClarifications))
+            {
+                if (exitedClarifications)
+                {
+                    pendingSectionSeparator = true;
+                }
+                continue;
+            }
+
+            if (exitedClarifications)
+            {
+                pendingSectionSeparator = true;
+            }
+
+            AppendDescriptionLine(descLines, lines[i], ref pendingSectionSeparator);
+        }
+
+        return string.Join("\n", descLines).Trim();
+    }
+
+    private static bool TryConsumeClarificationsLine(
+        string[] lines,
+        int index,
+        ref int fenceCloseIndex,
+        ref bool inClarifications,
+        ref int clarificationsEndMarkerIndex,
+        out bool inFence,
+        out bool exitedClarifications)
+    {
+        inFence = false;
+        exitedClarifications = false;
+        var line = lines[index];
+
+        if (inClarifications)
+        {
+            if (clarificationsEndMarkerIndex >= 0)
+            {
+                if (index == clarificationsEndMarkerIndex)
+                {
+                    inClarifications = false;
+                    clarificationsEndMarkerIndex = -1;
+                    exitedClarifications = true;
+                }
+                return true;
+            }
+
+            if (IsInsideClosedFence(lines, index, ref fenceCloseIndex))
+            {
+                return true;
+            }
+
+            if (IsHumanClarificationsEndMarker(line))
+            {
+                inClarifications = false;
+                exitedClarifications = true;
+                return true;
+            }
+
+            if (IsLevel1Or2Heading(line) && !IsHumanClarificationsHeading(line))
+            {
+                inClarifications = false;
+                exitedClarifications = true;
+                return false;
+            }
+
+            return true;
+        }
+
+        if (IsInsideClosedFence(lines, index, ref fenceCloseIndex))
+        {
+            inFence = true;
+            return false;
+        }
+
+        bool isStartMarker = IsHumanClarificationsStartMarker(line);
+        if (isStartMarker || IsHumanClarificationsHeading(line))
+        {
+            inClarifications = true;
+            clarificationsEndMarkerIndex = FindMatchingEndMarkerIndex(lines, index, enteredViaStartMarker: isStartMarker);
+            return true;
+        }
+
+        return IsHumanClarificationsEndMarker(line);
+    }
+
+    private static bool IsInsideClosedFence(string[] lines, int index, ref int fenceCloseIndex)
+    {
+        if (fenceCloseIndex >= 0)
+        {
+            if (index == fenceCloseIndex)
+            {
+                fenceCloseIndex = -1;
+            }
+            return true;
+        }
+
+        if (TryParseFenceOpening(lines[index], out var openChar, out var openLen) &&
+            TryFindClosingFenceIndex(lines, index, openChar, openLen, out var closeIdx))
+        {
+            fenceCloseIndex = closeIdx;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void AppendDescriptionLine(List<string> descLines, string line, ref bool pendingSectionSeparator)
+    {
+        if (pendingSectionSeparator)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                return;
+            }
+
+            while (descLines.Count > 0 && string.IsNullOrWhiteSpace(descLines[^1]))
+            {
+                descLines.RemoveAt(descLines.Count - 1);
+            }
+
+            if (descLines.Count > 0)
+            {
+                descLines.Add(string.Empty);
+            }
+
+            pendingSectionSeparator = false;
+        }
+
+        descLines.Add(line);
+    }
+
+    private static bool TryParseFenceOpening(string line, out char fenceChar, out int fenceLength)
+    {
+        fenceChar = '\0';
+        fenceLength = 0;
+        int idx = SkipUpToThreeLeadingSpaces(line);
+        if (idx < 0 || idx >= line.Length)
+        {
+            return false;
+        }
+
+        char ch = line[idx];
+        if (ch != '`' && ch != '~')
+        {
+            return false;
+        }
+
+        int count = 0;
+        while (idx + count < line.Length && line[idx + count] == ch)
+        {
+            count++;
+        }
+
+        if (count < MinCodeFenceLength)
+        {
+            return false;
+        }
+
+        if (ch == '`' && line.AsSpan(idx + count).IndexOf('`') >= 0)
+        {
+            return false;
+        }
+
+        fenceChar = ch;
+        fenceLength = count;
+        return true;
+    }
+
+    private static bool TryFindClosingFenceIndex(string[] lines, int openIndex, char fenceChar, int fenceLength, out int closeIndex)
+    {
+        for (int j = openIndex + 1; j < lines.Length; j++)
+        {
+            if (IsFenceClosing(lines[j], fenceChar, fenceLength))
+            {
+                closeIndex = j;
+                return true;
+            }
+        }
+
+        closeIndex = -1;
+        return false;
+    }
+
+    private static bool IsFenceClosing(string line, char fenceChar, int minFenceLength)
+    {
+        int idx = SkipUpToThreeLeadingSpaces(line);
+        if (idx < 0 || idx >= line.Length || line[idx] != fenceChar)
+        {
+            return false;
+        }
+
+        int count = 0;
+        while (idx + count < line.Length && line[idx + count] == fenceChar)
+        {
+            count++;
+        }
+
+        if (count < minFenceLength)
+        {
+            return false;
+        }
+
+        return line.AsSpan(idx + count).IsWhiteSpace();
+    }
+
+    private static int SkipUpToThreeLeadingSpaces(string line)
+    {
+        int spaces = 0;
+        while (spaces < line.Length && line[spaces] == ' ')
+        {
+            spaces++;
+            if (spaces > MaxCommonMarkIndentSpaces)
+            {
+                return -1;
+            }
+        }
+        return spaces;
+    }
+
+    private static bool IsHumanClarificationsStartMarker(string line) =>
+        line.Trim().Equals(TaskSyncConstants.HumanClarificationsStartMarker, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsHumanClarificationsEndMarker(string line) =>
+        line.Trim().Equals(TaskSyncConstants.HumanClarificationsEndMarker, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRequirementsHeading(string line)
+    {
+        int idx = SkipUpToThreeLeadingSpaces(line);
+        return idx >= 0 && line.AsSpan(idx).StartsWith(TaskSyncConstants.RequirementsSectionHeading, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsHumanClarificationsHeading(string line)
+    {
+        int idx = SkipUpToThreeLeadingSpaces(line);
+        return idx >= 0 && line.AsSpan(idx).StartsWith(TaskSyncConstants.HumanClarificationsHeadingPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsLevel1Heading(string line)
+    {
+        int idx = SkipUpToThreeLeadingSpaces(line);
+        if (idx < 0)
+        {
+            return false;
+        }
+
+        var span = line.AsSpan(idx);
+        return span.StartsWith("# ", StringComparison.Ordinal) || span.StartsWith("#\t", StringComparison.Ordinal);
+    }
+
+    private static bool IsLevel1Or2Heading(string line)
+    {
+        int idx = SkipUpToThreeLeadingSpaces(line);
+        if (idx < 0)
+        {
+            return false;
+        }
+
+        var span = line.AsSpan(idx);
+        return span.StartsWith("# ", StringComparison.Ordinal) ||
+               span.StartsWith("#\t", StringComparison.Ordinal) ||
+               span.StartsWith("## ", StringComparison.Ordinal) ||
+               span.StartsWith("##\t", StringComparison.Ordinal);
     }
 
 

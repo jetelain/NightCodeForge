@@ -322,6 +322,394 @@ Support Stripe and PayPal with unified interface.
     }
 
     [Fact]
+    public async Task ParseMarkdown_ExtractDescriptionFromBody_PreservesSectionsAppendedAfterUnmarkedHumanClarifications()
+    {
+        var repo = new InMemoryTaskRepository();
+        var sync = CreateSyncService(repo);
+
+        var originalTask = new ForgeTask
+        {
+            Id = 244,
+            WorkspaceId = 1,
+            Title = "GUI + copilot integration for edit verb",
+            Description = "## Summary\nExpose targeted image editing in the app.",
+            Status = TaskOverallStatus.Open,
+            Version = 3
+        };
+        await repo.CreateAsync(originalTask);
+
+        var markdownWithReviewAfterUnmarkedQna = @"---
+id: 244
+title: GUI + copilot integration for edit verb
+status: Open
+version: 3
+---
+
+# GUI + copilot integration for edit verb
+
+## 📋 Requirements & Description
+## Summary
+Expose targeted image editing in the app.
+
+## ❓ Human Clarifications (Q&A)
+### Question 1 (Asked during Stage: task-review on 2026-12-13 23:21:53)
+**Prompt:** How should the new tool be named?
+**Answer:** Canonical name `edit_image`
+
+### Question 2 (Asked during Stage: task-review on 2026-12-13 23:21:53)
+**Prompt:** Which hosts opt in?
+**Answer:** All candidate-picker hosts except HierarchyPane
+
+## ✅ Task Review — Approved Architecture & Implementation Plan (2026-12-13)
+
+### Review verdict
+Approved after codebase inspection.
+
+#### A. Shared edit service
+Create `ImageEditService`.
+";
+
+        await sync.ProcessFileContentAsync("task-244.md", markdownWithReviewAfterUnmarkedQna, 1);
+
+        var updated = await repo.GetByIdAsync(244);
+        Assert.NotNull(updated);
+        Assert.True(updated.Version > 3, $"Expected Version > 3 after detecting post-Q&A section, got {updated.Version}.");
+        Assert.Contains("## Summary", updated.Description);
+        Assert.Contains("Expose targeted image editing in the app.", updated.Description);
+        Assert.Contains("## ✅ Task Review — Approved Architecture & Implementation Plan (2026-12-13)", updated.Description);
+        Assert.Contains("### Review verdict", updated.Description);
+        Assert.Contains("#### A. Shared edit service", updated.Description);
+        Assert.DoesNotContain("Human Clarifications", updated.Description);
+        Assert.DoesNotContain("How should the new tool be named?", updated.Description);
+        Assert.DoesNotContain("Which hosts opt in?", updated.Description);
+    }
+
+    [Fact]
+    public async Task GenerateMarkdown_WithQuestions_RoundTripsAppendedContentAfterEndMarkerWithoutDuplicatingQna()
+    {
+        var repo = new InMemoryTaskRepository();
+        var sync = CreateSyncService(repo);
+
+        var task = new ForgeTask
+        {
+            Id = 245,
+            WorkspaceId = 1,
+            Title = "Round-trip Q&A markers",
+            Description = "## Summary\nOriginal requirement.",
+            Status = TaskOverallStatus.Open,
+            Version = 1
+        };
+        task.Questions.Add(new Question
+        {
+            Id = 1,
+            StageId = "task-review",
+            Prompt = "Keep markers?",
+            Answer = "Yes.",
+            AskedAt = new DateTime(2026, 12, 13, 23, 21, 53, DateTimeKind.Utc)
+        });
+        await repo.CreateAsync(task);
+
+        var generated = sync.GenerateMarkdown(task);
+        Assert.Contains(TaskSyncConstants.HumanClarificationsStartMarker, generated);
+        Assert.Contains(TaskSyncConstants.HumanClarificationsEndMarker, generated);
+
+        var (initialFm, initialBody) = sync.ParseMarkdown(generated);
+        var initialExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(initialBody);
+        Assert.Equal(task.Description.Trim(), initialExtracted);
+        Assert.Equal(initialFm.ContentHash, TaskMarkdownSyncService.ComputeTaskContentHash(initialFm, initialExtracted));
+
+        var editedMarkdown = generated.TrimEnd() + "\n\nPlain text note after Q&A.\n\n### Notes\nExtra details.\n\n## Architecture\nNew architecture plan.\n";
+        await sync.ProcessFileContentAsync("task-245.md", editedMarkdown, 1);
+
+        var updated = await repo.GetByIdAsync(245);
+        Assert.NotNull(updated);
+        Assert.True(updated.Version > 1);
+        Assert.Contains("## Summary", updated.Description);
+        Assert.Contains("Original requirement.", updated.Description);
+        Assert.Contains("Plain text note after Q&A.", updated.Description);
+        Assert.Contains("### Notes", updated.Description);
+        Assert.Contains("Extra details.", updated.Description);
+        Assert.Contains("## Architecture", updated.Description);
+        Assert.Contains("New architecture plan.", updated.Description);
+        Assert.DoesNotContain("Keep markers?", updated.Description);
+        Assert.DoesNotContain(TaskSyncConstants.HumanClarificationsStartMarker, updated.Description);
+        Assert.DoesNotContain(TaskSyncConstants.HumanClarificationsEndMarker, updated.Description);
+
+        // Reattach questions as repository load does when rendering markdown back to disk
+        updated.Questions = task.Questions;
+        var rerendered = sync.GenerateMarkdown(updated);
+        var qnaOccurrences = rerendered.Split(TaskSyncConstants.HumanClarificationsSectionHeading, StringSplitOptions.None).Length - 1;
+        Assert.Equal(1, qnaOccurrences);
+
+        var (rerenderedFm, rerenderedBody) = sync.ParseMarkdown(rerendered);
+        var rerenderedExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(rerenderedBody);
+        Assert.Equal(rerenderedFm.ContentHash, TaskMarkdownSyncService.ComputeTaskContentHash(rerenderedFm, rerenderedExtracted));
+    }
+
+    [Fact]
+    public void ExtractDescriptionFromBody_PreservesContentAfterQnaWhenRequirementsHeadingOmitted_AndIgnoresQnaInsideCodeFence()
+    {
+        var fallbackBody = @"# Task Title
+
+Initial summary without requirements header.
+
+## ❓ Human Clarifications (Q&A)
+### Question 1 (Asked during Stage: task-review on 2026-12-13 23:21:53)
+**Prompt:** Target branch?
+**Answer:** master
+
+## Architecture
+Keep this section after Q&A.
+";
+
+        var fallbackExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(fallbackBody);
+        Assert.Contains("Initial summary without requirements header.", fallbackExtracted);
+        Assert.Contains("## Architecture", fallbackExtracted);
+        Assert.Contains("Keep this section after Q&A.", fallbackExtracted);
+        Assert.DoesNotContain("Target branch?", fallbackExtracted);
+
+        var fencedBody = @"# Task Title
+
+## 📋 Requirements & Description
+Example format shown below:
+
+```markdown
+## ❓ Human Clarifications (Q&A)
+**Prompt:** Example inside fence
+```
+
+Keep content after the code fence.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 1 (Asked during Stage: task-review on 2026-12-13 23:21:53)
+**Prompt:** Real Q&A
+**Answer:** Real Answer
+
+<!-- ncf:human-clarifications:end -->
+
+## Post-Q&A Section
+Preserved after real Q&A.
+";
+
+        var fencedExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(fencedBody);
+        Assert.Contains("Example format shown below:", fencedExtracted);
+        Assert.Contains("**Prompt:** Example inside fence", fencedExtracted);
+        Assert.Contains("Keep content after the code fence.", fencedExtracted);
+        Assert.Contains("## Post-Q&A Section", fencedExtracted);
+        Assert.Contains("Preserved after real Q&A.", fencedExtracted);
+        Assert.DoesNotContain("Real Q&A", fencedExtracted);
+        Assert.DoesNotContain("Real Answer", fencedExtracted);
+    }
+
+    [Fact]
+    public void ExtractDescriptionFromBody_HandlesMultipleQnaBlocksMissingEndMarkersAndNestedH2InsideMarkedQna()
+    {
+        var unmarkedThenMarkedBody = @"# Task Title
+
+## 📋 Requirements & Description
+Initial requirement.
+
+## ❓ Human Clarifications (Q&A)
+### Question 1
+**Prompt:** First unmarked Q&A?
+**Answer:** Yes.
+
+## Architecture
+Keep this architecture section between Q&A blocks.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 2
+**Prompt:** Second marked Q&A?
+**Answer:** Also stripped.
+
+## Nested H2 Inside Answer
+Should be stripped because it is before the matching end marker.
+<!-- ncf:human-clarifications:end -->
+
+## Acceptance Criteria
+Keep post-end-marker content.
+";
+
+        var unmarkedThenMarked = TaskMarkdownSyncService.ExtractDescriptionFromBody(unmarkedThenMarkedBody);
+        Assert.Contains("Initial requirement.", unmarkedThenMarked);
+        Assert.Contains("## Architecture", unmarkedThenMarked);
+        Assert.Contains("Keep this architecture section between Q&A blocks.", unmarkedThenMarked);
+        Assert.Contains("## Acceptance Criteria", unmarkedThenMarked);
+        Assert.Contains("Keep post-end-marker content.", unmarkedThenMarked);
+        Assert.DoesNotContain("First unmarked Q&A", unmarkedThenMarked);
+        Assert.DoesNotContain("Second marked Q&A", unmarkedThenMarked);
+        Assert.DoesNotContain("Nested H2 Inside Answer", unmarkedThenMarked);
+
+        var markedMissingEndThenMarkedBody = @"# Task Title
+
+## 📋 Requirements & Description
+Initial requirement.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 1
+**Prompt:** Marked block missing end marker?
+**Answer:** Should exit on Architecture heading.
+
+## Architecture
+Preserved even when preceding marked Q&A lacked an end marker.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 2
+**Prompt:** Second marked block?
+**Answer:** Stripped up to its end marker.
+<!-- ncf:human-clarifications:end -->
+
+## Final Notes
+Preserved after second block.
+";
+
+        var missingEndExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(markedMissingEndThenMarkedBody);
+        Assert.Contains("Initial requirement.", missingEndExtracted);
+        Assert.Contains("## Architecture", missingEndExtracted);
+        Assert.Contains("Preserved even when preceding marked Q&A lacked an end marker.", missingEndExtracted);
+        Assert.Contains("## Final Notes", missingEndExtracted);
+        Assert.Contains("Preserved after second block.", missingEndExtracted);
+        Assert.DoesNotContain("Marked block missing end marker", missingEndExtracted);
+        Assert.DoesNotContain("Second marked block", missingEndExtracted);
+    }
+
+    [Fact]
+    public void ExtractDescriptionFromBody_HandlesUnclosedAndQuotedCodeFencesAcrossDescriptionAndQna()
+    {
+        var unclosedFenceInQnaWithPostFenceBody = @"# Task Title
+
+## 📋 Requirements & Description
+Base requirement.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 1
+**Prompt:** Unclosed fence in answer?
+**Answer:**
+```csharp
+var unclosed = true;
+
+<!-- ncf:human-clarifications:end -->
+
+## Post-Q&A Section
+```json
+{ ""ok"": true }
+```
+Tail text after post-Q&A fence.
+";
+
+        var unclosedInQnaExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(unclosedFenceInQnaWithPostFenceBody);
+        Assert.Contains("Base requirement.", unclosedInQnaExtracted);
+        Assert.Contains("## Post-Q&A Section", unclosedInQnaExtracted);
+        Assert.Contains(@"{ ""ok"": true }", unclosedInQnaExtracted);
+        Assert.Contains("Tail text after post-Q&A fence.", unclosedInQnaExtracted);
+        Assert.DoesNotContain("var unclosed = true;", unclosedInQnaExtracted);
+
+        var quotedEndAndHeadingInsideClosedFencesBody = @"# Task Title
+
+## 📋 Requirements & Description
+Summary.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 1
+**Prompt:** Quoted end marker?
+**Answer:**
+```markdown
+<!-- ncf:human-clarifications:end -->
+```
+Still inside marked Q&A after quoted end marker.
+<!-- ncf:human-clarifications:end -->
+
+## ❓ Human Clarifications (Q&A)
+### Question 2
+**Prompt:** Quoted H2 in unmarked Q&A?
+**Answer:**
+```markdown
+## Example Heading
+```
+Still inside unmarked Q&A after quoted heading.
+
+## Real Section
+Preserved after unmarked Q&A.
+";
+
+        var quotedExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(quotedEndAndHeadingInsideClosedFencesBody);
+        Assert.Contains("Summary.", quotedExtracted);
+        Assert.Contains("## Real Section", quotedExtracted);
+        Assert.Contains("Preserved after unmarked Q&A.", quotedExtracted);
+        Assert.DoesNotContain("Still inside marked Q&A", quotedExtracted);
+        Assert.DoesNotContain("Example Heading", quotedExtracted);
+        Assert.DoesNotContain("Still inside unmarked Q&A", quotedExtracted);
+
+        var repo = new InMemoryTaskRepository();
+        var sync = CreateSyncService(repo);
+        var taskWithUnclosedFence = new ForgeTask
+        {
+            Id = 246,
+            WorkspaceId = 1,
+            Title = "Unclosed fence in description",
+            Description = "Intro:\n```python\ndef broken():"
+        };
+        taskWithUnclosedFence.Questions.Add(new Question
+        {
+            Id = 1,
+            StageId = "task-review",
+            Prompt = "Should Q&A still strip?",
+            Answer = "Yes.",
+            AskedAt = new DateTime(2026, 12, 14, 10, 0, 0, DateTimeKind.Utc)
+        });
+
+        var generated = sync.GenerateMarkdown(taskWithUnclosedFence);
+        var (fm, body) = sync.ParseMarkdown(generated);
+        var extracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(body);
+        Assert.Equal(taskWithUnclosedFence.Description.Trim(), extracted);
+        Assert.Equal(fm.ContentHash, TaskMarkdownSyncService.ComputeTaskContentHash(fm, extracted));
+        Assert.DoesNotContain("Should Q&A still strip?", extracted);
+    }
+
+    [Fact]
+    public void ExtractDescriptionFromBody_IgnoresRequirementsHeadingInsideQna_AndNormalizesSeparatorsIndentationTildesAndCr()
+    {
+        var requirementsInsideQnaBody = @"# Task Title
+
+Top summary before Q&A.
+
+<!-- ncf:human-clarifications:start -->
+## ❓ Human Clarifications (Q&A)
+### Question 1
+**Prompt:** Heading inside answer?
+**Answer:**
+## 📋 Requirements & Description
+Leaked Q&A tail that must stay stripped.
+<!-- ncf:human-clarifications:end -->
+
+## Architecture
+Real post-Q&A section.
+";
+
+        var requirementsInsideQnaExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(requirementsInsideQnaBody);
+        Assert.Contains("Top summary before Q&A.", requirementsInsideQnaExtracted);
+        Assert.Contains("## Architecture", requirementsInsideQnaExtracted);
+        Assert.Contains("Real post-Q&A section.", requirementsInsideQnaExtracted);
+        Assert.DoesNotContain("Leaked Q&A tail", requirementsInsideQnaExtracted);
+
+        var whitespaceBeforeQnaBody = "# Task Title\n\n## 📋 Requirements & Description\nOriginal.\n   \n<!-- ncf:human-clarifications:start -->\n## ❓ Human Clarifications (Q&A)\n**Prompt:** Q\n**Answer:** A\n<!-- ncf:human-clarifications:end -->\n## Architecture\nNext.\n";
+        Assert.Equal("Original.\n\n## Architecture\nNext.", TaskMarkdownSyncService.ExtractDescriptionFromBody(whitespaceBeforeQnaBody));
+
+        var noBlankBeforeQnaBody = "# Task Title\n\n## 📋 Requirements & Description\nOriginal.\n<!-- ncf:human-clarifications:start -->\n## ❓ Human Clarifications (Q&A)\n**Prompt:** Q\n**Answer:** A\n<!-- ncf:human-clarifications:end -->\n## Architecture\nNext.\n";
+        Assert.Equal("Original.\n\n## Architecture\nNext.", TaskMarkdownSyncService.ExtractDescriptionFromBody(noBlankBeforeQnaBody));
+
+        var indentedAndTildeCrBody = "   # Task Title\r\n\r\n  ## 📋 Requirements & Description\rLine 1.\r\r~~~\r## ❓ Human Clarifications (Q&A)\rInside tilde fence.\r~~~\r\r <!-- ncf:human-clarifications:start -->\r ## ❓ Human Clarifications (Q&A)\r**Prompt:** Q\r**Answer:** A\r <!-- ncf:human-clarifications:end -->\r\r   ## Architecture\rLine 2.\r";
+        var indentedExtracted = TaskMarkdownSyncService.ExtractDescriptionFromBody(indentedAndTildeCrBody);
+        Assert.Equal("Line 1.\n\n~~~\n## ❓ Human Clarifications (Q&A)\nInside tilde fence.\n~~~\n\n   ## Architecture\nLine 2.", indentedExtracted);
+    }
+
+    [Fact]
     public async Task ProcessFileChangedAsync_WithExpectedTaskId_UpdatesExistingTaskWhenIdOmittedInFrontmatter()
     {
         var repo = new InMemoryTaskRepository();

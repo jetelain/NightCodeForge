@@ -12,6 +12,12 @@ public static class TaskSyncConstants
     public const string ArchiveSegment = "archive";
     public const int DefaultPriority = TaskPriority.Normal;
 
+    public const string RequirementsSectionHeading = "## 📋 Requirements & Description";
+    public const string HumanClarificationsHeadingPrefix = "## ❓ Human Clarifications";
+    public const string HumanClarificationsSectionHeading = "## ❓ Human Clarifications (Q&A)";
+    public const string HumanClarificationsStartMarker = "<!-- ncf:human-clarifications:start -->";
+    public const string HumanClarificationsEndMarker = "<!-- ncf:human-clarifications:end -->";
+
     public const string InitialTaskCreation = "Initial task creation";
     public const string TaskCreatedFromDisk = "Task created from disk markdown";
     public const string DiskModificationsSync = "Synchronized disk modifications";
