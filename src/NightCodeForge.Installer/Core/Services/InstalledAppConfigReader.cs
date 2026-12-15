@@ -62,6 +62,86 @@ internal static class InstalledAppConfigReader
         }
     }
 
+    public static string? ReadConfiguredWslDistribution(string? installDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(installDirectory))
+        {
+            return null;
+        }
+
+        return ReadFirstNonEmptyString(
+            installDirectory,
+            InstallerConstants.ExecutionEnvironmentSectionName,
+            InstallerConstants.DefaultWslDistributionKey);
+    }
+
+    public static string ResolveEffectiveWslDistribution(string? explicitCliWslDistro, string? installDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitCliWslDistro))
+        {
+            return explicitCliWslDistro.Trim();
+        }
+
+        return ReadConfiguredWslDistribution(installDirectory) ?? InstallerConstants.DefaultWslDistro;
+    }
+
+    public static bool ReadAirGappedMode(
+        string? installDirectory,
+        Func<string, string?>? getEnvironmentVariable = null)
+    {
+        var envLookup = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+        var envValue = envLookup(InstallerConstants.EnvAirGapped);
+        if (IsTruthyConfigValue(envValue))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(installDirectory) || !Directory.Exists(installDirectory))
+        {
+            return false;
+        }
+
+        foreach (var filePath in GetConfigurationFilePaths(installDirectory))
+        {
+            var root = TryReadJsonObject(filePath);
+            if (root is null)
+            {
+                continue;
+            }
+
+            if (TryGetNestedBool(root, [InstallerConstants.SecuritySectionName, InstallerConstants.AirGappedModeKey], out var configured))
+            {
+                return configured;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsExplicitLoopbackHttpUri(Uri? uri)
+    {
+        if (uri is not { IsAbsoluteUri: true })
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var host = uri.DnsSafeHost.Trim('[', ']');
+        return string.Equals(host, InstallerConstants.LoopbackHostName, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(host, InstallerConstants.LoopbackIpv4Address, StringComparison.Ordinal) ||
+               string.Equals(host, InstallerConstants.LoopbackIpv6Address, StringComparison.Ordinal);
+    }
+
+    public static bool IsExplicitLoopbackHttpUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+        IsExplicitLoopbackHttpUri(uri);
+
     public static string? ReadFirstNonEmptyString(string installDirectory, params string[] propertyPath)
     {
         if (string.IsNullOrWhiteSpace(installDirectory) || propertyPath.Length == 0 || !Directory.Exists(installDirectory))
@@ -321,6 +401,62 @@ internal static class InstalledAppConfigReader
 
         result = null;
         return false;
+    }
+
+    private static bool TryGetNestedBool(JsonObject root, string[] propertyPath, out bool result)
+    {
+        JsonNode? current = root;
+        for (var i = 0; i < propertyPath.Length; i++)
+        {
+            if (current is not JsonObject obj || !TryGetPropertyIgnoreCase(obj, propertyPath[i], out current))
+            {
+                result = false;
+                return false;
+            }
+        }
+
+        if (current is JsonValue val)
+        {
+            if (val.TryGetValue<bool>(out var boolVal))
+            {
+                result = boolVal;
+                return true;
+            }
+
+            if (val.TryGetValue<string>(out var strVal) && !string.IsNullOrWhiteSpace(strVal))
+            {
+                if (IsTruthyConfigValue(strVal))
+                {
+                    result = true;
+                    return true;
+                }
+
+                var trimmed = strVal.Trim();
+                if (string.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(trimmed, "0", StringComparison.Ordinal) ||
+                    string.Equals(trimmed, "no", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = false;
+                    return true;
+                }
+            }
+        }
+
+        result = false;
+        return false;
+    }
+
+    private static bool IsTruthyConfigValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        return string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(trimmed, "1", StringComparison.Ordinal) ||
+               string.Equals(trimmed, "yes", StringComparison.OrdinalIgnoreCase);
     }
 
     private static List<string> SplitConnectionStringSegments(string connectionString)

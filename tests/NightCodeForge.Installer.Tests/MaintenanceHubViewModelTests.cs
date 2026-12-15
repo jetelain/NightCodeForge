@@ -57,7 +57,7 @@ public sealed class MaintenanceHubViewModelTests
                 It.IsAny<InstallSourceOptions>(),
                 @"C:\NCF",
                 InstallerConstants.DefaultWslDistro,
-                false,
+                DesktopShortcutPreference.PreserveExisting,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
                 false,
                 It.IsAny<CancellationToken>()))
@@ -74,7 +74,7 @@ public sealed class MaintenanceHubViewModelTests
         hostControl.Setup(h => h.StartWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
-        hostControl.Setup(h => h.StopWebServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        hostControl.Setup(h => h.StopWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.OpenWebUiInBrowserAsync("http://localhost:5270", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.OpenCliTerminalAsync(@"C:\NCF", It.IsAny<CancellationToken>())).ReturnsAsync(true);
         hostControl.Setup(h => h.OpenOllamaRouterAppAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
@@ -139,7 +139,7 @@ public sealed class MaintenanceHubViewModelTests
             It.Is<InstallSourceOptions>(s => s.Mode == InstallSourceMode.Online),
             @"C:\NCF",
             InstallerConstants.DefaultWslDistro,
-            false,
+            DesktopShortcutPreference.PreserveExisting,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
             false,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -223,7 +223,7 @@ public sealed class MaintenanceHubViewModelTests
         var hostControl = new Mock<IHostAppControlService>();
         hostControl.Setup(h => h.GetConfiguredWebUrl(It.IsAny<string>())).Returns("http://localhost:5270");
         hostControl.Setup(h => h.IsWebServerRunning()).Returns(true);
-        hostControl.Setup(h => h.StopWebServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        hostControl.Setup(h => h.StopWebServerAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
         using var container = InstallerTestFactory.CreateContainer(
             installationDetector: detector.Object,
@@ -333,7 +333,7 @@ public sealed class MaintenanceHubViewModelTests
                 It.IsAny<InstallSourceOptions>(),
                 installDir,
                 InstallerConstants.DefaultWslDistro,
-                false,
+                DesktopShortcutPreference.PreserveExisting,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
                 true,
                 It.IsAny<CancellationToken>()))
@@ -398,7 +398,7 @@ public sealed class MaintenanceHubViewModelTests
             It.IsAny<InstallSourceOptions>(),
             installDir,
             InstallerConstants.DefaultWslDistro,
-            false,
+            DesktopShortcutPreference.PreserveExisting,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
             true,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -413,7 +413,7 @@ public sealed class MaintenanceHubViewModelTests
         doctor.Verify(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, remoteRouter, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Contains("1 skipped", hub.DoctorSummaryText, StringComparison.Ordinal);
 
-        // Switching config to OpenAiCompatible -> Doctor passes null endpoint override
+        // Switching config to OpenAiCompatible -> Doctor passes null endpoint override AND disables OllamaRouter actions
         await File.WriteAllTextAsync(
             Path.Combine(configDir, InstallerConstants.UserConfigFileName),
             """
@@ -429,6 +429,15 @@ public sealed class MaintenanceHubViewModelTests
             .ReturnsAsync(new ForgeDoctorReport(DateTimeOffset.UtcNow, [], 5, 0, 0, 1));
         await hub.RunForgeDoctorCommand.ExecuteAsync(null);
         doctor.Verify(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(hub.IsOllamaRouterProviderConfigured);
+        Assert.False(hub.CanRunOllamaRouterActions);
+        Assert.False(hub.RunOllamaRouterWizardCommand.CanExecute(null));
+        Assert.False(hub.SyncRecommendationsCommand.CanExecute(null));
+
+        await hub.RunOllamaRouterWizardCommand.ExecuteAsync(null);
+        await hub.SyncRecommendationsCommand.ExecuteAsync(null);
+        handoff.Verify(h => h.RunSetupWizardAndSyncAsync(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        sync.Verify(s => s.SyncRecommendationsToConfigAsync(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -525,7 +534,7 @@ public sealed class MaintenanceHubViewModelTests
                 It.IsAny<InstallSourceOptions>(),
                 installDir,
                 InstallerConstants.DefaultWslDistro,
-                false,
+                DesktopShortcutPreference.PreserveExisting,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
                 false,
                 It.IsAny<CancellationToken>()))
@@ -565,9 +574,214 @@ public sealed class MaintenanceHubViewModelTests
             It.IsAny<InstallSourceOptions>(),
             installDir,
             InstallerConstants.DefaultWslDistro,
-            false,
+            DesktopShortcutPreference.PreserveExisting,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
             false,
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_DynamicWslDistroDynamicPortAndStandaloneOllamaGuard_WorkAsSpecified()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("ncf-hub-1189");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        var userConfigPath = Path.Combine(configDir, InstallerConstants.UserConfigFileName);
+
+        await File.WriteAllTextAsync(
+            userConfigPath,
+            """
+            {
+              "Urls": "http://localhost:5280",
+              "ExecutionEnvironment": { "DefaultWslDistribution": "Ubuntu-24.04" },
+              "LlmProvider": { "ProviderType": "Ollama", "Endpoint": "http://localhost:11434" }
+            }
+            """);
+
+        var discovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, Path.Combine(installDir, "NightCodeForge.Web.exe")),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(installDir)).Returns("http://localhost:5280");
+        hostControl.Setup(h => h.IsWebServerRunning()).Returns(true);
+        hostControl.Setup(h => h.StartWebServerAsync(installDir, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5280", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5280", null));
+
+        var handoff = new Mock<IOllamaRouterSetupHandoffService>();
+        var sync = new Mock<IOllamaRouterRecommendationSyncService>();
+        var upgrade = new Mock<IAllComponentUpgradeService>();
+        upgrade.Setup(u => u.CheckAvailableUpdatesAsync(It.IsAny<InstallSourceOptions>(), installDir, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpgradeAvailabilityResult(
+                discovery,
+                new InstallSourceOptions(InstallSourceMode.Online, null),
+                new ComponentReleaseAsset("NightCodeForge-Web", "1.1.0", "https://example.com/ncf.zip", null, 100, false),
+                null,
+                true,
+                false,
+                false,
+                null));
+        upgrade.Setup(u => u.UpgradeAllAsync(
+                It.IsAny<InstallSourceOptions>(),
+                installDir,
+                "Ubuntu-24.04",
+                DesktopShortcutPreference.PreserveExisting,
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AllComponentUpgradeResult(
+                true,
+                new ReleaseDeploymentResult("NightCodeForge-Web", "1.1.0", installDir, true, false, false, false),
+                null,
+                [],
+                null));
+
+        var doctor = new Mock<IForgeDoctorService>();
+        doctor.Setup(d => d.RunDiagnosticsAsync(installDir, "Ubuntu-24.04", InstallerConstants.DefaultOllamaRouterEndpoint, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ForgeDoctorReport(DateTimeOffset.UtcNow, [], 7, 0, 0));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            setupHandoff: handoff.Object,
+            recommendationSync: sync.Object,
+            upgradeService: upgrade.Object,
+            hostAppControl: hostControl.Object,
+            forgeDoctor: doctor.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--install-dir", installDir]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        await mainVm.InitializeAsync();
+        Assert.Equal(InstallerConstants.FormatUiStatusWebRunning(5280), hub.ServerStatusText);
+        Assert.False(hub.IsOllamaRouterProviderConfigured);
+        Assert.False(hub.CanRunOllamaRouterActions);
+
+        await hub.RunOllamaRouterWizardCommand.ExecuteAsync(null);
+        await hub.SyncRecommendationsCommand.ExecuteAsync(null);
+        handoff.Verify(h => h.RunSetupWizardAndSyncAsync(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Never);
+        sync.Verify(s => s.SyncRecommendationsToConfigAsync(It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await hub.UpgradeAllCommand.ExecuteAsync(null);
+        upgrade.Verify(u => u.UpgradeAllAsync(
+            It.IsAny<InstallSourceOptions>(),
+            installDir,
+            "Ubuntu-24.04",
+            DesktopShortcutPreference.PreserveExisting,
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            false,
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        await hub.RunForgeDoctorCommand.ExecuteAsync(null);
+        doctor.Verify(d => d.RunDiagnosticsAsync(installDir, "Ubuntu-24.04", InstallerConstants.DefaultOllamaRouterEndpoint, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_SwitchingBackToOllamaRouter_ClearsStaleNonRouterSummaryWithoutOverwritingSyncedSummary()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("hub-provider-switchback");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        var configPath = Path.Combine(configDir, InstallerConstants.UserConfigFileName);
+        await File.WriteAllTextAsync(configPath, """{"LlmProvider":{"ProviderType":"OpenAiCompatible"}}""");
+
+        var discovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, Path.Combine(installDir, "NightCodeForge.Web.exe")),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var sync = new Mock<IOllamaRouterRecommendationSyncService>();
+        sync.Setup(s => s.SyncRecommendationsToConfigAsync(installDir, InstallerConstants.DefaultOllamaRouterEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RouterRoleRecommendationsSummary(
+                "OllamaRouter",
+                InstallerConstants.DefaultOllamaRouterEndpoint,
+                "qwen3:32b",
+                "qwen2.5-coder:32b",
+                "qwen3:32b",
+                32768,
+                null,
+                configPath,
+                []));
+        var doctor = new Mock<IForgeDoctorService>();
+        doctor.Setup(d => d.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ForgeDoctorReport(DateTimeOffset.UtcNow, [], 7, 0, 0));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            recommendationSync: sync.Object,
+            forgeDoctor: doctor.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--install-dir", installDir]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        Assert.False(hub.CanRunOllamaRouterActions);
+        Assert.Contains("disabled to prevent overwriting", hub.LastSyncedModelsSummary, StringComparison.Ordinal);
+
+        await File.WriteAllTextAsync(configPath, """{"LlmProvider":{"ProviderType":"OllamaRouter"}}""");
+        await hub.RunForgeDoctorCommand.ExecuteAsync(null);
+
+        Assert.True(hub.IsOllamaRouterProviderConfigured);
+        Assert.True(hub.CanRunOllamaRouterActions);
+        Assert.DoesNotContain("disabled to prevent overwriting", hub.LastSyncedModelsSummary, StringComparison.Ordinal);
+        Assert.Contains("Sync Role Recommendations", hub.LastSyncedModelsSummary, StringComparison.Ordinal);
+
+        // Once real synced model assignments are shown, a subsequent refresh in OllamaRouter mode preserves them.
+        await hub.SyncRecommendationsCommand.ExecuteAsync(null);
+        Assert.Contains("qwen3:32b", hub.LastSyncedModelsSummary, StringComparison.Ordinal);
+        await hub.RunForgeDoctorCommand.ExecuteAsync(null);
+        Assert.Contains("qwen3:32b", hub.LastSyncedModelsSummary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_StopServerAsync_SetsIsBusyAndGuardsAgainstConcurrentStop()
+    {
+        var discovery = CreateInstalledDiscovery(isLegacy: false);
+        var stopStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var isRunning = true;
+
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.IsWebServerRunning()).Returns(() => isRunning);
+        hostControl.Setup(h => h.StopWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                stopStarted.TrySetResult();
+                await releaseStop.Task;
+                isRunning = false;
+                return true;
+            });
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        var firstStopTask = hub.StopServerAsync();
+        await stopStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(hub.IsBusy);
+        Assert.Contains("Stopping NightCodeForge Web", hub.StatusMessage, StringComparison.Ordinal);
+
+        // Concurrent second call must be ignored while IsBusy == true
+        await hub.StopServerAsync();
+        hostControl.Verify(h => h.StopWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>()), Times.Once);
+
+        releaseStop.SetResult();
+        await firstStopTask;
+
+        Assert.False(hub.IsBusy);
+        Assert.False(hub.IsWebServerRunning);
+        Assert.Equal("Stopped NightCodeForge Web server.", hub.StatusMessage);
     }
 }

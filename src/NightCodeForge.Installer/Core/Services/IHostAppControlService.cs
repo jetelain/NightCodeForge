@@ -18,6 +18,8 @@ public interface IHostAppControlService
 
     Task<bool> StopWebServerAsync(CancellationToken cancellationToken = default);
 
+    Task<bool> StopWebServerAsync(string? installDirectory, CancellationToken cancellationToken = default);
+
     Task<bool> OpenWebUiInBrowserAsync(string url, CancellationToken cancellationToken = default);
 
     Task<bool> OpenCliTerminalAsync(string installDirectory, CancellationToken cancellationToken = default);

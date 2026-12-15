@@ -28,13 +28,13 @@ public interface IOsIntegrationService
     Task RegisterNightCodeForgeInstallationAsync(
         string installDirectory,
         string version,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         CancellationToken cancellationToken = default);
 
     Task ApplyShortcutPreferencesAsync(
         string installDirectory,
         bool createStartMenuShortcut,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         CancellationToken cancellationToken = default);
 
     Task UnregisterNightCodeForgeInstallationAsync(

@@ -115,7 +115,7 @@ public sealed class ReleaseManager : IReleaseManager
     public async Task<ReleaseDeploymentResult> DeployNightCodeForgeAsync(
         ComponentReleaseAsset asset,
         string? targetInstallDirectory,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         IProgress<InstallerProgressEvent>? progress = null,
         CancellationToken cancellationToken = default,
         string? wslDistribution = null)
@@ -141,7 +141,7 @@ public sealed class ReleaseManager : IReleaseManager
                              _processControl.IsAnyProcessRunning(InstallerConstants.NightCodeForgeLauncherProcesses);
 
             Report(progress, StepSwap, "Stopping any active NightCodeForge launcher and web processes...", InstallerLogLevel.Info, 55);
-            await StopNightCodeForgeProcessesAsync(cancellationToken).ConfigureAwait(false);
+            await StopNightCodeForgeProcessesAsync(installDir, cancellationToken).ConfigureAwait(false);
 
             var existingProdSettings = SnapshotProductionSettings(installDir);
             var preservedUrls = ReadPreservedWebUrls(installDir);
@@ -162,7 +162,7 @@ public sealed class ReleaseManager : IReleaseManager
                             asset.Version,
                             existingProdSettings,
                             preservedUrls,
-                            createDesktopShortcut,
+                            desktopShortcutPreference,
                             discovery.OllamaRouter.IsInstalled ? discovery.OllamaRouter.InstallDirectory : null,
                             wslDistribution,
                             progress,
@@ -916,7 +916,7 @@ public sealed class ReleaseManager : IReleaseManager
         string version,
         JsonObject? existingProductionSettings,
         string preservedUrls,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         string? detectedOllamaRouterDir,
         string? wslDistribution,
         IProgress<InstallerProgressEvent>? progress,
@@ -985,7 +985,7 @@ public sealed class ReleaseManager : IReleaseManager
         var selfCopied = CopySelfToInstallDirectory(installDir);
 
         _osIntegration.AddDirectoryToUserPath(binDir, InstallerConstants.PathBlockLabelNightCodeForge);
-        await _osIntegration.RegisterNightCodeForgeInstallationAsync(installDir, version, createDesktopShortcut, cancellationToken)
+        await _osIntegration.RegisterNightCodeForgeInstallationAsync(installDir, version, desktopShortcutPreference, cancellationToken)
             .ConfigureAwait(false);
 
         var manifest = new UninstallManifest(
@@ -1099,28 +1099,21 @@ public sealed class ReleaseManager : IReleaseManager
         return true;
     }
 
-    private async Task StopNightCodeForgeProcessesAsync(CancellationToken cancellationToken)
+    private Task StopNightCodeForgeProcessesAsync(string installDir, CancellationToken cancellationToken)
     {
-        // Stop watchdogs first so they do not immediately respawn NightCodeForge.Web.
-        var stoppedWatchdogs = await _processControl.StopProcessesAsync(
-            InstallerConstants.NightCodeForgeLauncherProcesses,
-            TimeSpan.FromSeconds(InstallerConstants.ProcessStopTimeoutSeconds),
-            cancellationToken).ConfigureAwait(false);
-
-        if (stoppedWatchdogs)
-        {
-            await Task.Delay(InstallerConstants.LauncherStopDelayMs, cancellationToken).ConfigureAwait(false);
-        }
-
-        var stoppedWeb = await _processControl.StopProcessesAsync(
-            InstallerConstants.NightCodeForgeWebProcesses,
-            TimeSpan.FromSeconds(InstallerConstants.ProcessStopTimeoutSeconds),
-            cancellationToken).ConfigureAwait(false);
-
-        if (stoppedWeb)
-        {
-            await Task.Delay(InstallerConstants.WebStopDelayMs, cancellationToken).ConfigureAwait(false);
-        }
+        var effectiveRawUrls = Directory.Exists(installDir)
+            ? InstalledAppConfigReader.ReadFirstNonEmptyString(installDir, InstallerConstants.KeyUrls)
+            : null;
+        var configuredUrl = HostAppControlService.NormalizeListeningUrlToLocalhost(
+            string.IsNullOrWhiteSpace(effectiveRawUrls) ? ReadPreservedWebUrls(installDir) : effectiveRawUrls);
+        return NightCodeForgeProcessStopper.StopWebAndLauncherAsync(
+            _httpClient,
+            _processControl,
+            configuredUrl,
+            TimeProvider.System,
+            TimeSpan.FromSeconds(InstallerConstants.WebServerGracefulShutdownWaitSeconds),
+            TimeSpan.FromMilliseconds(InstallerConstants.WebServerGracefulShutdownPollIntervalMs),
+            cancellationToken);
     }
 
     private async Task<bool> RestartNightCodeForgeAsync(string installDir, CancellationToken cancellationToken)

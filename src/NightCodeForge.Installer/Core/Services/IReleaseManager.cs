@@ -24,7 +24,7 @@ public interface IReleaseManager
     Task<ReleaseDeploymentResult> DeployNightCodeForgeAsync(
         ComponentReleaseAsset asset,
         string? targetInstallDirectory,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         IProgress<InstallerProgressEvent>? progress = null,
         CancellationToken cancellationToken = default,
         string? wslDistribution = null);

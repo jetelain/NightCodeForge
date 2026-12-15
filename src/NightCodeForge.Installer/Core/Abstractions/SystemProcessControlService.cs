@@ -2,14 +2,20 @@ namespace NightCodeForge.Installer.Core.Abstractions;
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using NightCodeForge.Installer.Core.Constants;
 
 /// <summary>
 /// Live OS implementation of <see cref="IProcessControlService"/> using <see cref="Process"/>.
 /// </summary>
-public sealed class SystemProcessControlService : IProcessControlService
+public sealed partial class SystemProcessControlService : IProcessControlService
 {
     private const int Win32ErrorAccessDenied = 5;
+    private const int UnixSigTerm = 15;
+    private const int MaxUnixSigTermGraceMs = 3000;
+
+    [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static partial int PosixKill(int pid, int sig);
 
     public int CurrentProcessId => Environment.ProcessId;
 
@@ -96,8 +102,61 @@ public sealed class SystemProcessControlService : IProcessControlService
                 return false;
             }
 
+            var stoppedTargets = new List<Process>();
+            var remainingToKill = new List<Process>();
+
+            if (!OperatingSystem.IsWindows())
+            {
+                var sigTermed = new List<Process>();
+                foreach (var target in targets)
+                {
+                    try
+                    {
+                        if (!target.HasExited)
+                        {
+                            if (IsValidPosixKillPid(target.Id) && PosixKill(target.Id, UnixSigTerm) == 0)
+                            {
+                                sigTermed.Add(target);
+                                stoppedTargets.Add(target);
+                            }
+                            else
+                            {
+                                remainingToKill.Add(target);
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or DllNotFoundException or EntryPointNotFoundException)
+                    {
+                        // Justification: Target process may exit concurrently or libc kill may be unavailable; fall back to Kill below.
+                        _ = ex;
+                        remainingToKill.Add(target);
+                    }
+                }
+
+                if (sigTermed.Count > 0 && waitTimeout > TimeSpan.Zero)
+                {
+                    var graceSlice = TimeSpan.FromMilliseconds(Math.Min(waitTimeout.TotalMilliseconds, MaxUnixSigTermGraceMs));
+                    using var sigTermCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    sigTermCts.CancelAfter(graceSlice);
+                    await Task.WhenAll(sigTermed.Select(t => WaitForExitBestEffortAsync(t, sigTermCts.Token, cancellationToken)))
+                        .ConfigureAwait(false);
+                }
+
+                foreach (var target in sigTermed)
+                {
+                    if (!SafeHasExited(target))
+                    {
+                        remainingToKill.Add(target);
+                    }
+                }
+            }
+            else
+            {
+                remainingToKill.AddRange(targets);
+            }
+
             var killedTargets = new List<Process>();
-            foreach (var target in targets)
+            foreach (var target in remainingToKill)
             {
                 try
                 {
@@ -105,6 +164,10 @@ public sealed class SystemProcessControlService : IProcessControlService
                     {
                         target.Kill(entireProcessTree: true);
                         killedTargets.Add(target);
+                        if (!stoppedTargets.Contains(target))
+                        {
+                            stoppedTargets.Add(target);
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
@@ -124,7 +187,7 @@ public sealed class SystemProcessControlService : IProcessControlService
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return killedTargets.Count > 0;
+            return stoppedTargets.Count > 0;
         }
         finally
         {
@@ -173,6 +236,8 @@ public sealed class SystemProcessControlService : IProcessControlService
             return true;
         }
     }
+
+    internal static bool IsValidPosixKillPid(int pid) => pid > 0;
 
     internal static string NormalizeProcessName(string rawName)
     {

@@ -121,7 +121,7 @@ public sealed class ReleaseManagerTests : IDisposable
             .ReturnsAsync(true);
 
         var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
-        var deployment = await sut.DeployNightCodeForgeAsync(asset, targetInstallDirectory: null, createDesktopShortcut: false);
+        var deployment = await sut.DeployNightCodeForgeAsync(asset, targetInstallDirectory: null, DesktopShortcutPreference.PreserveExisting);
 
         Assert.True(deployment.WasUpgrade);
         Assert.True(deployment.WasPreviouslyRunning);
@@ -317,7 +317,7 @@ public sealed class ReleaseManagerTests : IDisposable
         var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
 
         await Assert.ThrowsAsync<ChecksumVerificationException>(() =>
-            sut.DeployNightCodeForgeAsync(asset, targetInstallDirectory: null, createDesktopShortcut: false));
+            sut.DeployNightCodeForgeAsync(asset, targetInstallDirectory: null, DesktopShortcutPreference.PreserveExisting));
     }
 
     [Fact]
@@ -337,7 +337,7 @@ public sealed class ReleaseManagerTests : IDisposable
         var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
 
         await Assert.ThrowsAsync<BundleValidationException>(() =>
-            sut.DeployNightCodeForgeAsync(asset, _workspace.CreateSubdirectory("target-zipslip"), createDesktopShortcut: false));
+            sut.DeployNightCodeForgeAsync(asset, _workspace.CreateSubdirectory("target-zipslip"), DesktopShortcutPreference.PreserveExisting));
     }
 
     [Fact]
@@ -369,7 +369,7 @@ public sealed class ReleaseManagerTests : IDisposable
         var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
 
         await Assert.ThrowsAnyAsync<Exception>(() =>
-            sut.DeployNightCodeForgeAsync(asset, installDir, createDesktopShortcut: false));
+            sut.DeployNightCodeForgeAsync(asset, installDir, DesktopShortcutPreference.PreserveExisting));
 
         // Previous installation restored cleanly from .backup
         Assert.Equal("original-working-binary", File.ReadAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows)));
@@ -444,7 +444,7 @@ public sealed class ReleaseManagerTests : IDisposable
                 IsLocalBundle: false);
 
             var targetDir = _workspace.CreateSubdirectory("resumed-install");
-            var deployment = await sut.DeployNightCodeForgeAsync(asset, targetDir, createDesktopShortcut: false);
+            var deployment = await sut.DeployNightCodeForgeAsync(asset, targetDir, DesktopShortcutPreference.PreserveExisting);
 
             Assert.Equal(splitOffset, observedRangeStart);
             Assert.Equal("3.0.0", deployment.Version);
@@ -568,7 +568,7 @@ public sealed class ReleaseManagerTests : IDisposable
 
         var freshCustomDir = _workspace.CreateSubdirectory("brand-new-custom-dir");
         var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
-        var result = await sut.DeployNightCodeForgeAsync(asset, freshCustomDir, createDesktopShortcut: false);
+        var result = await sut.DeployNightCodeForgeAsync(asset, freshCustomDir, DesktopShortcutPreference.PreserveExisting);
 
         Assert.False(result.WasUpgrade);
     }
@@ -626,7 +626,7 @@ public sealed class ReleaseManagerTests : IDisposable
                 IsLocalBundle: false);
 
             var targetDir = _workspace.CreateSubdirectory("slash-install");
-            var deployment = await sut.DeployNightCodeForgeAsync(asset, targetDir, createDesktopShortcut: false);
+            var deployment = await sut.DeployNightCodeForgeAsync(asset, targetDir, DesktopShortcutPreference.PreserveExisting);
 
             Assert.Equal(2, requestCount);
             Assert.Equal(uniqueTag, deployment.Version);
@@ -821,7 +821,7 @@ public sealed class ReleaseManagerTests : IDisposable
                 IsLocalBundle: false);
 
             var targetDir = _workspace.CreateSubdirectory("mismatch-install");
-            var deployment = await sut.DeployNightCodeForgeAsync(asset, targetDir, createDesktopShortcut: false);
+            var deployment = await sut.DeployNightCodeForgeAsync(asset, targetDir, DesktopShortcutPreference.PreserveExisting);
 
             Assert.Equal(2, requestCount);
             Assert.Equal("fresh-after-mismatch", await File.ReadAllTextAsync(Path.Combine(targetDir, "NightCodeForge.Web.exe")));
@@ -839,5 +839,107 @@ public sealed class ReleaseManagerTests : IDisposable
                 File.Delete(finalCachedPath);
             }
         }
+    }
+
+    [Fact]
+    public async Task DeployNightCodeForgeAsync_GracefulShutdownAccepted_AvoidsHardKillAndPreservesDesktopShortcut()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var installDir = _workspace.CreateSubdirectory("ncf-graceful-upgrade");
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.BinDirectoryName));
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows), "old-web");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.LauncherLongWindows), "old-launcher");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.BinDirectoryName, InstallerConstants.LauncherShortWindows), "old-launcher");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.AppSettingsProductionFileName), """{"Urls":"http://localhost:5299"}""");
+
+        var desktopShortcut = Path.Combine(platform.Object.DesktopDirectory, InstallerConstants.WindowsShortcutFileName);
+        Directory.CreateDirectory(platform.Object.DesktopDirectory);
+        File.WriteAllText(desktopShortcut, "existing-shortcut");
+
+        var bundleDir = _workspace.CreateSubdirectory("graceful-bundle");
+        TestArchiveHelper.CreateZipArchive(Path.Combine(bundleDir, "NightCodeForge-Web-win-x64.zip"), new Dictionary<string, string>
+        {
+            ["NightCodeForge.Web.exe"] = "new-web",
+            ["nightcodeforge-web.exe"] = "new-launcher",
+            ["bin/nightcodeforge-web.exe"] = "new-launcher",
+            ["bin/ncf-web.exe"] = "new-launcher",
+            ["VERSION"] = "2.1.0"
+        });
+
+        var running = true;
+        var shutdownPosted = false;
+        Uri? shutdownUri = null;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == InstallerConstants.WebShutdownApiPath)
+            {
+                shutdownPosted = true;
+                shutdownUri = req.RequestUri;
+                running = false;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }));
+
+        var sut = CreateSut(httpClient, platform.Object, out _, out var processControl, out _);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(() => running);
+
+        var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
+        var deployment = await sut.DeployNightCodeForgeAsync(asset, installDir, DesktopShortcutPreference.PreserveExisting);
+
+        Assert.True(deployment.WasPreviouslyRunning);
+        Assert.True(shutdownPosted);
+        Assert.Equal("http://localhost:5299/api/handoff/shutdown", shutdownUri?.ToString());
+        processControl.Verify(c => c.StopProcessesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True(File.Exists(desktopShortcut));
+    }
+
+    [Fact]
+    public async Task DeployNightCodeForgeAsync_GracefulShutdownUsesConfigJsonUrlsOverrideOverAppSettings()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var installDir = _workspace.CreateSubdirectory("ncf-config-override-upgrade");
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.BinDirectoryName));
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows), "old-web");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.LauncherLongWindows), "old-launcher");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.BinDirectoryName, InstallerConstants.LauncherShortWindows), "old-launcher");
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.AppSettingsProductionFileName), """{"Urls":"http://localhost:5299"}""");
+        File.WriteAllText(Path.Combine(configDir, InstallerConstants.UserConfigFileName), """{"Urls":"http://localhost:6199"}""");
+
+        var bundleDir = _workspace.CreateSubdirectory("override-bundle");
+        TestArchiveHelper.CreateZipArchive(Path.Combine(bundleDir, "NightCodeForge-Web-win-x64.zip"), new Dictionary<string, string>
+        {
+            ["NightCodeForge.Web.exe"] = "new-web",
+            ["nightcodeforge-web.exe"] = "new-launcher",
+            ["bin/nightcodeforge-web.exe"] = "new-launcher",
+            ["bin/ncf-web.exe"] = "new-launcher",
+            ["VERSION"] = "2.2.0"
+        });
+
+        var running = true;
+        Uri? shutdownUri = null;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == InstallerConstants.WebShutdownApiPath)
+            {
+                shutdownUri = req.RequestUri;
+                running = false;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }));
+
+        var sut = CreateSut(httpClient, platform.Object, out _, out var processControl, out _);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(() => running);
+
+        var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.AirGappedBundle, bundleDir));
+        var deployment = await sut.DeployNightCodeForgeAsync(asset, installDir, DesktopShortcutPreference.PreserveExisting);
+
+        Assert.True(deployment.WasPreviouslyRunning);
+        Assert.Equal("http://localhost:6199/api/handoff/shutdown", shutdownUri?.ToString());
+        processControl.Verify(c => c.StopProcessesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

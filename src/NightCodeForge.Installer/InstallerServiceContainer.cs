@@ -130,6 +130,13 @@ public sealed class InstallerServiceContainer : IDisposable
             processControl,
             installationDetector,
             osIntegration);
+        var hostAppControl = new HostAppControlService(
+            httpClient,
+            platform,
+            processRunner,
+            processControl,
+            installationDetector,
+            TimeProvider.System);
         var uninstallService = new UninstallService(
             platform,
             processRunner,
@@ -137,7 +144,8 @@ public sealed class InstallerServiceContainer : IDisposable
             installationDetector,
             nuGetProvisioner,
             osIntegration,
-            environmentProvisioner);
+            environmentProvisioner,
+            hostAppControl);
         var provisioning = new InstallerProvisioningServices(
             environmentProvisioner,
             nuGetProvisioner,
@@ -161,20 +169,14 @@ public sealed class InstallerServiceContainer : IDisposable
             nuGetProvisioner,
             environmentProvisioner,
             platform);
-        var hostAppControl = new HostAppControlService(
-            httpClient,
-            platform,
-            processRunner,
-            processControl,
-            installationDetector,
-            TimeProvider.System);
         var forgeDoctor = new ForgeDoctorService(
             httpClient,
             platform,
             environmentProvisioner,
             nuGetProvisioner,
             installationDetector,
-            processControl);
+            processControl,
+            secretStore);
         var maintenance = new InstallerMaintenanceServices(upgradeService, hostAppControl, forgeDoctor);
 
         return new InstallerServiceContainer(abstractions, provisioning, aiProviders, maintenance);

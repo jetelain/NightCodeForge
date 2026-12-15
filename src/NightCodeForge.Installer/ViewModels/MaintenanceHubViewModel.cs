@@ -60,6 +60,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 {
     public const string OnlineUpgradeLabel = "⬆️ Upgrade All Components";
     public const string LocalBundleUpgradeLabel = "🔄 Reinstall / Upgrade from Local Bundle";
+    private const string DefaultLastSyncedModelsSummary = "Click Sync Role Recommendations to refresh model assignments.";
 
     private readonly InstallerServiceContainer _services;
     private readonly InstallerStartupPlan _startupPlan;
@@ -69,9 +70,11 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     private readonly Action _openUninstaller;
     private readonly CancellationToken _lifetimeToken;
     private bool _synchronizingSource;
+    private bool _showingNonRouterProviderSummary;
     private InstallationDiscoveryResult _latestDiscovery;
     private UpgradeAvailabilityResult? _latestAvailability;
     private bool _latestAvailabilityCheckedOllamaRouter;
+    private string? _sessionWslDistroFallback;
 
     public MaintenanceHubViewModel(
         InstallerServiceContainer services,
@@ -112,11 +115,12 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         OllamaRouterVersionText = FormatVersion(startupPlan.Discovery.OllamaRouter.Version);
         IsOllamaRouterInstalled = startupPlan.Discovery.OllamaRouter.IsInstalled;
         IncludeOllamaRouterInUpgrade = !startupPlan.Discovery.OllamaRouter.IsInstalled && startupPlan.CliOptions.IncludeOllamaRouter;
-        LastSyncedModelsSummary = "Click Sync Role Recommendations to refresh model assignments.";
+        LastSyncedModelsSummary = DefaultLastSyncedModelsSummary;
         DoctorSummaryText = "Click Run Forge Doctor to verify WSL2, Docker, LLM provider, Web port, tools, and DB.";
         StatusMessage = "Loading installation status...";
         DetectedBundleSummary = string.Empty;
         UpgradeSummaryText = BuildInitialUpgradeSummary(IsOllamaRouterInstalled, IncludeOllamaRouterInUpgrade);
+        RefreshConfiguredLlmProviderState();
         RefreshHandoffStatus();
         UpdateSourceState();
     }
@@ -180,6 +184,16 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
     [ObservableProperty]
     public partial string OllamaRouterVersionText { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOllamaRouterProviderConfigured))]
+    [NotifyPropertyChangedFor(nameof(CanRunOllamaRouterActions))]
+    public partial string ConfiguredLlmProviderType { get; set; } = InstallerConstants.OllamaRouterProviderTypeName;
+
+    public bool IsOllamaRouterProviderConfigured =>
+        string.Equals(ConfiguredLlmProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase);
+
+    public bool CanRunOllamaRouterActions => !IsBusy && IsOllamaRouterProviderConfigured;
 
     [ObservableProperty]
     public partial string LastSyncedModelsSummary { get; set; }
@@ -302,6 +316,11 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     }
 
     partial void OnIsBusyChanged(bool value) => NotifyUpgradeStateChanged();
+    partial void OnConfiguredLlmProviderTypeChanged(string value)
+    {
+        RunOllamaRouterWizardCommand.NotifyCanExecuteChanged();
+        SyncRecommendationsCommand.NotifyCanExecuteChanged();
+    }
     partial void OnIsNightCodeForgeUpdateAvailableChanged(bool value) => NotifyUpgradeStateChanged();
     partial void OnIsOllamaRouterUpdateAvailableChanged(bool value) => NotifyUpgradeStateChanged();
     partial void OnCanUpgradeFromBundleChanged(bool value) => NotifyUpgradeStateChanged();
@@ -324,7 +343,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         NotifyUpgradeStateChanged();
     }
 
-    public void ApplyWizardConfiguration(InstallSourceOptions source, string? installDirectory)
+    public void ApplyWizardConfiguration(
+        InstallSourceOptions source,
+        string? installDirectory,
+        string? wslDistroName = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -338,6 +360,11 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             {
                 InstallDirectory = installDirectory.Trim();
             }
+
+            if (!string.IsNullOrWhiteSpace(wslDistroName))
+            {
+                _sessionWslDistroFallback = wslDistroName.Trim();
+            }
         }
         finally
         {
@@ -347,6 +374,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         ResetStaleUpdateAvailability();
         UpdateSourceState();
         WebUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory);
+        RefreshConfiguredLlmProviderState();
         RefreshHandoffStatus();
     }
 
@@ -467,7 +495,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
                 if (readiness.Status == WebServerReadinessStatus.Ready)
                 {
                     IsWebServerRunning = true;
-                    ServerStatusText = InstallerConstants.UiStatusWebRunning;
+                    ServerStatusText = InstallerConstants.FormatUiStatusWebRunning(InstallerConstants.ExtractPortOrDefault(baseUrl));
                     StatusMessage = $"Started NightCodeForge Web ({baseUrl}).";
                 }
                 else if (readiness.Status == WebServerReadinessStatus.ProcessExitedEarly)
@@ -509,9 +537,15 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             return;
         }
 
+        _dispatcher.Post(() =>
+        {
+            IsBusy = true;
+            StatusMessage = "Stopping NightCodeForge Web...";
+        });
+
         try
         {
-            var stopped = await _services.HostAppControl.StopWebServerAsync(_lifetimeToken)
+            var stopped = await _services.HostAppControl.StopWebServerAsync(InstallDirectory, _lifetimeToken)
                 .ConfigureAwait(false);
 
             _dispatcher.Post(() =>
@@ -538,6 +572,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         catch (Exception ex)
         {
             _dispatcher.Post(() => StatusMessage = $"Failed to stop server: {ex.Message}");
+        }
+        finally
+        {
+            _dispatcher.Post(() => IsBusy = false);
         }
     }
 
@@ -665,11 +703,12 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
         try
         {
+            var effectiveDistro = ResolveEffectiveWslDistroName();
             var result = await _services.UpgradeService.UpgradeAllAsync(
                 CurrentSourceOptions,
                 InstallDirectory,
-                _startupPlan.EffectiveWslDistroName,
-                createDesktopShortcut: false,
+                effectiveDistro,
+                DesktopShortcutPreference.PreserveExisting,
                 progress,
                 includeOllamaRouter: IncludeOllamaRouterInUpgrade,
                 _lifetimeToken).ConfigureAwait(false);
@@ -839,11 +878,24 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRunOllamaRouterActions))]
     public async Task RunOllamaRouterWizardAsync()
     {
         if (IsBusy)
         {
+            return;
+        }
+
+        var llmConfig = InstalledAppConfigReader.ReadLlmProviderConfig(InstallDirectory);
+        if (!string.Equals(llmConfig.ProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            _dispatcher.Post(() =>
+            {
+                ConfiguredLlmProviderType = llmConfig.ProviderType;
+                _showingNonRouterProviderSummary = true;
+                LastSyncedModelsSummary = BuildNonRouterProviderMessage(llmConfig.ProviderType);
+                StatusMessage = LastSyncedModelsSummary;
+            });
             return;
         }
 
@@ -872,6 +924,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             {
                 if (result.Succeeded && result.SyncedRecommendations is not null)
                 {
+                    _showingNonRouterProviderSummary = false;
                     LastSyncedModelsSummary = FormatSyncedModels(result.SyncedRecommendations);
                     StatusMessage = "OllamaRouter Setup Wizard finished and role models synced.";
                 }
@@ -899,11 +952,24 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRunOllamaRouterActions))]
     public async Task SyncRecommendationsAsync()
     {
         if (IsBusy)
         {
+            return;
+        }
+
+        var llmConfig = InstalledAppConfigReader.ReadLlmProviderConfig(InstallDirectory);
+        if (!string.Equals(llmConfig.ProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            _dispatcher.Post(() =>
+            {
+                ConfiguredLlmProviderType = llmConfig.ProviderType;
+                _showingNonRouterProviderSummary = true;
+                LastSyncedModelsSummary = BuildNonRouterProviderMessage(llmConfig.ProviderType);
+                StatusMessage = LastSyncedModelsSummary;
+            });
             return;
         }
 
@@ -929,6 +995,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
             _dispatcher.Post(() =>
             {
+                _showingNonRouterProviderSummary = false;
                 LastSyncedModelsSummary = FormatSyncedModels(summary);
                 StatusMessage = "Role recommendations synced into config/config.json.";
             });
@@ -970,14 +1037,16 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         _dispatcher.Post(() =>
         {
             IsBusy = true;
+            RefreshConfiguredLlmProviderState();
             StatusMessage = "Running Forge Doctor diagnostics...";
         });
 
         try
         {
+            var effectiveDistro = ResolveEffectiveWslDistroName();
             var report = await _services.ForgeDoctor.RunDiagnosticsAsync(
                 InstallDirectory,
-                _startupPlan.EffectiveWslDistroName,
+                effectiveDistro,
                 InstalledAppConfigReader.ResolveDoctorEndpointOverride(InstallDirectory),
                 _lifetimeToken).ConfigureAwait(false);
 
@@ -1047,6 +1116,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             OllamaRouterStatusText = FormatOllamaRouterStatus(availability.Discovery.OllamaRouter);
             OllamaRouterVersionText = FormatVersion(availability.Discovery.OllamaRouter.Version);
             WebUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory);
+            RefreshConfiguredLlmProviderState();
             RefreshRunningState();
 
             AvailableVersion = availability.NightCodeForgeRelease is not null
@@ -1093,21 +1163,62 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             return null;
         }
 
+        var effectiveDistro = ResolveEffectiveWslDistroName();
         var probe = await _services.EnvironmentProvisioner.ProbeAsync(
-            _startupPlan.EffectiveWslDistroName,
+            effectiveDistro,
             _lifetimeToken).ConfigureAwait(false);
 
         return probe.WslInstalled && probe.WslDistroInstalled
-            ? probe.ResolvedWslDistroName ?? _startupPlan.EffectiveWslDistroName
+            ? probe.ResolvedWslDistroName ?? effectiveDistro
             : null;
     }
+
+    private string ResolveEffectiveWslDistroName()
+    {
+        if (!string.IsNullOrWhiteSpace(_startupPlan.CliOptions.WslDistroName))
+        {
+            return _startupPlan.CliOptions.WslDistroName.Trim();
+        }
+
+        var configured = InstalledAppConfigReader.ReadConfiguredWslDistribution(InstallDirectory);
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            return configured;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_sessionWslDistroFallback))
+        {
+            return _sessionWslDistroFallback.Trim();
+        }
+
+        return InstallerConstants.DefaultWslDistro;
+    }
+
+    private void RefreshConfiguredLlmProviderState()
+    {
+        var llmConfig = InstalledAppConfigReader.ReadLlmProviderConfig(InstallDirectory);
+        ConfiguredLlmProviderType = llmConfig.ProviderType;
+        if (!IsOllamaRouterProviderConfigured)
+        {
+            _showingNonRouterProviderSummary = true;
+            LastSyncedModelsSummary = BuildNonRouterProviderMessage(llmConfig.ProviderType);
+        }
+        else if (_showingNonRouterProviderSummary)
+        {
+            _showingNonRouterProviderSummary = false;
+            LastSyncedModelsSummary = DefaultLastSyncedModelsSummary;
+        }
+    }
+
+    private static string BuildNonRouterProviderMessage(string providerType) =>
+        $"Active LLM provider is '{providerType}'. OllamaRouter actions are disabled to prevent overwriting your provider; use Setup Wizard Step 4 to switch back to OllamaRouter.";
 
     private void RefreshRunningState()
     {
         var running = _services.HostAppControl.IsWebServerRunning();
         IsWebServerRunning = running;
         ServerStatusText = running
-            ? InstallerConstants.UiStatusWebRunning
+            ? InstallerConstants.FormatUiStatusWebRunning(InstallerConstants.ExtractPortOrDefault(WebUrl))
             : InstallerConstants.UiStatusWebStopped;
         RefreshHandoffStatus();
     }
@@ -1157,7 +1268,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     private void NotifyUpgradeStateChanged()
     {
         OnPropertyChanged(nameof(CanExecuteUpgrade));
+        OnPropertyChanged(nameof(CanRunOllamaRouterActions));
         UpgradeAllCommand.NotifyCanExecuteChanged();
+        RunOllamaRouterWizardCommand.NotifyCanExecuteChanged();
+        SyncRecommendationsCommand.NotifyCanExecuteChanged();
     }
 
     private static string BuildInitialUpgradeSummary(bool isOllamaRouterInstalled, bool includeOllamaRouter) =>

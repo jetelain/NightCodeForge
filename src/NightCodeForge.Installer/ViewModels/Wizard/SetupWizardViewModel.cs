@@ -57,6 +57,7 @@ public sealed partial class SetupWizardViewModel : ObservableObject
 
     public InstallSourceOptions CurrentSourceOptions => _state.ToInstallSourceOptions();
     public string CurrentInstallDirectory => _state.InstallDirectory;
+    public string CurrentWslDistroName => _state.WslDistroName;
 
     [ObservableProperty]
     public partial int SelectedStep { get; set; }
@@ -103,13 +104,25 @@ public sealed partial class SetupWizardViewModel : ObservableObject
 
         _dispatcher.Post(() =>
         {
+            var effectiveInstallDir = !string.IsNullOrWhiteSpace(installDirectory)
+                ? installDirectory.Trim()
+                : discovery.NightCodeForge.InstallDirectory;
+            var effectiveDistro = Core.Services.InstalledAppConfigReader.ResolveEffectiveWslDistribution(
+                _state.ExplicitCliWslDistroName,
+                effectiveInstallDir);
+
             if (sourceOptions is not null)
             {
-                Step1.ApplyConfiguration(sourceOptions, installDirectory);
+                Step1.ApplyConfiguration(sourceOptions, installDirectory, effectiveDistro);
             }
-            else if (!string.IsNullOrWhiteSpace(installDirectory))
+            else
             {
-                Step1.InstallDirectory = installDirectory.Trim();
+                if (!string.IsNullOrWhiteSpace(installDirectory))
+                {
+                    Step1.InstallDirectory = installDirectory.Trim();
+                }
+
+                Step1.WslDistroName = effectiveDistro;
             }
 
             Step1.ApplyUpgradeMode(isUpgradeMode: true, discovery);
@@ -132,15 +145,23 @@ public sealed partial class SetupWizardViewModel : ObservableObject
             return;
         }
 
-        if (SelectedStep == (int)WizardStep.AiFleet &&
-            stepIndex > SelectedStep &&
-            Step4.IsOpenAiCompatibleMode &&
-            Step4.HasUnsavedOpenAiChanges)
+        if (SelectedStep == (int)WizardStep.AiFleet && stepIndex > SelectedStep)
         {
-            var saved = await Step4.SaveOpenAiConfigurationAsync().ConfigureAwait(false);
-            if (!saved)
+            if (Step4.IsOpenAiCompatibleMode && Step4.HasUnsavedOpenAiChanges)
             {
-                return;
+                var saved = await Step4.SaveOpenAiConfigurationAsync().ConfigureAwait(false);
+                if (!saved)
+                {
+                    return;
+                }
+            }
+            else if (Step4.IsOllamaRouterMode && Step4.HasUnsavedOllamaRouterEndpointChanges)
+            {
+                var saved = await Step4.SaveOllamaRouterEndpointAsync().ConfigureAwait(false);
+                if (!saved)
+                {
+                    return;
+                }
             }
         }
 

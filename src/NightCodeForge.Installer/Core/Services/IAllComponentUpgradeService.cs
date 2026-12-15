@@ -18,7 +18,7 @@ public interface IAllComponentUpgradeService
         InstallSourceOptions source,
         string? targetInstallDirectory,
         string? wslDistroName,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         IProgress<InstallerProgressEvent>? progress = null,
         bool includeOllamaRouter = false,
         CancellationToken cancellationToken = default);

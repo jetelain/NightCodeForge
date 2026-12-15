@@ -290,7 +290,10 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         NotifyConfigurationChanged();
     }
 
-    public void ApplyConfiguration(InstallSourceOptions source, string? installDirectory)
+    public void ApplyConfiguration(
+        InstallSourceOptions source,
+        string? installDirectory,
+        string? wslDistroName = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -305,6 +308,11 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
             if (!string.IsNullOrWhiteSpace(installDirectory))
             {
                 InstallDirectory = installDirectory.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(wslDistroName))
+            {
+                WslDistroName = wslDistroName.Trim();
             }
         }
         finally

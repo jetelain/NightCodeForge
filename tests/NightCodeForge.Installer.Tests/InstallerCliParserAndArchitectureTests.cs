@@ -81,6 +81,16 @@ public sealed class InstallerCliParserTests
         Assert.Throws<ArgumentException>(() => InstallerCliParser.Parse(["--install-dir", "-h"]));
         Assert.Throws<ArgumentException>(() => InstallerCliParser.Parse(["--wsl-distro", "--wizard"]));
     }
+
+    [Fact]
+    public void Parse_WslDistroOmittedIsNull_WhileExplicitUbuntuIsPreserved()
+    {
+        var omitted = InstallerCliParser.Parse(["upgrade"]);
+        Assert.Null(omitted.WslDistroName);
+
+        var explicitUbuntu = InstallerCliParser.Parse(["upgrade", "--wsl-distro", "Ubuntu"]);
+        Assert.Equal("Ubuntu", explicitUbuntu.WslDistroName);
+    }
 }
 
 public sealed class InstallerArchitectureTests

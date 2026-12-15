@@ -6,12 +6,14 @@ using System.Text;
 using System.Text.Json;
 using NightCodeForge.Installer.Core.Abstractions;
 using NightCodeForge.Installer.Core.Constants;
+using NightCodeForge.Installer.Core.Exceptions;
 using NightCodeForge.Installer.Core.Models;
 using NightCodeForge.Installer.Core.Serialization;
 
 /// <summary>
-/// Executes Forge Doctor self-tests for WSL2, Docker, OllamaRouter, Web server port 5270,
-/// companion .NET global tools, and SQLite database integrity.
+/// Executes Forge Doctor self-tests for Host toolchain (Git, .NET 10 SDK), WSL2, Docker,
+/// LLM provider (OllamaRouter / Ollama / OpenAI-compatible with AirGappedMode awareness),
+/// NightCodeForge Web health endpoint, companion .NET global tools, and SQLite database integrity.
 /// </summary>
 public sealed class ForgeDoctorService : IForgeDoctorService
 {
@@ -22,6 +24,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
     private readonly ICompanionNuGetProvisioner _nuGetProvisioner;
     private readonly IInstallationDetector _installationDetector;
     private readonly IProcessControlService _processControl;
+    private readonly IInstallerSecretStore _secretStore;
 
     public ForgeDoctorService(
         HttpClient httpClient,
@@ -29,7 +32,8 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         IEnvironmentProvisioner environmentProvisioner,
         ICompanionNuGetProvisioner nuGetProvisioner,
         IInstallationDetector installationDetector,
-        IProcessControlService processControl)
+        IProcessControlService processControl,
+        IInstallerSecretStore secretStore)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
@@ -37,6 +41,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         _nuGetProvisioner = nuGetProvisioner ?? throw new ArgumentNullException(nameof(nuGetProvisioner));
         _installationDetector = installationDetector ?? throw new ArgumentNullException(nameof(installationDetector));
         _processControl = processControl ?? throw new ArgumentNullException(nameof(processControl));
+        _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
     }
 
     public async Task<ForgeDoctorReport> RunDiagnosticsAsync(
@@ -45,31 +50,30 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         string? routerBaseUrl,
         CancellationToken cancellationToken = default)
     {
-        var effectiveDistro = string.IsNullOrWhiteSpace(wslDistroName)
-            ? InstallerConstants.DefaultWslDistro
-            : wslDistroName.Trim();
-
         var effectiveInstallDir = string.IsNullOrWhiteSpace(installDirectory)
             ? _installationDetector.Detect().NightCodeForge.InstallDirectory
             : NormalizeExplicitInstallDirectory(installDirectory);
 
+        var effectiveDistro = InstalledAppConfigReader.ResolveEffectiveWslDistribution(wslDistroName, effectiveInstallDir);
         var llmConfig = InstalledAppConfigReader.ReadLlmProviderConfig(effectiveInstallDir);
+        var airGappedMode = InstalledAppConfigReader.ReadAirGappedMode(effectiveInstallDir, _platform.GetEnvironmentVariable);
 
         var probeTask = _environmentProvisioner.ProbeAsync(effectiveDistro, cancellationToken);
-        var routerTask = CheckLlmProviderAsync(llmConfig, routerBaseUrl, cancellationToken);
+        var llmTask = CheckLlmProviderAsync(llmConfig, routerBaseUrl, airGappedMode, effectiveInstallDir, cancellationToken);
         var webTask = CheckWebPortAsync(effectiveInstallDir, cancellationToken);
         var dbTask = CheckDatabaseHealthAsync(effectiveInstallDir, cancellationToken);
 
         var probe = await probeTask.ConfigureAwait(false);
         var companionTask = CheckCompanionToolsAsync(probe, effectiveDistro, cancellationToken);
 
-        await Task.WhenAll(routerTask, webTask, companionTask, dbTask).ConfigureAwait(false);
+        await Task.WhenAll(llmTask, webTask, companionTask, dbTask).ConfigureAwait(false);
 
-        var checks = new List<ForgeDoctorCheckItem>(6)
+        var checks = new List<ForgeDoctorCheckItem>(7)
         {
+            CheckHostToolchain(probe),
             CheckWsl2(probe, effectiveDistro),
-            CheckDocker(probe),
-            await routerTask.ConfigureAwait(false),
+            CheckDocker(probe, effectiveDistro),
+            await llmTask.ConfigureAwait(false),
             await webTask.ConfigureAwait(false),
             await companionTask.ConfigureAwait(false),
             await dbTask.ConfigureAwait(false)
@@ -104,6 +108,43 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         }
     }
 
+    private ForgeDoctorCheckItem CheckHostToolchain(EnvironmentProbeResult probe)
+    {
+        var missing = new List<string>();
+        if (!probe.HostGitInstalled)
+        {
+            missing.Add("Git");
+        }
+
+        if (!probe.HostDotNet10Installed)
+        {
+            missing.Add(".NET 10+ SDK");
+        }
+
+        if (_platform.Platform != HostPlatformType.Windows && !probe.HostRipgrepInstalled)
+        {
+            missing.Add("ripgrep (rg)");
+        }
+
+        if (missing.Count == 0)
+        {
+            var detail = _platform.Platform == HostPlatformType.Windows
+                ? "Git for Windows and .NET 10+ SDK detected on host."
+                : "Git, .NET 10+ SDK, and ripgrep (rg) detected on host.";
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckHostToolchain,
+                DoctorCheckStatus.Pass,
+                "Host prerequisites ready.",
+                detail);
+        }
+
+        return new ForgeDoctorCheckItem(
+            InstallerConstants.DoctorCheckHostToolchain,
+            DoctorCheckStatus.Fail,
+            $"Missing host prerequisite(s): {string.Join(", ", missing)}.",
+            "Run Setup Wizard Step 2 or install the missing host tools on PATH.");
+    }
+
     private ForgeDoctorCheckItem CheckWsl2(EnvironmentProbeResult probe, string requestedDistro)
     {
         if (_platform.Platform != HostPlatformType.Windows)
@@ -121,7 +162,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 InstallerConstants.DoctorCheckWsl2,
                 DoctorCheckStatus.Fail,
                 "WSL2 is not enabled or installed.",
-                "Run Setup Wizard Step 2 to enable WSL2 and install Ubuntu.");
+                $"Run Setup Wizard Step 2 to enable WSL2 and install '{requestedDistro}'.");
         }
 
         if (!probe.WslDistroInstalled)
@@ -134,20 +175,31 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         }
 
         var activeDistro = probe.ResolvedWslDistroName ?? requestedDistro;
-        return probe.WslDotNet10Installed
+        var missingInWsl = new List<string>();
+        if (!probe.WslDotNet10Installed)
+        {
+            missingInWsl.Add(".NET 10+ SDK");
+        }
+
+        if (!probe.WslRipgrepInstalled)
+        {
+            missingInWsl.Add("ripgrep (rg)");
+        }
+
+        return missingInWsl.Count == 0
             ? new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckWsl2,
                 DoctorCheckStatus.Pass,
                 $"WSL2 active ({activeDistro}).",
-                ".NET 10+ SDK present inside WSL2.")
+                ".NET 10+ SDK and ripgrep (rg) present inside WSL2.")
             : new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckWsl2,
                 DoctorCheckStatus.Warning,
-                $"WSL2 active ({activeDistro}), .NET 10+ SDK missing.",
-                "Run Setup Wizard Step 2 to install .NET 10 SDK inside WSL2.");
+                $"WSL2 active ({activeDistro}), missing {string.Join(" and ", missingInWsl)}.",
+                $"Run Setup Wizard Step 2 to provision {string.Join(" and ", missingInWsl)} inside WSL2.");
     }
 
-    private ForgeDoctorCheckItem CheckDocker(EnvironmentProbeResult probe)
+    private ForgeDoctorCheckItem CheckDocker(EnvironmentProbeResult probe, string requestedDistro)
     {
         var dockerReady = _platform.Platform == HostPlatformType.Windows
             ? probe.WslDockerInstalled
@@ -159,7 +211,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 DoctorCheckStatus.Pass,
                 "Docker daemon/CLI available.",
                 _platform.Platform == HostPlatformType.Windows
-                    ? $"Available inside WSL2 ({probe.ResolvedWslDistroName ?? InstallerConstants.DefaultWslDistro})."
+                    ? $"Available inside WSL2 ({probe.ResolvedWslDistroName ?? requestedDistro})."
                     : "Host Docker runtime responded.")
             : new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckDocker,
@@ -171,18 +223,13 @@ public sealed class ForgeDoctorService : IForgeDoctorService
     private Task<ForgeDoctorCheckItem> CheckLlmProviderAsync(
         InstalledLlmProviderConfig llmConfig,
         string? explicitRouterBaseUrl,
+        bool airGappedMode,
+        string effectiveInstallDir,
         CancellationToken cancellationToken)
     {
         if (string.Equals(llmConfig.ProviderType, InstallerConstants.OpenAiCompatibleProviderTypeName, StringComparison.OrdinalIgnoreCase))
         {
-            var detail = string.IsNullOrWhiteSpace(llmConfig.OpenAiCompatibleEndpoint)
-                ? "Local OllamaRouter is not required when ProviderType is OpenAiCompatible."
-                : $"Configured OpenAI-compatible endpoint: {llmConfig.OpenAiCompatibleEndpoint}. Local OllamaRouter is not required.";
-            return Task.FromResult(new ForgeDoctorCheckItem(
-                InstallerConstants.DoctorCheckOllamaRouter,
-                DoctorCheckStatus.Skipped,
-                "Not applicable (OpenAI-compatible provider configured).",
-                detail));
+            return CheckOpenAiCompatibleAsync(llmConfig.OpenAiCompatibleEndpoint, airGappedMode, effectiveInstallDir, cancellationToken);
         }
 
         var rawEndpoint = !string.IsNullOrWhiteSpace(explicitRouterBaseUrl)
@@ -193,12 +240,12 @@ public sealed class ForgeDoctorService : IForgeDoctorService
 
         if (string.Equals(llmConfig.ProviderType, InstallerConstants.OllamaProviderTypeName, StringComparison.OrdinalIgnoreCase))
         {
-            return CheckStandaloneOllamaAsync(rawEndpoint, cancellationToken);
+            return CheckStandaloneOllamaAsync(rawEndpoint, airGappedMode, cancellationToken);
         }
 
         if (string.Equals(llmConfig.ProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase))
         {
-            return CheckOllamaRouterAsync(rawEndpoint, cancellationToken);
+            return CheckOllamaRouterAsync(rawEndpoint, airGappedMode, cancellationToken);
         }
 
         return Task.FromResult(new ForgeDoctorCheckItem(
@@ -208,8 +255,164 @@ public sealed class ForgeDoctorService : IForgeDoctorService
             $"Expected '{InstallerConstants.OllamaRouterProviderTypeName}', '{InstallerConstants.OllamaProviderTypeName}', or '{InstallerConstants.OpenAiCompatibleProviderTypeName}' in LlmProvider:ProviderType."));
     }
 
+    private async Task<ForgeDoctorCheckItem> CheckOpenAiCompatibleAsync(
+        string? configuredEndpoint,
+        bool airGappedMode,
+        string effectiveInstallDir,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(configuredEndpoint) ||
+            !InstallerEndpointNormalizer.TryNormalizeEndpoint(configuredEndpoint, out var normalizedEndpoint) ||
+            !Uri.TryCreate(normalizedEndpoint.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOpenAiCompatible,
+                DoctorCheckStatus.Fail,
+                "OpenAI-compatible endpoint is missing or invalid.",
+                "Configure LlmProvider:OpenAiCompatible:Endpoint in Step 4 or config/config.json.");
+        }
+
+        if (airGappedMode && !InstalledAppConfigReader.IsExplicitLoopbackHttpUrl(normalizedEndpoint))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOpenAiCompatible,
+                DoctorCheckStatus.Skipped,
+                $"Outbound probe skipped for {normalizedEndpoint} (Air-Gapped mode).",
+                "Security:AirGappedMode is enabled; non-loopback network checks are skipped.");
+        }
+
+        var preset = OpenAiProviderPresetCatalog.FindByEndpoint(normalizedEndpoint);
+        string? effectiveApiKey;
+        try
+        {
+            effectiveApiKey = _secretStore.ResolveEffectiveOpenAiApiKey(normalizedEndpoint);
+        }
+        catch (InstallerSecretStoreException ex)
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOpenAiCompatible,
+                DoctorCheckStatus.Fail,
+                $"Failed to read API key for {normalizedEndpoint}.",
+                ex.Message);
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveApiKey) &&
+            !KeySharpInstallerSecretStore.TryValidateApiKeyHeaderValue(effectiveApiKey, out effectiveApiKey))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOpenAiCompatible,
+                DoctorCheckStatus.Fail,
+                $"Configured API key for {normalizedEndpoint} is invalid.",
+                "Stored API key contains unsupported header characters or line breaks.");
+        }
+
+        if (preset.RequiresApiKey && string.IsNullOrWhiteSpace(effectiveApiKey))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOpenAiCompatible,
+                DoctorCheckStatus.Fail,
+                $"Missing API key for {preset.Name} ({normalizedEndpoint}).",
+                $"Store an API key in OS Keyring via Setup Wizard Step 4 or set {InstallerConstants.EnvOpenAiApiKey}.");
+        }
+
+        var orgId = InstalledAppConfigReader.ReadFirstNonEmptyString(
+            effectiveInstallDir,
+            InstallerConstants.LlmProviderSectionName,
+            InstallerConstants.LlmOpenAiCompatibleSectionName,
+            InstallerConstants.LlmOpenAiOrganizationIdKey);
+
+        var candidates = OpenAiProviderConfigurationService.GetCandidateUris(baseUri);
+        var notFoundOrUnimplementedCount = 0;
+        var probedCount = 0;
+        string? lastError = null;
+
+        foreach (var uri in candidates)
+        {
+            probedCount++;
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(InstallerConstants.DoctorProbeTimeoutSeconds));
+
+            try
+            {
+                using var request = OpenAiProviderConfigurationService.CreateProbeRequest(uri, effectiveApiKey, orgId);
+                using var response = await _httpClient
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+                    .ConfigureAwait(false);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var json = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
+                    if (!OpenAiProviderConfigurationService.TryParseModelsJson(json, out var models))
+                    {
+                        lastError = $"Endpoint at {uri} returned HTTP {(int)response.StatusCode} without a valid OpenAI-compatible JSON models list.";
+                        continue;
+                    }
+
+                    var keyNote = string.IsNullOrWhiteSpace(effectiveApiKey)
+                        ? "unauthenticated local access"
+                        : "API key verified";
+                    return new ForgeDoctorCheckItem(
+                        InstallerConstants.DoctorCheckOpenAiCompatible,
+                        DoctorCheckStatus.Pass,
+                        $"{preset.Name} reachable at {normalizedEndpoint} ({models.Count} model(s)).",
+                        $"Verified {uri} ({keyNote}).");
+                }
+
+                if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented)
+                {
+                    notFoundOrUnimplementedCount++;
+                    continue;
+                }
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    return new ForgeDoctorCheckItem(
+                        InstallerConstants.DoctorCheckOpenAiCompatible,
+                        DoctorCheckStatus.Fail,
+                        $"Authentication failed at {normalizedEndpoint} (HTTP 401).",
+                        "Check your API key in OS Keyring or OPENAI_API_KEY.");
+                }
+
+                if (response.StatusCode == HttpStatusCode.Forbidden)
+                {
+                    return new ForgeDoctorCheckItem(
+                        InstallerConstants.DoctorCheckOpenAiCompatible,
+                        DoctorCheckStatus.Fail,
+                        $"Access forbidden at {normalizedEndpoint} (HTTP 403).",
+                        "Verify API key permissions and Organization ID.");
+                }
+
+                lastError = $"Endpoint returned HTTP {(int)response.StatusCode} at {uri}.";
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                lastError = $"Timed out connecting to {uri}.";
+            }
+            catch (HttpRequestException ex)
+            {
+                lastError = $"Connection failed at {uri}: {ex.Message}";
+            }
+        }
+
+        if (probedCount > 0 && notFoundOrUnimplementedCount == probedCount)
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOpenAiCompatible,
+                DoctorCheckStatus.Pass,
+                $"{preset.Name} reachable at {normalizedEndpoint} (/models discovery not implemented).",
+                "Endpoint responded with HTTP 404/501 on /models; manual model IDs are supported.");
+        }
+
+        return new ForgeDoctorCheckItem(
+            InstallerConstants.DoctorCheckOpenAiCompatible,
+            DoctorCheckStatus.Fail,
+            $"Unable to reach {preset.Name} at {normalizedEndpoint}.",
+            lastError ?? "Check endpoint URL, network connectivity, and provider status.");
+    }
+
     private async Task<ForgeDoctorCheckItem> CheckStandaloneOllamaAsync(
         string ollamaBaseUrl,
+        bool airGappedMode,
         CancellationToken cancellationToken)
     {
         if (!InstalledAppConfigReader.TryNormalizeHttpBaseUrl(ollamaBaseUrl, out var normalizedUrl))
@@ -219,6 +422,15 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 DoctorCheckStatus.Fail,
                 $"Invalid Ollama base URL '{ollamaBaseUrl}'.",
                 "Expected an absolute HTTP or HTTPS URL without query or fragment.");
+        }
+
+        if (airGappedMode && !InstalledAppConfigReader.IsExplicitLoopbackHttpUrl(normalizedUrl))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllama,
+                DoctorCheckStatus.Skipped,
+                $"Outbound probe skipped for {normalizedUrl} (Air-Gapped mode).",
+                "Security:AirGappedMode is enabled; non-loopback network checks are skipped.");
         }
 
         var tagsUri = $"{normalizedUrl}{InstallerConstants.OllamaTagsApiPath}";
@@ -267,6 +479,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
 
     private async Task<ForgeDoctorCheckItem> CheckOllamaRouterAsync(
         string routerBaseUrl,
+        bool airGappedMode,
         CancellationToken cancellationToken)
     {
         if (!InstalledAppConfigReader.TryNormalizeHttpBaseUrl(routerBaseUrl, out var normalizedUrl))
@@ -276,6 +489,15 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 DoctorCheckStatus.Fail,
                 $"Invalid OllamaRouter base URL '{routerBaseUrl}'.",
                 "Expected an absolute HTTP or HTTPS URL without query or fragment.");
+        }
+
+        if (airGappedMode && !InstalledAppConfigReader.IsExplicitLoopbackHttpUrl(normalizedUrl))
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckOllamaRouter,
+                DoctorCheckStatus.Skipped,
+                $"Outbound probe skipped for {normalizedUrl} (Air-Gapped mode).",
+                "Security:AirGappedMode is enabled; non-loopback network checks are skipped.");
         }
 
         var infoUri = $"{normalizedUrl}{InstallerConstants.OllamaRouterInfoApiPath}";
@@ -386,59 +608,89 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         var configuredUrl = string.IsNullOrWhiteSpace(configuredRawUrls)
             ? InstallerConstants.DefaultWebUrls
             : HostAppControlService.NormalizeListeningUrlToLocalhost(configuredRawUrls);
+        var normalizedBaseUrl = configuredUrl.TrimEnd('/');
+        var checkName = InstallerConstants.FormatDoctorWebPortCheckName(InstallerConstants.ExtractPortOrDefault(normalizedBaseUrl));
+        var healthUrl = $"{normalizedBaseUrl}{InstallerConstants.WebHealthApiPath}";
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         linkedCts.CancelAfter(TimeSpan.FromSeconds(InstallerConstants.DoctorProbeTimeoutSeconds));
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, configuredUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, healthUrl);
             using var response = await _httpClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
                 .ConfigureAwait(false);
             var statusCode = (int)response.StatusCode;
 
-            if ((statusCode >= InstallerConstants.HttpStatusSuccessMin &&
-                 statusCode < InstallerConstants.HttpStatusSuccessMaxExclusive) ||
-                response.StatusCode == HttpStatusCode.Unauthorized)
+            if (response.IsSuccessStatusCode)
             {
-                return isProcessRunning
-                    ? new ForgeDoctorCheckItem(
-                        InstallerConstants.DoctorCheckWebPort,
-                        DoctorCheckStatus.Pass,
-                        $"Listening at {configuredUrl} (HTTP {statusCode}).",
-                        "NightCodeForge.Web process active.")
-                    : new ForgeDoctorCheckItem(
-                        InstallerConstants.DoctorCheckWebPort,
-                        DoctorCheckStatus.Warning,
-                        $"Port responded HTTP {statusCode}, but NightCodeForge.Web process was not detected.",
-                        $"Endpoint {configuredUrl} may be served by another process.");
+                HandoffHealthProbeDto? dto;
+                try
+                {
+                    await using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
+                    dto = await JsonSerializer.DeserializeAsync(
+                        stream,
+                        InstallerJsonContext.Default.HandoffHealthProbeDto,
+                        linkedCts.Token).ConfigureAwait(false);
+                }
+                catch (JsonException ex)
+                {
+                    return new ForgeDoctorCheckItem(
+                        checkName,
+                        DoctorCheckStatus.Fail,
+                        $"Endpoint {healthUrl} returned non-NightCodeForge JSON.",
+                        ex.Message);
+                }
+
+                if (dto is { Ready: true } &&
+                    !string.IsNullOrWhiteSpace(dto.BootId) &&
+                    !string.IsNullOrWhiteSpace(dto.OwnershipState))
+                {
+                    return isProcessRunning
+                        ? new ForgeDoctorCheckItem(
+                            checkName,
+                            DoctorCheckStatus.Pass,
+                            $"Listening at {normalizedBaseUrl} ({dto.OwnershipState}).",
+                            "NightCodeForge.Web health endpoint verified.")
+                        : new ForgeDoctorCheckItem(
+                            checkName,
+                            DoctorCheckStatus.Warning,
+                            $"Health endpoint responded at {normalizedBaseUrl}, but NightCodeForge.Web process was not detected.",
+                            $"Verified {healthUrl} ({dto.OwnershipState}).");
+                }
+
+                return new ForgeDoctorCheckItem(
+                    checkName,
+                    DoctorCheckStatus.Fail,
+                    $"Endpoint {healthUrl} returned HTTP {statusCode} without a valid NightCodeForge health payload.",
+                    "Another service may be listening on this port.");
             }
 
             return new ForgeDoctorCheckItem(
-                InstallerConstants.DoctorCheckWebPort,
+                checkName,
                 isProcessRunning ? DoctorCheckStatus.Warning : DoctorCheckStatus.Fail,
-                $"Unexpected HTTP {statusCode} from {configuredUrl}.",
+                $"Unexpected HTTP {statusCode} from {healthUrl}.",
                 "Inspect NightCodeForge Web logs in logs/.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return new ForgeDoctorCheckItem(
-                InstallerConstants.DoctorCheckWebPort,
+                checkName,
                 isProcessRunning ? DoctorCheckStatus.Warning : DoctorCheckStatus.Fail,
                 isProcessRunning
-                    ? $"Process running, but {configuredUrl} timed out."
-                    : $"NightCodeForge Web is stopped ({configuredUrl} timed out).",
+                    ? $"Process running, but {healthUrl} timed out."
+                    : $"NightCodeForge Web is stopped ({healthUrl} timed out).",
                 "Click Start Server in Maintenance Hub.");
         }
         catch (HttpRequestException ex)
         {
             return new ForgeDoctorCheckItem(
-                InstallerConstants.DoctorCheckWebPort,
+                checkName,
                 isProcessRunning ? DoctorCheckStatus.Warning : DoctorCheckStatus.Fail,
                 isProcessRunning
-                    ? $"Process running, but {configuredUrl} is not yet accepting HTTP requests."
-                    : $"Stopped / unreachable at {configuredUrl}.",
+                    ? $"Process running, but {normalizedBaseUrl} is not yet accepting HTTP requests."
+                    : $"Stopped / unreachable at {normalizedBaseUrl}.",
                 ex.Message);
         }
     }

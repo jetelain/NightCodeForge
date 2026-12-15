@@ -173,8 +173,8 @@ public sealed class OllamaRouterRecommendationSyncService : IOllamaRouterRecomme
         }
 
         var contextWindowTokens = softwareArchitectModel is not null && softwareArchitect is { RecommendedContextWindow: > 0 }
-            ? Math.Max(InstallerConstants.DefaultContextWindowTokens, softwareArchitect.RecommendedContextWindow)
-            : InstallerConstants.DefaultContextWindowTokens;
+            ? Math.Max(InstallerConstants.MinimumOllamaRouterContextWindowTokens, softwareArchitect.RecommendedContextWindow)
+            : InstallerConstants.MinimumOllamaRouterContextWindowTokens;
 
         var roleSummaries = dto.Roles
             .Where(static kvp => kvp.Value is not null && !string.IsNullOrWhiteSpace(kvp.Value.Model))

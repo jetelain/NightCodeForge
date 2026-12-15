@@ -20,6 +20,9 @@ public sealed class SetupWizardState
         SourceMode = plan.EffectiveSource.Mode;
         BundleDirectory = plan.EffectiveSource.BundleDirectory;
         InstallDirectory = plan.EffectiveInstallDirectory;
+        ExplicitCliWslDistroName = string.IsNullOrWhiteSpace(plan.CliOptions.WslDistroName)
+            ? null
+            : plan.CliOptions.WslDistroName.Trim();
         WslDistroName = plan.EffectiveWslDistroName;
         IsUpgradeMode = plan.IsUpgradeWizardMode || plan.Discovery.NightCodeForge.IsInstalled;
         Discovery = plan.Discovery;
@@ -41,6 +44,7 @@ public sealed class SetupWizardState
     public InstallSourceMode SourceMode { get; set; }
     public string? BundleDirectory { get; set; }
     public string InstallDirectory { get; set; }
+    public string? ExplicitCliWslDistroName { get; }
     public string WslDistroName { get; set; }
     public bool IsUpgradeMode { get; set; }
     public bool ProvisionWsl { get; set; }
@@ -61,6 +65,7 @@ public sealed class SetupWizardState
     public IReadOnlyList<CompanionToolInstallOutcome> CompanionOutcomes { get; set; }
     public AiSetupMode SelectedAiSetupMode { get; set; } = AiSetupMode.OllamaRouter;
     public RouterRoleRecommendationsSummary? SyncedRecommendations { get; set; }
+    public string? ConfiguredOllamaRouterEndpoint { get; set; }
     public OpenAiProviderConfigurationSummary? ConfiguredOpenAiProvider { get; set; }
     public bool AiFleetSkipped { get; set; }
 

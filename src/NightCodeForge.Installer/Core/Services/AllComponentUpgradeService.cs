@@ -113,7 +113,7 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
         InstallSourceOptions source,
         string? targetInstallDirectory,
         string? wslDistroName,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         IProgress<InstallerProgressEvent>? progress = null,
         bool includeOllamaRouter = false,
         CancellationToken cancellationToken = default)
@@ -126,11 +126,11 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
 
         try
         {
-            var effectiveDistro = string.IsNullOrWhiteSpace(wslDistroName)
-                ? InstallerConstants.DefaultWslDistro
-                : wslDistroName.Trim();
-
             var discovery = _installationDetector.Detect(source.BundleDirectory, targetInstallDirectory);
+            var effectiveInstallDir = string.IsNullOrWhiteSpace(targetInstallDirectory)
+                ? discovery.NightCodeForge.InstallDirectory
+                : targetInstallDirectory.Trim();
+            var effectiveDistro = InstalledAppConfigReader.ResolveEffectiveWslDistribution(wslDistroName, effectiveInstallDir);
             var shouldUpgradeOllamaRouter = (discovery?.OllamaRouter.IsInstalled ?? false) || includeOllamaRouter;
 
             Report(progress, "Resolving release packages...", InstallerLogLevel.Info, ProgressOllamaRouterStart);
@@ -194,7 +194,7 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
             ncfDeployment = await _releaseManager.DeployNightCodeForgeAsync(
                 ncfAsset,
                 targetInstallDirectory,
-                createDesktopShortcut,
+                desktopShortcutPreference,
                 CreateRangeProgress(progress, ProgressNightCodeForgeStart, ProgressNightCodeForgeEnd),
                 cancellationToken,
                 resolvedWslDistro).ConfigureAwait(false);

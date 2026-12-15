@@ -203,7 +203,7 @@ public sealed class OsIntegrationService : IOsIntegrationService
     public async Task RegisterNightCodeForgeInstallationAsync(
         string installDirectory,
         string version,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(installDirectory);
@@ -216,7 +216,7 @@ public sealed class OsIntegrationService : IOsIntegrationService
                     installDirectory,
                     version,
                     createStartMenuShortcut: true,
-                    createDesktopShortcut,
+                    desktopShortcutPreference,
                     cancellationToken).ConfigureAwait(false);
                 break;
 
@@ -233,7 +233,7 @@ public sealed class OsIntegrationService : IOsIntegrationService
     public async Task ApplyShortcutPreferencesAsync(
         string installDirectory,
         bool createStartMenuShortcut,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(installDirectory);
@@ -265,19 +265,22 @@ public sealed class OsIntegrationService : IOsIntegrationService
                 }
 
                 var desktopPath = GetWindowsDesktopShortcutPath();
-                if (createDesktopShortcut)
+                switch (desktopShortcutPreference)
                 {
-                    await CreateWindowsShortcutAsync(
-                        desktopPath,
-                        installerExe,
-                        normalizedInstallDir,
-                        InstallerConstants.ApplicationDisplayName,
-                        $"{installerExe},0",
-                        cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    DeleteFileIfExists(desktopPath);
+                    case DesktopShortcutPreference.Create:
+                        await CreateWindowsShortcutAsync(
+                            desktopPath,
+                            installerExe,
+                            normalizedInstallDir,
+                            InstallerConstants.ApplicationDisplayName,
+                            $"{installerExe},0",
+                            cancellationToken).ConfigureAwait(false);
+                        break;
+                    case DesktopShortcutPreference.Remove:
+                        DeleteFileIfExists(desktopPath);
+                        break;
+                    case DesktopShortcutPreference.PreserveExisting:
+                        break;
                 }
 
                 break;
@@ -597,7 +600,7 @@ public sealed class OsIntegrationService : IOsIntegrationService
         string installDirectory,
         string version,
         bool createStartMenuShortcut,
-        bool createDesktopShortcut,
+        DesktopShortcutPreference desktopShortcutPreference,
         CancellationToken cancellationToken)
     {
         var estimatedSizeKb = ComputeDirectorySizeKb(installDirectory);
@@ -628,7 +631,7 @@ public sealed class OsIntegrationService : IOsIntegrationService
         await ApplyShortcutPreferencesAsync(
             installDirectory,
             createStartMenuShortcut,
-            createDesktopShortcut,
+            desktopShortcutPreference,
             cancellationToken).ConfigureAwait(false);
     }
 

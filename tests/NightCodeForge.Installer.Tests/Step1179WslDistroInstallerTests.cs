@@ -102,7 +102,7 @@ public sealed class Step1179WslDistroInstallerTests : IDisposable
         await sut.DeployNightCodeForgeAsync(
             asset,
             targetInstallDirectory: installDir,
-            createDesktopShortcut: false,
+            desktopShortcutPreference: DesktopShortcutPreference.PreserveExisting,
             wslDistribution: "Ubuntu-24.04");
 
         var configPath = Path.Combine(installDir, InstallerConstants.ConfigDirectoryName, InstallerConstants.UserConfigFileName);
@@ -155,5 +155,36 @@ public sealed class Step1179WslDistroInstallerTests : IDisposable
         Assert.NotNull(capturedProbeCommand);
         Assert.Contains("$HOME/.dotnet", capturedProbeCommand, StringComparison.Ordinal);
         Assert.Contains("-d Ubuntu-24.04", capturedProbeCommand, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InstalledAppConfigReader_LayeredConfig_ReadsWslDistroAndAirGappedModePrecedence()
+    {
+        var installDir = _workspace.CreateSubdirectory("layered-config");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+
+        await File.WriteAllTextAsync(
+            Path.Combine(installDir, InstallerConstants.AppSettingsFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-20.04"},"Security":{"AirGappedMode":false}}""");
+        await File.WriteAllTextAsync(
+            Path.Combine(installDir, InstallerConstants.AppSettingsProductionFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-22.04"},"Security":{"AirGappedMode":false}}""");
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Debian"},"Security":{"AirGappedMode":true}}""");
+
+        Assert.Equal("Debian", InstalledAppConfigReader.ReadConfiguredWslDistribution(installDir));
+        Assert.Equal("Ubuntu-24.04", InstalledAppConfigReader.ResolveEffectiveWslDistribution("Ubuntu-24.04", installDir));
+        Assert.Equal("Debian", InstalledAppConfigReader.ResolveEffectiveWslDistribution(null, installDir));
+        Assert.True(InstalledAppConfigReader.ReadAirGappedMode(installDir));
+        // Fail-closed parity with SecurityOptions: NCF_AIR_GAPPED=false does not disable config.json true
+        Assert.True(InstalledAppConfigReader.ReadAirGappedMode(installDir, name => name == InstallerConstants.EnvAirGapped ? "false" : null));
+
+        // When config.json disables or omits AirGappedMode, NCF_AIR_GAPPED=true still forces air-gapped mode
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Debian"},"Security":{"AirGappedMode":false}}""");
+        Assert.False(InstalledAppConfigReader.ReadAirGappedMode(installDir));
+        Assert.True(InstalledAppConfigReader.ReadAirGappedMode(installDir, name => name == InstallerConstants.EnvAirGapped ? "true" : null));
     }
 }

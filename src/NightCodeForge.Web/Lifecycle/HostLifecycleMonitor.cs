@@ -30,6 +30,7 @@ public sealed class HostLifecycleMonitor : IDisposable
     public const string TriggerSigHupUnix = "OS signal SIGHUP (terminal hangup)";
     public const string TriggerHostStopApplication = "IHostApplicationLifetime.StopApplication()";
     public const string TriggerHandoffRestart = "Handoff restart-swap requested";
+    public const string TriggerGracefulShutdownApi = "Graceful shutdown requested via /api/handoff/shutdown";
     public const string TriggerHostAborted = "HostAbortedException (design-time tooling)";
     public const string TriggerProcessExit = "AppDomain.ProcessExit";
     public const string TriggerStartupOrHostExceptionPrefix = "Unhandled startup/host exception";

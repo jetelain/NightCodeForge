@@ -3,7 +3,7 @@
 > **Bug Fix & Onboarding Step (Docker Desktop WSL2 Parity, Persistent Distro Propagation, Step 4 AI Fixes & Wizard-Only Installation)**  
 > *Parent Plan:* [Bug Fixes & Resiliency Roadmap](README.md)  
 > *Target Release:* `v0.1.0` (Must Fix)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Planned  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Installer`](../../src/NightCodeForge.Installer), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`README.md`](../../README.md), [`package.ps1`](../../package.ps1), [`publish.ps1`](../../publish.ps1), [`tests/NightCodeForge.Installer.Tests`](../../tests/NightCodeForge.Installer.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -84,12 +84,12 @@ Post-`11.88` verification of Windows + WSL2 onboarding with the Native AOT Deskt
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit, Installer & Web Tests (`NightCodeForge.Installer.Tests`, `NightCodeForge.Web.Tests`):**
-   - [ ] Verify `EnvironmentProvisioner` guards `usermod -aG docker` with `getent group docker` (without `|| true`), verifies Docker via non-root `docker info` (gating `systemd` only on native Docker Engine), and enforces TLS 1.2 + post-install probe on `dotnet-install.ps1` fallback.
-   - [ ] Verify `InstalledAppConfigReader` reads `ExecutionEnvironment:DefaultWslDistribution` and `Security:AirGappedMode`, `InstallerCliParser` distinguishes omitted `--wsl-distro`, and `InstallerStartupRouter`, `MaintenanceHubViewModel`, `UninstallerViewModel`, `ForgeDoctorService`, `AllComponentUpgradeService`, and `UninstallService` propagate the configured distro dynamically without overwriting it to `"Ubuntu"`.
-   - [ ] Verify upgrades (`1-Click`, CLI `upgrade`, and `--wizard`) preserve existing Desktop shortcut presence, `POST /api/handoff/shutdown` enforces loopback and cleanly stops `NightCodeForge.Web` + `LauncherSupervisor` before `Kill` fallback, and `ForgeDoctorService` (updated `ForgeDoctorServiceTests`) validates `/api/handoff/health`, Host Git/SDK, WSL `ripgrep`, dynamic ports, and `OpenAiCompatible` endpoints (respecting `AirGappedMode` and local no-key presets).
-   - [ ] Verify Step 4 persists custom remote OllamaRouter endpoints, saves manual OpenAI models without prior `/models` probing via `WriteManualModels`, writes `OpenAiCompatible:DefaultDiscoveredContextTokens`, aligns OllamaRouter recommendation floor to `32768` (`OllamaRouterRecommendationSyncServiceTests`), and blocks Maintenance Hub's sync/wizard actions when `ProviderType != OllamaRouter` (`OpenAiCompatible` or `Ollama`).
+   - [x] Verify `EnvironmentProvisioner` guards `usermod -aG docker` with `getent group docker` (without `|| true`), verifies Docker via non-root `docker info` (gating `systemd` only on native Docker Engine), and enforces TLS 1.2 + post-install probe on `dotnet-install.ps1` fallback.
+   - [x] Verify `InstalledAppConfigReader` reads `ExecutionEnvironment:DefaultWslDistribution` and `Security:AirGappedMode`, `InstallerCliParser` distinguishes omitted `--wsl-distro`, and `InstallerStartupRouter`, `MaintenanceHubViewModel`, `UninstallerViewModel`, `ForgeDoctorService`, `AllComponentUpgradeService`, and `UninstallService` propagate the configured distro dynamically without overwriting it to `"Ubuntu"`.
+   - [x] Verify upgrades (`1-Click`, CLI `upgrade`, and `--wizard`) preserve existing Desktop shortcut presence, `POST /api/handoff/shutdown` enforces loopback and cleanly stops `NightCodeForge.Web` + `LauncherSupervisor` before `Kill` fallback, and `ForgeDoctorService` (updated `ForgeDoctorServiceTests`) validates `/api/handoff/health`, Host Git/SDK, WSL `ripgrep`, dynamic ports, and `OpenAiCompatible` endpoints (respecting `AirGappedMode` and local no-key presets).
+   - [x] Verify Step 4 persists custom remote OllamaRouter endpoints, saves manual OpenAI models without prior `/models` probing via `WriteManualModels`, writes `OpenAiCompatible:DefaultDiscoveredContextTokens`, aligns OllamaRouter recommendation floor to `32768` (`OllamaRouterRecommendationSyncServiceTests`), and blocks Maintenance Hub's sync/wizard actions when `ProviderType != OllamaRouter` (`OpenAiCompatible` or `Ollama`).
 2. **Script & Repo Hygiene Checks:**
-   - [ ] Confirm `install.ps1` is deleted and no active onboarding instructions in `README.md` reference it.
-   - [ ] Confirm `package.ps1` syntax and OS check work under Windows PowerShell 5.1 (`powershell.exe`).
+   - [x] Confirm `install.ps1` is deleted and no active onboarding instructions in `README.md` reference it.
+   - [x] Confirm `package.ps1` syntax and OS check work under Windows PowerShell 5.1 (`powershell.exe`).
 3. **Regression Gate:**
-   - [ ] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

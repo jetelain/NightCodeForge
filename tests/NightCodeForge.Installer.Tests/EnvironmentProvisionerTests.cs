@@ -402,7 +402,54 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         Assert.NotNull(capturedPowerShellCommand);
         Assert.Contains(@"Microsoft\dotnet", capturedPowerShellCommand, StringComparison.Ordinal);
         Assert.Contains("SetEnvironmentVariable('Path'", capturedPowerShellCommand, StringComparison.Ordinal);
+        Assert.Contains("SecurityProtocolType]::Tls12", capturedPowerShellCommand, StringComparison.Ordinal);
         platform.Verify(p => p.RefreshProcessPath(), Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_WindowsHostDotNet_FallbackFailsWhenSdkStillMissingAfterExitZero()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "8.0.400", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WingetExecutable)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "winget failed");
+                }
+
+                if (req.FileName == InstallerConstants.PowerShellExecutable)
+                {
+                    return new ProcessExecutionResult(0, "ok", string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var report = await sut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, true, false, true));
+
+        Assert.Equal(ProvisioningStatus.Failed, report.OverallStatus);
+        var dotNetStep = report.Steps.Single(s => s.StepName == ProvisioningStepNames.HostDotNet);
+        Assert.Equal(ProvisioningStatus.Failed, dotNetStep.Status);
+        Assert.Contains("not detected on PATH", dotNetStep.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void WslDockerVerifyCommand_RequiresNonRootDockerInfoAndGatesSystemdOnNativeDockerEngine()
+    {
+        const string cmd = EnvironmentProvisioner.WslDockerVerifyCommand;
+        Assert.Contains("[ \"$(id -u)\" -ne 0 ] && docker info >/dev/null 2>&1", cmd, StringComparison.Ordinal);
+        Assert.Contains("/mnt/wsl/docker-desktop*", cmd, StringComparison.Ordinal);
+        Assert.Contains("IS_NATIVE_DOCKER", cmd, StringComparison.Ordinal);
+        Assert.Contains("[ \"$IS_NATIVE_DOCKER\" -eq 0 ] || { [ -d /run/systemd/system ] && systemctl is-active --quiet docker; }", cmd, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -613,6 +660,7 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         Assert.Contains("[Tt][Rr][Uu][Ee]", script, StringComparison.Ordinal);
         Assert.Contains("gsub(/\\r$/, \"\")", script, StringComparison.Ordinal);
         Assert.Contains("chmod 644 /etc/wsl.conf", script, StringComparison.Ordinal);
+        Assert.Contains("if getent group docker >/dev/null 2>&1; then", script, StringComparison.Ordinal);
         Assert.Contains("usermod -aG docker \"$u\"", script, StringComparison.Ordinal);
         Assert.DoesNotContain("usermod -aG docker \"$u\" || true", script, StringComparison.Ordinal);
         Assert.DoesNotContain("service docker start >/dev/null 2>&1 || true", script, StringComparison.Ordinal);

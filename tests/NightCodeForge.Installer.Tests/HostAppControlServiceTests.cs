@@ -361,4 +361,113 @@ public sealed class HostAppControlServiceTests : IDisposable
         public override long GetTimestamp() =>
             Interlocked.Add(ref _ticks, stepPerTimestampQuery.Ticks);
     }
+
+    [Fact]
+    public async Task StopWebServerAsync_SendsGracefulShutdownAndSkipsHardKillWhenExitedInGracePeriod()
+    {
+        var installDir = _workspace.CreateSubdirectory("ncf-graceful-stop");
+        File.WriteAllText(
+            Path.Combine(installDir, InstallerConstants.AppSettingsProductionFileName),
+            """{"Urls":"http://0.0.0.0:5288"}""");
+
+        var isRunning = true;
+        var shutdownRequested = false;
+        Uri? capturedShutdownUri = null;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == InstallerConstants.WebShutdownApiPath)
+            {
+                shutdownRequested = true;
+                capturedShutdownUri = req.RequestUri;
+                isRunning = false;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }));
+
+        var sut = CreateSut(HostPlatformType.Windows, out _, out var processControl, out _, httpClient);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(() => isRunning);
+
+        var stopped = await sut.StopWebServerAsync(
+            installDir,
+            TimeSpan.FromMilliseconds(500),
+            TimeSpan.FromMilliseconds(5),
+            CancellationToken.None);
+
+        Assert.True(stopped);
+        Assert.True(shutdownRequested);
+        Assert.Equal("http://localhost:5288/api/handoff/shutdown", capturedShutdownUri?.ToString());
+        processControl.Verify(c => c.StopProcessesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StopWebServerAsync_FallsBackToStopProcessesWhenShutdownEndpointUnavailableOrTimedOut()
+    {
+        var installDir = _workspace.CreateSubdirectory("ncf-fallback-stop");
+        File.WriteAllText(
+            Path.Combine(installDir, InstallerConstants.AppSettingsProductionFileName),
+            """{"Urls":"http://localhost:5289"}""");
+
+        var isRunning = true;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted))));
+
+        var sut = CreateSut(HostPlatformType.Windows, out _, out var processControl, out _, httpClient);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(() => isRunning);
+        processControl.Setup(c => c.StopProcessesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback(() => isRunning = false)
+            .ReturnsAsync(true);
+
+        var stopped = await sut.StopWebServerAsync(
+            installDir,
+            TimeSpan.FromMilliseconds(20),
+            TimeSpan.FromMilliseconds(5),
+            CancellationToken.None);
+
+        Assert.True(stopped);
+        processControl.Verify(
+            c => c.StopProcessesAsync(InstallerConstants.NightCodeForgeLauncherProcesses, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task StopWebServerAsync_ReturnsTrueWhenRunningProcessExitsBetweenFailedShutdownAndFallbackKill()
+    {
+        var installDir = _workspace.CreateSubdirectory("ncf-race-stop");
+        File.WriteAllText(
+            Path.Combine(installDir, InstallerConstants.AppSettingsProductionFileName),
+            """{"Urls":"http://localhost:5290"}""");
+
+        var isRunning = true;
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+        {
+            // Simulate server closing socket mid-shutdown right as it exits cleanly.
+            isRunning = false;
+            throw new HttpRequestException("Connection reset by peer");
+        }));
+
+        var sut = CreateSut(HostPlatformType.Windows, out _, out var processControl, out _, httpClient);
+        processControl.Setup(c => c.IsAnyProcessRunning(It.IsAny<IEnumerable<string>>())).Returns(() => isRunning);
+        processControl.Setup(c => c.StopProcessesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var stopped = await sut.StopWebServerAsync(
+            installDir,
+            TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromMilliseconds(5),
+            CancellationToken.None);
+
+        Assert.True(stopped);
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(4242, true)]
+    public void SystemProcessControlService_IsValidPosixKillPid_RejectsNonPositivePids(int pid, bool expected)
+    {
+        Assert.Equal(expected, SystemProcessControlService.IsValidPosixKillPid(pid));
+    }
 }

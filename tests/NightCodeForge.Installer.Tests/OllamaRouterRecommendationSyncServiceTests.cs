@@ -170,7 +170,7 @@ public sealed class OllamaRouterRecommendationSyncServiceTests
         Assert.Null(summary.ArchitectModelId);
         Assert.Equal("qwen3.6:35b-a3b", summary.CoderModelId);
         Assert.Equal("qwen3.6:35b-a3b", summary.DefaultModelId);
-        Assert.Equal(InstallerConstants.DefaultContextWindowTokens, summary.ContextWindowTokens);
+        Assert.Equal(InstallerConstants.MinimumOllamaRouterContextWindowTokens, summary.ContextWindowTokens);
 
         var root = JsonNode.Parse(await File.ReadAllTextAsync(configPath)) as JsonObject;
         Assert.NotNull(root);
@@ -188,7 +188,7 @@ public sealed class OllamaRouterRecommendationSyncServiceTests
         Assert.Equal("http://127.0.0.1:11434", llm["Endpoint"]?.GetValue<string>());
         Assert.Equal("qwen3.6:35b-a3b", llm["CoderModelId"]?.GetValue<string>());
         Assert.Equal("qwen3.6:35b-a3b", llm["DefaultModelId"]?.GetValue<string>());
-        Assert.Equal(131072, llm["ContextWindowTokens"]?.GetValue<int>());
+        Assert.Equal(32768, llm["ContextWindowTokens"]?.GetValue<int>());
         Assert.Equal(3, llm["maxConcurrentInferenceTasks"]?.GetValue<int>());
         Assert.Equal("https://api.openai.com/v1", llm["OpenAiCompatible"]?["Endpoint"]?.GetValue<string>());
     }
@@ -214,9 +214,9 @@ public sealed class OllamaRouterRecommendationSyncServiceTests
         Assert.Equal("arch:latest", mapped.ArchitectModelId);
         Assert.Equal("junior:latest", mapped.CoderModelId);
         Assert.Equal("chat:latest", mapped.DefaultModelId);
-        Assert.Equal(131072, mapped.ContextWindowTokens);
+        Assert.Equal(65536, mapped.ContextWindowTokens);
 
-        // Missing software_architect falls back to agentic_chat
+        // Missing software_architect falls back to agentic_chat with 32k floor
         var noArchDto = new RouterRecommendationsDto(
             DateTimeOffset.UtcNow,
             new Dictionary<string, RouterRoleRecommendationDto>
@@ -227,7 +227,7 @@ public sealed class OllamaRouterRecommendationSyncServiceTests
         Assert.Equal("chat-only:latest", mappedNoArch.ArchitectModelId);
         Assert.Null(mappedNoArch.CoderModelId);
         Assert.Equal("chat-only:latest", mappedNoArch.DefaultModelId);
-        Assert.Equal(131072, mappedNoArch.ContextWindowTokens);
+        Assert.Equal(32768, mappedNoArch.ContextWindowTokens);
 
         // Blank-model software_architect must not supply ContextWindowTokens
         var blankArchDto = new RouterRecommendationsDto(
@@ -239,7 +239,7 @@ public sealed class OllamaRouterRecommendationSyncServiceTests
             });
         var mappedBlankArch = OllamaRouterRecommendationSyncService.MapRecommendations(blankArchDto);
         Assert.Equal("chat-fallback:latest", mappedBlankArch.ArchitectModelId);
-        Assert.Equal(InstallerConstants.DefaultContextWindowTokens, mappedBlankArch.ContextWindowTokens);
+        Assert.Equal(InstallerConstants.MinimumOllamaRouterContextWindowTokens, mappedBlankArch.ContextWindowTokens);
     }
 
     [Fact]

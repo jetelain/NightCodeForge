@@ -50,6 +50,13 @@ internal static class InstallerTestFactory
         var resolvedDetector = installationDetector ?? Mock.Of<IInstallationDetector>();
         var resolvedOs = osIntegration ?? Mock.Of<IOsIntegrationService>();
         var resolvedRelease = releaseManager ?? Mock.Of<IReleaseManager>();
+        var resolvedHostControl = hostAppControl ?? new HostAppControlService(
+            resolvedHttp,
+            resolvedPlatform,
+            resolvedRunner,
+            resolvedControl,
+            resolvedDetector,
+            TimeProvider.System);
         var resolvedUninstall = uninstallService ?? Mock.Of<IUninstallService>();
         var resolvedSync = recommendationSync ?? Mock.Of<IOllamaRouterRecommendationSyncService>();
         var resolvedHandoff = setupHandoff ?? Mock.Of<IOllamaRouterSetupHandoffService>();
@@ -61,20 +68,14 @@ internal static class InstallerTestFactory
             resolvedNuGet,
             resolvedEnv,
             resolvedPlatform);
-        var resolvedHostControl = hostAppControl ?? new HostAppControlService(
-            resolvedHttp,
-            resolvedPlatform,
-            resolvedRunner,
-            resolvedControl,
-            resolvedDetector,
-            TimeProvider.System);
         var resolvedDoctor = forgeDoctor ?? new ForgeDoctorService(
             resolvedHttp,
             resolvedPlatform,
             resolvedEnv,
             resolvedNuGet,
             resolvedDetector,
-            resolvedControl);
+            resolvedControl,
+            resolvedSecretStore);
 
         return new InstallerServiceContainer(
             new InstallerCoreAbstractions(resolvedHttp, resolvedPlatform, resolvedRunner, resolvedControl, resolvedRegistry, resolvedSecretStore),

@@ -251,7 +251,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
             : request.OrganizationId.Trim();
         var contextTokens = request.ContextWindowTokens > 0
             ? request.ContextWindowTokens
-            : InstallerConstants.DefaultContextWindowTokens;
+            : InstallerConstants.DefaultOpenAiContextWindowTokens;
 
         bool apiKeyStoredInKeyring;
         if (!string.IsNullOrWhiteSpace(request.ApiKeyInput))
@@ -309,6 +309,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
                 InstallerUserConfigWriter.RemoveMatchingKeys(openAiNode, InstallerConstants.LlmLegacyApiKeyPropertyName);
                 InstallerUserConfigWriter.SetStringProperty(openAiNode, InstallerConstants.LlmEndpointKey, normalizedEndpoint);
                 InstallerUserConfigWriter.SetOptionalStringProperty(openAiNode, InstallerConstants.LlmOpenAiOrganizationIdKey, organizationId);
+                InstallerUserConfigWriter.SetIntProperty(openAiNode, InstallerConstants.LlmOpenAiDefaultDiscoveredContextTokensKey, contextTokens);
 
                 switch (request.AllowedModelsMode)
                 {
@@ -384,9 +385,11 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
         var endpoint = InstallerConstants.DefaultOpenAiEndpoint;
         string? organizationId = null;
         var hasManualAllowedModels = false;
+        JsonObject? openAiObj = null;
         if (InstalledAppConfigReader.TryGetPropertyIgnoreCase(providerObj, InstallerConstants.LlmOpenAiCompatibleSectionName, out var openAiNode) &&
-            openAiNode is JsonObject openAiObj)
+            openAiNode is JsonObject parsedOpenAiObj)
         {
+            openAiObj = parsedOpenAiObj;
             if (TryGetString(openAiObj, InstallerConstants.LlmEndpointKey, out var configuredEndpoint) &&
                 !string.IsNullOrWhiteSpace(configuredEndpoint))
             {
@@ -410,7 +413,10 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
         TryGetString(providerObj, InstallerConstants.LlmCoderModelIdKey, out var coderModelId);
         int? contextWindowTokens = TryGetPositiveInt(providerObj, InstallerConstants.LlmContextWindowTokensKey, out var configuredContext)
             ? configuredContext
-            : null;
+            : (openAiObj is not null &&
+               TryGetPositiveInt(openAiObj, InstallerConstants.LlmOpenAiDefaultDiscoveredContextTokensKey, out var defaultDiscoveredContext)
+                ? defaultDiscoveredContext
+                : null);
 
         return new ExistingOpenAiProviderConfig(
             Endpoint: endpoint,
@@ -613,7 +619,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
         return results;
     }
 
-    private static HttpRequestMessage CreateProbeRequest(Uri requestUri, string? apiKey, string? organizationId)
+    internal static HttpRequestMessage CreateProbeRequest(Uri requestUri, string? apiKey, string? organizationId)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
         request.Headers.UserAgent.ParseAdd(InstallerConstants.HttpUserAgent);

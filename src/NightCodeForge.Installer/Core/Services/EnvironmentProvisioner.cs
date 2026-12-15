@@ -27,11 +27,20 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         "echo \"DOCKER=$((command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1) && echo 1 || echo 0)\"; " +
         "echo \"RG=$(command -v rg >/dev/null 2>&1 && echo 1 || echo 0)\"";
     private const string WslDockerReadyMarker = "DOCKER_READY=1";
-    private const string WslDockerVerifyCommand =
-        "if [ \"$(id -u)\" -ne 0 ] && [ -d /run/systemd/system ] && docker info >/dev/null 2>&1 && systemctl is-active --quiet docker; then " +
+    internal const string WslDockerVerifyCommand =
+        "DOCKER_BIN=\"$(command -v docker 2>/dev/null || true)\"; " +
+        "DOCKER_REAL=\"$(readlink -f \"$DOCKER_BIN\" 2>/dev/null || echo \"$DOCKER_BIN\")\"; " +
+        "IS_DOCKER_DESKTOP=0; " +
+        "case \"$DOCKER_REAL\" in /mnt/wsl/docker-desktop*) IS_DOCKER_DESKTOP=1 ;; esac; " +
+        "IS_NATIVE_DOCKER=0; " +
+        "if [ \"$IS_DOCKER_DESKTOP\" -eq 0 ] && { command -v dockerd >/dev/null 2>&1 || [ -f /lib/systemd/system/docker.service ] || [ -f /usr/lib/systemd/system/docker.service ] || [ -f /etc/systemd/system/docker.service ]; }; then " +
+        "IS_NATIVE_DOCKER=1; " +
+        "fi; " +
+        "if [ \"$(id -u)\" -ne 0 ] && docker info >/dev/null 2>&1 && { [ \"$IS_NATIVE_DOCKER\" -eq 0 ] || { [ -d /run/systemd/system ] && systemctl is-active --quiet docker; }; }; then " +
         "echo \"DOCKER_READY=1\"; " +
         "else " +
         "echo \"DOCKER_READY=0\"; " +
+        "echo \"DOCKER_MODE=$([ \"$IS_DOCKER_DESKTOP\" -eq 1 ] && echo docker-desktop || ([ \"$IS_NATIVE_DOCKER\" -eq 1 ] && echo native || echo unknown))\"; " +
         "echo \"SYSTEMD=$([ -d /run/systemd/system ] && echo active || echo inactive)\"; " +
         "echo \"USER=$(id -un 2>/dev/null || echo unknown)\"; " +
         "echo \"UID=$(id -u 2>/dev/null || echo unknown)\"; " +
@@ -472,9 +481,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                 sb.Append("fi\n\n");
             }
 
-            sb.Append("for u in $(awk -F: '$3 >= 1000 && $3 < 60000 {print $1}' /etc/passwd); do\n");
-            sb.Append("    usermod -aG docker \"$u\"\n");
-            sb.Append("done\n\n");
+            sb.Append("if getent group docker >/dev/null 2>&1; then\n");
+            sb.Append("    for u in $(awk -F: '$3 >= 1000 && $3 < 60000 {print $1}' /etc/passwd); do\n");
+            sb.Append("        usermod -aG docker \"$u\"\n");
+            sb.Append("    done\n");
+            sb.Append("fi\n\n");
         }
 
         if (isWsl)
@@ -916,6 +927,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         ReportItem(progress, StepHostDotNet, "Winget unavailable or incomplete; installing .NET 10 SDK via dotnet-install.ps1...", InstallerLogLevel.Warning, ProgressHostDotNetFallback, ProvisioningStatus.InProgress);
         var installScriptCmd =
             $"$ErrorActionPreference='Stop'; " +
+            $"[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; " +
             $"$p=Join-Path $env:TEMP 'dotnet-install-{Guid.NewGuid():N}.ps1'; " +
             $"try {{ Invoke-WebRequest -Uri '{InstallerConstants.DotNetInstallScriptUrl}' -OutFile $p -UseBasicParsing; & $p -Channel {InstallerConstants.DotNet10Channel}; " +
             $"$dotnetDir=Join-Path $env:LOCALAPPDATA 'Microsoft\\dotnet'; " +
@@ -945,7 +957,15 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         }
 
         _platform.RefreshProcessPath();
-        return new ProvisioningStepResult(StepHostDotNet, ProvisioningStatus.Completed, "Installed .NET 10 SDK via dotnet-install.ps1.");
+        if (await ProbeSupportedDotNetSdkAsync(null, cancellationToken).ConfigureAwait(false))
+        {
+            return new ProvisioningStepResult(StepHostDotNet, ProvisioningStatus.Completed, "Installed .NET 10 SDK via dotnet-install.ps1.");
+        }
+
+        return new ProvisioningStepResult(
+            StepHostDotNet,
+            ProvisioningStatus.Failed,
+            "dotnet-install.ps1 completed with exit code 0, but .NET 10+ SDK was not detected on PATH afterwards. Re-open setup or install .NET 10 SDK manually.");
     }
 
     private async Task<ProvisioningStepResult> ProvisionWindowsHostGitAsync(

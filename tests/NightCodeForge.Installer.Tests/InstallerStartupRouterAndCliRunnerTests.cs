@@ -163,13 +163,13 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
         Assert.Equal(InstallerConstants.ExitCodeError, uninstallExit);
         Assert.Contains("Locked file", errWriter.ToString(), StringComparison.Ordinal);
 
-        // Quiet Upgrade success -> exit 0 (default: includeOllamaRouter = false)
+        // Quiet Upgrade success -> exit 0 (default: includeOllamaRouter = false, PreserveExisting desktop shortcut)
         upgradeService
             .Setup(s => s.UpgradeAllAsync(
                 It.IsAny<InstallSourceOptions>(),
                 It.IsAny<string?>(),
                 It.IsAny<string?>(),
-                false,
+                DesktopShortcutPreference.PreserveExisting,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
                 false,
                 It.IsAny<CancellationToken>()))
@@ -194,7 +194,7 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
                 It.IsAny<InstallSourceOptions>(),
                 It.IsAny<string?>(),
                 It.IsAny<string?>(),
-                false,
+                DesktopShortcutPreference.PreserveExisting,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
                 true,
                 It.IsAny<CancellationToken>()))
@@ -215,7 +215,7 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
             It.IsAny<InstallSourceOptions>(),
             It.IsAny<string?>(),
             It.IsAny<string?>(),
-            false,
+            DesktopShortcutPreference.PreserveExisting,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
             true,
             It.IsAny<CancellationToken>()), Times.Once);
@@ -231,11 +231,11 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
                 It.IsAny<InstallSourceOptions>(),
                 It.IsAny<string?>(),
                 It.IsAny<string?>(),
-                false,
+                DesktopShortcutPreference.PreserveExisting,
                 It.IsAny<IProgress<InstallerProgressEvent>?>(),
                 false,
                 It.IsAny<CancellationToken>()))
-            .Callback<InstallSourceOptions, string?, string?, bool, IProgress<InstallerProgressEvent>?, bool, CancellationToken>((_, _, _, _, p, _, _) =>
+            .Callback<InstallSourceOptions, string?, string?, DesktopShortcutPreference, IProgress<InstallerProgressEvent>?, bool, CancellationToken>((_, _, _, _, p, _, _) =>
             {
                 p?.Report(new InstallerProgressEvent("Upgrade", "Verbose step info", InstallerLogLevel.Info, 50));
                 p?.Report(new InstallerProgressEvent("Upgrade", "Visible error", InstallerLogLevel.Error, 50));
@@ -287,5 +287,36 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
 
         Assert.Equal(InstallerUiMode.MaintenanceHub, plan.InitialUiMode);
         Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(customInstallDir)), plan.EffectiveInstallDirectory);
+    }
+
+    [Fact]
+    public void Resolve_UsesPersistedDefaultWslDistributionWhenCliOmitted_AndAllowsExplicitOverride()
+    {
+        using var workspace = new TempTestWorkspace();
+        var customInstallDir = workspace.CreateSubdirectory("custom-wsl-ncf");
+        var configDir = Directory.CreateDirectory(Path.Combine(customInstallDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        File.WriteAllText(
+            Path.Combine(customInstallDir, InstallerConstants.AppSettingsFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Debian"}}""");
+        File.WriteAllText(
+            Path.Combine(customInstallDir, InstallerConstants.AppSettingsProductionFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-22.04"}}""");
+        File.WriteAllText(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-24.04"}}""");
+
+        var platform = CreatePlatformMock().Object;
+
+        var omittedPlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse(["--install-dir", customInstallDir]),
+            CreateDiscovery(ncfInstalled: false),
+            platform);
+        Assert.Equal("Ubuntu-24.04", omittedPlan.EffectiveWslDistroName);
+
+        var overridePlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse(["--install-dir", customInstallDir, "--wsl-distro", "Ubuntu"]),
+            CreateDiscovery(ncfInstalled: false),
+            platform);
+        Assert.Equal("Ubuntu", overridePlan.EffectiveWslDistroName);
     }
 }

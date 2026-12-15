@@ -117,4 +117,62 @@ public sealed class UninstallerViewModelTests
         vm.CloseCommand.Execute(null);
         uiHost.Verify(h => h.RequestExit(InstallerConstants.ExitCodeError), Times.Once);
     }
+
+    [Fact]
+    public async Task Uninstaller_ResolvesPersistedWslDistroDynamically_FromConfigJsonAndInSessionInstall()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("ncf-uninstall-distro");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-24.04"}}""");
+
+        var freshDiscovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+        var installedDiscovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, Path.Combine(installDir, "NightCodeForge.Web.exe")),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var detector = new Mock<IInstallationDetector>();
+        detector.Setup(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>())).Returns(installedDiscovery);
+
+        var uninstallService = new Mock<IUninstallService>();
+        uninstallService
+            .Setup(u => u.UninstallAsync(
+                It.IsAny<UninstallOptions>(),
+                installDir,
+                "Ubuntu-24.04",
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UninstallResult(true, false, [], null));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: detector.Object,
+            uninstallService: uninstallService.Object);
+
+        // Launch initially in Wizard mode (simulating OOBE startup before config existed) without explicit CLI distro
+        var plan = InstallerTestFactory.CreateStartupPlan(freshDiscovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.Step1.InstallDirectory = installDir;
+        mainVm.Wizard.Step1.WslDistroName = "Ubuntu-24.04";
+
+        // Switch in-session to Uninstaller -> must dynamically pass Ubuntu-24.04, never stale plan default
+        mainVm.SwitchToUninstaller();
+        await mainVm.Uninstaller.UninstallCommand.ExecuteAsync(null);
+
+        uninstallService.Verify(u => u.UninstallAsync(
+            It.IsAny<UninstallOptions>(),
+            installDir,
+            "Ubuntu-24.04",
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

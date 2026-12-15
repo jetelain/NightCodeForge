@@ -29,6 +29,8 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     private bool _synchronizingProvider;
     private bool _synchronizingModels;
     private bool _suppressOpenAiTracking;
+    private bool _suppressOllamaRouterEndpointTracking;
+    private bool _ollamaRouterEndpointDirty;
     private bool _initializedOnEntry;
 
     public WizardStep4AiFleetViewModel(
@@ -57,8 +59,10 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         _synchronizingMode = false;
 
         _suppressOpenAiTracking = true;
+        _suppressOllamaRouterEndpointTracking = true;
         _synchronizingProvider = true;
         _synchronizingModels = true;
+        OllamaRouterEndpointUrl = InstallerConstants.DefaultOllamaRouterEndpoint;
         SelectedOpenAiProvider = OpenAiProviderPresetCatalog.OpenAi;
         OpenAiEndpointUrl = OpenAiProviderPresetCatalog.OpenAi.DefaultEndpoint;
         OpenAiApiKeyInput = string.Empty;
@@ -70,6 +74,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         OpenAiCoderModelId = string.Empty;
         _synchronizingModels = false;
         _synchronizingProvider = false;
+        _suppressOllamaRouterEndpointTracking = false;
         _suppressOpenAiTracking = false;
 
         ArchitectModelDisplay = "(not synced yet)";
@@ -122,6 +127,12 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     public partial string ErrorMessage { get; set; }
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    [ObservableProperty]
+    public partial string OllamaRouterEndpointUrl { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasUnsavedOllamaRouterEndpointChanges { get; set; }
 
     [ObservableProperty]
     public partial string ArchitectModelDisplay { get; set; }
@@ -253,6 +264,8 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     {
         _initializedOnEntry = false;
         _loadedExistingOpenAiConfig = null;
+        _ollamaRouterEndpointDirty = false;
+        HasUnsavedOllamaRouterEndpointChanges = false;
         IsRunning = false;
         HasSyncedRecommendations = false;
         IsSkipped = false;
@@ -269,15 +282,18 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
         _synchronizingMode = true;
         _state.SelectedAiSetupMode = AiSetupMode.OllamaRouter;
+        _state.ConfiguredOllamaRouterEndpoint = null;
         IsOllamaRouterMode = true;
         IsOpenAiCompatibleMode = false;
         _synchronizingMode = false;
 
         _suppressOpenAiTracking = true;
+        _suppressOllamaRouterEndpointTracking = true;
         _synchronizingProvider = true;
         _synchronizingModels = true;
         try
         {
+            OllamaRouterEndpointUrl = InstallerConstants.DefaultOllamaRouterEndpoint;
             SelectedOpenAiProvider = OpenAiProviderPresetCatalog.OpenAi;
             OpenAiEndpointUrl = OpenAiProviderPresetCatalog.OpenAi.DefaultEndpoint;
             OpenAiApiKeyInput = string.Empty;
@@ -307,6 +323,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         {
             _synchronizingModels = false;
             _synchronizingProvider = false;
+            _suppressOllamaRouterEndpointTracking = false;
             _suppressOpenAiTracking = false;
         }
 
@@ -327,6 +344,19 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         }
 
         _initializedOnEntry = true;
+        _suppressOllamaRouterEndpointTracking = true;
+        try
+        {
+            OllamaRouterEndpointUrl = InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(_state.InstallDirectory)
+                                      ?? InstallerConstants.DefaultOllamaRouterEndpoint;
+            _ollamaRouterEndpointDirty = false;
+            HasUnsavedOllamaRouterEndpointChanges = false;
+        }
+        finally
+        {
+            _suppressOllamaRouterEndpointTracking = false;
+        }
+
         var existing = _openAiProviderService.TryReadExistingConfiguration(_state.InstallDirectory);
         if (existing is not null)
         {
@@ -349,6 +379,18 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     }
 
     partial void OnIsRunningChanged(bool value) => SkipAiSetupCommand.NotifyCanExecuteChanged();
+
+    partial void OnOllamaRouterEndpointUrlChanged(string value)
+    {
+        if (_suppressOllamaRouterEndpointTracking)
+        {
+            return;
+        }
+
+        _ollamaRouterEndpointDirty = true;
+        HasUnsavedOllamaRouterEndpointChanges = true;
+        ErrorMessage = string.Empty;
+    }
 
     partial void OnIsOllamaRouterModeChanged(bool value)
     {
@@ -663,9 +705,10 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
         try
         {
+            var effectiveEndpoint = ResolveEffectiveOllamaRouterEndpoint();
             var result = await _setupHandoffService.RunSetupWizardAndSyncAsync(
                 _state.InstallDirectory,
-                InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(_state.InstallDirectory) ?? InstallerConstants.DefaultOllamaRouterEndpoint,
+                effectiveEndpoint,
                 progress,
                 _state.LifetimeToken).ConfigureAwait(false);
 
@@ -729,9 +772,10 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
         try
         {
+            var effectiveEndpoint = ResolveEffectiveOllamaRouterEndpoint();
             var summary = await _recommendationSyncService.SyncRecommendationsToConfigAsync(
                 _state.InstallDirectory,
-                InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(_state.InstallDirectory) ?? InstallerConstants.DefaultOllamaRouterEndpoint,
+                effectiveEndpoint,
                 progress,
                 _state.LifetimeToken).ConfigureAwait(false);
 
@@ -978,6 +1022,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
                 _state.ConfiguredOpenAiProvider = summary;
                 _state.SyncedRecommendations = null;
+                _state.ConfiguredOllamaRouterEndpoint = null;
                 _state.AiFleetSkipped = false;
                 HasSyncedRecommendations = false;
                 HasSavedOpenAiConfiguration = true;
@@ -1022,9 +1067,110 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         IsSkipped = true;
         _state.AiFleetSkipped = true;
         HasUnsavedOpenAiChanges = false;
+        HasUnsavedOllamaRouterEndpointChanges = false;
         ErrorMessage = string.Empty;
         StatusMessage = "Skipped AI provider setup. Configure Cloud, ACP, or OllamaRouter later in Web UI.";
         SkipRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task<bool> SaveOllamaRouterEndpointAsync()
+    {
+        if (IsRunning)
+        {
+            return false;
+        }
+
+        var rawEndpoint = ResolveEffectiveOllamaRouterEndpoint();
+        if (!InstalledAppConfigReader.TryNormalizeHttpBaseUrl(rawEndpoint, out var normalizedEndpoint))
+        {
+            var validationError =
+                $"Invalid OllamaRouter base URL '{rawEndpoint}'. Expected an absolute HTTP or HTTPS URL without query or fragment.";
+            _dispatcher.Post(() =>
+            {
+                ErrorMessage = validationError;
+                StatusMessage = validationError;
+            });
+            return false;
+        }
+
+        _dispatcher.Post(() =>
+        {
+            IsRunning = true;
+            ErrorMessage = string.Empty;
+            StatusMessage = $"Saving OllamaRouter endpoint '{normalizedEndpoint}'...";
+        });
+
+        try
+        {
+            var configPath = await InstallerUserConfigWriter.UpdateConfigAsync(
+                _state.InstallDirectory,
+                (root, path) =>
+                {
+                    var llmNode = InstallerUserConfigWriter.MergeAndNormalizeSection(
+                        root,
+                        InstallerConstants.LlmProviderSectionName,
+                        path,
+                        CreateOllamaRouterConfigException);
+
+                    InstallerUserConfigWriter.SetStringProperty(
+                        llmNode,
+                        InstallerConstants.LlmProviderTypeKey,
+                        InstallerConstants.OllamaRouterProviderTypeName);
+                    InstallerUserConfigWriter.SetStringProperty(
+                        llmNode,
+                        InstallerConstants.LlmEndpointKey,
+                        normalizedEndpoint);
+                },
+                CreateOllamaRouterConfigException,
+                _state.LifetimeToken).ConfigureAwait(false);
+
+            _dispatcher.Post(() =>
+            {
+                _suppressOllamaRouterEndpointTracking = true;
+                try
+                {
+                    OllamaRouterEndpointUrl = normalizedEndpoint;
+                }
+                finally
+                {
+                    _suppressOllamaRouterEndpointTracking = false;
+                }
+
+                _ollamaRouterEndpointDirty = false;
+                HasUnsavedOllamaRouterEndpointChanges = false;
+                _loadedExistingOpenAiConfig = null;
+                _state.ConfiguredOpenAiProvider = null;
+                _state.SyncedRecommendations = null;
+                _state.ConfiguredOllamaRouterEndpoint = normalizedEndpoint;
+                HasSavedOpenAiConfiguration = false;
+                HasUnsavedOpenAiChanges = false;
+                HasSyncedRecommendations = false;
+                _state.AiFleetSkipped = false;
+                IsSkipped = false;
+                ConfigPathDisplay = configPath;
+                StatusMessage = $"Saved OllamaRouter endpoint ({normalizedEndpoint}) to '{configPath}'.";
+            });
+
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            _dispatcher.Post(() => StatusMessage = "Saving OllamaRouter endpoint cancelled.");
+            return false;
+        }
+        catch (Exception ex) when (ex is OllamaRouterSyncException or ArgumentException)
+        {
+            _dispatcher.Post(() =>
+            {
+                ErrorMessage = ex.Message;
+                StatusMessage = ex.Message;
+            });
+            return false;
+        }
+        finally
+        {
+            _dispatcher.Post(() => IsRunning = false);
+        }
     }
 
     private void ApplyExistingOpenAiConfiguration(ExistingOpenAiProviderConfig existing)
@@ -1072,12 +1218,13 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
                 DefaultModelId: existing.DefaultModelId,
                 ArchitectModelId: existing.ArchitectModelId,
                 CoderModelId: existing.CoderModelId,
-                ContextWindowTokens: existing.ContextWindowTokens ?? InstallerConstants.DefaultContextWindowTokens,
+                ContextWindowTokens: existing.ContextWindowTokens ?? InstallerConstants.DefaultOpenAiContextWindowTokens,
                 ApiKeyStoredInKeyring: HasStoredOpenAiApiKey,
                 ConfigFilePath: existing.ConfigFilePath);
 
             _state.ConfiguredOpenAiProvider = summary;
             _state.SyncedRecommendations = null;
+            _state.ConfiguredOllamaRouterEndpoint = null;
             HasSavedOpenAiConfiguration = true;
             OpenAiSavedSummaryText = FormatOpenAiSavedSummary(summary);
         }
@@ -1086,10 +1233,23 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
     private void ApplyRecommendations(RouterRoleRecommendationsSummary summary)
     {
         _state.SyncedRecommendations = summary;
+        _state.ConfiguredOllamaRouterEndpoint = summary.Endpoint;
         _state.ConfiguredOpenAiProvider = null;
         HasSyncedRecommendations = true;
         HasSavedOpenAiConfiguration = false;
+        _ollamaRouterEndpointDirty = false;
+        HasUnsavedOllamaRouterEndpointChanges = false;
         ErrorMessage = string.Empty;
+
+        _suppressOllamaRouterEndpointTracking = true;
+        try
+        {
+            OllamaRouterEndpointUrl = summary.Endpoint;
+        }
+        finally
+        {
+            _suppressOllamaRouterEndpointTracking = false;
+        }
 
         ArchitectModelDisplay = summary.ArchitectModelId ?? "(inherit)";
         CoderModelDisplay = summary.CoderModelId ?? "(inherit)";
@@ -1103,6 +1263,33 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             RoleAssignments.Add(role);
         }
     }
+
+    private string ResolveEffectiveOllamaRouterEndpoint()
+    {
+        string raw;
+        if (_ollamaRouterEndpointDirty)
+        {
+            raw = OllamaRouterEndpointUrl.Trim();
+        }
+        else if (_initializedOnEntry)
+        {
+            raw = string.IsNullOrWhiteSpace(OllamaRouterEndpointUrl)
+                ? InstallerConstants.DefaultOllamaRouterEndpoint
+                : OllamaRouterEndpointUrl.Trim();
+        }
+        else
+        {
+            raw = InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(_state.InstallDirectory)
+                  ?? InstallerConstants.DefaultOllamaRouterEndpoint;
+        }
+
+        return InstalledAppConfigReader.TryNormalizeHttpBaseUrl(raw, out var normalized) ? normalized : raw;
+    }
+
+    private static Exception CreateOllamaRouterConfigException(string message, Exception? innerException) =>
+        innerException is null
+            ? new OllamaRouterSyncException(message)
+            : new OllamaRouterSyncException(message, innerException);
 
     private void RefreshOpenAiCredentialStatus()
     {
@@ -1291,7 +1478,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             return _loadedExistingOpenAiConfig.ContextWindowTokens.Value;
         }
 
-        return InstallerConstants.DefaultContextWindowTokens;
+        return InstallerConstants.DefaultOpenAiContextWindowTokens;
     }
 
     private int? FindDiscoveredContextWindow(string? modelId)
@@ -1326,19 +1513,13 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
         }
 
         if (_loadedExistingOpenAiConfig is not null &&
-            AreSameEndpoint(_loadedExistingOpenAiConfig.Endpoint, endpoint))
+            AreSameEndpoint(_loadedExistingOpenAiConfig.Endpoint, endpoint) &&
+            AreSelectedModelIdsUnchanged(_loadedExistingOpenAiConfig, defaultModelId, architectModelId, coderModelId))
         {
-            if (!_loadedExistingOpenAiConfig.HasManualAllowedModels)
-            {
-                return OpenAiAllowedModelsPersistenceMode.PreserveExisting;
-            }
-
-            return AreSelectedModelIdsUnchanged(_loadedExistingOpenAiConfig, defaultModelId, architectModelId, coderModelId)
-                ? OpenAiAllowedModelsPersistenceMode.PreserveExisting
-                : OpenAiAllowedModelsPersistenceMode.WriteManualModels;
+            return OpenAiAllowedModelsPersistenceMode.PreserveExisting;
         }
 
-        return OpenAiAllowedModelsPersistenceMode.ClearForDynamicDiscovery;
+        return OpenAiAllowedModelsPersistenceMode.WriteManualModels;
     }
 
     private bool AreConfiguredModelsInDiscoveredCatalog(

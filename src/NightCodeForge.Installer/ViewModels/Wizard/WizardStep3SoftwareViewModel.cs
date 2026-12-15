@@ -148,12 +148,18 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
                 ProvisioningStatus.InProgress,
                 "Resolving NightCodeForge release..."));
 
+            var desktopShortcutPreference = CreateDesktopShortcut
+                ? DesktopShortcutPreference.Create
+                : _state.IsUpgradeMode
+                    ? DesktopShortcutPreference.PreserveExisting
+                    : DesktopShortcutPreference.Remove;
+
             var ncfAsset = await _releaseManager.ResolveLatestNightCodeForgeReleaseAsync(source, cancellationToken)
                 .ConfigureAwait(false);
             var ncfDeployment = await _releaseManager.DeployNightCodeForgeAsync(
                 ncfAsset,
                 _state.InstallDirectory,
-                CreateDesktopShortcut,
+                desktopShortcutPreference,
                 CreateBandProgress(progress, 5.0, 45.0, DeploymentComponentKeys.NightCodeForgeWeb),
                 cancellationToken,
                 wslDistro).ConfigureAwait(false);

@@ -74,6 +74,7 @@ $resolvedOutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPa
 New-Item -ItemType Directory -Path $resolvedOutputDir -Force | Out-Null
 
 $isWindowsRid = $Runtime -like "win-*"
+$isWindowsHost = ($env:OS -eq 'Windows_NT') -or ($PSVersionTable.PSVersion.Major -lt 6) -or ($PSVersionTable.Platform -eq 'Win32NT')
 $webBinaryName = if ($isWindowsRid) { "NightCodeForge.Web.exe" } else { "NightCodeForge.Web" }
 $launcherBinaryName = if ($isWindowsRid) { "ncf-web.exe" } else { "ncf-web" }
 $longLauncherBinaryName = if ($isWindowsRid) { "nightcodeforge-web.exe" } else { "nightcodeforge-web" }
@@ -147,7 +148,7 @@ exec "`$DIR/$launcherBinaryName" "`$@"
 "@
         $binBashContent = ($binBashContent -replace "`r`n", "`n").TrimEnd("`n") + "`n"
         [System.IO.File]::WriteAllText($binBash, $binBashContent, $utf8NoBom)
-    } elseif (-not [System.OperatingSystem]::IsWindows()) {
+    } elseif (-not $isWindowsHost) {
         foreach ($exePath in @(
             (Join-Path $webStagingDir $webBinaryName),
             (Join-Path $webStagingDir $longLauncherBinaryName),
@@ -238,7 +239,7 @@ exec "`$DIR/$launcherBinaryName" "`$@"
         Get-ChildItem -Path $installerStagingDir -Directory -Filter "*.dSYM" -Recurse -ErrorAction SilentlyContinue |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
-        if (-not $isWindowsRid -and -not [System.OperatingSystem]::IsWindows()) {
+        if (-not $isWindowsRid -and -not $isWindowsHost) {
             $global:LASTEXITCODE = 0
             & chmod +x $stagedInstaller
             if ($LASTEXITCODE -ne 0) {

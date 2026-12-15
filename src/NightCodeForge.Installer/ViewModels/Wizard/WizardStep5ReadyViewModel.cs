@@ -93,9 +93,11 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
             ? FormatOpenAiSummary(_state.ConfiguredOpenAiProvider)
             : _state.SyncedRecommendations is not null
                 ? $"OllamaRouter — Architect: {_state.SyncedRecommendations.ArchitectModelId ?? "-"} | Coder: {_state.SyncedRecommendations.CoderModelId ?? "-"}"
-                : _state.AiFleetSkipped
-                    ? "Skipped (configure Cloud, ACP, or OllamaRouter in Web UI)"
-                    : "Not configured yet";
+                : !string.IsNullOrWhiteSpace(_state.ConfiguredOllamaRouterEndpoint)
+                    ? $"OllamaRouter ({_state.ConfiguredOllamaRouterEndpoint}) — endpoint saved (sync recommendations anytime)"
+                    : _state.AiFleetSkipped
+                        ? "Skipped (configure Cloud, ACP, or OllamaRouter in Web UI)"
+                        : "Not configured yet";
 
         CompanionToolsSummary = _state.CompanionOutcomes.Count > 0
             ? $"{_state.CompanionOutcomes.Count} tool installation target(s) completed."
@@ -125,7 +127,7 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
             await _osIntegration.ApplyShortcutPreferencesAsync(
                 installDir,
                 CreateStartMenuShortcut,
-                CreateDesktopShortcut,
+                CreateDesktopShortcut ? DesktopShortcutPreference.Create : DesktopShortcutPreference.Remove,
                 _state.LifetimeToken).ConfigureAwait(false);
 
             _state.AppliedStartMenuShortcut = CreateStartMenuShortcut;
@@ -175,12 +177,17 @@ public sealed partial class WizardStep5ReadyViewModel : ObservableObject
             if (CreateDesktopShortcut != _state.AppliedDesktopShortcut ||
                 CreateStartMenuShortcut != _state.AppliedStartMenuShortcut)
             {
+                var desktopShortcutPreference = CreateDesktopShortcut
+                    ? DesktopShortcutPreference.Create
+                    : CreateDesktopShortcut != _state.AppliedDesktopShortcut
+                        ? DesktopShortcutPreference.Remove
+                        : DesktopShortcutPreference.PreserveExisting;
                 _state.CreateStartMenuShortcut = CreateStartMenuShortcut;
                 _state.CreateDesktopShortcut = CreateDesktopShortcut;
                 await _osIntegration.ApplyShortcutPreferencesAsync(
                     installDir,
                     CreateStartMenuShortcut,
-                    CreateDesktopShortcut,
+                    desktopShortcutPreference,
                     cancellationToken).ConfigureAwait(false);
                 _state.AppliedStartMenuShortcut = CreateStartMenuShortcut;
                 _state.AppliedDesktopShortcut = CreateDesktopShortcut;

@@ -87,7 +87,7 @@ public sealed class OsIntegrationServiceTests : IDisposable
             .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
 
         var sut = new OsIntegrationService(platform.Object, registry.Object, runner.Object, TimeProvider.System);
-        await sut.RegisterNightCodeForgeInstallationAsync(installDir, "1.0.0", createDesktopShortcut: true);
+        await sut.RegisterNightCodeForgeInstallationAsync(installDir, "1.0.0", DesktopShortcutPreference.Create);
 
         registry.Verify(
             r => r.WriteCurrentUserValues(
@@ -195,7 +195,7 @@ public sealed class OsIntegrationServiceTests : IDisposable
         var sut = new OsIntegrationService(platform.Object, registry.Object, runner.Object, TimeProvider.System);
 
         await Assert.ThrowsAsync<NightCodeForge.Installer.Core.Exceptions.InstallerException>(() =>
-            sut.RegisterNightCodeForgeInstallationAsync(installDir, "1.0.0", createDesktopShortcut: false));
+            sut.RegisterNightCodeForgeInstallationAsync(installDir, "1.0.0", DesktopShortcutPreference.PreserveExisting));
     }
 
     [Fact]
@@ -251,10 +251,18 @@ public sealed class OsIntegrationServiceTests : IDisposable
 
         var sut = new OsIntegrationService(platform.Object, registry.Object, runner.Object, TimeProvider.System);
 
-        await sut.ApplyShortcutPreferencesAsync(installDir, createStartMenuShortcut: true, createDesktopShortcut: false);
+        await sut.ApplyShortcutPreferencesAsync(installDir, createStartMenuShortcut: true, DesktopShortcutPreference.Remove);
         runner.Verify(r => r.RunAsync(
             It.Is<ProcessRunRequest>(q => q.FileName == InstallerConstants.PowerShellExecutable && q.Arguments.Contains("-EncodedCommand")),
             It.IsAny<CancellationToken>()), Times.Once);
+
+        var desktopShortcutPath = Path.Combine(platform.Object.DesktopDirectory, InstallerConstants.WindowsShortcutFileName);
+        await File.WriteAllTextAsync(desktopShortcutPath, "existing-lnk");
+        await sut.ApplyShortcutPreferencesAsync(installDir, createStartMenuShortcut: true, DesktopShortcutPreference.PreserveExisting);
+        Assert.True(File.Exists(desktopShortcutPath));
+
+        await sut.ApplyShortcutPreferencesAsync(installDir, createStartMenuShortcut: true, DesktopShortcutPreference.Remove);
+        Assert.False(File.Exists(desktopShortcutPath));
 
         Assert.Throws<ArgumentException>(() => sut.CreateLinuxDesktopEntryPlans("/home/dev/.ncf\nEvil=true", "/home/dev"));
     }

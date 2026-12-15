@@ -248,29 +248,37 @@ public sealed class HostAppControlService : IHostAppControlService
         }
     }
 
-    public async Task<bool> StopWebServerAsync(CancellationToken cancellationToken = default)
+    public Task<bool> StopWebServerAsync(CancellationToken cancellationToken = default) =>
+        StopWebServerAsync(installDirectory: null, cancellationToken);
+
+    public Task<bool> StopWebServerAsync(string? installDirectory, CancellationToken cancellationToken = default) =>
+        StopWebServerAsync(
+            installDirectory,
+            TimeSpan.FromSeconds(InstallerConstants.WebServerGracefulShutdownWaitSeconds),
+            TimeSpan.FromMilliseconds(InstallerConstants.WebServerGracefulShutdownPollIntervalMs),
+            cancellationToken);
+
+    internal Task<bool> StopWebServerAsync(
+        string? installDirectory,
+        TimeSpan gracefulWaitTimeout,
+        TimeSpan pollInterval,
+        CancellationToken cancellationToken = default)
     {
-        var stoppedLaunchers = await _processControl.StopProcessesAsync(
-            InstallerConstants.NightCodeForgeLauncherProcesses,
-            TimeSpan.FromSeconds(InstallerConstants.ProcessStopTimeoutSeconds),
-            cancellationToken).ConfigureAwait(false);
+        var effectiveInstallDir = string.IsNullOrWhiteSpace(installDirectory)
+            ? _installationDetector.Detect().NightCodeForge.InstallDirectory
+            : installDirectory.Trim();
+        var baseUrl = string.IsNullOrWhiteSpace(effectiveInstallDir)
+            ? InstallerConstants.DefaultWebUrls
+            : GetConfiguredWebUrl(effectiveInstallDir);
 
-        if (stoppedLaunchers)
-        {
-            await Task.Delay(InstallerConstants.LauncherStopDelayMs, cancellationToken).ConfigureAwait(false);
-        }
-
-        var stoppedWeb = await _processControl.StopProcessesAsync(
-            InstallerConstants.NightCodeForgeWebProcesses,
-            TimeSpan.FromSeconds(InstallerConstants.ProcessStopTimeoutSeconds),
-            cancellationToken).ConfigureAwait(false);
-
-        if (stoppedWeb)
-        {
-            await Task.Delay(InstallerConstants.WebStopDelayMs, cancellationToken).ConfigureAwait(false);
-        }
-
-        return !IsWebServerRunning() && (stoppedLaunchers || stoppedWeb);
+        return NightCodeForgeProcessStopper.StopWebAndLauncherAsync(
+            _httpClient,
+            _processControl,
+            baseUrl,
+            _timeProvider,
+            gracefulWaitTimeout,
+            pollInterval,
+            cancellationToken);
     }
 
     public Task<bool> OpenWebUiInBrowserAsync(string url, CancellationToken cancellationToken = default)

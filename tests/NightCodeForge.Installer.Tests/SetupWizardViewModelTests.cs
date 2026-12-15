@@ -117,7 +117,7 @@ public sealed class SetupWizardViewModelTests
             .ReturnsAsync(ncfAsset);
         releaseManager.Setup(r => r.ResolveLatestOllamaRouterReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(routerAsset);
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\LegacyNCF", It.IsAny<bool>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), InstallerConstants.DefaultWslDistro))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\LegacyNCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), InstallerConstants.DefaultWslDistro))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "1.0.0", @"C:\LegacyNCF", true, false, false, true));
         releaseManager.Setup(r => r.DeployOllamaRouterAsync(routerAsset, null, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ReleaseDeploymentResult("OllamaRouter", "1.0.0", @"C:\OR", false, false, false, false));
@@ -224,7 +224,7 @@ public sealed class SetupWizardViewModelTests
         wizard.Step5.CreateDesktopShortcut = true;
         await wizard.Step5.ApplyShortcutsCommand.ExecuteAsync(null);
         osIntegration.Verify(
-            o => o.ApplyShortcutPreferencesAsync(@"C:\LegacyNCF", false, true, It.IsAny<CancellationToken>()),
+            o => o.ApplyShortcutPreferencesAsync(@"C:\LegacyNCF", false, DesktopShortcutPreference.Create, It.IsAny<CancellationToken>()),
             Times.Once);
 
         await wizard.Step5.LaunchNightCodeForgeWebCommand.ExecuteAsync(null);
@@ -334,8 +334,8 @@ public sealed class SetupWizardViewModelTests
 
         WizardStep3SoftwareViewModel? step3Ref = null;
         var observedStep3MidRun = new List<(string Key, ProvisioningStatus Status)>();
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
-            .ReturnsAsync((ComponentReleaseAsset asset, string? dir, bool _, IProgress<InstallerProgressEvent>? progress, CancellationToken _, string? _) =>
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, It.IsAny<string?>(), It.IsAny<DesktopShortcutPreference>(), It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+            .ReturnsAsync((ComponentReleaseAsset asset, string? dir, DesktopShortcutPreference _, IProgress<InstallerProgressEvent>? progress, CancellationToken _, string? _) =>
             {
                 Assert.NotNull(step3Ref);
                 Assert.Equal(7, step3Ref!.Components.Count);
@@ -1033,5 +1033,263 @@ public sealed class SetupWizardViewModelTests
 
         handoffMock.Verify(h => h.RunSetupWizardAndSyncAsync(installDir, remoteEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
         syncMock.Verify(s => s.SyncRecommendationsToConfigAsync(installDir, remoteEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task WizardStep4_EditableOllamaRouterEndpoint_HydratesAndPersistsDirtyValueAcrossSyncAndNext()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("wizard-edit-router");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        var initialEndpoint = "http://router-one.local:11434";
+        var editedEndpoint = "http://router-two.tailnet.ts.net:19434";
+        var nextEndpoint = "http://router-three.internal:11434";
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            $$"""
+            {
+              "LlmProvider": {
+                "ProviderType": "OllamaRouter",
+                "Endpoint": "{{initialEndpoint}}"
+              }
+            }
+            """);
+
+        var discovery = CreateFreshDiscovery();
+        var syncMock = new Mock<IOllamaRouterRecommendationSyncService>();
+        syncMock.Setup(s => s.SyncRecommendationsToConfigAsync(installDir, editedEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RouterRoleRecommendationsSummary(
+                "OllamaRouter",
+                editedEndpoint,
+                "qwen3.8:27b",
+                "qwen3.8:27b",
+                "qwen3.8:27b",
+                32768,
+                DateTimeOffset.UtcNow,
+                Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+                []));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            recommendationSync: syncMock.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.Step1.InstallDirectory = installDir;
+
+        await mainVm.Wizard.GoToAsync(3);
+        Assert.Equal(initialEndpoint, mainVm.Wizard.Step4.OllamaRouterEndpointUrl);
+
+        // Editing the endpoint and clicking Sync passes the trimmed endpoint override
+        mainVm.Wizard.Step4.OllamaRouterEndpointUrl = $" {editedEndpoint}/ ";
+        await mainVm.Wizard.Step4.SyncRecommendationsOnlyCommand.ExecuteAsync(null);
+        syncMock.Verify(
+            s => s.SyncRecommendationsToConfigAsync(installDir, editedEndpoint, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        // Editing the endpoint again and advancing Next (GoToAsync(4)) persists it to config.json
+        mainVm.Wizard.Step4.OllamaRouterEndpointUrl = $" {nextEndpoint}/ ";
+        await mainVm.Wizard.GoToAsync(4);
+        Assert.Equal(4, mainVm.Wizard.SelectedStep);
+        Assert.Equal(nextEndpoint, InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(installDir));
+    }
+
+    [Fact]
+    public async Task Wizard_UpgradeMode_PreservesDesktopShortcutWhenUnchecked_AndResolvesPersistedWslDistro()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("wizard-upgrade-1189");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-24.04"}}""");
+
+        var installedDiscovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, installDir, "0.9.0", false, true, true, true, Path.Combine(installDir, "NightCodeForge.Web.exe")),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var ncfAsset = new ComponentReleaseAsset("NightCodeForge-Web", "1.0.0", "https://example.com/ncf.zip", null, 100, false);
+        var releaseManager = new Mock<IReleaseManager>();
+        releaseManager.Setup(r => r.ResolveLatestNightCodeForgeReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ncfAsset);
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(
+                ncfAsset,
+                installDir,
+                DesktopShortcutPreference.PreserveExisting,
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                It.IsAny<CancellationToken>(),
+                "Ubuntu-24.04"))
+            .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "1.0.0", installDir, true, false, false, true));
+
+        var nuGet = new Mock<ICompanionNuGetProvisioner>();
+        nuGet.Setup(n => n.ProbeToolsAsync("Ubuntu-24.04", It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        nuGet.Setup(n => n.ProvisionAllAsync(It.IsAny<InstallSourceOptions>(), "Ubuntu-24.04", It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe("Ubuntu-24.04"));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            environmentProvisioner: envProvisioner.Object,
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == installedDiscovery),
+            releaseManager: releaseManager.Object,
+            nuGetProvisioner: nuGet.Object);
+
+        // Start in fresh mode, then enter upgrade mode dynamically -> must resolve Ubuntu-24.04 and preserve desktop shortcut
+        var freshPlan = InstallerTestFactory.CreateStartupPlan(CreateFreshDiscovery());
+        var mainVm = new MainWindowViewModel(container, freshPlan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.EnterUpgradeMode(installedDiscovery, new InstallSourceOptions(InstallSourceMode.Online, null), installDir);
+        mainVm.Wizard.Step1.InstallOllamaRouter = false;
+
+        Assert.Equal("Ubuntu-24.04", mainVm.Wizard.Step1.WslDistroName);
+        Assert.False(mainVm.Wizard.Step3.CreateDesktopShortcut);
+
+        await mainVm.Wizard.Step3.RunInstallationAsync();
+        Assert.True(mainVm.Wizard.Step3.IsCompleted);
+
+        releaseManager.Verify(r => r.DeployNightCodeForgeAsync(
+            ncfAsset,
+            installDir,
+            DesktopShortcutPreference.PreserveExisting,
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            It.IsAny<CancellationToken>(),
+            "Ubuntu-24.04"), Times.Once);
+    }
+
+    [Fact]
+    public async Task WizardStep4_ManualOpenAiSaveWithoutModelsProbe_PersistsManualModelsMode()
+    {
+        var discovery = CreateFreshDiscovery();
+        var openAiMock = new Mock<IOpenAiProviderConfigurationService>();
+        openAiMock.Setup(o => o.SaveConfigurationAsync(
+                It.Is<OpenAiProviderSaveRequest>(req =>
+                    req.AllowedModelsMode == OpenAiAllowedModelsPersistenceMode.WriteManualModels &&
+                    req.DefaultModelId == "manual-gateway-model"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OpenAiProviderConfigurationSummary(
+                "Custom Gateway",
+                "http://localhost:8000/v1",
+                "manual-gateway-model",
+                null,
+                null,
+                InstallerConstants.DefaultOpenAiContextWindowTokens,
+                false,
+                @"C:\NCF\config\config.json"));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            openAiProvider: openAiMock.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.Step4.IsOpenAiCompatibleMode = true;
+        mainVm.Wizard.Step4.OpenAiEndpointUrl = "http://localhost:8000/v1";
+        mainVm.Wizard.Step4.OpenAiDefaultModelId = "manual-gateway-model";
+
+        var saved = await mainVm.Wizard.Step4.SaveOpenAiConfigurationAsync();
+
+        Assert.True(saved);
+        openAiMock.Verify(o => o.SaveConfigurationAsync(
+            It.Is<OpenAiProviderSaveRequest>(req =>
+                req.AllowedModelsMode == OpenAiAllowedModelsPersistenceMode.WriteManualModels &&
+                req.DefaultModelId == "manual-gateway-model" &&
+                req.ContextWindowTokens == InstallerConstants.DefaultOpenAiContextWindowTokens),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task WizardStep5_LaunchWebAfterSkippedStep3InUpgradeMode_PreservesDesktopShortcutUnlessExplicitlyUnchecked()
+    {
+        var discovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, @"C:\NCF", "1.0.0", false, true, true, true, @"C:\NCF\NightCodeForge.Web.exe"),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+        var osIntegration = new Mock<IOsIntegrationService>();
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.IsWebServerRunning()).Returns(true);
+        hostControl.Setup(h => h.GetConfiguredWebUrl(It.IsAny<string>())).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
+        hostControl.Setup(h => h.OpenWebUiInBrowserAsync("http://localhost:5270", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            osIntegration: osIntegration.Object,
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--wizard"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+
+        // Step 3 was skipped, so AppliedStartMenuShortcut == false, CreateStartMenuShortcut == true,
+        // CreateDesktopShortcut == false, AppliedDesktopShortcut == false.
+        await mainVm.Wizard.Step5.LaunchNightCodeForgeWebCommand.ExecuteAsync(null);
+        osIntegration.Verify(
+            o => o.ApplyShortcutPreferencesAsync(@"C:\NCF", true, DesktopShortcutPreference.PreserveExisting, It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        // If Desktop shortcut was previously applied and is then unchecked, Launch removes it.
+        mainVm.Wizard.Step5.CreateDesktopShortcut = true;
+        await mainVm.Wizard.Step5.ApplyShortcutsCommand.ExecuteAsync(null);
+        mainVm.Wizard.Step5.CreateDesktopShortcut = false;
+        await mainVm.Wizard.Step5.LaunchNightCodeForgeWebCommand.ExecuteAsync(null);
+        osIntegration.Verify(
+            o => o.ApplyShortcutPreferencesAsync(@"C:\NCF", true, DesktopShortcutPreference.Remove, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task WizardStep4_SwitchFromOpenAiToOllamaRouterEndpointAndAdvance_ClearsStaleOpenAiSummaryOnStep5()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("wizard-switch-provider");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """
+            {
+              "LlmProvider": {
+                "ProviderType": "OpenAiCompatible",
+                "DefaultModelId": "gpt-4.1",
+                "OpenAiCompatible": {
+                  "Endpoint": "https://api.openai.com/v1"
+                }
+              }
+            }
+            """);
+
+        var discovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(true, installDir, "1.0.0", false, true, true, true, Path.Combine(installDir, "NightCodeForge.Web.exe")),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery));
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--wizard", "--install-dir", installDir]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+
+        await mainVm.Wizard.GoToAsync(3);
+        Assert.True(mainVm.Wizard.Step4.IsOpenAiCompatibleMode);
+        Assert.True(mainVm.Wizard.Step4.HasSavedOpenAiConfiguration);
+
+        mainVm.Wizard.Step4.IsOllamaRouterMode = true;
+        mainVm.Wizard.Step4.OllamaRouterEndpointUrl = "http://192.168.1.77:11434";
+
+        await mainVm.Wizard.GoToAsync(4);
+
+        Assert.Equal(4, mainVm.Wizard.SelectedStep);
+        Assert.False(mainVm.Wizard.Step4.HasSavedOpenAiConfiguration);
+        Assert.Equal("http://192.168.1.77:11434", InstalledAppConfigReader.ReadConfiguredOllamaRouterEndpoint(installDir));
+        Assert.Contains("OllamaRouter", mainVm.Wizard.Step5.AiModelsSummary, StringComparison.Ordinal);
+        Assert.Contains("http://192.168.1.77:11434", mainVm.Wizard.Step5.AiModelsSummary, StringComparison.Ordinal);
+        Assert.DoesNotContain("gpt-4.1", mainVm.Wizard.Step5.AiModelsSummary, StringComparison.Ordinal);
     }
 }

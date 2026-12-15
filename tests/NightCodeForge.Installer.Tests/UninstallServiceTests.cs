@@ -292,6 +292,10 @@ public sealed class UninstallServiceTests : IDisposable
         envProvisioner.Setup(e => e.ProbeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe());
 
+        var hostAppControl = new Mock<IHostAppControlService>();
+        hostAppControl.Setup(h => h.StopWebServerAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
         return new UninstallService(
             platform,
             runner,
@@ -299,6 +303,57 @@ public sealed class UninstallServiceTests : IDisposable
             detector,
             nuGet,
             osIntegration,
-            envProvisioner.Object);
+            envProvisioner.Object,
+            hostAppControl.Object);
+    }
+
+    [Fact]
+    public async Task UninstallAsync_WhenWslDistroOmitted_UsesConfiguredDefaultWslDistributionAndCallsStopWebServer()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var installDir = Path.Combine(platform.Object.LocalApplicationDataDirectory, "NightCodeForge");
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName));
+        File.WriteAllText(Path.Combine(installDir, InstallerConstants.WebExeWindows), "web");
+        File.WriteAllText(
+            Path.Combine(installDir, InstallerConstants.ConfigDirectoryName, InstallerConstants.UserConfigFileName),
+            """{"ExecutionEnvironment":{"DefaultWslDistribution":"Ubuntu-24.04"}}""");
+
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+        var processControl = new Mock<IProcessControlService>();
+        processControl.SetupGet(c => c.CurrentProcessPath).Returns(Path.Combine(_workspace.RootPath, "external", InstallerConstants.InstallerExeWindows));
+        var registry = new Mock<IWindowsRegistryAccessor>();
+        var nuGet = new Mock<ICompanionNuGetProvisioner>();
+        nuGet.Setup(n => n.UninstallAllAsync("Ubuntu-24.04", It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var detector = new InstallationDetector(platform.Object, registry.Object);
+        var osIntegration = new OsIntegrationService(platform.Object, registry.Object, runner.Object, TimeProvider.System);
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe("Ubuntu-24.04"));
+        var hostAppControl = new Mock<IHostAppControlService>();
+        hostAppControl.Setup(h => h.StopWebServerAsync(installDir, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var sut = new UninstallService(
+            platform.Object,
+            runner.Object,
+            processControl.Object,
+            detector,
+            nuGet.Object,
+            osIntegration,
+            envProvisioner.Object,
+            hostAppControl.Object);
+
+        var result = await sut.UninstallAsync(
+            new UninstallOptions(KeepData: false, RemoveCompanionTools: true, RemoveOllamaRouter: false, Quiet: true),
+            targetInstallDirectory: installDir,
+            wslDistroName: null);
+
+        Assert.True(result.Succeeded);
+        hostAppControl.Verify(h => h.StopWebServerAsync(installDir, It.IsAny<CancellationToken>()), Times.Once);
+        envProvisioner.Verify(e => e.ProbeAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()), Times.Once);
+        nuGet.Verify(n => n.UninstallAllAsync("Ubuntu-24.04", It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

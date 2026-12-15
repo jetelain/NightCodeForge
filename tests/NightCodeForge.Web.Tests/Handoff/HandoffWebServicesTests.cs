@@ -1,4 +1,6 @@
+using System.Net;
 using System.Runtime.InteropServices;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -359,5 +361,146 @@ public sealed class HandoffWebServicesTests : IDisposable
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("::1", true)]
+    [InlineData("::ffff:127.0.0.1", true)]
+    [InlineData("192.168.1.50", false)]
+    [InlineData("10.0.0.5", false)]
+    [InlineData(null, false)]
+    public void HandoffEndpoints_IsLoopbackRequest_ValidatesRemoteAddress(string? ipString, bool expectedLoopback)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = ipString is null ? null : IPAddress.Parse(ipString);
+
+        Assert.Equal(expectedLoopback, HandoffEndpoints.IsLoopbackRequest(context));
+    }
+
+    [Theory]
+    [InlineData("203.0.113.10")]
+    [InlineData(null)]
+    public void HandoffEndpoints_RequestShutdown_RejectsNonLoopbackOrMissingIpWith403(string? ipString)
+    {
+        var logsDir = Path.Combine(_tempDir, $"logs_403_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(logsDir);
+        var store = new InstanceLifecycleStateStore(Path.Combine(logsDir, "instance-lifecycle.json"), new SystemProcessLivenessChecker());
+        var info = new HostLifecycleInfo(123, "sess", "1.0.0", "Production", _tempDir, logsDir, UserConfigLoadStatus.Absent, DateTimeOffset.UtcNow, "OS", ".NET");
+        using var monitor = new HostLifecycleMonitor(store, info, NullLogger<HostLifecycleMonitor>.Instance, TimeProvider.System, () => { }, _ => { });
+        monitor.BeginStartup();
+
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = ipString is null ? null : IPAddress.Parse(ipString);
+
+        var result = HandoffEndpoints.RequestShutdown(context, monitor, lifetime.Object, NullLoggerFactory.Instance);
+        var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, statusResult.StatusCode);
+        var state = store.InspectPreviousRun(currentProcessId: 999999);
+        Assert.NotEqual(HostLifecycleMonitor.TriggerGracefulShutdownApi, state.PreviousState?.ShutdownReason);
+        lifetime.Verify(l => l.StopApplication(), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("::ffff:127.0.0.1")]
+    public async Task HandoffEndpoints_RequestShutdown_LoopbackReturns202AndTriggersCleanExit(string ipString)
+    {
+        var logsDir = Path.Combine(_tempDir, $"logs_202_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(logsDir);
+        var store = new InstanceLifecycleStateStore(Path.Combine(logsDir, "instance-lifecycle.json"), new SystemProcessLivenessChecker());
+        var info = new HostLifecycleInfo(123, "sess", "1.0.0", "Production", _tempDir, logsDir, UserConfigLoadStatus.Absent, DateTimeOffset.UtcNow, "OS", ".NET");
+        using var monitor = new HostLifecycleMonitor(store, info, NullLogger<HostLifecycleMonitor>.Instance, TimeProvider.System, () => { }, _ => { });
+        monitor.BeginStartup();
+
+        var stopRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        lifetime.SetupGet(l => l.ApplicationStopping).Returns(CancellationToken.None);
+        lifetime.Setup(l => l.StopApplication()).Callback(() => stopRequested.TrySetResult());
+
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse(ipString);
+
+        var result = HandoffEndpoints.RequestShutdown(context, monitor, lifetime.Object, NullLoggerFactory.Instance);
+        var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+        var valueResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
+
+        Assert.Equal(StatusCodes.Status202Accepted, statusResult.StatusCode);
+        var payload = Assert.IsType<HandoffShutdownResponse>(valueResult.Value);
+        Assert.True(payload.Accepted);
+        Assert.Equal(HandoffEndpoints.CurrentBootId, payload.BootId);
+        Assert.Equal(HostExitCodes.ExitCodeSuccess, monitor.PlannedExitCode);
+
+        await stopRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        monitor.MarkRunCompleted();
+
+        var state = store.InspectPreviousRun(currentProcessId: 999999);
+        Assert.Equal(PreviousInstanceAssessmentKind.StoppedCleanly, state.Kind);
+        Assert.Equal(HostExitCodes.ExitCodeSuccess, state.PreviousState?.ExitCode);
+        Assert.Equal(HostLifecycleMonitor.TriggerGracefulShutdownApi, state.PreviousState?.ShutdownReason);
+
+        lifetime.Verify(l => l.StopApplication(), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("Origin", "https://evil.example")]
+    [InlineData("Origin", "null")]
+    [InlineData("Origin", "http://localhost:5270")]
+    [InlineData("Sec-Fetch-Site", "cross-site")]
+    [InlineData("Sec-Fetch-Site", "same-site")]
+    [InlineData("Sec-Fetch-Site", "same-origin")]
+    public void HandoffEndpoints_RequestShutdown_RejectsBrowserOriginOrFetchSiteHeadersWith403(string headerName, string headerValue)
+    {
+        var logsDir = Path.Combine(_tempDir, $"logs_csrf_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(logsDir);
+        var store = new InstanceLifecycleStateStore(Path.Combine(logsDir, "instance-lifecycle.json"), new SystemProcessLivenessChecker());
+        var info = new HostLifecycleInfo(123, "sess", "1.0.0", "Production", _tempDir, logsDir, UserConfigLoadStatus.Absent, DateTimeOffset.UtcNow, "OS", ".NET");
+        using var monitor = new HostLifecycleMonitor(store, info, NullLogger<HostLifecycleMonitor>.Instance, TimeProvider.System, () => { }, _ => { });
+        monitor.BeginStartup();
+
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        context.Request.Headers[headerName] = headerValue;
+
+        Assert.False(HandoffEndpoints.IsAllowedShutdownRequest(context));
+        var result = HandoffEndpoints.RequestShutdown(context, monitor, lifetime.Object, NullLoggerFactory.Instance);
+        var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, statusResult.StatusCode);
+        var state = store.InspectPreviousRun(currentProcessId: 999999);
+        Assert.NotEqual(HostLifecycleMonitor.TriggerGracefulShutdownApi, state.PreviousState?.ShutdownReason);
+        lifetime.Verify(l => l.StopApplication(), Times.Never);
+    }
+
+    [Fact]
+    public async Task HandoffEndpoints_RequestShutdown_LoopbackWithSecFetchSiteNoneReturns202()
+    {
+        var logsDir = Path.Combine(_tempDir, $"logs_none_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(logsDir);
+        var store = new InstanceLifecycleStateStore(Path.Combine(logsDir, "instance-lifecycle.json"), new SystemProcessLivenessChecker());
+        var info = new HostLifecycleInfo(123, "sess", "1.0.0", "Production", _tempDir, logsDir, UserConfigLoadStatus.Absent, DateTimeOffset.UtcNow, "OS", ".NET");
+        using var monitor = new HostLifecycleMonitor(store, info, NullLogger<HostLifecycleMonitor>.Instance, TimeProvider.System, () => { }, _ => { });
+        monitor.BeginStartup();
+
+        var stopRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        lifetime.SetupGet(l => l.ApplicationStopping).Returns(CancellationToken.None);
+        lifetime.Setup(l => l.StopApplication()).Callback(() => stopRequested.TrySetResult());
+
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        context.Request.Headers["Sec-Fetch-Site"] = "none";
+
+        Assert.True(HandoffEndpoints.IsAllowedShutdownRequest(context));
+        var result = HandoffEndpoints.RequestShutdown(context, monitor, lifetime.Object, NullLoggerFactory.Instance);
+        var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+        Assert.Equal(StatusCodes.Status202Accepted, statusResult.StatusCode);
+
+        await stopRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        lifetime.Verify(l => l.StopApplication(), Times.Once);
     }
 }

@@ -61,7 +61,7 @@ public static class InstallerCliRunner
                 plan.EffectiveSource,
                 plan.EffectiveInstallDirectory,
                 plan.EffectiveWslDistroName,
-                createDesktopShortcut: false,
+                DesktopShortcutPreference.PreserveExisting,
                 progress,
                 includeOllamaRouter: plan.CliOptions.IncludeOllamaRouter,
                 cancellationToken).ConfigureAwait(false);

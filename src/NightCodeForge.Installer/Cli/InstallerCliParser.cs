@@ -18,7 +18,7 @@ public sealed record InstallerCliOptions(
     bool AirGappedRequested,
     string? BundleDirectory,
     string? InstallDirectory,
-    string WslDistroName,
+    string? WslDistroName,
     bool IncludeOllamaRouter = false);
 
 /// <summary>
@@ -59,7 +59,7 @@ public static class InstallerCliParser
         var airGapped = false;
         string? bundleDir = null;
         string? installDir = null;
-        var wslDistro = InstallerConstants.DefaultWslDistro;
+        string? wslDistro = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -151,7 +151,7 @@ public static class InstallerCliParser
             AirGappedRequested: airGapped,
             BundleDirectory: string.IsNullOrWhiteSpace(bundleDir) ? null : bundleDir.Trim(),
             InstallDirectory: string.IsNullOrWhiteSpace(installDir) ? null : installDir.Trim(),
-            WslDistroName: string.IsNullOrWhiteSpace(wslDistro) ? InstallerConstants.DefaultWslDistro : wslDistro.Trim(),
+            WslDistroName: string.IsNullOrWhiteSpace(wslDistro) ? null : wslDistro.Trim(),
             IncludeOllamaRouter: includeOllamaRouter);
     }
 

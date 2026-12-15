@@ -35,11 +35,21 @@ public static class InstallerConstants
     public const string HandoffWebPath = "/handoff";
     public const string HandoffImportWebPath = "/handoff?tab=import";
     public const string WebHealthApiPath = "/api/handoff/health";
+    public const string WebShutdownApiPath = "/api/handoff/shutdown";
     public const int WebServerReadinessTimeoutSeconds = 30;
     public const int WebServerHealthRequestTimeoutSeconds = 2;
+    public const int WebServerGracefulShutdownRequestTimeoutSeconds = 2;
+    public const int WebServerGracefulShutdownWaitSeconds = 10;
+    public const int WebServerGracefulShutdownPollIntervalMs = 150;
     public const int WebServerMinHealthRequestTimeoutMs = 50;
     public const int WebServerReadinessPollIntervalMs = 250;
     public const int WebServerProcessExitGraceMs = 2000;
+    public const string SecuritySectionName = "Security";
+    public const string AirGappedModeKey = "AirGappedMode";
+    public const string EnvAirGapped = "NCF_AIR_GAPPED";
+    public const string LoopbackHostName = "localhost";
+    public const string LoopbackIpv4Address = "127.0.0.1";
+    public const string LoopbackIpv6Address = "::1";
     public const string HandoffStateStandby = "Standby";
     public const string HandoffStateActive = "Active";
     public const string UiStatusHandoffStandby = "🧳 Standby";
@@ -65,8 +75,10 @@ public static class InstallerConstants
     public const string LlmOpenAiAllowedModelsKey = "AllowedModels";
     public const string LlmOpenAiAllowedModelIdKey = "ModelId";
     public const string LlmOpenAiDisplayNameKey = "DisplayName";
+    public const string LlmOpenAiDefaultDiscoveredContextTokensKey = "DefaultDiscoveredContextTokens";
     public const string LlmLegacyApiKeyPropertyName = "ApiKey";
-    public const int DefaultContextWindowTokens = 131072;
+    public const int MinimumOllamaRouterContextWindowTokens = 32768;
+    public const int DefaultOpenAiContextWindowTokens = 131072;
     public const int OpenAiDiscoveryTimeoutSeconds = 15;
     public const string KeyringPackageName = "NightCodeForge";
     public const string KeyringOpenAiCompatibleServiceName = "OpenAiCompatibleApiKey";
@@ -242,16 +254,36 @@ public static class InstallerConstants
     public const int HttpStatusSuccessMaxExclusive = 400;
     public const int WizardStepCount = 5;
 
+    public const string DoctorCheckHostToolchain = "Host Toolchain (Git & .NET 10 SDK)";
     public const string DoctorCheckWsl2 = "WSL2 Subsystem";
     public const string DoctorCheckDocker = "Docker Daemon";
     public const string DoctorCheckOllamaRouter = "OllamaRouter Endpoint";
     public const string DoctorCheckOllama = "Ollama Endpoint";
-    public const string DoctorCheckWebPort = "NightCodeForge Web (Port 5270)";
+    public const string DoctorCheckOpenAiCompatible = "OpenAI-Compatible Endpoint";
+    public const string DoctorCheckWebPortFormat = "NightCodeForge Web (Port {0})";
     public const string DoctorCheckCompanionTools = "Companion Global Tools";
     public const string DoctorCheckDatabase = "Database Health";
 
-    public const string UiStatusWebRunning = "Running on port 5270";
+    public const string UiStatusWebRunningFormat = "Running on port {0}";
     public const string UiStatusWebStopped = "Stopped";
+
+    public static string FormatDoctorWebPortCheckName(int port) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, DoctorCheckWebPortFormat, port);
+
+    public static string FormatUiStatusWebRunning(int port) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, UiStatusWebRunningFormat, port);
+
+    public static int ExtractPortOrDefault(string? url)
+    {
+        if (!string.IsNullOrWhiteSpace(url) &&
+            Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+            uri.Port > 0)
+        {
+            return uri.Port;
+        }
+
+        return DefaultWebPort;
+    }
 
     public const int OllamaRouterStopTimeoutSeconds = 30;
     public const int LauncherStopDelayMs = 300;

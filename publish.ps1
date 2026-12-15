@@ -25,6 +25,8 @@
     Optional workspace directory to sync skills to (e.g. C:\Workspace\MyProject).
 .PARAMETER SelfContained
     Publishes a self-contained runtime deployment instead of framework-dependent.
+.PARAMETER AllowNonAotLauncher
+    Opt-in fallback on Windows when MSVC C++ Build Tools (link.exe) are unavailable: publishes NightCodeForge.Launcher as a self-contained single-file executable instead of Native AOT.
 .PARAMETER Uninstall
     Uninstalls NightCodeForge Web from the user directory and cleans user PATH.
 .PARAMETER KeepData
@@ -58,6 +60,7 @@ param(
     [string]$Urls = "http://localhost:5270",
     [string]$WorkspaceDir = "",
     [switch]$SelfContained,
+    [switch]$AllowNonAotLauncher,
     [switch]$Uninstall,
     [switch]$KeepData
 )
@@ -85,6 +88,39 @@ $BinDir = if ([string]::IsNullOrWhiteSpace($BinDir)) {
     Join-Path $InstallDir "bin"
 } else {
     [System.IO.Path]::GetFullPath($BinDir)
+}
+
+function Test-WindowsNativeAotToolchain {
+    if (-not [string]::IsNullOrWhiteSpace($env:VCToolsInstallDir) -and (Test-Path $env:VCToolsInstallDir)) {
+        return $true
+    }
+
+    $vswhereCandidates = @()
+    if (-not [string]::IsNullOrWhiteSpace(${env:ProgramFiles(x86)})) {
+        $vswhereCandidates += (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $vswhereCandidates += (Join-Path $env:ProgramFiles "Microsoft Visual Studio\Installer\vswhere.exe")
+    }
+
+    foreach ($vswhere in $vswhereCandidates) {
+        if (Test-Path $vswhere) {
+            $global:LASTEXITCODE = 0
+            $vsInstallPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace(($vsInstallPath -join ''))) {
+                return $true
+            }
+        }
+    }
+
+    $linkCmd = Get-Command link.exe -ErrorAction SilentlyContinue
+    if ($linkCmd -and -not [string]::IsNullOrWhiteSpace($linkCmd.Source)) {
+        if ($linkCmd.Source -notlike '*\Git\usr\bin\*' -and $linkCmd.Source -notlike '*\usr\bin\*') {
+            return $true
+        }
+    }
+
+    return $false
 }
 
 function Stop-NightCodeForgeProcesses {
@@ -389,11 +425,29 @@ try {
         "publish", $launcherProjectPath,
         "-c", $Configuration,
         "-r", $Runtime,
-        "-p:PublishAot=true",
         "-p:DebugType=none",
         "-p:Version=$version",
         "-o", $launcherStagingDir
     )
+
+    if ($isWindowsRuntime) {
+        $hasNativeAotToolchain = Test-WindowsNativeAotToolchain
+        if ($hasNativeAotToolchain) {
+            $launcherPublishArgs += @("-p:PublishAot=true")
+        } elseif ($AllowNonAotLauncher) {
+            Write-Warning "MSVC C++ Build Tools (Microsoft.VisualStudio.Component.VC.Tools.x86.x64 / link.exe) were not detected. Falling back to self-contained single-file launcher (-AllowNonAotLauncher)."
+            $launcherPublishArgs += @(
+                "--self-contained", "true",
+                "-p:PublishAot=false",
+                "-p:PublishSingleFile=true",
+                "-p:IncludeNativeLibrariesForSelfExtract=true"
+            )
+        } else {
+            throw "Native AOT compilation of NightCodeForge.Launcher requires Visual Studio C++ Build Tools (Microsoft.VisualStudio.Component.VC.Tools.x86.x64 / link.exe). Install them via 'winget install Microsoft.VisualStudio.2022.BuildTools --override `"--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended`"', or re-run publish.ps1 with -AllowNonAotLauncher for a self-contained single-file non-AOT fallback."
+        }
+    } else {
+        $launcherPublishArgs += @("-p:PublishAot=true")
+    }
 
     & dotnet @launcherPublishArgs
     if ($LASTEXITCODE -ne 0) {

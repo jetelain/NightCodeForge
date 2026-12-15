@@ -40,6 +40,11 @@ public sealed class ForgeDoctorServiceTests
                 return Task.FromResult(TestArchiveHelper.JsonResponse("{}"));
             }
 
+            if (req.RequestUri!.AbsoluteUri.EndsWith(InstallerConstants.WebHealthApiPath, StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""{"ready":true,"ownershipState":"Active","bootId":"boot-1"}"""));
+            }
+
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
         }));
 
@@ -64,7 +69,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            processControl.Object);
+            processControl.Object,
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -72,8 +78,8 @@ public sealed class ForgeDoctorServiceTests
             InstallerConstants.DefaultOllamaRouterEndpoint,
             CancellationToken.None);
 
-        Assert.Equal(6, report.Checks.Count);
-        Assert.Equal(6, report.PassedCount);
+        Assert.Equal(7, report.Checks.Count);
+        Assert.Equal(7, report.PassedCount);
         Assert.Equal(0, report.WarningCount);
         Assert.Equal(0, report.FailedCount);
     }
@@ -133,7 +139,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -141,8 +148,8 @@ public sealed class ForgeDoctorServiceTests
             InstallerConstants.DefaultOllamaRouterEndpoint,
             CancellationToken.None);
 
-        // Linux WSL check passes (1 Pass); OllamaRouter 404 + fresh DB (2 Warnings); Docker, Web Port, Tools (3 Fails)
-        Assert.Equal(1, report.PassedCount);
+        // Linux Host Toolchain + WSL2 check pass (2 Pass); OllamaRouter 404 + fresh DB (2 Warnings); Docker, Web Port, Tools (3 Fails)
+        Assert.Equal(2, report.PassedCount);
         Assert.Equal(2, report.WarningCount);
         Assert.Equal(3, report.FailedCount);
     }
@@ -182,7 +189,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -202,12 +210,17 @@ public sealed class ForgeDoctorServiceTests
         var installDir = workspace.CreateSubdirectory("ncf-warns");
         Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.DataDirectoryName));
 
-        // Simulate standalone Ollama (404 on /api/router/info) while Web port answers 200 without NightCodeForge.Web running.
+        // Simulate standalone Ollama (404 on /api/router/info) while Web port answers valid health JSON without NightCodeForge.Web running.
         using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
         {
             if (req.RequestUri!.AbsoluteUri.Contains(InstallerConstants.OllamaRouterInfoApiPath, StringComparison.Ordinal))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+
+            if (req.RequestUri.AbsoluteUri.EndsWith(InstallerConstants.WebHealthApiPath, StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""{"ready":true,"ownershipState":"Active","bootId":"boot-1"}"""));
             }
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
@@ -244,7 +257,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -258,7 +272,7 @@ public sealed class ForgeDoctorServiceTests
         var wslCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckWsl2);
         Assert.Equal(DoctorCheckStatus.Warning, wslCheck.Status);
 
-        var webCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckWebPort);
+        var webCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.FormatDoctorWebPortCheckName(InstallerConstants.DefaultWebPort));
         Assert.Equal(DoctorCheckStatus.Warning, webCheck.Status);
     }
 
@@ -299,6 +313,16 @@ public sealed class ForgeDoctorServiceTests
                 throw new HttpRequestException("Should not probe localhost:11434 for OpenAiCompatible.");
             }
 
+            if (req.RequestUri.AbsoluteUri == "https://api.openai.com/v1/models")
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""{"data":[{"id":"gpt-5.4"}]}"""));
+            }
+
+            if (req.RequestUri.AbsoluteUri.EndsWith(InstallerConstants.WebHealthApiPath, StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""{"ready":true,"ownershipState":"Active","bootId":"boot-1"}"""));
+            }
+
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
         }));
 
@@ -315,15 +339,19 @@ public sealed class ForgeDoctorServiceTests
         var processControl = new Mock<IProcessControlService>();
         processControl.Setup(c => c.IsAnyProcessRunning(InstallerConstants.NightCodeForgeWebProcesses)).Returns(true);
 
+        var secretStore = new Mock<IInstallerSecretStore>();
+        secretStore.Setup(s => s.ResolveEffectiveOpenAiApiKey("https://api.openai.com/v1")).Returns("sk-test-key");
+
         var sut = new ForgeDoctorService(
             httpClient,
             TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, "win-x64", workspace.RootPath).Object,
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            processControl.Object);
+            processControl.Object,
+            secretStore.Object);
 
-        // Even if caller passes a routerBaseUrl, OpenAiCompatible must still skip without failing.
+        // Even if caller passes a routerBaseUrl, OpenAiCompatible must validate OpenAI endpoint and skip localhost router.
         var report = await sut.RunDiagnosticsAsync(
             installDir,
             InstallerConstants.DefaultWslDistro,
@@ -331,14 +359,14 @@ public sealed class ForgeDoctorServiceTests
             CancellationToken.None);
 
         Assert.False(routerProbed);
-        Assert.Equal(5, report.PassedCount);
+        Assert.Equal(7, report.PassedCount);
         Assert.Equal(0, report.WarningCount);
         Assert.Equal(0, report.FailedCount);
-        Assert.Equal(1, report.SkippedCount);
+        Assert.Equal(0, report.SkippedCount);
 
-        var routerCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckOllamaRouter);
-        Assert.Equal(DoctorCheckStatus.Skipped, routerCheck.Status);
-        Assert.Contains("OpenAI-compatible", routerCheck.Summary, StringComparison.OrdinalIgnoreCase);
+        var openAiCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckOpenAiCompatible);
+        Assert.Equal(DoctorCheckStatus.Pass, openAiCheck.Status);
+        Assert.Contains("1 model(s)", openAiCheck.Summary, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -387,7 +415,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -445,7 +474,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -491,7 +521,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -541,7 +572,8 @@ public sealed class ForgeDoctorServiceTests
             envProvisioner.Object,
             nuGetProvisioner.Object,
             Mock.Of<IInstallationDetector>(),
-            Mock.Of<IProcessControlService>());
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
 
         var report = await sut.RunDiagnosticsAsync(
             installDir,
@@ -554,5 +586,251 @@ public sealed class ForgeDoctorServiceTests
         Assert.Contains("Invalid OllamaRouter base URL", routerCheck.Summary, StringComparison.Ordinal);
         Assert.Contains(malformedEndpoint, routerCheck.Summary, StringComparison.Ordinal);
         Assert.DoesNotContain(requestedUris, u => u.Contains("11434", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RunDiagnosticsAsync_CustomWebPortUnrelated200Html_WarnsAndDisplaysDynamicPort()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("ncf-port-5280");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.DataDirectoryName));
+
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """{"Urls": "http://127.0.0.1:5280", "ExecutionEnvironment": {"DefaultWslDistribution": "Ubuntu-24.04"}}""");
+
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsoluteUri == "http://localhost:5280/api/handoff/health")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>unrelated app</html>", Encoding.UTF8, "text/html")
+                });
+            }
+
+            if (req.RequestUri.AbsoluteUri.Contains(InstallerConstants.OllamaRouterInfoApiPath, StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""{"isRouter":true}"""));
+            }
+
+            if (req.RequestUri.AbsoluteUri.Contains("/api/router/recommendations", StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("{}"));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }));
+
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe("Ubuntu-24.04"));
+        var nuGetProvisioner = new Mock<ICompanionNuGetProvisioner>();
+        nuGetProvisioner.Setup(n => n.ProbeToolsAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CompanionToolCatalog.All
+                .Select(s => new CompanionToolStatus(s, true, "1.0.0", s.InstallInWsl, s.InstallInWsl ? "1.0.0" : null))
+                .ToList());
+
+        var processControl = new Mock<IProcessControlService>();
+        processControl.Setup(c => c.IsAnyProcessRunning(InstallerConstants.NightCodeForgeWebProcesses)).Returns(true);
+
+        var sut = new ForgeDoctorService(
+            httpClient,
+            TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, "win-x64", workspace.RootPath).Object,
+            envProvisioner.Object,
+            nuGetProvisioner.Object,
+            Mock.Of<IInstallationDetector>(),
+            processControl.Object,
+            Mock.Of<IInstallerSecretStore>());
+
+        var report = await sut.RunDiagnosticsAsync(installDir, wslDistroName: null, routerBaseUrl: null, CancellationToken.None);
+
+        envProvisioner.Verify(e => e.ProbeAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()), Times.Once);
+        var webCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.FormatDoctorWebPortCheckName(5280));
+        Assert.Equal(DoctorCheckStatus.Fail, webCheck.Status);
+        Assert.Contains("non-NightCodeForge JSON", webCheck.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RunDiagnosticsAsync_MissingHostToolchainAndWslRipgrep_FailsExpectedChecks()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("ncf-missing-tools");
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.DataDirectoryName));
+
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync(InstallerConstants.DefaultWslDistro, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvironmentProbeResult(
+                HostPlatformType.Windows,
+                "win-x64",
+                WslInstalled: true,
+                WslDistroInstalled: true,
+                ResolvedWslDistroName: InstallerConstants.DefaultWslDistro,
+                HostDotNet10Installed: false,
+                HostGitInstalled: false,
+                HostDockerAvailable: false,
+                HostRipgrepInstalled: false,
+                WslDotNet10Installed: true,
+                WslDockerInstalled: true,
+                WslRipgrepInstalled: false,
+                DiagnosticNotes: []));
+
+        var nuGetProvisioner = new Mock<ICompanionNuGetProvisioner>();
+        nuGetProvisioner.Setup(n => n.ProbeToolsAsync(InstallerConstants.DefaultWslDistro, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var sut = new ForgeDoctorService(
+            httpClient,
+            TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, "win-x64", workspace.RootPath).Object,
+            envProvisioner.Object,
+            nuGetProvisioner.Object,
+            Mock.Of<IInstallationDetector>(),
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
+
+        var report = await sut.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, CancellationToken.None);
+
+        var hostCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckHostToolchain);
+        Assert.Equal(DoctorCheckStatus.Fail, hostCheck.Status);
+        Assert.Contains("Git", hostCheck.Summary, StringComparison.Ordinal);
+        Assert.Contains(".NET 10+ SDK", hostCheck.Summary, StringComparison.Ordinal);
+
+        var wslCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckWsl2);
+        Assert.Equal(DoctorCheckStatus.Warning, wslCheck.Status);
+        Assert.Contains("ripgrep", wslCheck.Summary, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RunDiagnosticsAsync_OpenAiLocalNoKeyAndNotFoundOrAirGapped_BehaveAsSpecified()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("ncf-openai-variants");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.DataDirectoryName));
+
+        // 1) Local preset (LM Studio) without key + HTTP 501 on /models -> Pass
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """
+            {
+              "LlmProvider": {
+                "ProviderType": "OpenAiCompatible",
+                "OpenAiCompatible": { "Endpoint": "http://localhost:1234/v1" }
+              }
+            }
+            """);
+
+        using var http501 = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsoluteUri.Contains("/models", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotImplemented));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }));
+
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync(InstallerConstants.DefaultWslDistro, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe());
+        var nuGetProvisioner = new Mock<ICompanionNuGetProvisioner>();
+        nuGetProvisioner.Setup(n => n.ProbeToolsAsync(InstallerConstants.DefaultWslDistro, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, "win-x64", workspace.RootPath);
+
+        var sutLocal = new ForgeDoctorService(
+            http501,
+            platform.Object,
+            envProvisioner.Object,
+            nuGetProvisioner.Object,
+            Mock.Of<IInstallationDetector>(),
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
+
+        var localReport = await sutLocal.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, CancellationToken.None);
+        var localCheck = Assert.Single(localReport.Checks, c => c.Name == InstallerConstants.DoctorCheckOpenAiCompatible);
+        Assert.Equal(DoctorCheckStatus.Pass, localCheck.Status);
+        Assert.Contains("404/501", localCheck.Detail, StringComparison.Ordinal);
+
+        // 2) AirGappedMode via env override + non-loopback endpoint -> Skipped without HTTP request
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """
+            {
+              "LlmProvider": {
+                "ProviderType": "OpenAiCompatible",
+                "OpenAiCompatible": { "Endpoint": "https://api.openai.com/v1" }
+              }
+            }
+            """);
+        platform.Setup(p => p.GetEnvironmentVariable(InstallerConstants.EnvAirGapped)).Returns("true");
+
+        var probedRemote = false;
+        using var httpNoRemote = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.Host == "api.openai.com")
+            {
+                probedRemote = true;
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }));
+
+        var sutAirGap = new ForgeDoctorService(
+            httpNoRemote,
+            platform.Object,
+            envProvisioner.Object,
+            nuGetProvisioner.Object,
+            Mock.Of<IInstallationDetector>(),
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
+
+        var airGapReport = await sutAirGap.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, CancellationToken.None);
+        Assert.False(probedRemote);
+        var airGapCheck = Assert.Single(airGapReport.Checks, c => c.Name == InstallerConstants.DoctorCheckOpenAiCompatible);
+        Assert.Equal(DoctorCheckStatus.Skipped, airGapCheck.Status);
+        Assert.Contains("Air-Gapped", airGapCheck.Summary, StringComparison.OrdinalIgnoreCase);
+
+        // 3) Loopback endpoint still probes even when AirGappedMode = true; 401 -> Fail
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """
+            {
+              "Security": { "AirGappedMode": true },
+              "LlmProvider": {
+                "ProviderType": "OpenAiCompatible",
+                "OpenAiCompatible": { "Endpoint": "http://127.0.0.1:8000/v1" }
+              }
+            }
+            """);
+
+        using var http401 = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsoluteUri.Contains("/models", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }));
+
+        var sutLoopback401 = new ForgeDoctorService(
+            http401,
+            platform.Object,
+            envProvisioner.Object,
+            nuGetProvisioner.Object,
+            Mock.Of<IInstallationDetector>(),
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
+
+        var unauthorizedReport = await sutLoopback401.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, CancellationToken.None);
+        var unauthorizedCheck = Assert.Single(unauthorizedReport.Checks, c => c.Name == InstallerConstants.DoctorCheckOpenAiCompatible);
+        Assert.Equal(DoctorCheckStatus.Fail, unauthorizedCheck.Status);
+        Assert.Contains("401", unauthorizedCheck.Summary, StringComparison.Ordinal);
     }
 }

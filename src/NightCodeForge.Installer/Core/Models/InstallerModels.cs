@@ -277,6 +277,13 @@ public enum AiSetupMode
     OpenAiCompatible
 }
 
+public enum DesktopShortcutPreference
+{
+    PreserveExisting,
+    Create,
+    Remove
+}
+
 public enum OpenAiAllowedModelsPersistenceMode
 {
     PreserveExisting,

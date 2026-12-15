@@ -171,6 +171,7 @@ public sealed class OpenAiProviderConfigurationServiceTests : IDisposable
         Assert.False(openAi.ContainsKey("AllowedModels"));
         Assert.Equal("https://openrouter.ai/api/v1", openAi["Endpoint"]?.GetValue<string>());
         Assert.Equal("org-test", openAi["OrganizationId"]?.GetValue<string>());
+        Assert.Equal(200000, openAi["DefaultDiscoveredContextTokens"]?.GetValue<int>());
 
         // Re-reading extracts saved settings cleanly
         var existing = sut.TryReadExistingConfiguration(installDir);
@@ -593,5 +594,34 @@ public sealed class OpenAiProviderConfigurationServiceTests : IDisposable
         Assert.True(models["vendor/free-with-zero-cache"].IsFree);
         Assert.False(models["vendor/paid-cache-only"].IsFree);
         Assert.Null(models["vendor/negative-cache"].CachedInputCostPerMillion);
+    }
+
+    [Fact]
+    public async Task TryReadExistingConfiguration_FallsBackToDefaultDiscoveredContextTokens_WhenTopLevelContextWindowMissing()
+    {
+        var installDir = _workspace.CreateSubdirectory("ncf-ctx-fallback");
+        var configDir = Directory.CreateDirectory(Path.Combine(installDir, InstallerConstants.ConfigDirectoryName)).FullName;
+        await File.WriteAllTextAsync(
+            Path.Combine(configDir, InstallerConstants.UserConfigFileName),
+            """
+            {
+              "LlmProvider": {
+                "ProviderType": "OpenAiCompatible",
+                "DefaultModelId": "gpt-4o",
+                "OpenAiCompatible": {
+                  "Endpoint": "https://api.openai.com/v1",
+                  "DefaultDiscoveredContextTokens": 128000
+                }
+              }
+            }
+            """);
+
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(TestArchiveHelper.JsonResponse("{}"))));
+        var sut = new OpenAiProviderConfigurationService(httpClient, Mock.Of<IInstallationDetector>(), Mock.Of<IInstallerSecretStore>());
+
+        var existing = sut.TryReadExistingConfiguration(installDir);
+        Assert.NotNull(existing);
+        Assert.Equal(128000, existing.ContextWindowTokens);
     }
 }

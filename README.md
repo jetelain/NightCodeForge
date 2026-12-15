@@ -83,19 +83,16 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 
 ### Option B: Build from Source & Repository Onboarding (`ncf` CLI)
 
-Preparing an existing repository (.NET, Node.js, Python, Rust, Go) takes seconds with the `ncf` CLI:
+End-user installation is supported exclusively via the **Native AOT Install Wizard (`NightCodeForge.Installer`, Option A)**. Contributors and developers building from source can use `install-cli.ps1` and `publish.ps1` to build and stage local binaries, and onboard repositories with the `ncf` CLI:
 
 ```bash
-# Install / build from source:
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-
-# Or build and install CLI tool locally:
+# Build and install CLI tool locally from source:
 .\install-cli.ps1
 
 # Or build, install CLI tool, and install NightCodeForge skills globally (~/.gemini/config/skills/ and ~/.agents/skills/):
 .\install-cli.ps1 -InstallSkills
 
-# Or publish and install Web application locally:
+# Or publish and install Web application locally from source:
 .\publish.ps1
 
 # Install skills globally on demand:

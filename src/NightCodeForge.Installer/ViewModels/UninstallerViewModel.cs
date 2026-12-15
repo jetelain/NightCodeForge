@@ -108,14 +108,21 @@ public sealed partial class UninstallerViewModel : ObservableObject
     public bool CanCancel => !IsRunning && !IsCompleted;
     public bool CanClose => !IsRunning && (IsCompleted || HasError);
 
-    public void RefreshSummary()
+    public void RefreshSummary(string? preferredInstallDirectory = null)
     {
+        var explicitDir = !string.IsNullOrWhiteSpace(_startupPlan.CliOptions.InstallDirectory)
+            ? _startupPlan.CliOptions.InstallDirectory
+            : !string.IsNullOrWhiteSpace(preferredInstallDirectory)
+                ? preferredInstallDirectory.Trim()
+                : null;
         var discovery = _installationDetector.Detect(
             _startupPlan.EffectiveSource.BundleDirectory,
-            _startupPlan.CliOptions.InstallDirectory);
-        var effectiveDir = string.IsNullOrWhiteSpace(_startupPlan.CliOptions.InstallDirectory)
-            ? discovery.NightCodeForge.InstallDirectory
-            : _startupPlan.EffectiveInstallDirectory;
+            explicitDir);
+        var effectiveDir = !string.IsNullOrWhiteSpace(_startupPlan.CliOptions.InstallDirectory)
+            ? _startupPlan.EffectiveInstallDirectory
+            : !string.IsNullOrWhiteSpace(preferredInstallDirectory)
+                ? preferredInstallDirectory.Trim()
+                : discovery.NightCodeForge.InstallDirectory;
         var formattedVersion = FormatVersion(discovery.NightCodeForge.Version);
         var isLegacy = discovery.NightCodeForge.IsLegacyPublishInstall;
 
@@ -170,10 +177,13 @@ public sealed partial class UninstallerViewModel : ObservableObject
 
         try
         {
+            var effectiveDistro = InstalledAppConfigReader.ResolveEffectiveWslDistribution(
+                _startupPlan.CliOptions.WslDistroName,
+                InstallDirectory);
             var result = await _uninstallService.UninstallAsync(
                 options,
                 InstallDirectory,
-                _startupPlan.EffectiveWslDistroName,
+                effectiveDistro,
                 progress,
                 _lifetimeToken).ConfigureAwait(false);
 

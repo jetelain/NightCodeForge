@@ -28,6 +28,7 @@ public sealed class UninstallService : IUninstallService
     private readonly ICompanionNuGetProvisioner _nuGetProvisioner;
     private readonly IOsIntegrationService _osIntegration;
     private readonly IEnvironmentProvisioner _environmentProvisioner;
+    private readonly IHostAppControlService _hostAppControl;
 
     public UninstallService(
         IPlatformEnvironment platform,
@@ -36,7 +37,8 @@ public sealed class UninstallService : IUninstallService
         IInstallationDetector installationDetector,
         ICompanionNuGetProvisioner nuGetProvisioner,
         IOsIntegrationService osIntegration,
-        IEnvironmentProvisioner environmentProvisioner)
+        IEnvironmentProvisioner environmentProvisioner,
+        IHostAppControlService hostAppControl)
     {
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
@@ -45,6 +47,7 @@ public sealed class UninstallService : IUninstallService
         _nuGetProvisioner = nuGetProvisioner ?? throw new ArgumentNullException(nameof(nuGetProvisioner));
         _osIntegration = osIntegration ?? throw new ArgumentNullException(nameof(osIntegration));
         _environmentProvisioner = environmentProvisioner ?? throw new ArgumentNullException(nameof(environmentProvisioner));
+        _hostAppControl = hostAppControl ?? throw new ArgumentNullException(nameof(hostAppControl));
     }
 
     public async Task<UninstallResult> UninstallAsync(
@@ -69,9 +72,7 @@ public sealed class UninstallService : IUninstallService
             ValidateSafeDeletionDirectory(installDir, isOllamaRouter: false);
 
             var binDir = Path.Combine(installDir, InstallerConstants.BinDirectoryName);
-            var requestedDistro = string.IsNullOrWhiteSpace(wslDistroName)
-                ? InstallerConstants.DefaultWslDistro
-                : wslDistroName.Trim();
+            var requestedDistro = InstalledAppConfigReader.ResolveEffectiveWslDistribution(wslDistroName, installDir);
 
             string? resolvedWslDistro = null;
             if (_platform.Platform == HostPlatformType.Windows && options.RemoveCompanionTools)
@@ -85,23 +86,7 @@ public sealed class UninstallService : IUninstallService
 
             // 1. Stop running ncf-web, nightcodeforge-web, and NightCodeForge.Web processes.
             Report(progress, StepStopProcesses, "Stopping NightCodeForge launcher and web processes...", InstallerLogLevel.Info, 10);
-            var stoppedWatchdogs = await _processControl.StopProcessesAsync(
-                InstallerConstants.NightCodeForgeLauncherProcesses,
-                TimeSpan.FromSeconds(InstallerConstants.ProcessStopTimeoutSeconds),
-                cancellationToken).ConfigureAwait(false);
-            if (stoppedWatchdogs)
-            {
-                await Task.Delay(InstallerConstants.LauncherStopDelayMs, cancellationToken).ConfigureAwait(false);
-            }
-
-            var stoppedWeb = await _processControl.StopProcessesAsync(
-                InstallerConstants.NightCodeForgeWebProcesses,
-                TimeSpan.FromSeconds(InstallerConstants.ProcessStopTimeoutSeconds),
-                cancellationToken).ConfigureAwait(false);
-            if (stoppedWeb)
-            {
-                await Task.Delay(InstallerConstants.WebStopDelayMs, cancellationToken).ConfigureAwait(false);
-            }
+            await _hostAppControl.StopWebServerAsync(installDir, cancellationToken).ConfigureAwait(false);
 
             steps.Add(new UninstallStepResult(StepStopProcesses, ProvisioningStatus.Completed, "Stopped NightCodeForge processes."));
 

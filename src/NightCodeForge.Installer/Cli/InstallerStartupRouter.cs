@@ -70,9 +70,9 @@ public static class InstallerStartupRouter
         var isUpgradeWizardMode = cliOptions.Mode == InstallerLaunchMode.Wizard && isInstalledAtTarget;
         var autoFocusUpgrade = cliOptions.Mode == InstallerLaunchMode.Upgrade;
 
-        var effectiveDistro = string.IsNullOrWhiteSpace(cliOptions.WslDistroName)
-            ? InstallerConstants.DefaultWslDistro
-            : cliOptions.WslDistroName.Trim();
+        var effectiveDistro = InstalledAppConfigReader.ResolveEffectiveWslDistribution(
+            cliOptions.WslDistroName,
+            effectiveInstallDir);
 
         return new InstallerStartupPlan(
             RunHeadless: runHeadless,

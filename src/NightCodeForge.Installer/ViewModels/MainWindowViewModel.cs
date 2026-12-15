@@ -166,7 +166,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         MaintenanceHub.ApplyWizardConfiguration(
             Wizard.CurrentSourceOptions,
-            Wizard.CurrentInstallDirectory);
+            Wizard.CurrentInstallDirectory,
+            Wizard.CurrentWslDistroName);
 
         _dispatcher.Post(() =>
         {
@@ -180,7 +181,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void SwitchToUninstaller()
     {
-        Uninstaller.RefreshSummary();
+        Uninstaller.RefreshSummary(MaintenanceHub.InstallDirectory);
         _dispatcher.Post(() =>
         {
             InitializationErrorMessage = string.Empty;
