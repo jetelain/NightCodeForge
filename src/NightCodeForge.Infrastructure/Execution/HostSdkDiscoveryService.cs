@@ -41,7 +41,7 @@ echo ""RUSTUP_HOME=$RUSTUP_HOME""
 echo ""NVM_DIR=$NVM_DIR""
 echo ""NODE_PATH=$NODE_PATH""
 echo ""---CMD---""
-for c in dotnet node npm java javac go rustc cargo python3 python uv mvn gradle adb sdkmanager csnav mdfetch codecondenser; do
+for c in dotnet node npm java javac go rustc cargo python3 python uv mvn gradle adb sdkmanager csnav mdfetch codecondenser devskim diffguard; do
   p=$(which ""$c"" 2>/dev/null || command -v ""$c"" 2>/dev/null)
   if [ -z ""$p"" ] && [ -x ""$HOME/.dotnet/tools/$c"" ]; then
     p=""$HOME/.dotnet/tools/$c""

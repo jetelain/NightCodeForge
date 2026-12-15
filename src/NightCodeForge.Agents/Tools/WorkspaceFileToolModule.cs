@@ -899,10 +899,14 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
             }
 
             var memoryEditorConfig = await _editorConfigService.GetSettingsForPathAsync(fullPath, cancellationToken);
-            string? memoryExisting = File.Exists(fullPath)
-                ? await AgentMemoryFileSystem.ReadAllTextSharedAsync(fullPath, cancellationToken)
-                : null;
-            var memoryBytes = _editorConfigFileApplier.ApplyFormattingAndEncode(content, memoryEditorConfig, memoryExisting, fullPath);
+            string? memoryExisting = null;
+            bool memoryHasBom = false;
+            if (File.Exists(fullPath))
+            {
+                var memoryRawBytes = await AgentMemoryFileSystem.ReadAllBytesSharedAsync(fullPath, cancellationToken);
+                (memoryExisting, memoryHasBom) = EditorConfigFileApplier.DecodeUtf8AndDetectBom(memoryRawBytes);
+            }
+            var memoryBytes = _editorConfigFileApplier.ApplyFormattingAndEncode(content, memoryEditorConfig, memoryExisting, fullPath, memoryHasBom);
             var created = await AgentMemoryFileWriter.WriteAtomicAsync(fullPath, memoryBytes, cancellationToken);
             var contentSha256 = Convert.ToHexStringLower(SHA256.HashData(memoryBytes));
             await NotifyMemoryWrittenAsync(path, fullPath, memoryScope, created, contentSha256, cancellationToken);
@@ -916,8 +920,14 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
         }
 
         var editorConfig = await _editorConfigService.GetSettingsForPathAsync(fullPath, cancellationToken);
-        string? existing = File.Exists(fullPath) ? await File.ReadAllTextAsync(fullPath, cancellationToken) : null;
-        var bytes = _editorConfigFileApplier.ApplyFormattingAndEncode(content, editorConfig, existing, fullPath);
+        string? existing = null;
+        bool existingHasBom = false;
+        if (File.Exists(fullPath))
+        {
+            var existingRawBytes = await File.ReadAllBytesAsync(fullPath, cancellationToken);
+            (existing, existingHasBom) = EditorConfigFileApplier.DecodeUtf8AndDetectBom(existingRawBytes);
+        }
+        var bytes = _editorConfigFileApplier.ApplyFormattingAndEncode(content, editorConfig, existing, fullPath, existingHasBom);
 
         await File.WriteAllBytesAsync(fullPath, bytes, cancellationToken);
         return $"Successfully wrote {bytes.Length} bytes to '{path}'.";
@@ -983,9 +993,10 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
             return $"Error: File not found for edit: '{path}'";
         }
 
-        var originalContent = memoryScope != AgentMemoryScope.None
-            ? await AgentMemoryFileSystem.ReadAllTextSharedAsync(fullPath, cancellationToken)
-            : await File.ReadAllTextAsync(fullPath, cancellationToken);
+        var originalRawBytes = memoryScope != AgentMemoryScope.None
+            ? await AgentMemoryFileSystem.ReadAllBytesSharedAsync(fullPath, cancellationToken)
+            : await File.ReadAllBytesAsync(fullPath, cancellationToken);
+        var (originalContent, originalHasBom) = EditorConfigFileApplier.DecodeUtf8AndDetectBom(originalRawBytes);
         var currentContent = originalContent;
         var ext = Path.GetExtension(fullPath).ToLowerInvariant();
         bool isStrictWhitespace = IsIndentationSignificant(ext);
@@ -1013,7 +1024,7 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
         }
 
         var editorConfig = await _editorConfigService.GetSettingsForPathAsync(fullPath, cancellationToken);
-        var formattedBytes = _editorConfigFileApplier.ApplyFormattingAndEncode(currentContent, editorConfig, originalContent, fullPath);
+        var formattedBytes = _editorConfigFileApplier.ApplyFormattingAndEncode(currentContent, editorConfig, originalContent, fullPath, originalHasBom);
 
         if (memoryScope != AgentMemoryScope.None)
         {

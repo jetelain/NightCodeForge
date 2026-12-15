@@ -56,6 +56,21 @@ public static class AgentMemoryFileSystem
         return await reader.ReadToEndAsync(cancellationToken);
     }
 
+    /// <summary>Reads all raw bytes of a file while allowing concurrent writers.</summary>
+    public static async Task<byte[]> ReadAllBytesSharedAsync(string filePath, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            filePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            HashBufferSize,
+            useAsync: true);
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms, cancellationToken);
+        return ms.ToArray();
+    }
+
     /// <summary>Reads at most <paramref name="maxChars"/> characters of a file while allowing concurrent writers.</summary>
     public static async Task<string> ReadPrefixSharedAsync(string filePath, int maxChars, CancellationToken cancellationToken)
     {

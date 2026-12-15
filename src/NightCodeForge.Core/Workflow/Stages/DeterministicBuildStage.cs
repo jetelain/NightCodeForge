@@ -9,6 +9,17 @@ using NightCodeForge.Core.Repositories;
 namespace NightCodeForge.Core.Workflow.Stages;
 
 /// <summary>
+/// Cohesive identity and command configuration for <see cref="DeterministicBuildStage"/>.
+/// </summary>
+public sealed record DeterministicBuildStageOptions(string BuildCommand, string StageId, string DisplayName)
+{
+    public static readonly DeterministicBuildStageOptions Default = new(
+        DeterministicBuildStage.DefaultBuildCommand,
+        DeterministicBuildStage.DefaultStageId,
+        DeterministicBuildStage.DefaultDisplayName);
+}
+
+/// <summary>
 /// Deterministic workflow stage executing project build (e.g. dotnet build) purely on CPU with 0 GPU tokens.
 /// Validates compilation cleanliness, records warning counts into PipelineDataBag, and triggers JIT model preloading.
 /// </summary>
@@ -19,13 +30,18 @@ public partial class DeterministicBuildStage : IWorkflowStage
     public const string DefaultDisplayName = "Deterministic Build & Compilation Gate";
     public const string FallbackLoopBackStageId = StandardStageIds.Implementation;
 
-    [GeneratedRegex(@"(?:warning\s+([A-Za-z0-9_-]+):\s*(.+?)\s*\[|\((\d+),(\d+)\):\s*warning\s*([A-Za-z0-9_-]+):)")]
+    private const string BuildSucceededSummaryMarker = "Build succeeded.";
+    private const string BuildFailedSummaryMarker = "Build FAILED.";
+    private const string TimeElapsedSummaryMarker = "Time Elapsed";
+
+    [GeneratedRegex(@"(?:\(\d+(?:,\d+(?:,\d+,\d+)?)?\):\s*warning\s+([A-Za-z0-9_-]+):\s*(.+)|\bwarning\s+((?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+):\s*(.+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WarningRegex();
 
-    [GeneratedRegex(@"(?:error\s+([A-Za-z0-9_-]+):\s*(.+?)\s*\[|\((\d+),(\d+)\):\s*error\s*([A-Za-z0-9_-]+):)")]
+    [GeneratedRegex(@"(?:\(\d+(?:,\d+(?:,\d+,\d+)?)?\):\s*error\s+([A-Za-z0-9_-]+):\s*(.+)|\berror\s+((?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+):\s*(.+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ErrorRegex();
 
     private readonly IExecutionEnvironmentProvider _envProvider;
+    private readonly IWorkspacePathResolver _pathResolver;
     private readonly ILlmModelPreloadService? _preloadService;
     private readonly IBackgroundTaskRunner _backgroundTaskRunner;
     private readonly ILogger<DeterministicBuildStage> _logger;
@@ -42,82 +58,84 @@ public partial class DeterministicBuildStage : IWorkflowStage
 
     public DeterministicBuildStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, null, null, NoOpMachineRoutingOverrideProvider.Instance)
+        : this(envProvider, pathResolver, preloadService, backgroundTaskRunner, logger, DeterministicBuildStageOptions.Default, null, null, NoOpMachineRoutingOverrideProvider.Instance)
     {
     }
 
     public DeterministicBuildStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger,
         IWorkspaceRepository? workspaceRepository,
         IGlobalOptimizationSettingsService? globalOptimizationSettings)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, workspaceRepository, globalOptimizationSettings, NoOpMachineRoutingOverrideProvider.Instance)
+        : this(envProvider, pathResolver, preloadService, backgroundTaskRunner, logger, DeterministicBuildStageOptions.Default, workspaceRepository, globalOptimizationSettings, NoOpMachineRoutingOverrideProvider.Instance)
     {
     }
 
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public DeterministicBuildStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger,
         IWorkspaceRepository? workspaceRepository,
         IGlobalOptimizationSettingsService? globalOptimizationSettings,
         IMachineRoutingOverrideProvider routingOverrideProvider)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, DefaultBuildCommand, DefaultStageId, DefaultDisplayName, workspaceRepository, globalOptimizationSettings, routingOverrideProvider)
+        : this(envProvider, pathResolver, preloadService, backgroundTaskRunner, logger, DeterministicBuildStageOptions.Default, workspaceRepository, globalOptimizationSettings, routingOverrideProvider)
     {
     }
 
     public DeterministicBuildStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger,
-        string buildCommand,
-        string stageId,
-        string displayName)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, buildCommand, stageId, displayName, null, null, NoOpMachineRoutingOverrideProvider.Instance)
+        DeterministicBuildStageOptions options)
+        : this(envProvider, pathResolver, preloadService, backgroundTaskRunner, logger, options, null, null, NoOpMachineRoutingOverrideProvider.Instance)
     {
     }
 
     public DeterministicBuildStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger,
-        string buildCommand,
-        string stageId,
-        string displayName,
+        DeterministicBuildStageOptions options,
         IWorkspaceRepository? workspaceRepository,
         IGlobalOptimizationSettingsService? globalOptimizationSettings)
-        : this(envProvider, preloadService, backgroundTaskRunner, logger, buildCommand, stageId, displayName, workspaceRepository, globalOptimizationSettings, NoOpMachineRoutingOverrideProvider.Instance)
+        : this(envProvider, pathResolver, preloadService, backgroundTaskRunner, logger, options, workspaceRepository, globalOptimizationSettings, NoOpMachineRoutingOverrideProvider.Instance)
     {
     }
 
     public DeterministicBuildStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILlmModelPreloadService? preloadService,
         IBackgroundTaskRunner backgroundTaskRunner,
         ILogger<DeterministicBuildStage> logger,
-        string buildCommand,
-        string stageId,
-        string displayName,
+        DeterministicBuildStageOptions options,
         IWorkspaceRepository? workspaceRepository,
         IGlobalOptimizationSettingsService? globalOptimizationSettings,
         IMachineRoutingOverrideProvider routingOverrideProvider)
     {
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _preloadService = preloadService;
         _backgroundTaskRunner = backgroundTaskRunner ?? throw new ArgumentNullException(nameof(backgroundTaskRunner));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _buildCommand = !string.IsNullOrWhiteSpace(buildCommand) ? buildCommand : DefaultBuildCommand;
-        StageId = !string.IsNullOrWhiteSpace(stageId) ? stageId : DefaultStageId;
-        DisplayName = !string.IsNullOrWhiteSpace(displayName) ? displayName : DefaultDisplayName;
+        ArgumentNullException.ThrowIfNull(options);
+        _buildCommand = !string.IsNullOrWhiteSpace(options.BuildCommand) ? options.BuildCommand : DefaultBuildCommand;
+        StageId = !string.IsNullOrWhiteSpace(options.StageId) ? options.StageId : DefaultStageId;
+        DisplayName = !string.IsNullOrWhiteSpace(options.DisplayName) ? options.DisplayName : DefaultDisplayName;
         _workspaceRepository = workspaceRepository;
         _globalOptimizationSettings = globalOptimizationSettings;
         _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
@@ -137,13 +155,12 @@ public partial class DeterministicBuildStage : IWorkflowStage
         bag.Remove(PipelineDataBagKeys.WarningsNew);
 
         var repoPath = workspace.RepositoryPath;
-        var workDir = !string.IsNullOrWhiteSpace(context.WorkingDirectory)
-            ? context.WorkingDirectory
-            : (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath)
-                ? workspace.Ext4MirrorPath
-                : repoPath);
+        var workDir = DeterministicStagePathHelper.ResolveExecutionWorkDir(context);
+        var hostWorkDir = DeterministicStagePathHelper.ResolveHostPath(workDir, workspace, _pathResolver);
+        var hostRepoPath = DeterministicStagePathHelper.ResolveHostPath(repoPath, workspace, _pathResolver);
+        var configRoot = DeterministicStagePathHelper.ResolveConfigRoot(hostWorkDir, hostRepoPath);
 
-        var config = CodeStackPresets.ResolveConfig(repoPath, bag);
+        var config = CodeStackPresets.ResolveConfig(configRoot, bag, _logger);
         var command = config.BuildCommand ?? _buildCommand;
 
         // Trigger JIT model preloading asynchronously for the next agentic stage's model
@@ -242,12 +259,12 @@ public partial class DeterministicBuildStage : IWorkflowStage
         bag.Set(PipelineDataBagKeys.StageCommand(StageId), command);
         bag.Set(PipelineDataBagKeys.StageOutput(StageId), WorkflowDefaults.TruncateStageOutput(fullOutput));
 
-        // Count warnings
-        var warnings = WarningRegex().Matches(fullOutput);
+        // Count warnings (excluding MSBuild trailing summary duplicates)
+        var warnings = ParseBuildWarnings(fullOutput);
         var warningCount = warnings.Count;
         bag.Set(PipelineDataBagKeys.WarningsCurrentTotal, warningCount);
 
-        var warningLines = warnings.Select(w => w.Value.Trim()).Distinct().Take(20).ToList();
+        var warningLines = warnings.Distinct(StringComparer.Ordinal).Take(20).ToList();
         bag.Set(PipelineDataBagKeys.WarningsNew, warningLines);
 
         if (res.Success && !bag.TryGet<int>(PipelineDataBagKeys.WarningsBaselineTotal, out _))
@@ -270,8 +287,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
                 return StageExecutionResult.Failure(timeoutMsg, target);
             }
 
-            var errors = ErrorRegex().Matches(fullOutput);
-            var errorList = errors.Select(m => m.Value.Trim()).Take(10).ToList();
+            var errorList = ParseBuildErrors(fullOutput).Take(10).ToList();
             bag.Set(PipelineDataBagKeys.CompilerErrors, errorList);
 
             var errorMsg = errorList.Count > 0
@@ -285,5 +301,70 @@ public partial class DeterministicBuildStage : IWorkflowStage
         bag.Remove(PipelineDataBagKeys.CompilerErrors);
         bag.Remove(PipelineDataBagKeys.BuildFailureReason);
         return StageExecutionResult.Success();
+    }
+
+    public static IReadOnlyList<string> ParseBuildWarnings(string output) =>
+        ExtractDiagnostics(output, WarningRegex(), deduplicate: false);
+
+    public static IReadOnlyList<string> ParseBuildErrors(string output) =>
+        ExtractDiagnostics(output, ErrorRegex(), deduplicate: true);
+
+    private static IReadOnlyList<string> ExtractDiagnostics(string output, Regex pattern, bool deduplicate)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return [];
+        }
+
+        var collected = new List<string>();
+        var blockPreSummary = new List<string>();
+        var blockPostSummary = new List<string>();
+        bool inTrailingSummary = false;
+
+        void FlushCurrentBlock()
+        {
+            collected.AddRange(blockPreSummary.Count > 0 ? blockPreSummary : blockPostSummary);
+            blockPreSummary.Clear();
+            blockPostSummary.Clear();
+        }
+
+        foreach (var rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split(['\r', '\n']))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.StartsWith(BuildSucceededSummaryMarker, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(BuildFailedSummaryMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                inTrailingSummary = true;
+                continue;
+            }
+
+            if (inTrailingSummary && trimmed.StartsWith(TimeElapsedSummaryMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                FlushCurrentBlock();
+                inTrailingSummary = false;
+                continue;
+            }
+
+            var match = pattern.Match(rawLine);
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            var value = match.Value.Trim();
+            if (inTrailingSummary)
+            {
+                blockPostSummary.Add(value);
+            }
+            else
+            {
+                blockPreSummary.Add(value);
+            }
+        }
+
+        FlushCurrentBlock();
+        return deduplicate
+            ? collected.Distinct(StringComparer.Ordinal).ToList()
+            : collected;
     }
 }

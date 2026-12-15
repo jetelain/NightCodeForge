@@ -25,11 +25,12 @@ public class DeterministicStageTests
     }
 
     private static readonly IBackgroundTaskRunner TestRunner = new SynchronousBackgroundTaskRunner();
+    private static readonly IWorkspacePathResolver TestPathResolver = new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object;
 
     private static DeterministicBuildStage CreateBuildStage(
         IExecutionEnvironmentProvider env,
         ILlmModelPreloadService? preloadService = null) =>
-        new(env, preloadService, TestRunner, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance);
+        new(env, TestPathResolver, preloadService, TestRunner, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance);
 
     private static DeterministicSastStage CreateSastStage(
         IExecutionEnvironmentProvider env,
@@ -254,12 +255,11 @@ public class DeterministicStageTests
 
         var stage = new DeterministicBuildStage(
             fakeEnv,
+            TestPathResolver,
             preload,
             TestRunner,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance,
-            "dotnet build",
-            DeterministicBuildStage.DefaultStageId,
-            "Deterministic Build",
+            new DeterministicBuildStageOptions("dotnet build", DeterministicBuildStage.DefaultStageId, "Deterministic Build"),
             wsRepoMock.Object,
             null);
 
@@ -293,6 +293,7 @@ public class DeterministicStageTests
 
         var stage = new DeterministicBuildStage(
             fakeEnv,
+            TestPathResolver,
             preload,
             TestRunner,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance,
@@ -322,7 +323,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(0, "Passed: 42, Failed: 0, Total: 42", string.Empty, TimeSpan.FromSeconds(2))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -345,7 +346,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(1, "Failed TestNamespace.Tests.TestMethod1\nPassed: 10, Failed: 1, Total: 11", string.Empty, TimeSpan.FromSeconds(2))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -423,7 +424,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(0, "=== 12 passed, 2 failed in 1.45s ===", string.Empty, TimeSpan.FromMilliseconds(50))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -457,7 +458,7 @@ public class DeterministicStageTests
             NextResult = new CommandResult(0, "Passed: 10\nFailed: 0\nTotal: 10\nPassed!\n| Total | 85.0% |", string.Empty, TimeSpan.FromMilliseconds(50))
         };
 
-        var gate = new DeterministicTestWithCoverageGate(envProvider: fakeEnv);
+        var gate = new DeterministicTestWithCoverageGate(envProvider: fakeEnv, pathResolver: TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -523,7 +524,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(124, "Tests running...\nExecution timed out", string.Empty, TimeSpan.FromSeconds(60), Truncated: true)
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo", TestTimeoutSeconds = 60 };
         var context = new PipelineContext(task, workspace);
@@ -547,7 +548,7 @@ public class DeterministicStageTests
         {
             NextResult = new CommandResult(0, "Passed: 5, Failed: 0, Total: 5", string.Empty, TimeSpan.FromSeconds(2))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo", TestTimeoutSeconds = 90 };
         var context = new PipelineContext(task, workspace);

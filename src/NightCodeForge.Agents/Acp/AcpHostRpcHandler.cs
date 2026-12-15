@@ -795,12 +795,16 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         }
 
         var editorConfig = await _editorConfigService.GetSettingsForPathAsync(resolvedPath, ct);
-        string? existing = File.Exists(resolvedPath)
-            ? (isMemoryWrite
-                ? await AgentMemoryFileSystem.ReadAllTextSharedAsync(resolvedPath, ct)
-                : await File.ReadAllTextAsync(resolvedPath, ct))
-            : null;
-        var bytes = _editorConfigFileApplier.ApplyFormattingAndEncode(content, editorConfig, existing, resolvedPath);
+        string? existing = null;
+        bool existingHasBom = false;
+        if (File.Exists(resolvedPath))
+        {
+            var rawBytes = isMemoryWrite
+                ? await AgentMemoryFileSystem.ReadAllBytesSharedAsync(resolvedPath, ct)
+                : await File.ReadAllBytesAsync(resolvedPath, ct);
+            (existing, existingHasBom) = EditorConfigFileApplier.DecodeUtf8AndDetectBom(rawBytes);
+        }
+        var bytes = _editorConfigFileApplier.ApplyFormattingAndEncode(content, editorConfig, existing, resolvedPath, existingHasBom);
         if (isMemoryWrite)
         {
             var created = await AgentMemoryFileWriter.WriteAtomicAsync(resolvedPath, bytes, ct);

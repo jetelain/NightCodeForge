@@ -171,6 +171,7 @@ public class RoutingTargetOverrideTests
         var overrideProvider = new MutableRoutingOverrideProvider(MachineRoutingTargetOverride.RemapLocalToRemote);
         var stage = new DeterministicBuildStage(
             envProviderMock.Object,
+            new Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             preloadMock.Object,
             new SynchronousBackgroundTaskRunner(),
             NullLogger<DeterministicBuildStage>.Instance,

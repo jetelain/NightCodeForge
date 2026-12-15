@@ -807,6 +807,38 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
+        if (ShouldUseOfflineNuGetRestore(options))
+        {
+            var restoreSourcesDrift = EvaluateRequiredEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.RestoreSourcesEnvVarName,
+                BuildOfflineRestoreSources(options));
+            if (restoreSourcesDrift != null)
+            {
+                return restoreSourcesDrift;
+            }
+
+            var ignoreFailedDrift = EvaluateRequiredEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName,
+                ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue);
+            if (ignoreFailedDrift != null)
+            {
+                return ignoreFailedDrift;
+            }
+        }
+        else if (!options.IsRestrictedReadOnly)
+        {
+            var staleIgnoreFailedDrift = EvaluateForbiddenEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName,
+                ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue);
+            if (staleIgnoreFailedDrift != null)
+            {
+                return staleIgnoreFailedDrift;
+            }
+        }
+
         return null;
     }
 
@@ -1983,6 +2015,10 @@ public class ContainerMountAndDriftBuilder
         args.AddRange(["-e", $"HOME={containerHome}"]);
         args.AddRange(["-e", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0"]);
         args.AddRange(["-e", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1"]);
+        args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.TelemetryOptOutEnvVar}={DotNetCliEnvironmentConstants.EnabledFlagValue}"]);
+        args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.NoLogoEnvVar}={DotNetCliEnvironmentConstants.EnabledFlagValue}"]);
+        args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.MsBuildDisableNodeReuseEnvVar}={DotNetCliEnvironmentConstants.EnabledFlagValue}"]);
+        args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.CliUiLanguageEnvVar}={DotNetCliEnvironmentConstants.EnglishUiLanguage}"]);
         args.AddRange(["-e", $"{ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}"]);
         args.AddRange(["-e", $"{ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}={vsTestArtifactsBaseDir}"]);
         args.AddRange(["-e", $"LANG={containerLocale}"]);
@@ -2021,6 +2057,18 @@ public class ContainerMountAndDriftBuilder
                 args.AddRange([
                     "-e",
                     $"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}={ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}"
+                ]);
+            }
+
+            if (ShouldUseOfflineNuGetRestore(options))
+            {
+                args.AddRange([
+                    "-e",
+                    $"{ContainerExecutorOptions.RestoreSourcesEnvVarName}={BuildOfflineRestoreSources(options)}"
+                ]);
+                args.AddRange([
+                    "-e",
+                    $"{ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName}={ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue}"
                 ]);
             }
         }
@@ -2364,6 +2412,30 @@ public class ContainerMountAndDriftBuilder
         return options.MountPackageCaches &&
                !string.IsNullOrWhiteSpace(options.NugetFallbackPackagesPath) &&
                options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when offline NuGet restore overrides (<c>RestoreSources</c> and <c>RestoreIgnoreFailedSources</c>)
+    /// should be exported so repo-level HTTP(S) feeds cannot trigger <c>NU1301</c>.
+    /// </summary>
+    public static bool ShouldUseOfflineNuGetRestore(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return (options.DisableNetwork || options.AirGappedMode) &&
+               options.MountPackageCaches &&
+               !options.IsRestrictedReadOnly &&
+               options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;
+    }
+
+    /// <summary>
+    /// Builds the semicolon-delimited offline <c>RestoreSources</c> value targeting mounted container caches.
+    /// </summary>
+    public static string BuildOfflineRestoreSources(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return ShouldMountNuGetFallbackPackages(options)
+            ? $"{ContainerExecutorOptions.ContainerNuGetCachePath};{ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}"
+            : ContainerExecutorOptions.ContainerNuGetCachePath;
     }
 
     /// <summary>

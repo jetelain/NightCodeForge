@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using NightCodeForge.Cli.Common;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
@@ -224,16 +225,16 @@ public class AuditCommand
             return new PillarResult("Build Determinism", PillarStatus.Blocker, "No build command configured", details);
         }
 
-        if (!CliProcessHelper.ContainsUnquotedShellOperators(buildCommand) &&
-            IsDotNetSubcommand(buildCommand, "build") &&
-            !buildCommand.Contains("--nologo", StringComparison.OrdinalIgnoreCase))
+        if (DotNetCliCommandHelper.IsSingleDotNetSubcommand(buildCommand, "build") &&
+            !DotNetCliCommandHelper.ContainsOptionBeforeSeparator(buildCommand, "--nologo"))
         {
-            buildCommand += " --nologo";
+            buildCommand = DotNetCliCommandHelper.InsertOptionsBeforeSeparator(buildCommand, ["--nologo"]);
         }
 
         details.Add($"Executing build command: {buildCommand}");
         var timeout = config?.BuildTimeoutSeconds ?? Constants.DefaultCliCommandTimeoutSeconds;
-        var result = await CliProcessHelper.RunCommandAsync(_processRunner, buildCommand, targetDir, timeout, cancellationToken);
+        var dotnetEnv = DotNetCliEnvironmentConstants.CreateHygieneEnvironment();
+        var result = await CliProcessHelper.RunCommandAsync(_processRunner, buildCommand, targetDir, timeout, cancellationToken, dotnetEnv);
 
         if (result.ExitCode != 0)
         {
@@ -244,6 +245,22 @@ public class AuditCommand
             {
                 details.Add(snippet);
             }
+
+            if (err.Contains("MSB1003", StringComparison.OrdinalIgnoreCase) ||
+                err.Contains("MSB1011", StringComparison.OrdinalIgnoreCase))
+            {
+                var discovery = CodeStackPresets.DiscoverDotNetSolutions(targetDir);
+                var candidates = discovery.RootSolutions.Concat(discovery.NestedSolutions).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (candidates.Count > 0)
+                {
+                    details.Add($"Discovered .NET solution(s): {string.Join(", ", candidates)}. Configure an explicit target in .nightcodeforge/config.json (buildCommand, testCommand, formatCommand).");
+                }
+                else
+                {
+                    details.Add("Specify the target .slnx/.sln/.csproj in .nightcodeforge/config.json (buildCommand, testCommand, formatCommand).");
+                }
+            }
+
             return new PillarResult("Build Determinism", PillarStatus.Blocker, $"Build failed (exit code {result.ExitCode})", details);
         }
 
@@ -266,23 +283,29 @@ public class AuditCommand
             return new PillarResult("Test Fast Feedback", PillarStatus.Warning, "No test command configured", details);
         }
 
-        // Apply fast filter for dotnet
-        if (!CliProcessHelper.ContainsUnquotedShellOperators(testCommand) &&
-            IsDotNetSubcommand(testCommand, "test"))
+        // Apply fast filter for dotnet before any '--' RunSettings separator
+        if (DotNetCliCommandHelper.IsSingleDotNetSubcommand(testCommand, "test"))
         {
-            if (!testCommand.Contains("--filter", StringComparison.OrdinalIgnoreCase))
+            var optionsToInsert = new List<string>(2);
+            if (!DotNetCliCommandHelper.ContainsOptionBeforeSeparator(testCommand, "--filter"))
             {
-                testCommand += $" --filter \"{WorkflowDefaults.FastTestCategoryFilter}\"";
+                optionsToInsert.Add($"--filter \"{WorkflowDefaults.FastTestCategoryFilter}\"");
             }
-            if (!testCommand.Contains("--nologo", StringComparison.OrdinalIgnoreCase))
+            if (!DotNetCliCommandHelper.ContainsOptionBeforeSeparator(testCommand, "--nologo"))
             {
-                testCommand += " --nologo";
+                optionsToInsert.Add("--nologo");
+            }
+
+            if (optionsToInsert.Count > 0)
+            {
+                testCommand = DotNetCliCommandHelper.InsertOptionsBeforeSeparator(testCommand, optionsToInsert);
             }
         }
 
         details.Add($"Executing fast test command: {testCommand}");
         var timeout = config?.TestTimeoutSeconds ?? Constants.DefaultCliCommandTimeoutSeconds;
-        var result = await CliProcessHelper.RunCommandAsync(_processRunner, testCommand, targetDir, timeout, cancellationToken);
+        var dotnetEnv = DotNetCliEnvironmentConstants.CreateHygieneEnvironment();
+        var result = await CliProcessHelper.RunCommandAsync(_processRunner, testCommand, targetDir, timeout, cancellationToken, dotnetEnv);
 
         if (result.ExitCode != 0)
         {
@@ -338,6 +361,7 @@ public class AuditCommand
 
         try
         {
+            CheckGlobalJsonSdkPin(targetDir, findings, accessIssues);
             ScanDirectory(targetDir, targetDir, sourceExtensions, ignoredDirs, machinePathRegex, unmockedNetworkRegex, findings, accessIssues);
         }
         catch (Exception ex)
@@ -372,6 +396,97 @@ public class AuditCommand
         return new PillarResult("Isolation Readiness", PillarStatus.Healthy, "No isolation issues detected", details);
     }
 
+    private static void CheckGlobalJsonSdkPin(string targetDir, List<string> findings, List<string> accessIssues)
+    {
+        var globalJsonPath = Path.Combine(targetDir, "global.json");
+        if (!File.Exists(globalJsonPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(globalJsonPath);
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            });
+
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("sdk", out var sdkElement) &&
+                sdkElement.ValueKind == JsonValueKind.Object &&
+                sdkElement.TryGetProperty("version", out var versionElement) &&
+                versionElement.ValueKind == JsonValueKind.String)
+            {
+                var version = versionElement.GetString();
+                if (!string.IsNullOrWhiteSpace(version))
+                {
+                    var rollForward = sdkElement.TryGetProperty("rollForward", out var rfEl) && rfEl.ValueKind == JsonValueKind.String
+                        ? rfEl.GetString()
+                        : null;
+                    findings.Add($"global.json (SDK pin): Pinned .NET SDK version '{version}' (rollForward: '{rollForward ?? "default"}'). Ensure container and WSL host SDKs satisfy this pin.");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            accessIssues.Add($"global.json: {ex.Message}");
+        }
+    }
+
+    private static bool IsDotNetProjectOrPropsFile(string filePath)
+    {
+        var fileName = Path.GetFileName(filePath);
+        if (string.Equals(fileName, "Directory.Build.props", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var ext = Path.GetExtension(fileName);
+        return string.Equals(ext, ".csproj", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(ext, ".fsproj", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(ext, ".vbproj", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void ScanDotNetProjectCompatibility(
+        string filePath,
+        string relativePath,
+        List<string> findings,
+        List<string> accessIssues)
+    {
+        try
+        {
+            var content = File.ReadAllText(filePath);
+            var stripped = Regex.Replace(content, @"<!--[\s\S]*?-->", string.Empty);
+
+            var windowsTfm = Regex.Match(stripped, @"\bnet\d+(?:\.\d+)?-windows(?:\d+(?:\.\d+)*)?\b", RegexOptions.IgnoreCase);
+            if (windowsTfm.Success)
+            {
+                findings.Add($"{relativePath} (Linux container incompatibility): Targets Windows-only TFM '{windowsTfm.Value}'.");
+            }
+
+            if (Regex.IsMatch(stripped, @"<UseWPF>\s*true\s*</UseWPF>", RegexOptions.IgnoreCase))
+            {
+                findings.Add($"{relativePath} (Linux container incompatibility): Enables <UseWPF>true</UseWPF>, which requires Windows.");
+            }
+
+            if (Regex.IsMatch(stripped, @"<UseWindowsForms>\s*true\s*</UseWindowsForms>", RegexOptions.IgnoreCase))
+            {
+                findings.Add($"{relativePath} (Linux container incompatibility): Enables <UseWindowsForms>true</UseWindowsForms>, which requires Windows.");
+            }
+
+            if (Regex.IsMatch(stripped, @"<UseMaui>\s*true\s*</UseMaui>", RegexOptions.IgnoreCase))
+            {
+                findings.Add($"{relativePath} (Linux container incompatibility): Enables <UseMaui>true</UseMaui>, which is incompatible with standard headless Linux containers.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            accessIssues.Add($"{relativePath}: {ex.Message}");
+        }
+    }
+
     private void ScanDirectory(
         string rootDir,
         string currentDir,
@@ -384,10 +499,16 @@ public class AuditCommand
     {
         foreach (var file in Directory.EnumerateFiles(currentDir))
         {
+            var relativePath = Path.GetRelativePath(rootDir, file);
+            if (IsDotNetProjectOrPropsFile(file))
+            {
+                ScanDotNetProjectCompatibility(file, relativePath, findings, accessIssues);
+                continue;
+            }
+
             var ext = Path.GetExtension(file);
             if (!extensions.Contains(ext)) continue;
 
-            var relativePath = Path.GetRelativePath(rootDir, file);
             var isTestFile = relativePath.Contains("test", StringComparison.OrdinalIgnoreCase) ||
                              relativePath.Contains("spec", StringComparison.OrdinalIgnoreCase);
 

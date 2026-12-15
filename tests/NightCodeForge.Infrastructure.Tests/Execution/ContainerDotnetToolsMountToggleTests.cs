@@ -548,7 +548,9 @@ public sealed class ContainerDotnetToolsMountToggleTests
         var cleanEnvOut =
             $"{ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}\n" +
             $"{ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}\n" +
-            $"{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.FallbackNpmCachePath}\n";
+            $"{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.FallbackNpmCachePath}\n" +
+            $"{ContainerExecutorOptions.RestoreSourcesEnvVarName}={ContainerMountAndDriftBuilder.BuildOfflineRestoreSources(options)}\n" +
+            $"{ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName}={ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue}\n";
 
         static Mock<IProcessRunner> CreateRunner(string mountsOut, string envOut)
         {

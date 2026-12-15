@@ -51,6 +51,11 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
         IReadOnlyDictionary<string, string>? environmentVariables,
         bool isWindows)
     {
+        var effectiveEnv = DotNetCliEnvironmentConstants.CreateHygieneEnvironment(
+            environmentVariables,
+            includeRollForward: false,
+            comparer: isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
         if (isWindows)
         {
             var effectiveDir = WslPathConverter.IsWslMountPath(targetDir)
@@ -64,7 +69,7 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
                 Arguments = $"/d /s /c \"{trimmedCommand}\"",
                 WorkingDirectory = effectiveDir,
                 TimeoutSeconds = timeoutSeconds,
-                EnvironmentVariables = environmentVariables
+                EnvironmentVariables = effectiveEnv
             };
         }
 
@@ -76,7 +81,7 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
             ArgumentList = ["-c", unixCmd],
             WorkingDirectory = targetDir,
             TimeoutSeconds = timeoutSeconds,
-            EnvironmentVariables = environmentVariables
+            EnvironmentVariables = effectiveEnv
         };
     }
 

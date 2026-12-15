@@ -97,14 +97,16 @@ public static class CliProcessHelper
     public static ProcessStartSpec CreateCommandSpec(
         string commandLine,
         string workingDirectory,
-        int timeoutSeconds = Constants.DefaultCliCommandTimeoutSeconds) =>
-        CreateCommandSpec(commandLine, workingDirectory, timeoutSeconds, OperatingSystem.IsWindows());
+        int timeoutSeconds = Constants.DefaultCliCommandTimeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables = null) =>
+        CreateCommandSpec(commandLine, workingDirectory, timeoutSeconds, OperatingSystem.IsWindows(), environmentVariables);
 
     internal static ProcessStartSpec CreateCommandSpec(
         string commandLine,
         string workingDirectory,
         int timeoutSeconds,
-        bool isWindows)
+        bool isWindows,
+        IReadOnlyDictionary<string, string>? environmentVariables = null)
     {
         var trimmed = (commandLine ?? string.Empty).Trim();
 
@@ -117,7 +119,8 @@ public static class CliProcessHelper
                     FileName = "cmd.exe",
                     Arguments = $"/d /s /c \"{trimmed}\"",
                     WorkingDirectory = workingDirectory,
-                    TimeoutSeconds = timeoutSeconds
+                    TimeoutSeconds = timeoutSeconds,
+                    EnvironmentVariables = environmentVariables
                 };
             }
 
@@ -126,7 +129,8 @@ public static class CliProcessHelper
                 FileName = "/bin/sh",
                 ArgumentList = ["-c", trimmed],
                 WorkingDirectory = workingDirectory,
-                TimeoutSeconds = timeoutSeconds
+                TimeoutSeconds = timeoutSeconds,
+                EnvironmentVariables = environmentVariables
             };
         }
 
@@ -136,7 +140,8 @@ public static class CliProcessHelper
             FileName = fileName,
             Arguments = arguments,
             WorkingDirectory = workingDirectory,
-            TimeoutSeconds = timeoutSeconds
+            TimeoutSeconds = timeoutSeconds,
+            EnvironmentVariables = environmentVariables
         };
     }
 
@@ -145,9 +150,10 @@ public static class CliProcessHelper
         string commandLine,
         string workingDirectory,
         int timeoutSeconds = Constants.DefaultCliCommandTimeoutSeconds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? environmentVariables = null)
     {
-        var spec = CreateCommandSpec(commandLine, workingDirectory, timeoutSeconds);
+        var spec = CreateCommandSpec(commandLine, workingDirectory, timeoutSeconds, environmentVariables);
         return await runner.RunAsync(spec, cancellationToken);
     }
 }

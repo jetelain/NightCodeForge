@@ -86,7 +86,7 @@ public static class StandardWorkflowDefinitions
                     QueueTier = StageQueueTier.Implementation,
                     Kind = WorkflowStageKind.Deterministic,
                     CsharpImplementationType = StageImplementationTypes.DeterministicComposite,
-                    ConfigurationJson = """{"Action": "CompositeVerification", "LoopBackStageId": "{LOOPBACK}", "FailOnError": true, "TimeoutSeconds": 900, "ExtraParameters": {"Stages": "format,build,test-with-coverage,sast"}}"""
+                    ConfigurationJson = """{"Action": "CompositeVerification", "LoopBackStageId": "{LOOPBACK}", "FailOnError": true, "TimeoutSeconds": 900, "ExtraParameters": {"Stages": "build,test-with-coverage,format,sast"}}"""
                         .Replace("{LOOPBACK}", StandardStageIds.Implementation)
                 },
                 new StageDefinition

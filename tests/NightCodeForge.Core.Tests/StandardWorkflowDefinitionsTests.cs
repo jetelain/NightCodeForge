@@ -52,7 +52,7 @@ public class StandardWorkflowDefinitionsTests
         // Verify loopbacks reference canonical implementation stage
         var postImplGate = orderedStages[3];
         Assert.Contains(StandardStageIds.Implementation, postImplGate.ConfigurationJson);
-        Assert.Contains("format,build,test-with-coverage,sast", postImplGate.ConfigurationJson);
+        Assert.Contains("build,test-with-coverage,format,sast", postImplGate.ConfigurationJson);
 
         var reviewGate = orderedStages[4];
         Assert.Contains(StandardStageIds.Implementation, reviewGate.ConfigurationJson);

@@ -196,7 +196,9 @@ public class StartupRecoveryTests : IDisposable
             PipelineDataJson = bag.ToJson()
         });
 
-        var stage = new DeterministicTestWithCoverageGate(new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Moq.Mock<IExecutionEnvironment>().Object));
+        var stage = new DeterministicTestWithCoverageGate(
+            new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Moq.Mock<IExecutionEnvironment>().Object),
+            new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object);
         var pipeline = new WorkflowPipeline(new IWorkflowStage[] { stage });
 
         var recovery = CreateRecoveryService(new DefaultWorkflowPipelineProvider(pipeline));

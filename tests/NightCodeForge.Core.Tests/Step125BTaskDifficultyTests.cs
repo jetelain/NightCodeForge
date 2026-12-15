@@ -361,6 +361,7 @@ public class Step125BTaskDifficultyTests : IDisposable
         var preload = new CapturingPreloadService();
         var buildStage = new DeterministicBuildStage(
             env,
+            new Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             preload,
             new SynchronousBackgroundTaskRunner(),
             NullLogger<DeterministicBuildStage>.Instance);
@@ -833,6 +834,7 @@ public class Step125BTaskDifficultyTests : IDisposable
         var preload = new CapturingPreloadService();
         var buildStage = new DeterministicBuildStage(
             new FakeExecutionEnvironment(),
+            new Mock<IWorkspacePathResolver> { CallBase = true }.Object,
             preload,
             new SynchronousBackgroundTaskRunner(),
             NullLogger<DeterministicBuildStage>.Instance);

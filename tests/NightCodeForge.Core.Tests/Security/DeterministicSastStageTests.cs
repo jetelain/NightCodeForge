@@ -286,7 +286,7 @@ public class DeterministicSastStageTests
         {
             ExtraParameters = new Dictionary<string, string> { ["Stages"] = "sast" }
         };
-        var composite = new CompositeDeterministicStage(StandardStageIds.PostReviewVerification, "Post-Review Verification", config, sp, registry);
+        var composite = new CompositeDeterministicStage(StandardStageIds.PostReviewVerification, "Post-Review Verification", config, sp, registry, (IWorkspacePathResolver)sp.GetService(typeof(IWorkspacePathResolver))!);
         var context = new PipelineContext(new ForgeTask { Id = 77, WorkspaceId = 1 }, new Workspace { Id = 1, RepositoryPath = @"C:\repo" })
         {
             CurrentConversation = new Conversation { Id = 99 }
@@ -726,7 +726,7 @@ public class DeterministicSastStageTests
             LoopBackStageId = StandardStageIds.Implementation,
             ExtraParameters = new Dictionary<string, string> { ["Stages"] = "sast" }
         };
-        var composite = new CompositeDeterministicStage(StandardStageIds.PostImplementationGates, "Gates", config, sp, registry);
+        var composite = new CompositeDeterministicStage(StandardStageIds.PostImplementationGates, "Gates", config, sp, registry, (IWorkspacePathResolver)sp.GetService(typeof(IWorkspacePathResolver))!);
         var ctx = new PipelineContext(new ForgeTask { Id = 91, WorkspaceId = 1 }, new Workspace { Id = 1, RepositoryPath = @"C:\repo" })
         {
             CurrentConversation = new Conversation { Id = 123 }

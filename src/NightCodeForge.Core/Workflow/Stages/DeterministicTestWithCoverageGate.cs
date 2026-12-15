@@ -14,6 +14,7 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
     public const string FallbackLoopBackStageId = StandardStageIds.Implementation;
 
     private readonly IExecutionEnvironmentProvider _envProvider;
+    private readonly IWorkspacePathResolver _pathResolver;
     private readonly ILogger<DeterministicTestWithCoverageGate> _logger;
     private readonly string? _testCommand;
 
@@ -31,33 +32,39 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public DeterministicTestWithCoverageGate(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILogger<DeterministicTestWithCoverageGate> logger)
-        : this(envProvider, logger, DefaultStageId, "Deterministic Test & Coverage Gate", null)
-    {
-    }
-
-    public DeterministicTestWithCoverageGate(IExecutionEnvironmentProvider envProvider)
-        : this(envProvider, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestWithCoverageGate>.Instance, DefaultStageId, "Deterministic Test & Coverage Gate", null)
+        : this(envProvider, pathResolver, logger, DefaultStageId, "Deterministic Test & Coverage Gate", null)
     {
     }
 
     public DeterministicTestWithCoverageGate(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver)
+        : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestWithCoverageGate>.Instance, DefaultStageId, "Deterministic Test & Coverage Gate", null)
+    {
+    }
+
+    public DeterministicTestWithCoverageGate(
+        IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         string stageId,
         string displayName,
         string? testCommand)
-        : this(envProvider, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestWithCoverageGate>.Instance, stageId, displayName, testCommand)
+        : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestWithCoverageGate>.Instance, stageId, displayName, testCommand)
     {
     }
 
     public DeterministicTestWithCoverageGate(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILogger<DeterministicTestWithCoverageGate> logger,
         string stageId,
         string displayName,
         string? testCommand)
     {
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         StageId = !string.IsNullOrWhiteSpace(stageId) ? stageId : DefaultStageId;
         DisplayName = !string.IsNullOrWhiteSpace(displayName) ? displayName : "Deterministic Test & Coverage Gate";
@@ -73,6 +80,7 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
 
         var testStage = new DeterministicTestStage(
             _envProvider,
+            _pathResolver,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance,
             testCommand,
             stageId: StageId,

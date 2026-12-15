@@ -86,54 +86,65 @@ public class EditorConfigFileApplierTests
     }
 
     [Fact]
-    public void ResolveTargetEol_WslUncPath_ForcesLf_EvenIfContentIsCrlf()
+    public void ResolveTargetEol_WslUncPath_HonorsExplicitCrLfRule_AndDefaultsNewFilesToLf()
     {
         var crlfSample = "line1\r\nline2\r\nline3\r\n";
-        var wslUncPath = @"\\wsl.localhost\Ubuntu\home\user\.nightcodeforge\wks\1\clone\file.cs";
-        var eol = EditorConfigFileApplier.ResolveTargetEol(EndOfLine.CrLf, crlfSample, wslUncPath);
+        var wslUncPath = @"\\wsl.localhost\Ubuntu\home\user\.nightcodeforge\wks\1\clone\build.bat";
+        var explicitCrLf = EditorConfigFileApplier.ResolveTargetEol(EndOfLine.CrLf, crlfSample, wslUncPath);
+        Assert.Equal("\r\n", explicitCrLf);
 
-        Assert.Equal("\n", eol);
+        var newWslCsPath = @"\\wsl.localhost\Ubuntu\home\user\.nightcodeforge\wks\1\clone\file.cs";
+        var defaultNewLf = EditorConfigFileApplier.ResolveTargetEol(null, null, newWslCsPath);
+        Assert.Equal("\n", defaultNewLf);
     }
 
     [Fact]
-    public void ResolveTargetEol_WslDollarUncPath_ForcesLf()
+    public void ResolveTargetEol_WslDollarUncPath_PreservesExistingCrlfWhenUnconfigured_AndDefaultsNewFilesToLf()
     {
         var crlfSample = "line1\r\nline2\r\nline3\r\n";
         var wslDollarPath = @"\\wsl$\Ubuntu\home\user\repo\file.cs";
-        var eol = EditorConfigFileApplier.ResolveTargetEol(null, crlfSample, wslDollarPath);
+        var existingCrlf = EditorConfigFileApplier.ResolveTargetEol(null, crlfSample, wslDollarPath);
+        Assert.Equal("\r\n", existingCrlf);
 
-        Assert.Equal("\n", eol);
+        var newFileLf = EditorConfigFileApplier.ResolveTargetEol(null, null, wslDollarPath);
+        Assert.Equal("\n", newFileLf);
     }
 
     [Fact]
-    public void ResolveTargetEol_PosixWslPath_ForcesLf()
+    public void ResolveTargetEol_PosixWslPath_DefaultsNewFilesToLf_AndRespectsLfRule()
     {
         var crlfSample = "line1\r\nline2\r\nline3\r\n";
         var posixPath = "/home/user/.nightcodeforge/wks/42/task-1/app.cs";
-        var eol = EditorConfigFileApplier.ResolveTargetEol(null, crlfSample, posixPath);
+        var explicitLf = EditorConfigFileApplier.ResolveTargetEol(EndOfLine.Lf, crlfSample, posixPath);
+        Assert.Equal("\n", explicitLf);
 
-        Assert.Equal("\n", eol);
+        var newFileLf = EditorConfigFileApplier.ResolveTargetEol(null, null, posixPath);
+        Assert.Equal("\n", newFileLf);
     }
 
     [Fact]
-    public void ResolveTargetEol_WindowsWorkspaceMirror_DefaultsToLf_WhenUnconfigured()
+    public void ResolveTargetEol_WindowsWorkspaceMirror_DefaultsNewFilesToLf_WhenUnconfigured()
     {
-        var crlfSample = "line1\r\nline2\r\nline3\r\n";
         var mirrorPath = @"C:\Users\User\.nightcodeforge\wks\1\task-2\app.cs";
-        var eol = EditorConfigFileApplier.ResolveTargetEol(null, crlfSample, mirrorPath);
+        var eol = EditorConfigFileApplier.ResolveTargetEol(null, null, mirrorPath);
 
         Assert.Equal("\n", eol);
     }
 
     [Fact]
-    public void ApplyFormatting_WithWslTargetPath_EnforcesLfFormatting()
+    public void ApplyFormatting_WithWslTargetPath_EnforcesLfForNewFiles_AndPreservesExistingCrlfWhenUnconfigured()
     {
         var crlfContent = "class Foo\r\n{\r\n    void Bar() {}\r\n}";
         var wslPath = @"\\wsl.localhost\Ubuntu\home\user\project\Foo.cs";
         var settings = new EditorConfigSettings(); // Unset EOL
-        var formatted = _applier.ApplyFormatting(crlfContent, settings, existingContent: crlfContent, targetPath: wslPath);
 
-        Assert.DoesNotContain("\r\n", formatted);
-        Assert.Contains("\n", formatted);
+        // New file on WSL defaults to LF even if input string has CRLF
+        var newFileFormatted = _applier.ApplyFormatting(crlfContent, settings, existingContent: null, targetPath: wslPath);
+        Assert.DoesNotContain("\r\n", newFileFormatted);
+        Assert.Contains("\n", newFileFormatted);
+
+        // Existing CRLF file edited without .editorconfig EOL rule preserves CRLF
+        var existingFileFormatted = _applier.ApplyFormatting(crlfContent, settings, existingContent: crlfContent, targetPath: wslPath);
+        Assert.Contains("\r\n", existingFileFormatted);
     }
 }

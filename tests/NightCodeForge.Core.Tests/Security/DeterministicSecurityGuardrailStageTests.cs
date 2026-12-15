@@ -249,7 +249,7 @@ public class DeterministicSecurityGuardrailStageTests
         {
             ExtraParameters = new Dictionary<string, string> { ["Stages"] = "sast,security-guardrail" }
         };
-        var composite = new CompositeDeterministicStage(StandardStageIds.PostReviewVerification, "Post-Review Verification", config, sp, registry);
+        var composite = new CompositeDeterministicStage(StandardStageIds.PostReviewVerification, "Post-Review Verification", config, sp, registry, (IWorkspacePathResolver)sp.GetService(typeof(IWorkspacePathResolver))!);
         var context = new PipelineContext(new ForgeTask { Id = 88, WorkspaceId = 1 }, new Workspace { Id = 1, RepositoryPath = @"C:\repo" })
         {
             CurrentConversation = new Conversation { Id = 123 }

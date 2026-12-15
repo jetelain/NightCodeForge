@@ -2,8 +2,10 @@ namespace NightCodeForge.Cli.Commands;
 
 using NightCodeForge.Cli.Common;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
+using NightCodeForge.Core.Workflow;
 
 public class InitOptions
 {
@@ -63,6 +65,11 @@ public class InitCommand
                 log($"[ncf] Error: Unknown tech stack '{options.Stack}'. Supported stacks: dotnet, node, python, rust, go.");
                 return 2;
             }
+
+            if (preset.Name == CodeStack.DotNet)
+            {
+                preset = CodeStackPresets.ApplyDotNetSolutionTarget(preset, targetDir);
+            }
         }
         else
         {
@@ -75,6 +82,19 @@ public class InitCommand
         }
 
         log($"[ncf] Detected technology stack: {preset.Name}");
+
+        if (preset.Name == CodeStack.DotNet)
+        {
+            var discovery = CodeStackPresets.DiscoverDotNetSolutions(targetDir);
+            if (discovery.RootSolutions.Count > 1)
+            {
+                log($"[ncf] Warning: Multiple root .NET solutions found ({string.Join(", ", discovery.RootSolutions)}). Configure explicit buildCommand/testCommand/formatCommand targets in .nightcodeforge/config.json.");
+            }
+            else if (discovery.RootSolutions.Count == 0 && discovery.RootProjects.Count == 0 && discovery.NestedSolutions.Count > 1)
+            {
+                log($"[ncf] Warning: Multiple nested .NET solutions found ({string.Join(", ", discovery.NestedSolutions)}). Configure explicit buildCommand/testCommand/formatCommand targets in .nightcodeforge/config.json.");
+            }
+        }
 
         // 3. Resolve Git base branch
         var branchResult = await CliProcessHelper.RunCommandAsync(_processRunner, "git branch --show-current", targetDir, 10, cancellationToken);
@@ -138,6 +158,12 @@ public class InitCommand
         ConfigBootstrapper.BootstrapConfig(targetDir, preset, baseBranch, options.DryRun, log);
 
         // 8. Initial format pass
+        var dotnetRestoreCmd = ResolveDotNetRestoreCommand(preset);
+        var dotnetFormatCmd = ResolveDotNetFormatNoRestoreCommand(preset);
+        var hygieneEnv = preset.Name == CodeStack.DotNet
+            ? DotNetCliEnvironmentConstants.CreateHygieneEnvironment()
+            : null;
+
         if (options.DryRun)
         {
             if (options.SkipFormat)
@@ -146,8 +172,8 @@ public class InitCommand
             }
             else if (preset.Name == CodeStack.DotNet)
             {
-                log($"[dry-run] Would run initial restore command: {DotNetRestoreCommand}");
-                log($"[dry-run] Would run initial format command: {DotNetFormatNoRestoreCommand}");
+                log($"[dry-run] Would run initial restore command: {dotnetRestoreCmd}");
+                log($"[dry-run] Would run initial format command: {dotnetFormatCmd}");
             }
             else
             {
@@ -163,8 +189,8 @@ public class InitCommand
             var canRunFormat = true;
             if (preset.Name == CodeStack.DotNet)
             {
-                log($"[ncf] Restoring .NET dependencies ({DotNetRestoreCommand})...");
-                var restoreResult = await CliProcessHelper.RunCommandAsync(_processRunner, DotNetRestoreCommand, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken);
+                log($"[ncf] Restoring .NET dependencies ({dotnetRestoreCmd})...");
+                var restoreResult = await CliProcessHelper.RunCommandAsync(_processRunner, dotnetRestoreCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
                 if (restoreResult.ExitCode != 0)
                 {
                     log($"[ncf] Warning: Initial dotnet restore exited with code {restoreResult.ExitCode}. Skipping initial format pass.");
@@ -174,9 +200,9 @@ public class InitCommand
 
             if (canRunFormat)
             {
-                var formatCmd = preset.Name == CodeStack.DotNet ? DotNetFormatNoRestoreCommand : preset.FormatCommand;
+                var formatCmd = preset.Name == CodeStack.DotNet ? dotnetFormatCmd : preset.FormatCommand;
                 log($"[ncf] Running initial format pass ({formatCmd})...");
-                var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, formatCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken);
+                var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, formatCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
                 if (formatResult.ExitCode == 0)
                 {
                     log("[ncf] Initial format pass succeeded.");
@@ -190,5 +216,103 @@ public class InitCommand
 
         log("[ncf] Initialization complete! Run 'ncf audit' to verify repository readiness.");
         return 0;
+    }
+
+    internal static string ResolveDotNetRestoreCommand(CodeStackPreset preset)
+    {
+        var target = ExtractFormatTarget(preset.FormatCommand);
+        return string.IsNullOrWhiteSpace(target)
+            ? DotNetRestoreCommand
+            : $"{DotNetRestoreCommand} {target}";
+    }
+
+    private static string ResolveDotNetFormatNoRestoreCommand(CodeStackPreset preset)
+    {
+        if (string.IsNullOrWhiteSpace(preset.FormatCommand) ||
+            !DotNetCliCommandHelper.IsSingleDotNetSubcommand(preset.FormatCommand, "format"))
+        {
+            return DotNetFormatNoRestoreCommand;
+        }
+
+        return DotNetCliCommandHelper.ContainsOptionBeforeSeparator(preset.FormatCommand, "--no-restore")
+            ? preset.FormatCommand.Trim()
+            : DotNetCliCommandHelper.InsertOptionsBeforeSeparator(preset.FormatCommand, ["--no-restore"]);
+    }
+
+    internal static string? ExtractFormatTarget(string? formatCommand)
+    {
+        if (string.IsNullOrWhiteSpace(formatCommand) ||
+            !DotNetCliCommandHelper.IsSingleDotNetSubcommand(formatCommand, "format"))
+        {
+            return null;
+        }
+
+        const string prefix = "dotnet format";
+        var remainder = formatCommand.Trim()[prefix.Length..].TrimStart();
+        if (string.IsNullOrEmpty(remainder))
+        {
+            return null;
+        }
+
+        int i = 0;
+        bool inDoubleQuote = false;
+        bool inSingleQuote = false;
+        while (i < remainder.Length)
+        {
+            var ch = remainder[i];
+            if (inDoubleQuote)
+            {
+                if (ch == '\\' && i + 1 < remainder.Length && remainder[i + 1] is '"' or '\\')
+                {
+                    i += 2;
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inDoubleQuote = false;
+                }
+
+                i++;
+                continue;
+            }
+
+            if (inSingleQuote)
+            {
+                if (ch == '\'')
+                {
+                    inSingleQuote = false;
+                }
+
+                i++;
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                inDoubleQuote = true;
+                i++;
+                continue;
+            }
+
+            if (ch == '\'')
+            {
+                inSingleQuote = true;
+                i++;
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                break;
+            }
+
+            i++;
+        }
+
+        var token = remainder[..i];
+        return string.IsNullOrWhiteSpace(token) || token.StartsWith('-')
+            ? null
+            : token;
     }
 }

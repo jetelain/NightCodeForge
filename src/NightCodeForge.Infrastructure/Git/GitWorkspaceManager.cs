@@ -92,6 +92,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             if (isWorktreeRegistered && WorktreeDirectoryExists(worktreePath, workspace))
             {
                 _logger.LogInformation("Worktree for ForgeTask #{TaskId} is already registered at '{WorktreePath}'", taskId, worktreePath);
+                await EnsureWorktreeExcludedAsync(canonicalPath, workspace.WslDistribution, cancellationToken);
                 await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
                 return worktreePath;
             }
@@ -1456,6 +1457,17 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             .Trim();
     }
 
+    private static readonly string[] RequiredWorktreeExcludeEntries =
+    [
+        "task-*/",
+        "wt/",
+        "TestResults/",
+        "*.trx",
+        "coverage.cobertura.xml"
+    ];
+
+    private static readonly System.Text.UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private async Task EnsureWorktreeExcludedAsync(string canonicalPath, string? wslDistribution, CancellationToken cancellationToken)
     {
         try
@@ -1484,10 +1496,21 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             if (File.Exists(excludePath))
             {
                 var content = await File.ReadAllTextAsync(excludePath, cancellationToken);
-                var lines = content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (!lines.Contains("task-*/") && !lines.Contains("task-*"))
+                var existingEntries = content
+                    .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .ToHashSet(StringComparer.Ordinal);
+
+                var missingEntries = RequiredWorktreeExcludeEntries
+                    .Where(entry => entry == "task-*/"
+                        ? !existingEntries.Contains("task-*/") && !existingEntries.Contains("task-*")
+                        : !existingEntries.Contains(entry))
+                    .ToList();
+
+                if (missingEntries.Count > 0)
                 {
-                    await File.AppendAllTextAsync(excludePath, "\ntask-*/\nwt/\n", cancellationToken);
+                    var prefix = content.Length > 0 && !content.EndsWith('\n') ? "\n" : string.Empty;
+                    var appendPayload = prefix + string.Join('\n', missingEntries) + "\n";
+                    await File.AppendAllTextAsync(excludePath, appendPayload, Utf8NoBom, cancellationToken);
                 }
             }
             else if (Directory.Exists(targetCanonical))
@@ -1497,7 +1520,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 {
                     Directory.CreateDirectory(dir);
                 }
-                await File.WriteAllTextAsync(excludePath, "task-*/\nwt/\n", cancellationToken);
+
+                var initialPayload = string.Join('\n', RequiredWorktreeExcludeEntries) + "\n";
+                await File.WriteAllTextAsync(excludePath, initialPayload, Utf8NoBom, cancellationToken);
             }
         }
         catch (Exception ex)

@@ -21,6 +21,14 @@ public record CodeStackPreset(
 }
 
 /// <summary>
+/// Discovered .NET solution and root project files relative to a repository root.
+/// </summary>
+public sealed record DotNetSolutionDiscoveryResult(
+    IReadOnlyList<string> RootSolutions,
+    IReadOnlyList<string> NestedSolutions,
+    IReadOnlyList<string> RootProjects);
+
+/// <summary>
 /// Project-level configuration discovered from .nightcodeforge/config.json or nightcodeforge.json.
 /// </summary>
 public class WorkspaceProjectConfig
@@ -206,7 +214,7 @@ public static class CodeStackPresets
 
         // 1. Root-level checks (primary priority)
         var rootMatch = CheckDirectoryMarkers(directoryPath);
-        if (rootMatch != null) return rootMatch;
+        if (rootMatch != null) return FinalizeDetectedPreset(rootMatch, directoryPath);
 
         // 2. Subdirectories (up to 2 levels deep, ignoring hidden and build/artifact folders)
         try
@@ -217,7 +225,7 @@ public static class CodeStackPresets
             foreach (var subDir in firstLevelDirs)
             {
                 var match = CheckDirectoryMarkers(subDir);
-                if (match != null) return match;
+                if (match != null) return FinalizeDetectedPreset(match, directoryPath);
             }
 
             // Check level 2 (e.g. src/MyApp or backend/service)
@@ -226,7 +234,7 @@ public static class CodeStackPresets
                 foreach (var secondLevelDir in EnumerateEligibleDirectories(subDir))
                 {
                     var match = CheckDirectoryMarkers(secondLevelDir);
-                    if (match != null) return match;
+                    if (match != null) return FinalizeDetectedPreset(match, directoryPath);
                 }
             }
         }
@@ -236,6 +244,118 @@ public static class CodeStackPresets
         }
 
         return null;
+    }
+
+    private static CodeStackPreset FinalizeDetectedPreset(CodeStackPreset preset, string directoryPath) =>
+        preset.Name == CodeStack.DotNet
+            ? ApplyDotNetSolutionTarget(preset, directoryPath)
+            : preset;
+
+    /// <summary>
+    /// Discovers root and nested (up to 2 levels deep) <c>.slnx</c>/<c>.sln</c> solutions and root project files.
+    /// </summary>
+    public static DotNetSolutionDiscoveryResult DiscoverDotNetSolutions(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
+        {
+            return new DotNetSolutionDiscoveryResult([], [], []);
+        }
+
+        var rootSolutions = EnumerateSolutionFiles(directoryPath, directoryPath);
+        var rootProjects = EnumerateProjectFiles(directoryPath, directoryPath);
+        var nestedSolutions = new List<string>();
+
+        try
+        {
+            var firstLevelDirs = EnumerateEligibleDirectories(directoryPath).ToList();
+            foreach (var subDir in firstLevelDirs)
+            {
+                nestedSolutions.AddRange(EnumerateSolutionFiles(directoryPath, subDir));
+            }
+
+            foreach (var subDir in firstLevelDirs)
+            {
+                foreach (var secondLevelDir in EnumerateEligibleDirectories(subDir))
+                {
+                    nestedSolutions.AddRange(EnumerateSolutionFiles(directoryPath, secondLevelDir));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Directory permission or path access errors treated as empty nested discovery
+        }
+
+        nestedSolutions = nestedSolutions
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return new DotNetSolutionDiscoveryResult(rootSolutions, nestedSolutions, rootProjects);
+    }
+
+    /// <summary>
+    /// When a repository has no root solution/project and exactly one nested <c>.slnx</c>/<c>.sln</c>,
+    /// targets all .NET commands directly at that solution path to avoid <c>MSB1003</c>.
+    /// </summary>
+    public static CodeStackPreset ApplyDotNetSolutionTarget(CodeStackPreset preset, string directoryPath)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        if (preset.Name != CodeStack.DotNet)
+        {
+            return preset;
+        }
+
+        var discovery = DiscoverDotNetSolutions(directoryPath);
+        if (discovery.RootSolutions.Count == 0 &&
+            discovery.RootProjects.Count == 0 &&
+            discovery.NestedSolutions.Count == 1)
+        {
+            var target = DotNetCliCommandHelper.FormatPathArgument(discovery.NestedSolutions[0]);
+            return preset with
+            {
+                BuildCommand = $"dotnet build {target} --no-incremental",
+                TestCommand = $"dotnet test {target} --no-build",
+                FormatCommand = $"dotnet format {target}",
+                CoverageCommand = $"dotnet test {target} --no-build --collect:\"XPlat Code Coverage\" --logger trx"
+            };
+        }
+
+        return preset;
+    }
+
+    private static IReadOnlyList<string> EnumerateSolutionFiles(string rootDir, string searchDir)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(searchDir, "*.slnx")
+                .Concat(Directory.EnumerateFiles(searchDir, "*.sln"))
+                .Select(p => Path.GetRelativePath(rootDir, p).Replace('\\', '/'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<string> EnumerateProjectFiles(string rootDir, string searchDir)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(searchDir, "*.csproj")
+                .Concat(Directory.EnumerateFiles(searchDir, "*.fsproj"))
+                .Select(p => Path.GetRelativePath(rootDir, p).Replace('\\', '/'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     private static IEnumerable<string> EnumerateEligibleDirectories(string path)
@@ -345,6 +465,20 @@ public static class CodeStackPresets
 
         // 2. Preset resolution
         var preset = Resolve(config.CodeStack);
+        if (preset.Name == CodeStack.DotNet && !string.IsNullOrWhiteSpace(workspacePath))
+        {
+            preset = ApplyDotNetSolutionTarget(preset, workspacePath);
+        }
+
+        var explicitConfigTestCommand = config.TestCommand;
+        var hasExplicitCoverageCommand = !string.IsNullOrWhiteSpace(config.CoverageCommand);
+
+        if (!hasExplicitCoverageCommand &&
+            !string.IsNullOrWhiteSpace(explicitConfigTestCommand) &&
+            DotNetCliCommandHelper.TryDeriveDotNetCoverageCommand(explicitConfigTestCommand, out var derivedCoverage))
+        {
+            config.CoverageCommand = derivedCoverage;
+        }
 
         config.BuildCommand ??= preset.BuildCommand;
         config.TestCommand ??= preset.TestCommand;
@@ -357,14 +491,28 @@ public static class CodeStackPresets
         {
             if (dataBag.TryGet<string>(PipelineDataBagKeys.BuildCommand, out var bCmd) || dataBag.TryGet<string>("BuildCommand", out bCmd))
                 config.BuildCommand = bCmd;
-            if (dataBag.TryGet<string>(PipelineDataBagKeys.TestCommand, out var tCmd) || dataBag.TryGet<string>("TestCommand", out tCmd))
+
+            bool hasBagTest = dataBag.TryGet<string>(PipelineDataBagKeys.TestCommand, out var tCmd) || dataBag.TryGet<string>("TestCommand", out tCmd);
+            if (hasBagTest)
                 config.TestCommand = tCmd;
+
             if (dataBag.TryGet<string>(PipelineDataBagKeys.FormatCommand, out var fCmd) || dataBag.TryGet<string>("FormatCommand", out fCmd))
                 config.FormatCommand = fCmd;
             if (dataBag.TryGet<string>(PipelineDataBagKeys.SastCommand, out var sCmd) || dataBag.TryGet<string>("SastCommand", out sCmd))
                 config.SastCommand = sCmd;
-            if (dataBag.TryGet<string>(PipelineDataBagKeys.CoverageCommand, out var cCmd) || dataBag.TryGet<string>("CoverageCommand", out cCmd))
+
+            bool hasBagCoverage = dataBag.TryGet<string>(PipelineDataBagKeys.CoverageCommand, out var cCmd) || dataBag.TryGet<string>("CoverageCommand", out cCmd);
+            if (hasBagCoverage)
+            {
                 config.CoverageCommand = cCmd;
+            }
+            else if (hasBagTest &&
+                     !hasExplicitCoverageCommand &&
+                     !string.IsNullOrWhiteSpace(tCmd) &&
+                     DotNetCliCommandHelper.TryDeriveDotNetCoverageCommand(tCmd, out var bagDerivedCoverage))
+            {
+                config.CoverageCommand = bagDerivedCoverage;
+            }
             if ((dataBag.TryGet<int>(PipelineDataBagKeys.BuildTimeoutSeconds, out var bSec) || dataBag.TryGet<int>("BuildTimeoutSeconds", out bSec)) && bSec > 0)
                 config.BuildTimeoutSeconds = bSec;
             if ((dataBag.TryGet<int>(PipelineDataBagKeys.TestTimeoutSeconds, out var tSec) || dataBag.TryGet<int>("TestTimeoutSeconds", out tSec)) && tSec > 0)

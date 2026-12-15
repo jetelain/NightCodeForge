@@ -217,7 +217,7 @@ public class WorkflowStageRegistryAndFactoryTests
             ConfigurationJson = JsonSerializer.Serialize(config)
         };
 
-        var stage = new CompositeDeterministicStage(definition, _serviceProvider, customRegistry);
+        var stage = new CompositeDeterministicStage(definition, _serviceProvider, customRegistry, _serviceProvider.GetRequiredService<IWorkspacePathResolver>());
         var pipelineContext = new PipelineContext(
             workspace: new Workspace { RepositoryPath = "C:\\dummy\\repo" },
             task: new ForgeTask { Id = 1, Title = "Test Task" });
@@ -242,7 +242,7 @@ public class WorkflowStageRegistryAndFactoryTests
             ConfigurationJson = JsonSerializer.Serialize(config)
         };
 
-        var stage = new CompositeDeterministicStage(definition, _serviceProvider, _registry);
+        var stage = new CompositeDeterministicStage(definition, _serviceProvider, _registry, _serviceProvider.GetRequiredService<IWorkspacePathResolver>());
         var pipelineContext = new PipelineContext(
             workspace: new Workspace { RepositoryPath = "C:\\dummy\\repo" },
             task: new ForgeTask { Id = 1, Title = "Test Task" });
@@ -281,7 +281,7 @@ public class WorkflowStageRegistryAndFactoryTests
             ConfigurationJson = JsonSerializer.Serialize(config)
         };
 
-        var stage = new CompositeDeterministicStage(definition, sp, _registry);
+        var stage = new CompositeDeterministicStage(definition, sp, _registry, sp.GetRequiredService<IWorkspacePathResolver>());
         var pipelineContext = new PipelineContext(
             workspace: new Workspace { RepositoryPath = "C:\\dummy\\repo" },
             task: new ForgeTask { Id = 1, Title = "Test Task" });
@@ -322,7 +322,7 @@ public class WorkflowStageRegistryAndFactoryTests
             ConfigurationJson = JsonSerializer.Serialize(config)
         };
 
-        var stage = new CompositeDeterministicStage(definition, sp, _registry);
+        var stage = new CompositeDeterministicStage(definition, sp, _registry, sp.GetRequiredService<IWorkspacePathResolver>());
         var pipelineContext = new PipelineContext(
             workspace: new Workspace { RepositoryPath = "C:\\dummy\\repo" },
             task: new ForgeTask { Id = 1, Title = "Test Task" });

@@ -162,6 +162,13 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         }
 
         await _stdin.WriteLineAsync("export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0");
+        foreach (var (hygieneKey, hygieneValue) in DotNetCliEnvironmentConstants.CreateHygieneEnvironment())
+        {
+            if (environmentVariables == null || !environmentVariables.ContainsKey(hygieneKey))
+            {
+                await _stdin.WriteLineAsync($"export {hygieneKey}={hygieneValue}");
+            }
+        }
         if (environmentVariables == null ||
             !environmentVariables.ContainsKey(ContainerExecutorOptions.DotNetRollForwardEnvVar))
         {
@@ -287,6 +294,23 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             {
                 await _stdin.WriteLineAsync(
                     $"export {ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}=\"{ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}\"");
+            }
+
+            if (ContainerMountAndDriftBuilder.ShouldUseOfflineNuGetRestore(_options))
+            {
+                if (environmentVariables == null ||
+                    !environmentVariables.ContainsKey(ContainerExecutorOptions.RestoreSourcesEnvVarName))
+                {
+                    await _stdin.WriteLineAsync(
+                        $"export {ContainerExecutorOptions.RestoreSourcesEnvVarName}={ShellQuoting.QuotePosix(ContainerMountAndDriftBuilder.BuildOfflineRestoreSources(_options))}");
+                }
+
+                if (environmentVariables == null ||
+                    !environmentVariables.ContainsKey(ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName))
+                {
+                    await _stdin.WriteLineAsync(
+                        $"export {ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName}={ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue}");
+                }
             }
         }
 

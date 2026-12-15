@@ -14,6 +14,8 @@ namespace NightCodeForge.Core.Tests;
 
 public class QualityGateCorrectnessTests
 {
+    private static readonly IWorkspacePathResolver TestPathResolver = new Mock<IWorkspacePathResolver> { CallBase = true }.Object;
+
     private class FakeEnv : IExecutionEnvironment, IExecutionEnvironmentProvider
     {
         public ExecutionTier Tier => ExecutionTier.BareHost;
@@ -243,7 +245,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(1, "Passed: 0, Failed: 1, Total: 1\nFailed TestMethod", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -262,7 +264,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 0, Failed: 0, Total: 0\nNo tests found.", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -281,7 +283,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 0, Failed: 0, Total: 0\nNo tests found.", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var profile = new AgentProfile { Id = "test-prof", AllowNoTests = true };
@@ -307,7 +309,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(1, string.Join("\n", outputLines), string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -329,7 +331,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 10, Failed: 0, Total: 10", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var gate = new DeterministicTestWithCoverageGate(fakeEnv);
+        var gate = new DeterministicTestWithCoverageGate(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -348,7 +350,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 10, Failed: 0, Total: 10\n| Total | 85.0% |", string.Empty, TimeSpan.FromMilliseconds(10))
         };
-        var gate = new DeterministicTestWithCoverageGate(fakeEnv);
+        var gate = new DeterministicTestWithCoverageGate(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -367,7 +369,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Formatted 3 file(s).", string.Empty, TimeSpan.FromSeconds(1))
         };
-        var stage = new DeterministicFormatStage(fakeEnv);
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -474,11 +476,11 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
 
-        var testResult = await new DeterministicTestStage(env).ExecuteAsync(context);
+        var testResult = await new DeterministicTestStage(env, TestPathResolver).ExecuteAsync(context);
         Assert.True(testResult.IsSuccess);
         Assert.False(context.DataBag.TryGet<double>(PipelineDataBagKeys.CoverageCurrentLineRate, out _));
 
-        var result = await new DeterministicTestWithCoverageGate(env).ExecuteAsync(context);
+        var result = await new DeterministicTestWithCoverageGate(env, TestPathResolver).ExecuteAsync(context);
 
         Assert.True(result.IsSuccess, result.ErrorMessage);
         Assert.Contains(env.Commands, c => c.Contains("XPlat Code Coverage", StringComparison.Ordinal));
@@ -491,7 +493,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
     {
         var fakeEnv = new FakeEnv();
         var fakePreload = new FakePreload();
-        var stage = new DeterministicBuildStage(fakeEnv, fakePreload, new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance), Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance);
+        var stage = new DeterministicBuildStage(fakeEnv, TestPathResolver, fakePreload, new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance), Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         // Workspace has profiles, but none matching the next stage
@@ -517,7 +519,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Formatted 3 file(s).", string.Empty, TimeSpan.FromMilliseconds(50))
         };
-        var stage = new DeterministicFormatStage(fakeEnv, "dotnet format", "deterministic-format", "Format Code");
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver, "dotnet format", "deterministic-format", "Format Code");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -534,7 +536,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
     public async Task DeterministicFormatStage_SkipsGracefully_WhenNoCommandConfigured()
     {
         var fakeEnv = new FakeEnv();
-        var stage = new DeterministicFormatStage(fakeEnv, null, "deterministic-format", "Format Code");
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver, null, "deterministic-format", "Format Code");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -601,6 +603,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         sp.AddService<ILlmModelPreloadService>(new FakePreload());
         sp.AddService<IBackgroundTaskRunner>(new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance));
         sp.AddService<IWorkflowStageRegistry>(new WorkflowStageRegistry());
+        sp.AddService<IWorkspacePathResolver>(TestPathResolver);
         sp.AddService<IAgentActivityStreamer>(new Moq.Mock<IAgentActivityStreamer>().Object);
         sp.AddService<ITaskRepository>(new Moq.Mock<ITaskRepository>().Object);
 
@@ -639,7 +642,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
             }
         };
 
-        var composite = new CompositeDeterministicStage("deterministic-post-impl", "Post-Impl Gates", config, sp, sp.GetRequiredService<IWorkflowStageRegistry>());
+        var composite = new CompositeDeterministicStage("deterministic-post-impl", "Post-Impl Gates", config, sp, sp.GetRequiredService<IWorkflowStageRegistry>(), TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -672,6 +675,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         sp.AddService<ILlmModelPreloadService>(new FakePreload());
         sp.AddService<IBackgroundTaskRunner>(new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance));
         sp.AddService<IWorkflowStageRegistry>(new WorkflowStageRegistry());
+        sp.AddService<IWorkspacePathResolver>(TestPathResolver);
 
         var recordedEvents = new List<AgentActivityEvent>();
         var mockStreamer = new Moq.Mock<IAgentActivityStreamer>();
@@ -710,7 +714,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
             }
         };
 
-        var composite = new CompositeDeterministicStage("deterministic-post-impl", "Post-Impl Gates", config, sp, sp.GetRequiredService<IWorkflowStageRegistry>());
+        var composite = new CompositeDeterministicStage("deterministic-post-impl", "Post-Impl Gates", config, sp, sp.GetRequiredService<IWorkflowStageRegistry>(), TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace)
@@ -752,7 +756,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 15, Failed: 0, Total: 15\n| Total | 90.0% |", string.Empty, TimeSpan.FromMilliseconds(20))
         };
-        var gate = new DeterministicTestWithCoverageGate(fakeEnv);
+        var gate = new DeterministicTestWithCoverageGate(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -779,7 +783,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 5, Failed: 0, Total: 5", string.Empty, TimeSpan.FromMilliseconds(10))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -804,7 +808,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 5, Failed: 0, Total: 5", string.Empty, TimeSpan.FromMilliseconds(10))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -826,7 +830,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(1, string.Empty, "npm ERR! Missing script: \"format\"", TimeSpan.FromMilliseconds(10))
         };
-        var stage = new DeterministicFormatStage(fakeEnv, "npm run format", "deterministic-format", "Format Code");
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver, "npm run format", "deterministic-format", "Format Code");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -848,7 +852,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
             NextResult = new CommandResult(1, string.Empty, roslynCrash, TimeSpan.FromMilliseconds(50))
         };
         // ignoreFormatFailures defaults to true
-        var stage = new DeterministicFormatStage(fakeEnv, "dotnet format", "deterministic-format", "Format Code");
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver, "dotnet format", "deterministic-format", "Format Code");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -873,7 +877,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
             NextResult = new CommandResult(1, string.Empty, roslynCrash, TimeSpan.FromMilliseconds(50))
         };
         // Explicitly set ignoreFormatFailures to false
-        var stage = new DeterministicFormatStage(fakeEnv, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicFormatStage>.Instance, "dotnet format", "deterministic-format", "Format Code", ignoreFormatFailures: false);
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicFormatStage>.Instance, "dotnet format", "deterministic-format", "Format Code", ignoreFormatFailures: false);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -893,7 +897,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(1, string.Empty, "Formatting error occurred", TimeSpan.FromMilliseconds(20))
         };
-        var stage = new DeterministicFormatStage(fakeEnv, "dotnet format", "deterministic-format", "Format Code");
+        var stage = new DeterministicFormatStage(fakeEnv, TestPathResolver, "dotnet format", "deterministic-format", "Format Code");
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -909,6 +913,8 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
     public async Task CompositeDeterministicStage_ContinuesPipeline_WhenFormatFailsAndIgnored()
     {
         var queue = new Queue<CommandResult>();
+        // Git work-tree probe returns non-git so format runs directly
+        queue.Enqueue(new CommandResult(128, string.Empty, "fatal: not a git repository", TimeSpan.FromMilliseconds(5)));
         // Format fails with Roslyn NRE
         queue.Enqueue(new CommandResult(1, string.Empty, "Unhandled exception: System.NullReferenceException", TimeSpan.FromMilliseconds(20)));
         // Build succeeds
@@ -922,6 +928,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         sp.AddService<ILlmModelPreloadService>(new FakePreload());
         sp.AddService<IBackgroundTaskRunner>(new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance));
         sp.AddService<IWorkflowStageRegistry>(new WorkflowStageRegistry());
+        sp.AddService<IWorkspacePathResolver>(TestPathResolver);
         sp.AddService<IAgentActivityStreamer>(new Moq.Mock<IAgentActivityStreamer>().Object);
         sp.AddService<ITaskRepository>(new Moq.Mock<ITaskRepository>().Object);
 
@@ -933,7 +940,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
             }
         };
 
-        var composite = new CompositeDeterministicStage("deterministic-post-impl", "Post-Impl Gates", config, sp, sp.GetRequiredService<IWorkflowStageRegistry>());
+        var composite = new CompositeDeterministicStage("deterministic-post-impl", "Post-Impl Gates", config, sp, sp.GetRequiredService<IWorkflowStageRegistry>(), TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -1032,7 +1039,7 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         {
             NextResult = new CommandResult(0, "Passed: 10, Failed: 0, Total: 10", string.Empty, TimeSpan.FromMilliseconds(10))
         };
-        var gate = new DeterministicTestWithCoverageGate(fakeEnv);
+        var gate = new DeterministicTestWithCoverageGate(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -1125,7 +1132,7 @@ Failed!  - Failed: 3, Passed: 12, Total: 15 - Assembly2.dll
         {
             NextResult = new CommandResult(1, output, string.Empty, TimeSpan.FromMilliseconds(10))
         };
-        var stage = new DeterministicTestStage(fakeEnv);
+        var stage = new DeterministicTestStage(fakeEnv, TestPathResolver);
         var task = new ForgeTask { Id = 1, WorkspaceId = 1 };
         var workspace = new Workspace { Id = 1, RepositoryPath = @"C:\repo" };
         var context = new PipelineContext(task, workspace);
@@ -1187,18 +1194,18 @@ Failed!  - Failed: 3, Passed: 12, Total: 15 - Assembly2.dll
         var def = new StageDefinition { StageId = "test-stage", DisplayName = "Test" };
         var registry = new WorkflowStageRegistry();
 
-        // Constructor throws if registry is null
-        Assert.Throws<ArgumentNullException>(() => new CompositeDeterministicStage(def, spEmpty, null!));
+        // Constructor throws if registry or pathResolver is null
+        Assert.Throws<ArgumentNullException>(() => new CompositeDeterministicStage(def, spEmpty, null!, TestPathResolver));
 
         // Constructor fails fast if required services are missing from serviceProvider
-        Assert.Throws<InvalidOperationException>(() => new CompositeDeterministicStage(def, spEmpty, registry));
+        Assert.Throws<InvalidOperationException>(() => new CompositeDeterministicStage(def, spEmpty, registry, TestPathResolver));
 
         // Constructor succeeds when all required services are registered
         var spFull = new TestServiceProvider();
         spFull.AddService<IAgentActivityStreamer>(new Moq.Mock<IAgentActivityStreamer>().Object);
         spFull.AddService<ITaskRepository>(new Moq.Mock<ITaskRepository>().Object);
 
-        var stage = new CompositeDeterministicStage(def, spFull, registry);
+        var stage = new CompositeDeterministicStage(def, spFull, registry, TestPathResolver);
         Assert.NotNull(stage);
         Assert.Equal("test-stage", stage.StageId);
     }

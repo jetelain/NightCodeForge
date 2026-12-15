@@ -88,11 +88,18 @@ public static class TestWorkflowPipelines
         IExecutionEnvironmentProvider? envProvider = null)
     {
         var env = envProvider ?? new SingleExecutionEnvironmentProvider(new FakeExecutionEnv());
-        var preImpl = preImplStage ?? new DeterministicBuildStage(env, null, new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance), Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance, "dotnet build", StandardStageIds.PreImplementationBaseline, "Pre-Implementation Baseline");
+        var pathResolver = new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object;
+        var preImpl = preImplStage ?? new DeterministicBuildStage(
+            env,
+            pathResolver,
+            null,
+            new BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BackgroundTaskRunner>.Instance),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance,
+            new DeterministicBuildStageOptions("dotnet build", StandardStageIds.PreImplementationBaseline, "Pre-Implementation Baseline"));
         preImpl.QueueTier = StageQueueTier.Implementation;
         var postImpl = postImplStage ?? new DeterministicWarningRatchetStage();
         postImpl.QueueTier = StageQueueTier.Implementation;
-        var postReview = postReviewStage ?? new DeterministicTestStage(env, "dotnet test", StandardStageIds.PostReviewVerification, "Post-Review Verification");
+        var postReview = postReviewStage ?? new DeterministicTestStage(env, pathResolver, "dotnet test", StandardStageIds.PostReviewVerification, "Post-Review Verification");
         postReview.QueueTier = StageQueueTier.CodeReview;
 
         return new WorkflowPipeline(new IWorkflowStage[]

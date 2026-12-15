@@ -32,6 +32,7 @@ public partial class DeterministicTestStage : IWorkflowStage
     private static partial Regex TestFailureLineRegex();
 
     private readonly IExecutionEnvironmentProvider _envProvider;
+    private readonly IWorkspacePathResolver _pathResolver;
     private readonly ILogger<DeterministicTestStage> _logger;
     private readonly string _testCommand;
 
@@ -49,33 +50,39 @@ public partial class DeterministicTestStage : IWorkflowStage
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public DeterministicTestStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILogger<DeterministicTestStage> logger)
-        : this(envProvider, logger, DeterministicStageConstants.DefaultTestCommand, DefaultStageId, "Deterministic Unit Test Gate")
-    {
-    }
-
-    public DeterministicTestStage(IExecutionEnvironmentProvider envProvider)
-        : this(envProvider, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, DeterministicStageConstants.DefaultTestCommand, DefaultStageId, "Deterministic Unit Test Gate")
+        : this(envProvider, pathResolver, logger, DeterministicStageConstants.DefaultTestCommand, DefaultStageId, "Deterministic Unit Test Gate")
     {
     }
 
     public DeterministicTestStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver)
+        : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, DeterministicStageConstants.DefaultTestCommand, DefaultStageId, "Deterministic Unit Test Gate")
+    {
+    }
+
+    public DeterministicTestStage(
+        IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         string testCommand,
         string stageId,
         string displayName)
-        : this(envProvider, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, testCommand, stageId, displayName)
+        : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, testCommand, stageId, displayName)
     {
     }
 
     public DeterministicTestStage(
         IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
         ILogger<DeterministicTestStage> logger,
         string testCommand,
         string stageId,
         string displayName)
     {
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _testCommand = !string.IsNullOrWhiteSpace(testCommand) ? testCommand : DeterministicStageConstants.DefaultTestCommand;
         StageId = !string.IsNullOrWhiteSpace(stageId) ? stageId : DefaultStageId;
@@ -102,13 +109,13 @@ public partial class DeterministicTestStage : IWorkflowStage
         bag.Remove(PipelineDataBagKeys.CoverageFailureReason);
 
         var repoPath = workspace.RepositoryPath;
-        var workDir = !string.IsNullOrWhiteSpace(context.WorkingDirectory)
-            ? context.WorkingDirectory
-            : (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath)
-                ? workspace.Ext4MirrorPath
-                : repoPath);
+        var workDir = DeterministicStagePathHelper.ResolveExecutionWorkDir(context);
+        var hostWorkDir = DeterministicStagePathHelper.ResolveHostPath(workDir, workspace, _pathResolver);
+        var hostRepoPath = DeterministicStagePathHelper.ResolveHostPath(repoPath, workspace, _pathResolver);
+        var configRoot = DeterministicStagePathHelper.ResolveConfigRoot(hostWorkDir, hostRepoPath);
+        var hostArtifactsDir = !string.IsNullOrWhiteSpace(hostWorkDir) ? hostWorkDir : workDir;
 
-        var config = CodeStackPresets.ResolveConfig(repoPath, bag);
+        var config = CodeStackPresets.ResolveConfig(configRoot, bag, _logger);
         var command = CollectCoverage
             ? (config.CoverageCommand ?? _testCommand)
             : (config.TestCommand ?? _testCommand);
@@ -137,7 +144,7 @@ public partial class DeterministicTestStage : IWorkflowStage
         var failedList = new List<string>();
 
         // 1. Attempt structured TRX parsing from fresh test result files
-        var trxMetrics = TestDiagnosticsParser.ParseFreshTrxFiles(workDir, stageStartTimeUtc, _logger);
+        var trxMetrics = TestDiagnosticsParser.ParseFreshTrxFiles(hostArtifactsDir, stageStartTimeUtc, _logger);
         if (trxMetrics != null && trxMetrics.Total > 0)
         {
             totalTests = trxMetrics.Total;
@@ -226,7 +233,7 @@ public partial class DeterministicTestStage : IWorkflowStage
 
         // Parse code coverage across fresh reports and stdout summary tables
         var coverageRate = await CoverletCoverageParser.AggregateCoverageAsync(
-            workDir,
+            hostArtifactsDir,
             stageStartTimeUtc,
             fullOutput,
             _logger,

@@ -75,8 +75,12 @@ public class ContainerExecutorOptions
     public const string VsTestArtifactsSubDirectoryName = ".vstest-artifacts";
     public const string ContainerVsTestArtifactsBaseDirectory = $"{ContainerHomePath}/{VsTestArtifactsSubDirectoryName}";
     public const string NuGetConfigRelativeContainerPath = ".nuget/NuGet/NuGet.Config";
+    public const string ContainerNuGetCachePath = "/cache/nuget";
     public const string ContainerNuGetFallbackPackagesPath = "/cache/nuget-fallback";
     public const string NuGetFallbackPackagesEnvVarName = "NUGET_FALLBACK_PACKAGES";
+    public const string RestoreSourcesEnvVarName = "RestoreSources";
+    public const string RestoreIgnoreFailedSourcesEnvVarName = "RestoreIgnoreFailedSources";
+    public const string RestoreIgnoreFailedSourcesTrueValue = "true";
 
     public const string DefaultAgentBaseDockerfile = """
 FROM ubuntu:24.04
@@ -114,6 +118,10 @@ RUN mkdir -p /cache/nuget /cache/nuget-fallback /cache/npm /cache/pnpm /cache/uv
 
 ENV HOME=/ncf-home
 ENV DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
+ENV DOTNET_NOLOGO=1
+ENV MSBUILDDISABLENODEREUSE=1
+ENV DOTNET_CLI_UI_LANGUAGE=en
 ENV VSTEST_ARTIFACTS_BASE_DIRECTORY=/ncf-home/.vstest-artifacts
 ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en

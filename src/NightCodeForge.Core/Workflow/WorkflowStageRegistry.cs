@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow.Configuration;
@@ -62,37 +63,43 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
         RegisterHandler(StageImplementationTypes.DeterministicBuild, (sp, def) =>
         {
             var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
+            var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var preload = sp.GetService<ILlmModelPreloadService>();
             var runner = sp.GetRequiredService<IBackgroundTaskRunner>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicBuildStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicBuildStage>.Instance;
             var wsRepo = sp.GetService<IWorkspaceRepository>();
             var globalOpt = sp.GetService<IGlobalOptimizationSettingsService>();
-            return new DeterministicBuildStage(env, preload, runner, logger, DeterministicBuildStage.DefaultBuildCommand, def.StageId, def.DisplayName, wsRepo, globalOpt);
+            var routingOverride = sp.GetService<IMachineRoutingOverrideProvider>() ?? NoOpMachineRoutingOverrideProvider.Instance;
+            var options = new DeterministicBuildStageOptions(DeterministicBuildStage.DefaultBuildCommand, def.StageId, def.DisplayName);
+            return new DeterministicBuildStage(env, pathResolver, preload, runner, logger, options, wsRepo, globalOpt, routingOverride);
         });
         RegisterHandler(StageImplementationTypes.DeterministicTest, (sp, def) =>
         {
             var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
+            var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicTestStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance;
-            return new DeterministicTestStage(env, logger);
+            return new DeterministicTestStage(env, pathResolver, logger, DeterministicStageConstants.DefaultTestCommand, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicFormat, (sp, def) =>
         {
             var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
+            var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicFormatStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicFormatStage>.Instance;
             var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
                 ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions)
                 : null;
-            return new DeterministicFormatStage(env, logger, config?.Command, def.StageId, def.DisplayName, config?.IgnoreFormatFailures);
+            return new DeterministicFormatStage(env, pathResolver, logger, config?.Command, def.StageId, def.DisplayName, config?.IgnoreFormatFailures);
         });
         RegisterHandler(StageImplementationTypes.DeterministicTestWithCoverage, (sp, def) =>
         {
             var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
+            var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicTestWithCoverageGate>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestWithCoverageGate>.Instance;
-            return new DeterministicTestWithCoverageGate(env, logger, def.StageId, def.DisplayName, null);
+            return new DeterministicTestWithCoverageGate(env, pathResolver, logger, def.StageId, def.DisplayName, null);
         });
         RegisterHandler(StageImplementationTypes.DeterministicSast, (sp, def) =>
         {
@@ -121,7 +128,8 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             return new DeterministicSecurityGuardrailStage(diffRiskScanner, securitySettings, streamer, logger, config, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicRatchet, (sp, def) => new DeterministicWarningRatchetStage(def.StageId, def.DisplayName));
-        RegisterHandler(StageImplementationTypes.DeterministicComposite, (sp, def) => new CompositeDeterministicStage(def, sp, this));
+        RegisterHandler(StageImplementationTypes.DeterministicComposite, (sp, def) =>
+            new CompositeDeterministicStage(def, sp, this, sp.GetRequiredService<IWorkspacePathResolver>()));
         RegisterHandler(StageImplementationTypes.DeterministicScript, (sp, def) => new DeterministicScriptStage(def, sp));
     }
 }

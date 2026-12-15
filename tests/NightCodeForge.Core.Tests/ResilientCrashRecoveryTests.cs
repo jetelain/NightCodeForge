@@ -250,7 +250,9 @@ public class ResilientCrashRecoveryTests
             WorkflowStageKind.Deterministic,
             attemptIndex: 1);
 
-        var stage = new DeterministicTestWithCoverageGate(new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object));
+        var stage = new DeterministicTestWithCoverageGate(
+            new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
+            new Mock<IWorkspacePathResolver> { CallBase = true }.Object);
         var pipeline = new WorkflowPipeline(new IWorkflowStage[] { stage });
         var recoveryService = CreateRecoveryService(new DefaultWorkflowPipelineProvider(pipeline));
 

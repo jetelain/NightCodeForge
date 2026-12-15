@@ -22,5 +22,5 @@ public interface IEditorConfigService
 public interface IEditorConfigFileApplier
 {
     string ApplyFormatting(string content, EditorConfigSettings settings, string? existingContent = null, string? targetPath = null);
-    byte[] ApplyFormattingAndEncode(string content, EditorConfigSettings settings, string? existingContent = null, string? targetPath = null);
+    byte[] ApplyFormattingAndEncode(string content, EditorConfigSettings settings, string? existingContent = null, string? targetPath = null, bool preserveUtf8Bom = false);
 }

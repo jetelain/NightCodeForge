@@ -745,20 +745,26 @@ public sealed class DiagnosticLiveStreamCorrelator
         if (commandLine.StartsWith("wsl.exe ", StringComparison.OrdinalIgnoreCase) ||
             commandLine.StartsWith("wsl ", StringComparison.OrdinalIgnoreCase))
         {
-            const string wslBashMarker = " bash -c ";
-            var idx = commandLine.IndexOf(wslBashMarker, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
+            foreach (var marker in new[] { " bash -lc ", " bash -c " })
             {
-                payload = commandLine[(idx + wslBashMarker.Length)..];
+                var idx = commandLine.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    payload = commandLine[(idx + marker.Length)..];
+                    break;
+                }
             }
         }
-        else if (commandLine.StartsWith("/bin/bash -c ", StringComparison.OrdinalIgnoreCase))
+        else
         {
-            payload = commandLine["/bin/bash -c ".Length..];
-        }
-        else if (commandLine.StartsWith("bash -c ", StringComparison.OrdinalIgnoreCase))
-        {
-            payload = commandLine["bash -c ".Length..];
+            foreach (var prefix in new[] { "/bin/bash -lc ", "/bin/bash -c ", "bash -lc ", "bash -c " })
+            {
+                if (commandLine.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    payload = commandLine[prefix.Length..];
+                    break;
+                }
+            }
         }
 
         if (payload == null)
@@ -795,12 +801,83 @@ public sealed class DiagnosticLiveStreamCorrelator
             }
 
             embeddedWorkDir = rawDir;
-            innerCommand = remaining[(andIdx + 4)..].Trim();
-            return !string.IsNullOrEmpty(innerCommand);
+            remaining = remaining[(andIdx + 4)..].Trim();
         }
+
+        remaining = UnwrapLeadingBraceBootstrapGroup(remaining);
 
         innerCommand = remaining;
         return !string.IsNullOrEmpty(innerCommand);
+    }
+
+    private static string UnwrapLeadingBraceBootstrapGroup(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command) || command[0] != '{')
+        {
+            return command;
+        }
+
+        int depth = 0;
+        bool inSingleQuote = false;
+        bool inDoubleQuote = false;
+
+        for (int i = 0; i < command.Length; i++)
+        {
+            var ch = command[i];
+            if (inSingleQuote)
+            {
+                if (ch == '\'')
+                {
+                    inSingleQuote = false;
+                }
+                continue;
+            }
+
+            if (inDoubleQuote)
+            {
+                if (ch == '\\' && i + 1 < command.Length)
+                {
+                    i++;
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inDoubleQuote = false;
+                }
+                continue;
+            }
+            else if (ch == '\'')
+            {
+                inSingleQuote = true;
+                continue;
+            }
+            else if (ch == '"')
+            {
+                inDoubleQuote = true;
+                continue;
+            }
+
+            if (ch == '{')
+            {
+                depth++;
+            }
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    var afterBrace = command[(i + 1)..].TrimStart();
+                    if (afterBrace.StartsWith("&&", StringComparison.Ordinal))
+                    {
+                        return afterBrace[2..].TrimStart();
+                    }
+                    return command;
+                }
+            }
+        }
+
+        return command;
     }
 
     private bool AppendChunkLocked(string chunk, bool isError)

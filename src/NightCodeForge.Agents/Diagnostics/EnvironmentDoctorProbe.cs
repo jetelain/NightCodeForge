@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
@@ -9,8 +10,11 @@ namespace NightCodeForge.Agents.Diagnostics;
 /// <summary>
 /// Builds and parses the single-round-trip Environment Doctor diagnostic script.
 /// </summary>
-internal static class EnvironmentDoctorProbe
+internal static partial class EnvironmentDoctorProbe
 {
+    [GeneratedRegex(@"^\s*\d+\.\d+\.\d+[^\s]*\s+\[.+\]", RegexOptions.CultureInvariant)]
+    private static partial Regex SdkVersionLineRegex();
+
     internal const string IdentityMarker = "===NCF_DOC:IDENTITY===";
     internal const string TmpCachesMarker = "===NCF_DOC:TMP_CACHES===";
     internal const string MountsMarker = "===NCF_DOC:MOUNTS===";
@@ -18,6 +22,7 @@ internal static class EnvironmentDoctorProbe
     internal const string ToolsMarker = "===NCF_DOC:TOOLS===";
     internal const string IcuMarker = "===NCF_DOC:ICU===";
     internal const string WindowsNativeIcuToken = "windows-native";
+    internal const string MountsSkippedKey = "MOUNTS_SKIPPED";
 
     private static readonly string[] CoreTools = ["git", "rg", "dotnet"];
     private static readonly string[] CompanionTools = ["csnav", "mdfetch", "codecondenser"];
@@ -62,7 +67,10 @@ internal static class EnvironmentDoctorProbe
 
         // 2. /tmp & package caches
         sb.AppendLine($"echo \"{TmpCachesMarker}\"");
-        sb.AppendLine($"for d in {string.Join(' ', StorageProbePaths)}; do");
+        var storagePathsToProbe = effectiveTier == ExecutionTier.ContainerSandbox
+            ? StorageProbePaths
+            : [StorageProbePaths[0]];
+        sb.AppendLine($"for d in {string.Join(' ', storagePathsToProbe)}; do");
         sb.AppendLine("  if [ ! -e \"$d\" ]; then echo \"DIR|$d|MISSING\";");
         sb.AppendLine("  elif [ -w \"$d\" ]; then echo \"DIR|$d|RW\";");
         sb.AppendLine("  else echo \"DIR|$d|RO\"; fi");
@@ -70,21 +78,26 @@ internal static class EnvironmentDoctorProbe
 
         // 3. Virtual mount integrity
         sb.AppendLine($"echo \"{MountsMarker}\"");
-        var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier);
-        foreach (var mount in mountsToCheck)
+        if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            var expectedMode = mount.IsReadOnly ? "RO" : "RW";
-            var probePath = effectiveTier == ExecutionTier.ContainerSandbox
-                ? mount.ContainerPath
-                : (!string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath);
-            var quotedPath = ShellQuoting.QuotePosix(probePath);
-            var missingPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|MISSING");
-            var rwPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|RW");
-            var roPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|RO");
-            sb.AppendLine(
-                $"if [ ! -e {quotedPath} ]; then echo {missingPayload}; " +
-                $"elif [ -w {quotedPath} ]; then echo {rwPayload}; " +
-                $"else echo {roPayload}; fi");
+            var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier);
+            foreach (var mount in mountsToCheck)
+            {
+                var expectedMode = mount.IsReadOnly ? "RO" : "RW";
+                var probePath = mount.ContainerPath;
+                var quotedPath = ShellQuoting.QuotePosix(probePath);
+                var missingPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|MISSING");
+                var rwPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|RW");
+                var roPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|RO");
+                sb.AppendLine(
+                    $"if [ ! -e {quotedPath} ]; then echo {missingPayload}; " +
+                    $"elif [ -w {quotedPath} ]; then echo {rwPayload}; " +
+                    $"else echo {roPayload}; fi");
+            }
+        }
+        else
+        {
+            sb.AppendLine($"echo \"{MountsSkippedKey}={effectiveTier}\"");
         }
 
         // 4. Git & worktree status
@@ -120,7 +133,8 @@ internal static class EnvironmentDoctorProbe
         sb.AppendLine("icu_lib=$(ldconfig -p 2>/dev/null | grep -i libicu | head -n 3 | tr '\\n' ';')");
         sb.AppendLine("if [ -z \"$icu_lib\" ]; then icu_lib=$(find /usr/lib /lib -maxdepth 3 -name 'libicu*' 2>/dev/null | head -n 3 | tr '\\n' ';'); fi");
         sb.AppendLine("echo \"ICU_LIB=$icu_lib\"");
-        sb.AppendLine("dotnet --info 2>&1 | head -n 20");
+        sb.AppendLine("dotnet --list-sdks 2>&1");
+        sb.AppendLine("dotnet nuget list source 2>&1");
 
         return sb.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
     }
@@ -145,20 +159,27 @@ internal static class EnvironmentDoctorProbe
             $"Write-Output {QuotePs(MountsMarker)}"
         };
 
-        foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier))
+        if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            var probePath = !string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath;
-            if (string.IsNullOrWhiteSpace(probePath))
+            foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier))
             {
-                continue;
-            }
+                var probePath = !string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath;
+                if (string.IsNullOrWhiteSpace(probePath))
+                {
+                    continue;
+                }
 
-            var expectedMode = mount.IsReadOnly ? "RO" : "RW";
-            var quotedPath = QuotePs(probePath);
-            var prefix = QuotePs($"MOUNT|{probePath}|{expectedMode}|");
-            statements.Add(
-                $"if (-not (Test-Path -LiteralPath {quotedPath})) {{ Write-Output ({prefix} + 'MISSING') }} " +
-                $"else {{ $item=Get-Item -LiteralPath {quotedPath}; $ro=((-not $item.PSIsContainer) -and (($item.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0)); Write-Output ({prefix} + $(if ($ro) {{ 'RO' }} else {{ 'RW' }})) }}");
+                var expectedMode = mount.IsReadOnly ? "RO" : "RW";
+                var quotedPath = QuotePs(probePath);
+                var prefix = QuotePs($"MOUNT|{probePath}|{expectedMode}|");
+                statements.Add(
+                    $"if (-not (Test-Path -LiteralPath {quotedPath})) {{ Write-Output ({prefix} + 'MISSING') }} " +
+                    $"else {{ $item=Get-Item -LiteralPath {quotedPath}; $ro=((-not $item.PSIsContainer) -and (($item.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0)); Write-Output ({prefix} + $(if ($ro) {{ 'RO' }} else {{ 'RW' }})) }}");
+            }
+        }
+        else
+        {
+            statements.Add($"Write-Output {QuotePs($"{MountsSkippedKey}={effectiveTier}")}");
         }
 
         statements.Add($"Write-Output {QuotePs(GitMarker)}");
@@ -184,7 +205,7 @@ internal static class EnvironmentDoctorProbe
         statements.Add("Write-Output ('LANG=' + $(if ($env:LANG) { $env:LANG } else { 'unset' }))");
         statements.Add("Write-Output ('LC_ALL=' + $(if ($env:LC_ALL) { $env:LC_ALL } else { 'unset' }))");
         statements.Add($"Write-Output {QuotePs($"ICU_LIB={WindowsNativeIcuToken}")}");
-        statements.Add("dotnet --info 2>&1 | Select-Object -First 20");
+        statements.Add("dotnet --list-sdks 2>&1; dotnet nuget list source 2>&1");
         statements.Add("exit 0");
 
         var scriptBody = string.Join("; ", statements);
@@ -237,7 +258,7 @@ internal static class EnvironmentDoctorProbe
 
         if (sections.TryGetValue(MountsMarker, out var mountLines))
         {
-            results.Add(ParseMounts(mountLines));
+            results.Add(ParseMounts(mountLines, effectiveTier));
         }
 
         if (sections.TryGetValue(GitMarker, out var gitLines))
@@ -273,8 +294,12 @@ internal static class EnvironmentDoctorProbe
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
         ExecutionTier effectiveTier)
     {
-        var useWsl = effectiveTier == ExecutionTier.WslDirect ||
-                     (effectiveTier == ExecutionTier.ContainerSandbox && scope.UseWslForContainers);
+        if (effectiveTier != ExecutionTier.ContainerSandbox)
+        {
+            return Array.Empty<EnvironmentMountInfo>();
+        }
+
+        var useWsl = scope.UseWslForContainers;
 
         var virtualMounts = expectedMounts
             .Where(m => m.ContainerPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
@@ -422,8 +447,9 @@ internal static class EnvironmentDoctorProbe
             string.Join('\n', lines));
     }
 
-    private static EnvironmentDoctorCheckItem ParseMounts(List<string> lines)
+    private static EnvironmentDoctorCheckItem ParseMounts(List<string> lines, ExecutionTier effectiveTier)
     {
+        var kv = ParseKeyValues(lines);
         var mismatches = new List<string>();
         var checkedCount = 0;
 
@@ -448,6 +474,16 @@ internal static class EnvironmentDoctorProbe
 
         if (checkedCount == 0)
         {
+            if (effectiveTier != ExecutionTier.ContainerSandbox || kv.ContainsKey(MountsSkippedKey))
+            {
+                return new EnvironmentDoctorCheckItem(
+                    "Mounts",
+                    "Virtual Mount Integrity",
+                    DoctorCheckStatus.Passed,
+                    "Container virtual mount checks skipped outside ContainerSandbox.",
+                    string.Join('\n', lines));
+            }
+
             return new EnvironmentDoctorCheckItem(
                 "Mounts",
                 "Virtual Mount Integrity",
@@ -558,7 +594,8 @@ internal static class EnvironmentDoctorProbe
         var hasDotnetInfo = lines.Any(l =>
             l.Contains(".NET SDK", StringComparison.OrdinalIgnoreCase) ||
             l.Contains("Host:", StringComparison.OrdinalIgnoreCase) ||
-            l.Contains("RID:", StringComparison.OrdinalIgnoreCase));
+            l.Contains("RID:", StringComparison.OrdinalIgnoreCase) ||
+            SdkVersionLineRegex().IsMatch(l));
 
         DoctorCheckStatus status;
         string summary;
@@ -569,20 +606,20 @@ internal static class EnvironmentDoctorProbe
                 ? $"DOTNET_SYSTEM_GLOBALIZATION_INVARIANT={invariant} disables ICU globalization."
                 : "dotnet reported a missing ICU globalization package.";
         }
+        else if (!hasDotnetInfo)
+        {
+            status = DoctorCheckStatus.Failed;
+            summary = "dotnet runtime/SDK probe failed or produced no installed SDK output.";
+        }
         else if (!string.IsNullOrWhiteSpace(icuLib))
         {
             status = DoctorCheckStatus.Passed;
             summary = $"libicu detected ({icuLib.TrimEnd(';')}), LANG={lang}.";
         }
-        else if (hasDotnetInfo)
-        {
-            status = DoctorCheckStatus.Warning;
-            summary = $"dotnet --info succeeded (LANG={lang}), but libicu was not found via ldconfig/standard paths.";
-        }
         else
         {
-            status = DoctorCheckStatus.Failed;
-            summary = "Neither libicu nor a working dotnet runtime could be verified.";
+            status = DoctorCheckStatus.Warning;
+            summary = $"dotnet SDK probe succeeded (LANG={lang}), but libicu was not found via ldconfig/standard paths.";
         }
 
         return new EnvironmentDoctorCheckItem(

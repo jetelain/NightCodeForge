@@ -1,7 +1,5 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using NightCodeForge.Infrastructure.Git;
 
 namespace NightCodeForge.Agents.Tools.EditorConfig;
 
@@ -10,6 +8,9 @@ namespace NightCodeForge.Agents.Tools.EditorConfig;
 /// </summary>
 public partial class EditorConfigFileApplier : IEditorConfigFileApplier
 {
+    private static readonly string[] CSharpLiteralTrackingExtensions = [".cs", ".csx", ".razor"];
+    private static readonly string[] CrLfRequiredExtensions = [".bat", ".cmd"];
+
     [GeneratedRegex(@"\r\n|\r|\n")]
     private static partial Regex NewlineRegex();
 
@@ -20,8 +21,13 @@ public partial class EditorConfigFileApplier : IEditorConfigFileApplier
             return string.Empty;
         }
 
-        // 1. Determine target line ending
-        string targetEol = ResolveTargetEol(settings.EndOfLine, existingContent ?? content, targetPath);
+        // 1. Determine target line ending:
+        //    - explicit .editorconfig end_of_line wins everywhere (including WSL UNC paths)
+        //    - formats inherently requiring CRLF (.bat, .cmd) emit CRLF when unconfigured
+        //    - existing files preserve their dominant EOL when unconfigured
+        //    - new files with a target path default to LF
+        var eolSample = existingContent ?? (string.IsNullOrWhiteSpace(targetPath) ? content : null);
+        string targetEol = ResolveTargetEol(settings.EndOfLine, eolSample, targetPath);
 
         // 2. Split content into lines preserving empty lines
         var rawLines = NewlineRegex().Split(content);
@@ -30,24 +36,46 @@ public partial class EditorConfigFileApplier : IEditorConfigFileApplier
         int indentSize = settings.IndentSize ?? settings.TabWidth ?? 4;
         if (indentSize <= 0) indentSize = 4;
 
+        var trackCSharpLiterals = ShouldTrackCSharpMultilineLiterals(targetPath);
+        bool inBlockComment = false;
+        bool inVerbatimString = false;
+        bool inInterpolatedVerbatimString = false;
+        int verbatimInterpolationDepth = 0;
+        int rawStringQuoteCount = 0;
+
         foreach (var rawLine in rawLines)
         {
             var line = rawLine;
+            bool startsInsideMultilineLiteral = trackCSharpLiterals && (rawStringQuoteCount > 0 || inVerbatimString);
 
-            // Trim trailing whitespace if enabled
-            if (settings.TrimTrailingWhitespace == true)
+            // Trim trailing whitespace if enabled (skip inside multiline C# string literals to avoid corrupting literal values)
+            if (settings.TrimTrailingWhitespace == true && !startsInsideMultilineLiteral)
             {
                 line = line.TrimEnd(' ', '\t');
             }
 
-            // Indentation conversion
-            if (settings.IndentStyle == IndentStyle.Tab)
+            // Indentation conversion (skip inside multiline C# raw/verbatim string literals so embedded tabs are preserved)
+            if (!startsInsideMultilineLiteral)
             {
-                line = ConvertSpacesToTabs(line, indentSize);
+                if (settings.IndentStyle == IndentStyle.Tab)
+                {
+                    line = ConvertSpacesToTabs(line, indentSize);
+                }
+                else if (settings.IndentStyle == IndentStyle.Space)
+                {
+                    line = ConvertTabsToSpaces(line, indentSize);
+                }
             }
-            else if (settings.IndentStyle == IndentStyle.Space)
+
+            if (trackCSharpLiterals)
             {
-                line = ConvertTabsToSpaces(line, indentSize);
+                AdvanceCSharpMultilineState(
+                    rawLine,
+                    ref inBlockComment,
+                    ref inVerbatimString,
+                    ref inInterpolatedVerbatimString,
+                    ref verbatimInterpolationDepth,
+                    ref rawStringQuoteCount);
             }
 
             processedLines.Add(line);
@@ -83,39 +111,46 @@ public partial class EditorConfigFileApplier : IEditorConfigFileApplier
         return result;
     }
 
-    public byte[] ApplyFormattingAndEncode(string content, EditorConfigSettings settings, string? existingContent = null, string? targetPath = null)
+    public byte[] ApplyFormattingAndEncode(
+        string content,
+        EditorConfigSettings settings,
+        string? existingContent = null,
+        string? targetPath = null,
+        bool preserveUtf8Bom = false)
     {
         var formatted = ApplyFormatting(content, settings, existingContent, targetPath);
-        var encoding = settings.Charset ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        return encoding.GetBytes(formatted);
-    }
-
-    public static string ResolveTargetEol(EndOfLine? setting, string sample, string? targetPath = null)
-    {
-        if (!string.IsNullOrWhiteSpace(targetPath))
+        var encoding = settings.Charset ?? new UTF8Encoding(encoderShouldEmitUTF8Identifier: preserveUtf8Bom);
+        var preamble = encoding.GetPreamble();
+        var bodyBytes = encoding.GetBytes(formatted);
+        if (preamble.Length == 0)
         {
-            var trimmedPath = targetPath.Trim();
-            // Always force \n (LF) for WSL UNC paths, and on Windows for any POSIX/WSL path.
-            if (WslPathConverter.IsWslUncPath(trimmedPath) ||
-                (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (trimmedPath.StartsWith('/') || trimmedPath.StartsWith('~'))))
-            {
-                return "\n";
-            }
-
-            // For NightCodeForge workspace mirror paths, force \n for POSIX paths and default to \n when unconfigured.
-            var norm = trimmedPath.Replace('/', '\\');
-            bool isWorkspaceMirror =
-                norm.Contains(@"\.nightcodeforge\", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains(@"\wks\", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains(@"\wt\", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains(@"\clone\", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains("task-", StringComparison.OrdinalIgnoreCase);
-            if (isWorkspaceMirror && (trimmedPath.StartsWith('/') || trimmedPath.StartsWith('~') || !setting.HasValue))
-            {
-                return "\n";
-            }
+            return bodyBytes;
         }
 
+        var result = new byte[preamble.Length + bodyBytes.Length];
+        Buffer.BlockCopy(preamble, 0, result, 0, preamble.Length);
+        Buffer.BlockCopy(bodyBytes, 0, result, preamble.Length, bodyBytes.Length);
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes UTF-8 bytes and reports whether a leading UTF-8 BOM (<c>EF BB BF</c>) was present.
+    /// </summary>
+    public static (string Text, bool HasUtf8Bom) DecodeUtf8AndDetectBom(byte[] rawBytes)
+    {
+        ArgumentNullException.ThrowIfNull(rawBytes);
+
+        bool hasUtf8Bom = rawBytes.Length >= 3 &&
+                          rawBytes[0] == 0xEF &&
+                          rawBytes[1] == 0xBB &&
+                          rawBytes[2] == 0xBF;
+        int offset = hasUtf8Bom ? 3 : 0;
+        var text = Encoding.UTF8.GetString(rawBytes, offset, rawBytes.Length - offset);
+        return (text, hasUtf8Bom);
+    }
+
+    public static string ResolveTargetEol(EndOfLine? setting, string? sample, string? targetPath = null)
+    {
         if (setting.HasValue)
         {
             return setting.Value switch
@@ -126,7 +161,16 @@ public partial class EditorConfigFileApplier : IEditorConfigFileApplier
             };
         }
 
-        // Auto-detect dominant EOL
+        if (!string.IsNullOrWhiteSpace(targetPath))
+        {
+            var ext = Path.GetExtension(targetPath.Trim());
+            if (CrLfRequiredExtensions.Any(required => string.Equals(ext, required, StringComparison.OrdinalIgnoreCase)))
+            {
+                return "\r\n";
+            }
+        }
+
+        // Auto-detect dominant EOL from existing file content
         if (!string.IsNullOrEmpty(sample))
         {
             int crlfCount = 0;
@@ -149,6 +193,228 @@ public partial class EditorConfigFileApplier : IEditorConfigFileApplier
         }
 
         return "\n";
+    }
+
+    private static bool ShouldTrackCSharpMultilineLiterals(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return true;
+        }
+
+        var ext = Path.GetExtension(targetPath.Trim());
+        return CSharpLiteralTrackingExtensions.Any(e => string.Equals(ext, e, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void AdvanceCSharpMultilineState(
+        string line,
+        ref bool inBlockComment,
+        ref bool inVerbatimString,
+        ref bool inInterpolatedVerbatimString,
+        ref int verbatimInterpolationDepth,
+        ref int rawStringQuoteCount)
+    {
+        int i = 0;
+        while (i < line.Length)
+        {
+            if (inBlockComment)
+            {
+                if (line[i] == '*' && i + 1 < line.Length && line[i + 1] == '/')
+                {
+                    inBlockComment = false;
+                    i += 2;
+                }
+                else
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (rawStringQuoteCount > 0)
+            {
+                if (line[i] == '"')
+                {
+                    int run = 0;
+                    while (i + run < line.Length && line[i + run] == '"')
+                    {
+                        run++;
+                    }
+
+                    if (run >= rawStringQuoteCount)
+                    {
+                        rawStringQuoteCount = 0;
+                    }
+
+                    i += run;
+                }
+                else
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                if (inInterpolatedVerbatimString && verbatimInterpolationDepth > 0)
+                {
+                    if (line[i] == '/' && i + 1 < line.Length)
+                    {
+                        if (line[i + 1] == '/')
+                        {
+                            break;
+                        }
+
+                        if (line[i + 1] == '*')
+                        {
+                            inBlockComment = true;
+                            i += 2;
+                            continue;
+                        }
+                    }
+
+                    if (line[i] is '\'' or '"')
+                    {
+                        i = SkipQuotedLiteral(line, i, line[i]);
+                        continue;
+                    }
+
+                    if (line[i] == '{')
+                    {
+                        verbatimInterpolationDepth++;
+                    }
+                    else if (line[i] == '}')
+                    {
+                        verbatimInterpolationDepth--;
+                    }
+
+                    i++;
+                    continue;
+                }
+
+                if (inInterpolatedVerbatimString && line[i] == '{')
+                {
+                    if (i + 1 < line.Length && line[i + 1] == '{')
+                    {
+                        i += 2;
+                    }
+                    else
+                    {
+                        verbatimInterpolationDepth++;
+                        i++;
+                    }
+
+                    continue;
+                }
+
+                if (line[i] == '"')
+                {
+                    if (i + 1 < line.Length && line[i + 1] == '"')
+                    {
+                        i += 2;
+                    }
+                    else
+                    {
+                        inVerbatimString = false;
+                        inInterpolatedVerbatimString = false;
+                        verbatimInterpolationDepth = 0;
+                        i++;
+                    }
+                }
+                else
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (line[i] == '/' && i + 1 < line.Length)
+            {
+                if (line[i + 1] == '/')
+                {
+                    break;
+                }
+
+                if (line[i + 1] == '*')
+                {
+                    inBlockComment = true;
+                    i += 2;
+                    continue;
+                }
+            }
+
+            if (line[i] == '\'')
+            {
+                i = SkipQuotedLiteral(line, i, '\'');
+                continue;
+            }
+
+            if ((line[i] == '@' && i + 1 < line.Length && line[i + 1] == '"') ||
+                (line[i] == '$' && i + 2 < line.Length && line[i + 1] == '@' && line[i + 2] == '"') ||
+                (line[i] == '@' && i + 2 < line.Length && line[i + 1] == '$' && line[i + 2] == '"'))
+            {
+                bool isInterpolated = !(line[i] == '@' && line[i + 1] == '"');
+                int quotePos = isInterpolated ? i + 2 : i + 1;
+                inVerbatimString = true;
+                inInterpolatedVerbatimString = isInterpolated;
+                verbatimInterpolationDepth = 0;
+                i = quotePos + 1;
+                continue;
+            }
+
+            if (line[i] == '"')
+            {
+                int run = 0;
+                while (i + run < line.Length && line[i + run] == '"')
+                {
+                    run++;
+                }
+
+                if (run >= 3)
+                {
+                    rawStringQuoteCount = run;
+                    i += run;
+                    continue;
+                }
+
+                if (run == 2)
+                {
+                    i += 2;
+                    continue;
+                }
+
+                i = SkipQuotedLiteral(line, i, '"');
+                continue;
+            }
+
+            i++;
+        }
+    }
+
+    private static int SkipQuotedLiteral(string line, int startIndex, char quoteChar)
+    {
+        int i = startIndex + 1;
+        while (i < line.Length)
+        {
+            if (line[i] == '\\')
+            {
+                i += 2;
+                continue;
+            }
+
+            if (line[i] == quoteChar)
+            {
+                return i + 1;
+            }
+
+            i++;
+        }
+
+        return i;
     }
 
     private static string ConvertSpacesToTabs(string line, int indentSize)

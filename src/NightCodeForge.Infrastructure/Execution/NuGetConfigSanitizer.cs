@@ -27,6 +27,7 @@ public static partial class NuGetConfigSanitizer
     private const string ConfigElementName = "config";
     private const string PackageSourceMappingElementName = "packageSourceMapping";
     private const string PackageSourceCredentialsElementName = "packageSourceCredentials";
+    private const string DisabledPackageSourcesElementName = "disabledPackageSources";
     private const string PackageSourceElementName = "packageSource";
     private const string AddElementName = "add";
     private const string ClearElementName = "clear";
@@ -36,6 +37,10 @@ public static partial class NuGetConfigSanitizer
     private const string ClearTextPasswordKeyName = "ClearTextPassword";
     private const string DefaultXmlVersion = "1.0";
     private const string Utf8EncodingName = "utf-8";
+    private const string ConfigurationElementName = "configuration";
+    private const string DefaultNuGetOrgSourceUrl = "https://api.nuget.org/v3/index.json";
+    private const string OfflineLocalCacheSourceKey = "ncf-local-cache";
+    private const string OfflineLocalFallbackSourceKey = "ncf-local-fallback";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly Lock SanitizedFileWriteLock = new();
@@ -168,6 +173,164 @@ public static partial class NuGetConfigSanitizer
                 "Failed to sanitize Windows NuGet.Config from '{SourcePath}' to '{DestinationPath}'",
                 sourceWindowsConfigPath,
                 destinationPath);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="xmlContent"/> represents a default
+    /// auto-generated NuGet.Config containing only <c>https://api.nuget.org/v3/index.json</c>
+    /// with no custom feeds, credentials, mappings, disabled sources, fallback folders, or config entries.
+    /// </summary>
+    public static bool IsDefaultNuGetOrgOnlyConfig(string? xmlContent)
+    {
+        if (string.IsNullOrWhiteSpace(xmlContent))
+        {
+            return false;
+        }
+
+        try
+        {
+            var doc = XDocument.Parse(xmlContent);
+            var root = doc.Root;
+            if (root == null)
+            {
+                return false;
+            }
+
+            if (FindChildElements(root, PackageSourceCredentialsElementName).Any(e => e.Elements().Any()) ||
+                FindChildElements(root, PackageSourceMappingElementName).Any(e => e.Elements().Any()) ||
+                FindChildElements(root, DisabledPackageSourcesElementName).Any(e => e.Elements().Any()) ||
+                FindChildElements(root, FallbackPackageFoldersElementName).Any(e => e.Elements().Any()) ||
+                FindChildElements(root, ConfigElementName).Any(e => e.Elements().Any()))
+            {
+                return false;
+            }
+
+            var adds = FindChildElements(root, PackageSourcesElementName)
+                .SelectMany(s => FindChildElements(s, AddElementName))
+                .ToList();
+
+            if (adds.Count != 1)
+            {
+                return false;
+            }
+
+            var sourceValue = GetAttributeValueCaseInsensitive(adds[0], ValueAttributeName)?.Trim();
+            return string.Equals(sourceValue, DefaultNuGetOrgSourceUrl, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="xmlContent"/> contains sanitized HTTP(S) feeds
+    /// beyond the default <c>nuget.org</c> source, or credentials/mappings/disabled sources worth importing.
+    /// </summary>
+    public static bool HasCustomHttpSourcesOrCredentials(string? xmlContent, ILogger? logger = null)
+    {
+        if (string.IsNullOrWhiteSpace(xmlContent))
+        {
+            return false;
+        }
+
+        try
+        {
+            var sanitized = SanitizeXml(xmlContent, logger);
+            var doc = XDocument.Parse(sanitized.SanitizedXml);
+            var root = doc.Root;
+            if (root == null)
+            {
+                return false;
+            }
+
+            if (FindChildElements(root, PackageSourceCredentialsElementName).Any(e => e.Elements().Any()) ||
+                FindChildElements(root, PackageSourceMappingElementName).Any(e => e.Elements().Any()) ||
+                FindChildElements(root, DisabledPackageSourcesElementName).Any(e => e.Elements().Any()))
+            {
+                return true;
+            }
+
+            return FindChildElements(root, PackageSourcesElementName)
+                .SelectMany(s => FindChildElements(s, AddElementName))
+                .Select(a => GetAttributeValueCaseInsensitive(a, ValueAttributeName)?.Trim())
+                .Any(val => IsHttpOrHttpsUri(val) && !string.Equals(val, DefaultNuGetOrgSourceUrl, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Builds an offline-only <c>NuGet.Config</c> pointing exclusively to container cache directories.
+    /// </summary>
+    public static string BuildOfflineConfigXml(bool includeFallbackPackages)
+    {
+        var packageSources = new XElement(
+            PackageSourcesElementName,
+            new XElement(ClearElementName),
+            new XElement(
+                AddElementName,
+                new XAttribute(KeyAttributeName, OfflineLocalCacheSourceKey),
+                new XAttribute(ValueAttributeName, ContainerExecutorOptions.ContainerNuGetCachePath)));
+
+        if (includeFallbackPackages)
+        {
+            packageSources.Add(new XElement(
+                AddElementName,
+                new XAttribute(KeyAttributeName, OfflineLocalFallbackSourceKey),
+                new XAttribute(ValueAttributeName, ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath)));
+        }
+
+        var doc = new XDocument(
+            new XDeclaration(DefaultXmlVersion, Utf8EncodingName, null),
+            new XElement(ConfigurationElementName, packageSources));
+
+        return ($"{doc.Declaration}\n{doc}\n").Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Writes an offline-only <c>NuGet.Config</c> file to <paramref name="destinationPath"/> when content changed.
+    /// </summary>
+    public static bool TryGenerateOfflineConfigFile(
+        string destinationPath,
+        bool includeFallbackPackages,
+        ILogger logger)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        try
+        {
+            var offlineXml = BuildOfflineConfigXml(includeFallbackPackages);
+            var parentDir = Path.GetDirectoryName(destinationPath);
+            lock (SanitizedFileWriteLock)
+            {
+                if (!string.IsNullOrWhiteSpace(parentDir))
+                {
+                    Directory.CreateDirectory(parentDir);
+                }
+
+                if (File.Exists(destinationPath))
+                {
+                    var existing = File.ReadAllText(destinationPath, Encoding.UTF8);
+                    if (string.Equals(existing, offlineXml, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+
+                File.WriteAllText(destinationPath, offlineXml, Utf8NoBom);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            logger.LogWarning(ex, "Failed to generate offline NuGet.Config at '{DestinationPath}'", destinationPath);
             return false;
         }
     }

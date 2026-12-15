@@ -114,7 +114,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
         Assert.DoesNotContain('\n', winBareScript);
         Assert.StartsWith("powershell.exe -NoProfile -NonInteractive -Command \"", winBareScript, StringComparison.Ordinal);
         Assert.EndsWith("; exit 0\"", winBareScript, StringComparison.Ordinal);
-        Assert.Contains("-not $item.PSIsContainer", winBareScript, StringComparison.Ordinal);
+        Assert.Contains($"{EnvironmentDoctorProbe.MountsSkippedKey}=BareHost", winBareScript, StringComparison.Ordinal);
 
         // Synthetic Windows BareHost output parses cleanly through ParseOutput using exact section markers
         var syntheticWinOutput = $"""
@@ -144,6 +144,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
             LANG=unset
             LC_ALL=unset
             ICU_LIB={EnvironmentDoctorProbe.WindowsNativeIcuToken}
+            10.0.100 [C:\Program Files\dotnet\sdk]
             """.Replace("\r\n", "\n");
 
         var checks = EnvironmentDoctorProbe.ParseOutput(

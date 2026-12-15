@@ -77,6 +77,7 @@ public class TaskOrchestratorDynamicWorkflowTests
         sp.AddService<IExecutionEnvironment>(fakeEnv);
         sp.AddService<IExecutionEnvironmentProvider>(new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(fakeEnv));
         sp.AddService<ILlmModelPreloadService>(new NightCodeForge.Core.Tests.Fixtures.FakePreloadService());
+        sp.AddService<IWorkspacePathResolver>(new Moq.Mock<IWorkspacePathResolver> { CallBase = true }.Object);
         sp.AddService<NightCodeForge.Core.Execution.IBackgroundTaskRunner>(new NightCodeForge.Core.Execution.BackgroundTaskRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Core.Execution.BackgroundTaskRunner>.Instance));
 
         _registry = new WorkflowStageRegistry();

@@ -22,6 +22,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     private const string WslNuGetConfigPath = "~/.nuget/NuGet/NuGet.Config";
     private const string NuGetDirectoryName = "NuGet";
     private const string NuGetConfigFileName = "NuGet.Config";
+    private const string NuGetOfflineConfigFileName = "NuGet.Offline.Config";
     private const string NuGetPackagesDirectoryName = "packages";
     private const string NightCodeForgeCachePrefix = "ncf-";
     private const int AcpHostProbeTimeoutSeconds = 5;
@@ -233,14 +234,25 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         var sdkMountPaths = sdkDetails?.MountPaths ?? Array.Empty<string>();
         var mountHostDotnetTools = scope.MountHostDotnetTools && (useWsl || !isWindows);
 
+        var nugetFallbackPackagesPath = ResolveNuGetFallbackPackagesPath(scope, useWsl);
+        var nugetConfigPath = await ResolveNuGetConfigPathAsync(
+            scope,
+            useWsl,
+            targetDistro,
+            nugetFallbackPackagesPath,
+            cancellationToken);
+
         if (mountHostDotnetTools)
         {
-            var rawPath = !string.IsNullOrWhiteSpace(scope.Ext4MirrorPath)
-                ? scope.Ext4MirrorPath
-                : scope.RepositoryPath;
-            var detectedStack = !string.IsNullOrWhiteSpace(rawPath)
-                ? CodeStackPresets.Detect(rawPath)?.Name ?? CodeStack.DotNet
-                : CodeStack.DotNet;
+            var candidateMirrorHost = !string.IsNullOrWhiteSpace(scope.Ext4MirrorPath)
+                ? ResolveHostAccessiblePath(scope.Ext4MirrorPath, effectiveDistro)
+                : null;
+            var candidateRepoHost = !string.IsNullOrWhiteSpace(scope.RepositoryPath)
+                ? ResolveHostAccessiblePath(scope.RepositoryPath, effectiveDistro)
+                : null;
+            var detectedPreset = (!string.IsNullOrWhiteSpace(candidateMirrorHost) ? CodeStackPresets.Detect(candidateMirrorHost) : null)
+                ?? (!string.IsNullOrWhiteSpace(candidateRepoHost) ? CodeStackPresets.Detect(candidateRepoHost) : null);
+            var detectedStack = detectedPreset?.Name ?? CodeStack.DotNet;
 
             await EnsureCompanionToolsOnceAsync(detectedStack, useWsl, targetDistro, cancellationToken);
         }
@@ -328,8 +340,6 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var attachmentsPath = ResolveContainerAttachmentsPath(scope, useWsl, effectiveDistro);
-        var nugetConfigPath = await ResolveNuGetConfigPathAsync(scope, useWsl, targetDistro, cancellationToken);
-        var nugetFallbackPackagesPath = ResolveNuGetFallbackPackagesPath(scope, useWsl);
 
         var options = new ContainerExecutorOptions
         {
@@ -632,6 +642,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         SandboxScopeDescriptor scope,
         bool useWsl,
         string? targetDistro,
+        string? nugetFallbackPackagesPath,
         CancellationToken cancellationToken)
     {
         if (scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly ||
@@ -639,6 +650,21 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         {
             return null;
         }
+
+        if (scope.DisableNetwork || _securityOptions.AirGappedMode)
+        {
+            var sanitizedDir = ResolveSanitizedNuGetConfigDirectory();
+            var offlineConfigPath = Path.Combine(sanitizedDir, NuGetOfflineConfigFileName);
+            var includeFallback = !string.IsNullOrWhiteSpace(nugetFallbackPackagesPath);
+            return NuGetConfigSanitizer.TryGenerateOfflineConfigFile(offlineConfigPath, includeFallback, _containerLogger)
+                ? offlineConfigPath
+                : null;
+        }
+
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var windowsConfigPath = isWindows ? ResolveWindowsNuGetConfigPath() : null;
+        var hasWindowsConfig = !string.IsNullOrWhiteSpace(windowsConfigPath) && File.Exists(windowsConfigPath);
+        string? wslFallbackConfigPath = null;
 
         if (useWsl)
         {
@@ -648,47 +674,60 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 cancellationToken);
             if (hasWslNuGetConfig)
             {
-                if (!string.IsNullOrWhiteSpace(resolvedWslPath) &&
+                var effectiveWslConfigPath = !string.IsNullOrWhiteSpace(resolvedWslPath) &&
                     resolvedWslPath.StartsWith('/') &&
                     !resolvedWslPath.Contains('\r') &&
-                    !resolvedWslPath.Contains('\n'))
+                    !resolvedWslPath.Contains('\n')
+                    ? resolvedWslPath
+                    : WslNuGetConfigPath;
+                wslFallbackConfigPath = effectiveWslConfigPath;
+
+                bool shouldImportWindowsFeeds = false;
+                if (hasWindowsConfig)
                 {
-                    return resolvedWslPath;
+                    var wslXml = await TryReadWslNuGetConfigXmlAsync(effectiveWslConfigPath, targetDistro, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(wslXml) && NuGetConfigSanitizer.IsDefaultNuGetOrgOnlyConfig(wslXml))
+                    {
+                        try
+                        {
+                            var winXml = await File.ReadAllTextAsync(windowsConfigPath!, cancellationToken);
+                            shouldImportWindowsFeeds = NuGetConfigSanitizer.HasCustomHttpSourcesOrCredentials(winXml, _containerLogger);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            _containerLogger.LogWarning(
+                                ex,
+                                "Failed to read Windows NuGet.Config at '{WindowsConfigPath}'; retaining WSL NuGet.Config '{WslConfigPath}'.",
+                                windowsConfigPath,
+                                effectiveWslConfigPath);
+                        }
+                    }
                 }
 
-                return WslNuGetConfigPath;
+                if (!shouldImportWindowsFeeds)
+                {
+                    return effectiveWslConfigPath;
+                }
             }
         }
 
-        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         if (isWindows)
         {
-            var appDataDir = WindowsAppDataDirectoryOverride ??
-                             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if (!string.IsNullOrWhiteSpace(appDataDir))
+            if (hasWindowsConfig)
             {
-                var windowsConfigPath = Path.Combine(appDataDir, NuGetDirectoryName, NuGetConfigFileName);
-                if (File.Exists(windowsConfigPath))
-                {
-                    var userProfileDir = WindowsUserProfileDirectoryOverride ??
-                                         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                    var sanitizedDir = SanitizedNuGetConfigDirectoryOverride ??
-                                       (!string.IsNullOrWhiteSpace(userProfileDir)
-                                           ? Path.Combine(userProfileDir, ".nightcodeforge", "nuget")
-                                           : Path.Combine(Path.GetTempPath(), "nightcodeforge-nuget"));
-                    var sanitizedConfigPath = Path.Combine(sanitizedDir, NuGetConfigFileName);
+                var sanitizedDir = ResolveSanitizedNuGetConfigDirectory();
+                var sanitizedConfigPath = Path.Combine(sanitizedDir, NuGetConfigFileName);
 
-                    if (NuGetConfigSanitizer.TryGenerateSanitizedConfigFile(
-                            windowsConfigPath,
-                            sanitizedConfigPath,
-                            _containerLogger))
-                    {
-                        return sanitizedConfigPath;
-                    }
+                if (NuGetConfigSanitizer.TryGenerateSanitizedConfigFile(
+                        windowsConfigPath!,
+                        sanitizedConfigPath,
+                        _containerLogger))
+                {
+                    return sanitizedConfigPath;
                 }
             }
 
-            return null;
+            return wslFallbackConfigPath;
         }
 
         if (!useWsl)
@@ -706,6 +745,49 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         return null;
+    }
+
+    private string? ResolveWindowsNuGetConfigPath()
+    {
+        var appDataDir = WindowsAppDataDirectoryOverride ??
+                         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        return !string.IsNullOrWhiteSpace(appDataDir)
+            ? Path.Combine(appDataDir, NuGetDirectoryName, NuGetConfigFileName)
+            : null;
+    }
+
+    private string ResolveSanitizedNuGetConfigDirectory()
+    {
+        var userProfileDir = WindowsUserProfileDirectoryOverride ??
+                             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return SanitizedNuGetConfigDirectoryOverride ??
+               (!string.IsNullOrWhiteSpace(userProfileDir)
+                   ? Path.Combine(userProfileDir, ".nightcodeforge", "nuget")
+                   : Path.Combine(Path.GetTempPath(), "nightcodeforge-nuget"));
+    }
+
+    private async Task<string?> TryReadWslNuGetConfigXmlAsync(
+        string wslConfigPath,
+        string? targetDistro,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var hostPath = ResolveHostAccessiblePath(wslConfigPath, targetDistro);
+            if (!string.IsNullOrWhiteSpace(hostPath) &&
+                !string.Equals(hostPath, wslConfigPath, StringComparison.Ordinal) &&
+                File.Exists(hostPath))
+            {
+                return await File.ReadAllTextAsync(hostPath, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            _containerLogger.LogDebug(ex, "Direct host read of WSL NuGet.Config '{Path}' failed; falling back to WSL probe.", wslConfigPath);
+        }
+
+        var (ok, content) = await ProbeWslFilePathAsync(targetDistro, $"cat {WslNuGetConfigPath}", cancellationToken);
+        return ok ? content : null;
     }
 
     private string? ResolveNuGetFallbackPackagesPath(SandboxScopeDescriptor scope, bool useWsl)

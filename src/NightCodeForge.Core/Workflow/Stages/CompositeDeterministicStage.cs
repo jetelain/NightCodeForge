@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow.Configuration;
@@ -25,6 +26,7 @@ public class CompositeDeterministicStage : IWorkflowStage
 
     private readonly IServiceProvider _serviceProvider;
     private readonly IWorkflowStageRegistry _registry;
+    private readonly IWorkspacePathResolver _pathResolver;
     private readonly IAgentActivityStreamer _streamer;
     private readonly ITaskRepository _taskRepository;
     private readonly ILogger<CompositeDeterministicStage> _logger;
@@ -32,13 +34,15 @@ public class CompositeDeterministicStage : IWorkflowStage
     public CompositeDeterministicStage(
         StageDefinition definition,
         IServiceProvider serviceProvider,
-        IWorkflowStageRegistry registry)
+        IWorkflowStageRegistry registry,
+        IWorkspacePathResolver pathResolver)
     {
         ArgumentNullException.ThrowIfNull(definition);
         StageId = definition.StageId;
         DisplayName = definition.DisplayName;
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _streamer = serviceProvider.GetRequiredService<IAgentActivityStreamer>();
         _taskRepository = serviceProvider.GetRequiredService<ITaskRepository>();
         _logger = serviceProvider.GetRequiredService<ILogger<CompositeDeterministicStage>>();
@@ -53,13 +57,15 @@ public class CompositeDeterministicStage : IWorkflowStage
         string displayName,
         DeterministicStageConfig config,
         IServiceProvider serviceProvider,
-        IWorkflowStageRegistry registry)
+        IWorkflowStageRegistry registry,
+        IWorkspacePathResolver pathResolver)
     {
         StageId = stageId;
         DisplayName = displayName;
         Config = config ?? throw new ArgumentNullException(nameof(config));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _streamer = serviceProvider.GetRequiredService<IAgentActivityStreamer>();
         _taskRepository = serviceProvider.GetRequiredService<ITaskRepository>();
         _logger = serviceProvider.GetRequiredService<ILogger<CompositeDeterministicStage>>();
@@ -253,19 +259,30 @@ public class CompositeDeterministicStage : IWorkflowStage
         return StageExecutionResult.Success();
     }
 
-    private static string ResolveInitialCommand(IWorkflowStage subStage, string key, PipelineContext context)
+    private string ResolveInitialCommand(IWorkflowStage subStage, string key, PipelineContext context)
     {
-        var repoPath = context.Workspace?.RepositoryPath;
+        var workspace = context.Workspace;
         var bag = context.DataBag;
-        var config = !string.IsNullOrWhiteSpace(repoPath) ? CodeStackPresets.ResolveConfig(repoPath, bag) : null;
+        string? configRoot = null;
+        if (workspace != null)
+        {
+            var workDir = DeterministicStagePathHelper.ResolveExecutionWorkDir(context);
+            var hostWorkDir = DeterministicStagePathHelper.ResolveHostPath(workDir, workspace, _pathResolver);
+            var hostRepoPath = DeterministicStagePathHelper.ResolveHostPath(workspace.RepositoryPath, workspace, _pathResolver);
+            configRoot = DeterministicStagePathHelper.ResolveConfigRoot(hostWorkDir, hostRepoPath);
+        }
+
+        var config = !string.IsNullOrWhiteSpace(configRoot)
+            ? CodeStackPresets.ResolveConfig(configRoot, bag, _logger)
+            : CodeStackPresets.ResolveConfig(null, bag, _logger);
 
         return key.Trim().ToLowerInvariant() switch
         {
-            DeterministicStageConstants.BuildSubStage => config?.BuildCommand ?? DeterministicStageConstants.DefaultBuildCommand,
-            DeterministicStageConstants.TestSubStage => config?.TestCommand ?? DeterministicStageConstants.DefaultTestCommand,
-            DeterministicStageConstants.TestWithCoverageSubStage => bag.Get<string>(PipelineDataBagKeys.CoverageCommand) ?? config?.CoverageCommand ?? WorkflowDefaults.DefaultCoverageTestCommand,
-            DeterministicStageConstants.FormatSubStage => config?.FormatCommand ?? DeterministicStageConstants.DefaultFormatCommand,
-            DeterministicStageConstants.SastSubStage => config?.SastCommand ?? DeterministicStageConstants.DefaultSastCommand,
+            DeterministicStageConstants.BuildSubStage => config.BuildCommand ?? DeterministicStageConstants.DefaultBuildCommand,
+            DeterministicStageConstants.TestSubStage => config.TestCommand ?? DeterministicStageConstants.DefaultTestCommand,
+            DeterministicStageConstants.TestWithCoverageSubStage => bag.Get<string>(PipelineDataBagKeys.CoverageCommand) ?? config.CoverageCommand ?? WorkflowDefaults.DefaultCoverageTestCommand,
+            DeterministicStageConstants.FormatSubStage => config.FormatCommand ?? DeterministicStageConstants.DefaultFormatCommand,
+            DeterministicStageConstants.SastSubStage => config.SastCommand ?? DeterministicStageConstants.DefaultSastCommand,
             DeterministicStageConstants.SecurityGuardrailSubStage => DeterministicStageConstants.DefaultSecurityGuardrailCommand,
             _ => bag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? subStage.DisplayName
         };
