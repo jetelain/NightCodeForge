@@ -137,7 +137,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         SetupInspect("{{.HostConfig.NetworkMode}}",
             new ProcessExecutionResult(0, networkMode + "\n", string.Empty));
         SetupInspect("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}",
-            new ProcessExecutionResult(0, string.Empty, string.Empty));
+            new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
         SetupInspect("{{range .Config.Env}}{{.}}\n{{end}}",
             new ProcessExecutionResult(0, envOut, string.Empty));
 
@@ -667,7 +667,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         };
 
         var customMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(customOptions);
-        var customConfigMount = Assert.Single(customMounts, m => m.ContainerPath == "/tmp/.nuget/NuGet/NuGet.Config");
+        var customConfigMount = Assert.Single(customMounts, m => m.ContainerPath == "/tmp/ncf-home/.nuget/NuGet/NuGet.Config");
         Assert.Equal("/home/wsluser/.nuget/NuGet/NuGet.Config", customConfigMount.HostPath);
         Assert.True(customConfigMount.IsReadOnly);
 

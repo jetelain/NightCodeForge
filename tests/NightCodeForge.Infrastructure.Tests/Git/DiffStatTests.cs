@@ -160,15 +160,20 @@ public class DiffStatTests : IDisposable
                 return Task.FromResult(new GitCommandResult(0, " 1 file changed, 1 insertion(+)", "", TimeSpan.FromMilliseconds(50)));
             });
 
-        var wslMeta = new Mock<IWslMetadataService>().Object;
-        var pathResolver = new WorkspacePathResolver(wslMeta, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var wslMetaMock = new Mock<IWslMetadataService>();
+        wslMetaMock.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
+        wslMetaMock.Setup(w => w.GetDefaultUserName()).Returns("runner");
+        var mockProcessRunner = new Mock<IProcessRunner>();
+        mockProcessRunner.Setup(p => p.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("test"))))
+            .Returns(new ProcessExecutionResult(0, "", ""));
+        var pathResolver = new WorkspacePathResolver(wslMetaMock.Object, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()));
         var manager = new GitWorkspaceManager(
             mockRunner.Object,
             pathResolver,
-            wslMeta,
+            wslMetaMock.Object,
             new Mock<IGitMirrorSyncService>().Object,
             new Mock<IWorkspaceLockProvider>().Object,
-            new Mock<IProcessRunner>().Object,
+            mockProcessRunner.Object,
             NullLogger<GitWorkspaceManager>.Instance);
 
         var containerWorkspace = new Workspace
@@ -202,15 +207,20 @@ public class DiffStatTests : IDisposable
                 return Task.FromResult(new GitCommandResult(0, "diff --git a/test.cs b/test.cs", "", TimeSpan.FromMilliseconds(50)));
             });
 
-        var wslMeta = new Mock<IWslMetadataService>().Object;
-        var pathResolver = new WorkspacePathResolver(wslMeta, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var wslMetaMock = new Mock<IWslMetadataService>();
+        wslMetaMock.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
+        wslMetaMock.Setup(w => w.GetDefaultUserName()).Returns("runner");
+        var mockProcessRunner = new Mock<IProcessRunner>();
+        mockProcessRunner.Setup(p => p.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("test"))))
+            .Returns(new ProcessExecutionResult(0, "", ""));
+        var pathResolver = new WorkspacePathResolver(wslMetaMock.Object, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()));
         var manager = new GitWorkspaceManager(
             mockRunner.Object,
             pathResolver,
-            wslMeta,
+            wslMetaMock.Object,
             new Mock<IGitMirrorSyncService>().Object,
             new Mock<IWorkspaceLockProvider>().Object,
-            new Mock<IProcessRunner>().Object,
+            mockProcessRunner.Object,
             NullLogger<GitWorkspaceManager>.Instance);
 
         string? tempLinuxMirrorRoot = null;
@@ -415,15 +425,20 @@ public class DiffStatTests : IDisposable
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new DirectoryNotFoundException("Working directory '/home/runner/.nightcodeforge/wks/920/task-42' does not exist."));
 
-        var wslMeta = new Mock<IWslMetadataService>().Object;
-        var pathResolver = new WorkspacePathResolver(wslMeta, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var wslMetaMock = new Mock<IWslMetadataService>();
+        wslMetaMock.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
+        wslMetaMock.Setup(w => w.GetDefaultUserName()).Returns("runner");
+        var mockProcessRunner = new Mock<IProcessRunner>();
+        mockProcessRunner.Setup(p => p.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("test"))))
+            .Returns(new ProcessExecutionResult(0, "", ""));
+        var pathResolver = new WorkspacePathResolver(wslMetaMock.Object, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()));
         var manager = new GitWorkspaceManager(
             mockRunner.Object,
             pathResolver,
-            wslMeta,
+            wslMetaMock.Object,
             new Mock<IGitMirrorSyncService>().Object,
             new Mock<IWorkspaceLockProvider>().Object,
-            new Mock<IProcessRunner>().Object,
+            mockProcessRunner.Object,
             NullLogger<GitWorkspaceManager>.Instance);
 
         string? tempLinuxMirrorRoot = null;
@@ -614,6 +629,8 @@ public class DiffStatTests : IDisposable
             .ReturnsAsync(new GitCommandResult(0, "diff --git a/file.cs b/file.cs", "", TimeSpan.FromMilliseconds(10)));
 
         var mockProcessRunner = new Mock<IProcessRunner>();
+        mockProcessRunner.Setup(p => p.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("test"))))
+            .Returns(new ProcessExecutionResult(0, "", ""));
         ProcessStartSpec? capturedSpec = null;
         mockProcessRunner.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
             .Callback<ProcessStartSpec, CancellationToken>((spec, ct) => capturedSpec = spec)

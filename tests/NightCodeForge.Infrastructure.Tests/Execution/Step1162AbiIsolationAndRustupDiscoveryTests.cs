@@ -72,18 +72,20 @@ public sealed class Step1162AbiIsolationAndRustupDiscoveryTests
     [InlineData(null)]
     [InlineData(ContainerExecutorOptions.DefaultAgentBaseImage)]
     [InlineData(ContainerExecutorOptions.AlternateAgentBaseImage)]
-    public void BuildVolumeMounts_ManagedBaseImages_PreserveHostMultiarchSharedLibMounts(string? managedImage)
+    public void BuildVolumeMounts_ManagedBaseImages_AlsoExcludeHostMultiarchSharedLibMounts(string? managedImage)
     {
         var options = new ContainerExecutorOptions
         {
             ContainerImage = managedImage,
             HostWorkspacePath = "/home/user/wks/1",
             MountHostSdks = true,
-            SdkMountPaths = ["/usr/share/dotnet", "/usr/lib/x86_64-linux-gnu", "/etc/ssl/certs"]
+            SdkMountPaths = ["/usr/share/dotnet", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/etc/ssl/certs"]
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
-        Assert.Contains(mounts, m => m.ContainerPath == "/usr/lib/x86_64-linux-gnu" && m.IsReadOnly);
+        Assert.DoesNotContain(mounts, m => ContainerMountAndDriftBuilder.IsHostMultiarchSharedLibraryPath(m.ContainerPath));
+        Assert.Contains(mounts, m => m.ContainerPath == "/usr/share/dotnet" && m.IsReadOnly);
+        Assert.Contains(mounts, m => m.ContainerPath == "/etc/ssl/certs" && m.IsReadOnly);
     }
 
     [Fact]

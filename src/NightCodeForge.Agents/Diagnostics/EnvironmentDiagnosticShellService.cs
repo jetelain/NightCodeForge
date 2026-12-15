@@ -276,7 +276,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         var env = await _environmentProvider.GetEnvironmentAsync(scope, cancellationToken);
         var expectedMounts = ResolveConfiguredMounts(scope, env);
 
-        var script = EnvironmentDoctorProbe.BuildScript(scope, expectedMounts);
+        var script = EnvironmentDoctorProbe.BuildScript(scope, expectedMounts, env.Tier);
         var probeTarget = target with
         {
             Pipeline = DiagnosticExecutionPipeline.RawExecutionEnvironment,
@@ -284,7 +284,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         };
 
         var result = await ExecuteCommandAsync(probeTarget, script, cancellationToken);
-        return EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, scope);
+        return EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, scope, env.Tier);
     }
 
     public async Task RecreateEnvironmentContainerAsync(
@@ -337,18 +337,26 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         var hostNcfLogsPath = Path.Combine(AppContext.BaseDirectory, NightwatchLogsDirectoryName);
         var wslNcfLogsPath = WslPathConverter.ToWslPath(hostNcfLogsPath);
 
+        var useWsl = _providerOptions.UseWslForContainers;
+        var wslDistribution = useWsl ? _providerOptions.DefaultWslDistribution : null;
+
         var rawSkillsPath = Path.Combine(userProfile, NightwatchConfigRootDir, NightwatchSkillsRelativeDir);
-        var hostSkillsPath = ResolveHostAccessiblePath(rawSkillsPath);
+        var hostSkillsPath = useWsl ? ResolveHostAccessiblePath(rawSkillsPath) : rawSkillsPath;
         var wslSkillsPath = WslPathConverter.ToWslPath(rawSkillsPath);
 
-        var resolvedWksHost = _workspacePathResolver.ToHostPath(NightwatchWksVirtualSource);
-        var hostWorkspacesRootPath = !string.IsNullOrWhiteSpace(resolvedWksHost) &&
+        string hostWorkspacesRootPath;
+        if (useWsl)
+        {
+            var resolvedWksHost = _workspacePathResolver.ToHostPath(NightwatchWksVirtualSource);
+            hostWorkspacesRootPath = !string.IsNullOrWhiteSpace(resolvedWksHost) &&
                                      !string.Equals(resolvedWksHost, NightwatchWksVirtualSource, StringComparison.Ordinal)
-            ? resolvedWksHost
-            : Path.Combine(userProfile, NightwatchConfigRootDir, "wks");
-
-        var useWsl = _providerOptions.UseWslForContainers ||
-                     !string.IsNullOrWhiteSpace(_providerOptions.DefaultWslDistribution);
+                ? resolvedWksHost
+                : Path.Combine(userProfile, NightwatchConfigRootDir, "wks");
+        }
+        else
+        {
+            hostWorkspacesRootPath = Path.Combine(userProfile, NightwatchConfigRootDir, "wks");
+        }
 
         return SandboxScopeDescriptor.ForNightwatch(
             hostNcfLogsPath: hostNcfLogsPath,
@@ -359,7 +367,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
             wslWorkspacesRootPath: NightwatchWksVirtualSource,
             executionMode: ExecutionMode.ContainerSandbox,
             securityTier: SandboxSecurityTier.RestrictedReadOnly,
-            wslDistribution: _providerOptions.DefaultWslDistribution,
+            wslDistribution: wslDistribution,
             useWslForContainers: useWsl);
     }
 
@@ -492,9 +500,13 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         }
 
         var isRestricted = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
+        var useWsl = env is WslExecutionEnvironment ||
+                     (env is NightCodeForgeContainerExecutor container && container.Options.UseWsl) ||
+                     (env.Tier != ExecutionTier.BareHost && scope.UseWslForContainers);
+
         return scope.MountTable.Entries
             .Select(e => new EnvironmentMountInfo(
-                HostPath: !string.IsNullOrWhiteSpace(e.WslTargetDirectoryPath) ? e.WslTargetDirectoryPath : e.HostDirectoryPath,
+                HostPath: useWsl && !string.IsNullOrWhiteSpace(e.WslTargetDirectoryPath) ? e.WslTargetDirectoryPath : e.HostDirectoryPath,
                 ContainerPath: e.VirtualMountPath,
                 IsReadOnly: ContainerMountAndDriftBuilder.ResolveEffectiveReadOnly(e, isRestricted)))
             .ToList();

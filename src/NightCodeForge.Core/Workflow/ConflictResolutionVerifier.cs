@@ -44,8 +44,13 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
         ArgumentException.ThrowIfNullOrWhiteSpace(baseBranch);
         ArgumentNullException.ThrowIfNull(conflictedFiles);
 
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
         var worktreePath = _gitWorkspaceManager.GetWorktreePath(workspace, taskId);
-        var hostWorktreePath = _pathResolver.ToHostPath(worktreePath);
+        var hostWorktreePath = wslDistro != null
+            ? _pathResolver.ToHostPath(worktreePath, wslDistro)
+            : _pathResolver.ToHostPath(worktreePath);
         if (string.IsNullOrWhiteSpace(hostWorktreePath))
         {
             hostWorktreePath = worktreePath;
@@ -125,7 +130,7 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
         // Step 2: Selective staging of resolved files (no blind git add -A)
         // Non-textual conflicts (delete/modify conflicts and binary conflicts) must be decided
         // explicitly by the agent (via git rm or git add); the verifier must not auto-stage them.
-        var undecidedNonTextual = await GetUndecidedNonTextualConflictsAsync(worktreePath, hostWorktreePath, cancellationToken);
+        var undecidedNonTextual = await GetUndecidedNonTextualConflictsAsync(worktreePath, hostWorktreePath, wslDistro, cancellationToken);
 
         foreach (var relPath in conflictedFiles)
         {
@@ -137,20 +142,20 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
             var fullPath = Path.Combine(hostWorktreePath, relPath);
             if (File.Exists(fullPath))
             {
-                await _gitCliRunner.ExecuteAsync(worktreePath, ["add", "--", relPath], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(worktreePath, ["add", "--", relPath], wslDistro, cancellationToken);
             }
             else
             {
-                await _gitCliRunner.ExecuteAsync(worktreePath, ["rm", "--ignore-unmatch", "--", relPath], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(worktreePath, ["rm", "--ignore-unmatch", "--", relPath], wslDistro, cancellationToken);
             }
         }
 
         // Stage newly created source files BEFORE executing build command,
         // so build outputs (bin/, obj/) generated during the build are not accidentally staged.
-        await StageNewSourceFilesAsync(worktreePath, cancellationToken);
+        await StageNewSourceFilesAsync(worktreePath, wslDistro, cancellationToken);
 
         // Step 3: Verify git ls-files -u is empty
-        var lsResult = await _gitCliRunner.ExecuteAsync(worktreePath, ["ls-files", "-u"], cancellationToken: cancellationToken);
+        var lsResult = await ExecuteGitAsync(worktreePath, ["ls-files", "-u"], wslDistro, cancellationToken);
         var unmergedOutput = lsResult.StandardOutput.Trim();
         if (!string.IsNullOrWhiteSpace(unmergedOutput))
         {
@@ -246,24 +251,25 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
         }
 
         // Step 5: If MERGE_HEAD is present, create merge commit
-        var isMergeInProgress = await CheckMergeHeadExistsAsync(worktreePath, cancellationToken);
+        var isMergeInProgress = await CheckMergeHeadExistsAsync(worktreePath, wslDistro, cancellationToken);
         if (isMergeInProgress)
         {
             var commitMsg = string.Format(ConflictResolutionConstants.MergeCommitMessageFormat, baseBranch);
             _logger.LogInformation("Creating merge commit for task #{TaskId} with message: '{CommitMsg}'", taskId, commitMsg);
-            await _gitCliRunner.ExecuteAsync(
+            await ExecuteGitAsync(
                 worktreePath,
                 GitCommitIdentityConstants.PrependIdentityConfigArguments("commit", "--no-edit", "-m", commitMsg),
-                cancellationToken: cancellationToken);
+                wslDistro,
+                cancellationToken);
         }
 
         _logger.LogInformation("Conflict resolution verification passed for task #{TaskId}", taskId);
         return new ConflictResolutionVerificationResult(IsSuccess: true);
     }
 
-    private async Task StageNewSourceFilesAsync(string worktreePath, CancellationToken cancellationToken)
+    private async Task StageNewSourceFilesAsync(string worktreePath, string? wslDistribution, CancellationToken cancellationToken)
     {
-        var statusResult = await _gitCliRunner.ExecuteAsync(worktreePath, ["status", "--porcelain", "-z"], cancellationToken: cancellationToken);
+        var statusResult = await ExecuteGitAsync(worktreePath, ["status", "--porcelain", "-z"], wslDistribution, cancellationToken);
         var output = statusResult?.StandardOutput ?? string.Empty;
         var lines = output.Split(new[] { '\0', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -277,7 +283,7 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
                     continue;
                 }
 
-                await _gitCliRunner.ExecuteAsync(worktreePath, ["add", "--", filePath], cancellationToken: cancellationToken);
+                await ExecuteGitAsync(worktreePath, ["add", "--", filePath], wslDistribution, cancellationToken);
             }
         }
     }
@@ -313,9 +319,13 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
         return truncationPrefix + text[^availableLength..];
     }
 
-    private async Task<HashSet<string>> GetUndecidedNonTextualConflictsAsync(string worktreePath, string hostWorktreePath, CancellationToken cancellationToken)
+    private async Task<HashSet<string>> GetUndecidedNonTextualConflictsAsync(
+        string worktreePath,
+        string hostWorktreePath,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
     {
-        var ls = await _gitCliRunner.ExecuteAsync(worktreePath, ["ls-files", "-u"], cancellationToken: cancellationToken);
+        var ls = await ExecuteGitAsync(worktreePath, ["ls-files", "-u"], wslDistribution, cancellationToken);
         var stagesByPath = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var line in (ls.StandardOutput ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -390,16 +400,36 @@ public class ConflictResolutionVerifier : IConflictResolutionVerifier
         return false;
     }
 
-    private async Task<bool> CheckMergeHeadExistsAsync(string worktreePath, CancellationToken cancellationToken)
+    private async Task<bool> CheckMergeHeadExistsAsync(string worktreePath, string? wslDistribution, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await _gitCliRunner.ExecuteAsync(worktreePath, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], cancellationToken: cancellationToken);
+            var result = await ExecuteGitAsync(worktreePath, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], wslDistribution, cancellationToken);
             return result?.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput);
         }
         catch (GitCommandException)
         {
             return false;
         }
+    }
+
+    private Task<GitCommandResult> ExecuteGitAsync(
+        string workingDirectory,
+        IEnumerable<string> argumentsList,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            return _gitCliRunner.ExecuteAsync(
+                workingDirectory,
+                argumentsList,
+                timeoutSeconds: null,
+                environmentVariables: null,
+                wslDistribution.Trim(),
+                cancellationToken);
+        }
+
+        return _gitCliRunner.ExecuteAsync(workingDirectory, argumentsList, cancellationToken: cancellationToken);
     }
 }

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Core.Services;
@@ -664,7 +665,7 @@ public static partial class GitWorktreeMetadataSanitizer
                 return path;
             }
 
-            return CombinePosixTildeBase($"/home/{wslUser}", path);
+            return CombinePosixTildeBase(WslHomePathHelper.GetLinuxHomeDirectory(wslUser), path);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

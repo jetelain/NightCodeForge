@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,8 @@ namespace NightCodeForge.Infrastructure.Handoff;
 public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
 {
     private static readonly string[] SqliteSidecarSuffixes = ["-wal", "-shm", "-journal"];
+
+    internal static bool? IsWindowsOverride { get; set; }
 
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IInstanceOwnershipStore _ownershipStore;
@@ -211,8 +214,14 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
                 ? null
                 : binding.WslDistribution.Trim();
 
-            ws.Ext4MirrorPath = ws.ExecutionMode == ExecutionMode.ContainerSandbox || ws.UseWslForContainers
-                ? pathResolver.GetAgentWorkingClonePath(ws.Id)
+            var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            var needsWorkingClone = ws.ExecutionMode == ExecutionMode.WslDirect ||
+                                    ws.UseWslForContainers ||
+                                    (ws.ExecutionMode == ExecutionMode.ContainerSandbox && !isWindows);
+            ws.Ext4MirrorPath = needsWorkingClone
+                ? (!string.IsNullOrWhiteSpace(ws.WslDistribution)
+                    ? pathResolver.GetAgentWorkingClonePath(ws.Id, ws.WslDistribution)
+                    : pathResolver.GetAgentWorkingClonePath(ws.Id))
                 : null;
         }
 

@@ -289,7 +289,8 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
                 context.Session.Workspace?.Id,
                 context.Session.ForgeTask.Id,
                 context.Session.Workspace?.ExecutionMode,
-                context.SandboxPathResolver);
+                context.SandboxPathResolver,
+                context.Session.Workspace?.WslDistribution);
             return AcpHostRpcResult.Success(new { content });
         }
         catch (Exception ex)
@@ -318,7 +319,8 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
                 context.Session.ForgeTask.Id,
                 context.Session.Workspace?.ExecutionMode,
                 context.SandboxPathResolver,
-                cancellationToken);
+                cancellationToken,
+                context.Session.Workspace?.WslDistribution);
             await NotifyMemoryWriteAsync(context, filePath, resolvedPath, created, memoryScope, contentSha256, cancellationToken);
             return AcpHostRpcResult.Success(new { });
         }
@@ -336,7 +338,8 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         int? taskId,
         ExecutionMode? executionMode,
         ISandboxPathResolver? sandboxPathResolver = null,
-        bool forWrite = false)
+        bool forWrite = false,
+        string? wslDistribution = null)
     {
         if (sandboxPathResolver != null)
         {
@@ -347,7 +350,7 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
 
         if (AgentMemoryPathResolution.IsLocalMemoryPath(filePath, out _))
         {
-            var memoryDir = ResolveLocalMemoryDirectory(workspaceId);
+            var memoryDir = ResolveLocalMemoryDirectory(workspaceId, wslDistribution);
             var memoryFile = AgentMemoryPathResolution.ResolveLocalMemoryFile(filePath, workspaceId ?? 0, memoryDir);
             return memoryFile!;
         }
@@ -367,20 +370,26 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
             throw new UnauthorizedAccessException($"Access denied: Path '{filePath}' resolves outside the allowed workspace sandbox.");
         }
 
-        var resolvedPath = ResolveRawHostFilePath(workspacePath, filePath ?? string.Empty, workspaceId, taskId, executionMode);
-        ValidateWithinWorkspace(resolvedPath, filePath ?? string.Empty, workspacePath, workspaceId, taskId, executionMode);
+        var resolvedPath = ResolveRawHostFilePath(workspacePath, filePath ?? string.Empty, workspaceId, taskId, executionMode, wslDistribution);
+        ValidateWithinWorkspace(resolvedPath, filePath ?? string.Empty, workspacePath, workspaceId, taskId, executionMode, wslDistribution);
         RejectSharedMemorySymlink(workspacePath, filePath ?? string.Empty, resolvedPath);
         return resolvedPath;
     }
 
-    private string ResolveLocalMemoryDirectory(int? workspaceId)
+    private string ResolveLocalMemoryDirectory(int? workspaceId, string? wslDistribution = null)
     {
         if (!workspaceId.HasValue || workspaceId.Value <= 0)
         {
             throw new UnauthorizedAccessException("Access denied: Local memory requires a workspace.");
         }
 
-        return _pathResolver.ToHostPath(_pathResolver.GetWorkspaceMemoryPath(workspaceId.Value));
+        var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var memoryPath = trimmedDistro != null
+            ? _pathResolver.GetWorkspaceMemoryPath(workspaceId.Value, trimmedDistro)
+            : _pathResolver.GetWorkspaceMemoryPath(workspaceId.Value);
+        return trimmedDistro != null
+            ? _pathResolver.ToHostPath(memoryPath, trimmedDistro)
+            : _pathResolver.ToHostPath(memoryPath);
     }
 
     /// <summary>A malicious repository symlink under <c>AGENTS.md</c> or <c>.agents/memory</c> must never exfiltrate host files.</summary>
@@ -406,16 +415,22 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         string filePath,
         int? workspaceId,
         int? taskId,
-        ExecutionMode? executionMode)
+        ExecutionMode? executionMode,
+        string? wslDistribution = null)
     {
         var effectiveTaskId = (taskId.HasValue && taskId.Value > 0) ? taskId.Value : (int?)null;
+        var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
 
         if (workspaceId.HasValue && executionMode != ExecutionMode.BareHost)
         {
-            var rootCrucibleDir = _pathResolver.ResolveCruciblePath(workspaceId.Value, string.Empty, effectiveTaskId);
+            var rootCrucibleDir = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspaceId.Value, string.Empty, effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspaceId.Value, string.Empty, effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(rootCrucibleDir) && Directory.Exists(rootCrucibleDir))
             {
-                var resolvedFromCrucibleRoot = _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId);
+                var resolvedFromCrucibleRoot = trimmedDistro != null
+                    ? _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId, trimmedDistro)
+                    : _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId);
                 if (!string.IsNullOrWhiteSpace(resolvedFromCrucibleRoot))
                 {
                     return resolvedFromCrucibleRoot;
@@ -424,10 +439,14 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
 
             if (WorkspacePathResolver.TryResolveTmpSubPath(filePath, out _))
             {
-                var crucibleTmpDir = _pathResolver.ResolveCruciblePath(workspaceId.Value, "/tmp", effectiveTaskId);
+                var crucibleTmpDir = trimmedDistro != null
+                    ? _pathResolver.ResolveCruciblePath(workspaceId.Value, "/tmp", effectiveTaskId, trimmedDistro)
+                    : _pathResolver.ResolveCruciblePath(workspaceId.Value, "/tmp", effectiveTaskId);
                 if (!string.IsNullOrWhiteSpace(crucibleTmpDir) && Directory.Exists(crucibleTmpDir))
                 {
-                    var resolvedTmp = _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId);
+                    var resolvedTmp = trimmedDistro != null
+                        ? _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId, trimmedDistro)
+                        : _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId);
                     if (!string.IsNullOrWhiteSpace(resolvedTmp))
                     {
                         return resolvedTmp;
@@ -435,7 +454,9 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
                 }
             }
 
-            var crucibleCandidate = _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId);
+            var crucibleCandidate = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspaceId.Value, filePath, effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(crucibleCandidate) &&
                 (File.Exists(crucibleCandidate) || Directory.Exists(crucibleCandidate)))
             {
@@ -445,7 +466,9 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
 
         if (!string.IsNullOrWhiteSpace(workspacePath))
         {
-            var resolvedByRoot = _pathResolver.ResolveCruciblePath(workspacePath, filePath, effectiveTaskId);
+            var resolvedByRoot = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspacePath, filePath, effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspacePath, filePath, effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(resolvedByRoot))
             {
                 return resolvedByRoot;
@@ -511,7 +534,8 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         string workspacePath,
         int? workspaceId,
         int? taskId,
-        ExecutionMode? executionMode)
+        ExecutionMode? executionMode,
+        string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(fullPath))
         {
@@ -519,6 +543,7 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         }
 
         var effectiveTaskId = (taskId.HasValue && taskId.Value > 0) ? taskId.Value : (int?)null;
+        var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
         var allowedRoots = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(workspacePath))
@@ -526,13 +551,17 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
             allowedRoots.Add(workspacePath);
             allowedRoots.Add(Path.Combine(workspacePath, "tmp"));
 
-            var rootTmp = _pathResolver.ResolveCruciblePath(workspacePath, "/tmp", effectiveTaskId);
+            var rootTmp = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspacePath, "/tmp", effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspacePath, "/tmp", effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(rootTmp))
             {
                 allowedRoots.Add(rootTmp);
             }
 
-            var rootClone = _pathResolver.ResolveCruciblePath(workspacePath, "/workspace/clone", effectiveTaskId);
+            var rootClone = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspacePath, "/workspace/clone", effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspacePath, "/workspace/clone", effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(rootClone))
             {
                 allowedRoots.Add(rootClone);
@@ -541,19 +570,25 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
 
         if (workspaceId.HasValue && executionMode != ExecutionMode.BareHost)
         {
-            var crucibleRoot = _pathResolver.ResolveCruciblePath(workspaceId.Value, string.Empty, effectiveTaskId);
+            var crucibleRoot = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspaceId.Value, string.Empty, effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspaceId.Value, string.Empty, effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(crucibleRoot))
             {
                 allowedRoots.Add(crucibleRoot);
             }
 
-            var crucibleTmp = _pathResolver.ResolveCruciblePath(workspaceId.Value, "/tmp", effectiveTaskId);
+            var crucibleTmp = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspaceId.Value, "/tmp", effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspaceId.Value, "/tmp", effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(crucibleTmp))
             {
                 allowedRoots.Add(crucibleTmp);
             }
 
-            var crucibleClone = _pathResolver.ResolveCruciblePath(workspaceId.Value, "/workspace/clone", effectiveTaskId);
+            var crucibleClone = trimmedDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspaceId.Value, "/workspace/clone", effectiveTaskId, trimmedDistro)
+                : _pathResolver.ResolveCruciblePath(workspaceId.Value, "/workspace/clone", effectiveTaskId);
             if (!string.IsNullOrWhiteSpace(crucibleClone))
             {
                 allowedRoots.Add(crucibleClone);
@@ -619,10 +654,10 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         return normalized;
     }
 
-    private string ReadWorkspaceFile(string workspacePath, string filePath, int? offset, int? limit, int? workspaceId, int? taskId, ExecutionMode? executionMode, ISandboxPathResolver? sandboxPathResolver = null)
+    private string ReadWorkspaceFile(string workspacePath, string filePath, int? offset, int? limit, int? workspaceId, int? taskId, ExecutionMode? executionMode, ISandboxPathResolver? sandboxPathResolver = null, string? wslDistribution = null)
     {
-        var resolvedPath = ResolveFilePath(workspacePath, filePath, workspaceId, taskId, executionMode, sandboxPathResolver, forWrite: false);
-        resolvedPath = ResolveSymlinkAttachmentReadPathIfApplicable(resolvedPath, workspaceId, sandboxPathResolver);
+        var resolvedPath = ResolveFilePath(workspacePath, filePath, workspaceId, taskId, executionMode, sandboxPathResolver, forWrite: false, wslDistribution);
+        resolvedPath = ResolveSymlinkAttachmentReadPathIfApplicable(resolvedPath, workspaceId, sandboxPathResolver, wslDistribution);
         if (!File.Exists(resolvedPath))
         {
             throw new FileNotFoundException($"File not found: {filePath}", filePath);
@@ -649,9 +684,10 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
     private string ResolveSymlinkAttachmentReadPathIfApplicable(
         string resolvedPath,
         int? workspaceId,
-        ISandboxPathResolver? sandboxPathResolver)
+        ISandboxPathResolver? sandboxPathResolver,
+        string? wslDistribution = null)
     {
-        if (!TryGetAttachmentLocation(resolvedPath, workspaceId, sandboxPathResolver, out var attachmentsRoot, out var relativeAttachmentPath))
+        if (!TryGetAttachmentLocation(resolvedPath, workspaceId, sandboxPathResolver, out var attachmentsRoot, out var relativeAttachmentPath, wslDistribution))
         {
             return resolvedPath;
         }
@@ -660,7 +696,8 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
             attachmentsRoot,
             relativeAttachmentPath,
             _pathResolver,
-            _logger);
+            _logger,
+            wslDistribution);
         if (string.IsNullOrWhiteSpace(directHostTarget))
         {
             return resolvedPath;
@@ -681,7 +718,8 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         int? workspaceId,
         ISandboxPathResolver? sandboxPathResolver,
         out string attachmentsRoot,
-        out string relativeAttachmentPath)
+        out string relativeAttachmentPath,
+        string? wslDistribution = null)
     {
         attachmentsRoot = string.Empty;
         relativeAttachmentPath = string.Empty;
@@ -708,7 +746,7 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
 
         if (workspaceId.HasValue && workspaceId.Value > 0)
         {
-            var hostAttachDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(workspaceId.Value, _pathResolver);
+            var hostAttachDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(workspaceId.Value, _pathResolver, wslDistribution);
             var normHostAttach = NormalizeForSandbox(hostAttachDir);
             if (!string.IsNullOrEmpty(normHostAttach) &&
                 normResolved.StartsWith(normHostAttach + "/", StringComparison.OrdinalIgnoreCase))
@@ -730,9 +768,10 @@ public class AcpHostRpcHandler : IAcpHostRpcHandler
         int? taskId,
         ExecutionMode? executionMode,
         ISandboxPathResolver? sandboxPathResolver,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? wslDistribution = null)
     {
-        var resolvedPath = ResolveFilePath(workspacePath, filePath, workspaceId, taskId, executionMode, sandboxPathResolver, forWrite: true);
+        var resolvedPath = ResolveFilePath(workspacePath, filePath, workspaceId, taskId, executionMode, sandboxPathResolver, forWrite: true, wslDistribution);
         var memoryScope = AgentMemoryPathClassifier.Classify(filePath, workspacePath);
         if (memoryScope == AgentMemoryScope.None)
         {

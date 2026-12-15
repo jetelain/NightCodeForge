@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using NightCodeForge.Core.Execution;
 
 namespace NightCodeForge.Infrastructure.Git;
 
@@ -159,7 +160,8 @@ public static partial class WslPathConverter
         if (trimmed == "~" || trimmed.StartsWith("~/") || trimmed.StartsWith("~\\"))
         {
             var rel = trimmed.Length > 1 ? trimmed[1..].TrimStart('/', '\\') : string.Empty;
-            trimmed = string.IsNullOrEmpty(rel) ? $"home/{userName}" : $"home/{userName}/{rel}";
+            var uncHomeRel = WslHomePathHelper.GetWslUncHomeRelativePath(userName);
+            trimmed = string.IsNullOrEmpty(rel) ? uncHomeRel : $"{uncHomeRel}/{rel}";
         }
         else
         {

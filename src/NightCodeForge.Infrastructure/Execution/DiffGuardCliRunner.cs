@@ -461,67 +461,12 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         if (useWsl)
         {
             var existing = existingWslEnvOverride ?? Environment.GetEnvironmentVariable(SecurityConstants.WslEnvEnvironmentVariable);
-            env[SecurityConstants.WslEnvEnvironmentVariable] = AppendWslEnvVariable(
+            env[SecurityConstants.WslEnvEnvironmentVariable] = WslEnvHelper.AppendWslEnvVariable(
                 existing,
                 $"{SecurityConstants.DiffGuardApiKeyEnvironmentVariable}/u");
         }
 
         return env;
-    }
-
-    private static string AppendWslEnvVariable(string? existingWslEnv, string entry)
-    {
-        if (string.IsNullOrWhiteSpace(existingWslEnv))
-        {
-            return entry;
-        }
-
-        var parts = existingWslEnv
-            .Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
-
-        var keyPrefix = entry.Split('/')[0];
-        var matchIndex = parts.FindIndex(p =>
-            string.Equals(p.Split('/')[0], keyPrefix, StringComparison.Ordinal));
-        if (matchIndex < 0)
-        {
-            parts.Add(entry);
-        }
-        else
-        {
-            parts[matchIndex] = EnsureWin32ToWslForwarding(parts[matchIndex], keyPrefix);
-        }
-
-        return string.Join(':', parts);
-    }
-
-    private static string EnsureWin32ToWslForwarding(string existingPart, string keyPrefix)
-    {
-        var slashIndex = existingPart.IndexOf('/');
-        if (slashIndex < 0)
-        {
-            return existingPart;
-        }
-
-        var flagsSegment = existingPart[(slashIndex + 1)..];
-        var hasWin32ToWsl = flagsSegment.Contains('u', StringComparison.OrdinalIgnoreCase);
-        var hasWslToWin32Only = flagsSegment.Contains('w', StringComparison.OrdinalIgnoreCase);
-        if (!hasWslToWin32Only || hasWin32ToWsl)
-        {
-            return existingPart;
-        }
-
-        // Removing 'w' (WSL->Win32 only) makes the variable bidirectional while preserving other flags (e.g. /p, /l).
-        var cleanedFlags = string.Join(
-            '/',
-            flagsSegment
-                .Split('/', StringSplitOptions.RemoveEmptyEntries)
-                .Select(segment => new string(segment.Where(c => c is not ('w' or 'W')).ToArray()))
-                .Where(segment => segment.Length > 0));
-
-        return string.IsNullOrEmpty(cleanedFlags)
-            ? keyPrefix
-            : $"{keyPrefix}/{cleanedFlags}";
     }
 
     private async Task EnsureDiffGuardAvailableAsync(

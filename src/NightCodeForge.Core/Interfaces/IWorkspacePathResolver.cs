@@ -25,8 +25,11 @@ public interface IWorkspacePathResolver
     /// <summary>
     /// Gets the canonical path to the agent's isolated Git working clone for the specified WSL2 distribution.
     /// </summary>
-    string GetAgentWorkingClonePath(int workspaceId, string? wslDistribution) =>
-        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/clone";
+    string GetAgentWorkingClonePath(int workspaceId, string? wslDistribution)
+    {
+        var root = GetAgentWorkspaceRootPath(workspaceId, wslDistribution);
+        return root.Contains('\\') ? Path.Combine(root, "clone") : $"{root}/clone";
+    }
 
     /// <summary>
     /// Gets the path to an isolated Git worktree for a specific task (~/.nightcodeforge/wks/{workspaceId}/task-{taskId}).
@@ -37,8 +40,11 @@ public interface IWorkspacePathResolver
     /// <summary>
     /// Gets the path to an isolated Git worktree for a specific task in the specified WSL2 distribution.
     /// </summary>
-    string GetAgentWorktreePath(int workspaceId, int taskId, string? wslDistribution) =>
-        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/task-{taskId}";
+    string GetAgentWorktreePath(int workspaceId, int taskId, string? wslDistribution)
+    {
+        var root = GetAgentWorkspaceRootPath(workspaceId, wslDistribution);
+        return root.Contains('\\') ? Path.Combine(root, $"task-{taskId}") : $"{root}/task-{taskId}";
+    }
 
     /// <summary>
     /// Gets the canonical path to the workspace's read-only attachments directory (~/.nightcodeforge/wks/{workspaceId}/attachments).
@@ -49,8 +55,11 @@ public interface IWorkspacePathResolver
     /// <summary>
     /// Gets the canonical path to the workspace's read-only attachments directory for the specified WSL2 distribution.
     /// </summary>
-    string GetAttachmentsPath(int workspaceId, string? wslDistribution) =>
-        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/attachments";
+    string GetAttachmentsPath(int workspaceId, string? wslDistribution)
+    {
+        var root = GetAgentWorkspaceRootPath(workspaceId, wslDistribution);
+        return root.Contains('\\') ? Path.Combine(root, "attachments") : $"{root}/attachments";
+    }
 
     /// <summary>
     /// Gets the canonical path to the workspace's local agent memory directory (~/.nightcodeforge/wks/{workspaceId}/memory).
@@ -61,8 +70,11 @@ public interface IWorkspacePathResolver
     /// <summary>
     /// Gets the canonical path to the workspace's local agent memory directory for the specified WSL2 distribution.
     /// </summary>
-    string GetWorkspaceMemoryPath(int workspaceId, string? wslDistribution) =>
-        $"{GetAgentWorkspaceRootPath(workspaceId, wslDistribution)}/memory";
+    string GetWorkspaceMemoryPath(int workspaceId, string? wslDistribution)
+    {
+        var root = GetAgentWorkspaceRootPath(workspaceId, wslDistribution);
+        return root.Contains('\\') ? Path.Combine(root, "memory") : $"{root}/memory";
+    }
 
     /// <summary>
     /// Gets the Git remote URL for host-origin (converts Windows path to /mnt/... mount path on Windows, raw path on Unix).

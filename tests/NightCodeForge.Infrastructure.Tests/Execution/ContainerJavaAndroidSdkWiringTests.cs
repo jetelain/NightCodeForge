@@ -370,7 +370,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
         SetupInspect("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}", mountsOut);
         SetupInspect("{{.HostConfig.ReadonlyRootfs}}", "false");
         SetupInspect("{{.HostConfig.NetworkMode}}", "bridge");
-        SetupInspect("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", string.Empty);
+        SetupInspect("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
         SetupInspect("{{range .Config.Env}}{{.}}\n{{end}}", envOut);
         return runner;
     }

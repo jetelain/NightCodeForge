@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using Pmad.Markitdown;
@@ -185,7 +186,8 @@ public partial class AttachmentIntakeService : IAttachmentIntakeService
         var (hostReadablePath, canonicalWslSourceRef) = ResolveAndValidateHostPath(
             hostPath,
             wslAttachmentsDir,
-            hostAttachmentsDir);
+            hostAttachmentsDir,
+            workspace.WslDistribution);
 
         var fileName = Path.GetFileName(hostReadablePath.Replace('\\', '/'));
         if (string.IsNullOrWhiteSpace(fileName))
@@ -407,15 +409,22 @@ public partial class AttachmentIntakeService : IAttachmentIntakeService
 
     private (string WslAttachmentsDir, string HostAttachmentsDir) ResolveAttachmentsDirectories(Workspace workspace)
     {
-        var rawAttachmentsDir = _pathResolver.GetAttachmentsPath(workspace.Id);
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+        var rawAttachmentsDir = wslDistro != null
+            ? _pathResolver.GetAttachmentsPath(workspace.Id, wslDistro)
+            : _pathResolver.GetAttachmentsPath(workspace.Id);
         if (string.IsNullOrWhiteSpace(rawAttachmentsDir))
         {
             throw new InvalidOperationException($"Attachments path could not be resolved for Workspace #{workspace.Id}.");
         }
 
-        var expandedUnixDir = AttachmentHostPathResolver.ExpandLeadingTilde(rawAttachmentsDir, _pathResolver);
+        var expandedUnixDir = AttachmentHostPathResolver.ExpandLeadingTilde(rawAttachmentsDir, _pathResolver, wslDistro);
         var wslAttachmentsDir = VirtualMountEntry.ToDefaultWslPath(expandedUnixDir);
-        var hostAttachmentsDir = _pathResolver.ToHostPath(expandedUnixDir);
+        var hostAttachmentsDir = wslDistro != null
+            ? _pathResolver.ToHostPath(expandedUnixDir, wslDistro)
+            : _pathResolver.ToHostPath(expandedUnixDir);
         if (string.IsNullOrWhiteSpace(hostAttachmentsDir))
         {
             hostAttachmentsDir = expandedUnixDir;
@@ -438,7 +447,8 @@ public partial class AttachmentIntakeService : IAttachmentIntakeService
     private (string HostReadablePath, string CanonicalWslSourceRef) ResolveAndValidateHostPath(
         string rawHostPath,
         string wslAttachmentsDir,
-        string hostAttachmentsDir)
+        string hostAttachmentsDir,
+        string? wslDistribution)
     {
         var trimmed = rawHostPath.Trim().Trim('"', '\'');
         if (string.IsNullOrWhiteSpace(trimmed))
@@ -487,14 +497,20 @@ public partial class AttachmentIntakeService : IAttachmentIntakeService
             var rel = trimmed.Length > 1 ? trimmed[1..].TrimStart('/', '\\').Replace('\\', '/') : string.Empty;
             if (isWindowsHost)
             {
-                var wslUser = _pathResolver.GetWslUserName();
+                var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+                var wslUser = trimmedDistro != null
+                    ? _pathResolver.GetWslUserName(trimmedDistro)
+                    : _pathResolver.GetWslUserName();
                 if (string.IsNullOrWhiteSpace(wslUser))
                 {
                     throw new AttachmentTargetNotFoundException(trimmed, $"Cannot resolve tilde path '{trimmed}' because WSL user name is unavailable.");
                 }
 
-                canonicalWslSourceRef = string.IsNullOrEmpty(rel) ? $"/home/{wslUser}" : $"/home/{wslUser}/{rel}";
-                hostReadablePath = _pathResolver.ToHostPath(canonicalWslSourceRef);
+                var homeDir = WslHomePathHelper.GetLinuxHomeDirectory(wslUser);
+                canonicalWslSourceRef = string.IsNullOrEmpty(rel) ? homeDir : $"{homeDir}/{rel}";
+                hostReadablePath = trimmedDistro != null
+                    ? _pathResolver.ToHostPath(canonicalWslSourceRef, trimmedDistro)
+                    : _pathResolver.ToHostPath(canonicalWslSourceRef);
             }
             else
             {
@@ -521,7 +537,10 @@ public partial class AttachmentIntakeService : IAttachmentIntakeService
                 }
                 else
                 {
-                    var mapped = _pathResolver.ToHostPath(canonicalWslSourceRef);
+                    var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+                    var mapped = trimmedDistro != null
+                        ? _pathResolver.ToHostPath(canonicalWslSourceRef, trimmedDistro)
+                        : _pathResolver.ToHostPath(canonicalWslSourceRef);
                     hostReadablePath = !string.IsNullOrWhiteSpace(mapped) ? mapped : canonicalWslSourceRef;
                 }
             }

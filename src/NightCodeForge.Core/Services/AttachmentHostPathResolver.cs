@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Core.Services;
@@ -36,7 +37,7 @@ public static class AttachmentHostPathResolver
         return false;
     }
 
-    public static string ExpandLeadingTilde(string path, IWorkspacePathResolver? pathResolver)
+    public static string ExpandLeadingTilde(string path, IWorkspacePathResolver? pathResolver, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(path) ||
             (path != "~" && !path.StartsWith("~/", StringComparison.Ordinal) && !path.StartsWith("~\\", StringComparison.Ordinal)))
@@ -48,7 +49,7 @@ public static class AttachmentHostPathResolver
             ? path[1..].TrimStart('/', '\\').Replace('\\', '/')
             : string.Empty;
 
-        var baseDirectory = ResolveHomeBaseDirectory(pathResolver);
+        var baseDirectory = ResolveHomeBaseDirectory(pathResolver, wslDistribution);
         if (string.IsNullOrWhiteSpace(baseDirectory))
         {
             return path;
@@ -59,14 +60,15 @@ public static class AttachmentHostPathResolver
             : $"{baseDirectory}/{relativePart}";
     }
 
-    public static string? ResolveHostReadableSourceRef(string? sourceRef, IWorkspacePathResolver? pathResolver)
+    public static string? ResolveHostReadableSourceRef(string? sourceRef, IWorkspacePathResolver? pathResolver, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(sourceRef))
         {
             return null;
         }
 
-        var expanded = ExpandLeadingTilde(sourceRef.Trim(), pathResolver);
+        var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var expanded = ExpandLeadingTilde(sourceRef.Trim(), pathResolver, trimmedDistro);
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -82,7 +84,9 @@ public static class AttachmentHostPathResolver
                 return expanded.Replace('/', '\\');
             }
 
-            var mappedOnWindows = pathResolver?.ToHostPath(expanded);
+            var mappedOnWindows = trimmedDistro != null
+                ? pathResolver?.ToHostPath(expanded, trimmedDistro)
+                : pathResolver?.ToHostPath(expanded);
             return !string.IsNullOrWhiteSpace(mappedOnWindows) ? mappedOnWindows : expanded;
         }
 
@@ -91,22 +95,29 @@ public static class AttachmentHostPathResolver
             return expanded;
         }
 
-        var mapped = pathResolver?.ToHostPath(expanded);
+        var mapped = trimmedDistro != null
+            ? pathResolver?.ToHostPath(expanded, trimmedDistro)
+            : pathResolver?.ToHostPath(expanded);
         return !string.IsNullOrWhiteSpace(mapped) && File.Exists(mapped) ? mapped : expanded;
     }
 
-    public static string ResolveHostAttachmentsDirectory(int workspaceId, IWorkspacePathResolver pathResolver)
+    public static string ResolveHostAttachmentsDirectory(int workspaceId, IWorkspacePathResolver pathResolver, string? wslDistribution = null)
     {
         ArgumentNullException.ThrowIfNull(pathResolver);
 
-        var rawAttachmentsDir = pathResolver.GetAttachmentsPath(workspaceId);
+        var trimmedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var rawAttachmentsDir = trimmedDistro != null
+            ? pathResolver.GetAttachmentsPath(workspaceId, trimmedDistro)
+            : pathResolver.GetAttachmentsPath(workspaceId);
         if (string.IsNullOrWhiteSpace(rawAttachmentsDir))
         {
             return string.Empty;
         }
 
-        var expanded = ExpandLeadingTilde(rawAttachmentsDir, pathResolver);
-        var hostPath = pathResolver.ToHostPath(expanded);
+        var expanded = ExpandLeadingTilde(rawAttachmentsDir, pathResolver, trimmedDistro);
+        var hostPath = trimmedDistro != null
+            ? pathResolver.ToHostPath(expanded, trimmedDistro)
+            : pathResolver.ToHostPath(expanded);
         return string.IsNullOrWhiteSpace(hostPath) ? expanded : hostPath;
     }
 
@@ -114,7 +125,8 @@ public static class AttachmentHostPathResolver
         TaskAttachment attachment,
         string? hostAttachmentsDir,
         IWorkspacePathResolver? pathResolver,
-        bool readPrimaryFile = false)
+        bool readPrimaryFile = false,
+        string? wslDistribution = null)
     {
         ArgumentNullException.ThrowIfNull(attachment);
 
@@ -153,7 +165,7 @@ public static class AttachmentHostPathResolver
         {
             if (!string.IsNullOrWhiteSpace(attachment.SourceRef))
             {
-                AddIfReadable(ResolveHostReadableSourceRef(attachment.SourceRef, pathResolver));
+                AddIfReadable(ResolveHostReadableSourceRef(attachment.SourceRef, pathResolver, wslDistribution));
             }
             else
             {
@@ -172,7 +184,8 @@ public static class AttachmentHostPathResolver
         string attachmentsRoot,
         string relativeAttachmentPath,
         IWorkspacePathResolver? pathResolver,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(attachmentsRoot) || string.IsNullOrWhiteSpace(relativeAttachmentPath))
         {
@@ -202,7 +215,7 @@ public static class AttachmentHostPathResolver
                 return null;
             }
 
-            return ResolveHostReadableSourceRef(entry.SourceRef, pathResolver);
+            return ResolveHostReadableSourceRef(entry.SourceRef, pathResolver, wslDistribution);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -234,13 +247,17 @@ public static class AttachmentHostPathResolver
         return fullCandidate.StartsWith(fullBase, comparison) ? fullCandidate : null;
     }
 
-    private static string? ResolveHomeBaseDirectory(IWorkspacePathResolver? pathResolver)
+    private static string? ResolveHomeBaseDirectory(IWorkspacePathResolver? pathResolver, string? wslDistribution)
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-            pathResolver?.GetWslUserName() is { Length: > 0 } wslUser &&
-            !string.IsNullOrWhiteSpace(wslUser))
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && pathResolver != null)
         {
-            return $"/home/{wslUser}";
+            var wslUser = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? pathResolver.GetWslUserName(wslDistribution.Trim())
+                : pathResolver.GetWslUserName();
+            if (!string.IsNullOrWhiteSpace(wslUser))
+            {
+                return WslHomePathHelper.GetLinuxHomeDirectory(wslUser);
+            }
         }
 
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

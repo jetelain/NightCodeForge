@@ -133,16 +133,28 @@ public class GitCliRunner : IGitCliRunner
         string distro = string.Empty;
         string linuxDir = workingDirectory;
         var isWslTarget = isWindows && TryResolveWslTarget(workingDirectory, wslDistribution, out distro, out linuxDir);
+        var effectiveWorkingDir = workingDirectory;
+
+        if (!isWslTarget && !isWindows &&
+            (effectiveWorkingDir == "~" || effectiveWorkingDir.StartsWith("~/", StringComparison.Ordinal) || effectiveWorkingDir.StartsWith("~\\", StringComparison.Ordinal)))
+        {
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(profile))
+            {
+                var rel = effectiveWorkingDir.Length > 1 ? effectiveWorkingDir[1..].TrimStart('/', '\\') : string.Empty;
+                effectiveWorkingDir = string.IsNullOrEmpty(rel) ? profile : Path.Combine(profile, rel);
+            }
+        }
 
         if (!SkipDirectoryValidation)
         {
             if (isWslTarget)
             {
-                ValidateWslDirectoryExists(workingDirectory, distro, linuxDir);
+                ValidateWslDirectoryExists(effectiveWorkingDir, distro, linuxDir);
             }
-            else if (!Directory.Exists(workingDirectory))
+            else if (!Directory.Exists(effectiveWorkingDir))
             {
-                throw new DirectoryNotFoundException($"Working directory '{workingDirectory}' does not exist.");
+                throw new DirectoryNotFoundException($"Working directory '{effectiveWorkingDir}' does not exist.");
             }
         }
 
@@ -155,11 +167,11 @@ public class GitCliRunner : IGitCliRunner
         var redactedArgs = GitCredentialRedactor.RedactArguments(argsArray);
         var displayArgs = string.Join(" ", redactedArgs);
         _logger.LogDebug("Executing 'git {Arguments}' in '{WorkingDirectory}' (WSL: {IsWsl}, Timeout: {TimeoutSeconds}s)",
-            displayArgs, workingDirectory, isWslTarget, timeoutDuration.TotalSeconds);
+            displayArgs, effectiveWorkingDir, isWslTarget, timeoutDuration.TotalSeconds);
 
         try
         {
-            var spec = BuildProcessStartSpec(workingDirectory, argsArray, isWslTarget, distro, linuxDir, timeoutDuration, environmentVariables);
+            var spec = BuildProcessStartSpec(effectiveWorkingDir, argsArray, isWindows, isWslTarget, distro, linuxDir, timeoutDuration, environmentVariables);
             var processResult = await runProcess(spec, linkedCts.Token).ConfigureAwait(false);
             stopwatch.Stop();
 
@@ -199,6 +211,7 @@ public class GitCliRunner : IGitCliRunner
     private static ProcessStartSpec BuildProcessStartSpec(
         string workingDirectory,
         string[] argsArray,
+        bool isWindows,
         bool isWslTarget,
         string distro,
         string linuxDir,
@@ -240,10 +253,14 @@ public class GitCliRunner : IGitCliRunner
             };
         }
 
+        IReadOnlyList<string> effectiveArgs = isWindows
+            ? ["-c", SafeDirectoryConfig, .. argsArray]
+            : argsArray;
+
         return new ProcessStartSpec
         {
             FileName = "git",
-            ArgumentList = argsArray,
+            ArgumentList = effectiveArgs,
             WorkingDirectory = workingDirectory,
             TimeoutSeconds = (int)Math.Max(1, timeoutDuration.TotalSeconds),
             EnvironmentVariables = env
@@ -281,6 +298,22 @@ public class GitCliRunner : IGitCliRunner
 
         if (workingDirectory.StartsWith('/') || workingDirectory.StartsWith('~'))
         {
+            if (workingDirectory.StartsWith('~'))
+            {
+                var user = !string.IsNullOrWhiteSpace(wslDistributionOverride)
+                    ? _wslMetadataService.GetDefaultUserName(distro)
+                    : _wslMetadataService.GetDefaultUserName();
+                if (string.IsNullOrWhiteSpace(user) && !string.IsNullOrWhiteSpace(distro))
+                {
+                    user = _wslMetadataService.GetDefaultUserName(distro);
+                }
+
+                if (!string.IsNullOrWhiteSpace(user))
+                {
+                    linuxDir = WslHomePathHelper.ExpandPosixTilde(workingDirectory, user);
+                }
+            }
+
             return true;
         }
 

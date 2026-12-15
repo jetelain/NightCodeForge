@@ -160,7 +160,12 @@ public sealed class HandoffPreflightService : IHandoffPreflightService
                     continue;
                 }
 
-                var worktreeAgentPath = _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id);
+                var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? null
+                    : workspace.WslDistribution.Trim();
+                var worktreeAgentPath = wslDistro != null
+                    ? _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id, wslDistro)
+                    : _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id);
                 string hostWorktreePath;
                 try
                 {

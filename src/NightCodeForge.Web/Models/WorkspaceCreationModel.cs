@@ -34,6 +34,12 @@ public class WorkspaceCreationModel
 
     public string? WslDistribution { get; set; }
 
+    /// <summary>
+    /// When true on Windows in <see cref="ExecutionMode.ContainerSandbox"/>, routes container execution
+    /// and workspace storage through WSL2 Docker and an Ext4 mirror; when false, targets native Windows Docker Desktop.
+    /// </summary>
+    public bool UseWslForContainers { get; set; } = true;
+
     [Range(30, 1800, ErrorMessage = "Build timeout must be between 30 and 1800 seconds")]
     public int BuildTimeoutSeconds { get; set; } = 180;
 

@@ -23,7 +23,6 @@ public sealed partial class PersistentContainerShellSession : IDisposable
 
     public const int SigIntExitCode = 130;
     private const int MaxInlineCommandBytes = 65_536;
-    private const string FallbackHomePathExpression = "/tmp/ncf-home-$(id -u)";
 
     private readonly ContainerExecutorOptions _options;
     private readonly IProcessRunner _processRunner;
@@ -169,7 +168,9 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             await _stdin.WriteLineAsync(
                 $"export {ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}");
         }
+        var isManagedBaseImage = ContainerMountAndDriftBuilder.IsManagedBaseImage(_options.ContainerImage);
         if (_options.MountHostSdks &&
+            isManagedBaseImage &&
             (environmentVariables == null ||
              !environmentVariables.ContainsKey(ContainerExecutorOptions.DotNetRootEnvVarName)))
         {
@@ -209,12 +210,21 @@ public sealed partial class PersistentContainerShellSession : IDisposable
                     $"if locale -a 2>/dev/null | grep -qiE '^en_US\\.utf-?8$'; then _ncf_locale={ContainerExecutorOptions.ManagedBaseImageLocale}; else _ncf_locale={ContainerExecutorOptions.CustomImageFallbackLocale}; fi; export {string.Join(" ", localeAssignments)}; unset _ncf_locale");
             }
         }
-        await _stdin.WriteLineAsync($"mkdir -p {ContainerExecutorOptions.ContainerHomePath}/.dotnet 2>/dev/null || true");
-        var homeUnwritableCondition = _options.IsRestrictedReadOnly
-            ? $"[ ! -w {ContainerExecutorOptions.ContainerHomePath} ]"
-            : $"{{ [ ! -w {ContainerExecutorOptions.ContainerHomePath} ] || [ ! -w {ContainerExecutorOptions.ContainerHomePath}/.dotnet ]; }}";
-        await _stdin.WriteLineAsync(
-            $"if {homeUnwritableCondition} && [ -w /tmp ]; then export HOME=\"{FallbackHomePathExpression}\"; mkdir -p \"$HOME/.dotnet\" 2>/dev/null || true; else export HOME=\"{ContainerExecutorOptions.ContainerHomePath}\"; fi");
+        var deterministicTmpHome = ContainerMountAndDriftBuilder.ResolveDeterministicTmpHomePath(_options);
+        if (isManagedBaseImage)
+        {
+            await _stdin.WriteLineAsync($"mkdir -p {ContainerExecutorOptions.ContainerHomePath}/.dotnet 2>/dev/null || true");
+            var homeUnwritableCondition = _options.IsRestrictedReadOnly
+                ? $"[ ! -w {ContainerExecutorOptions.ContainerHomePath} ]"
+                : $"{{ [ ! -w {ContainerExecutorOptions.ContainerHomePath} ] || [ ! -w {ContainerExecutorOptions.ContainerHomePath}/.dotnet ]; }}";
+            await _stdin.WriteLineAsync(
+                $"if {homeUnwritableCondition} && [ -w /tmp ]; then export HOME=\"{deterministicTmpHome}\"; mkdir -p \"$HOME/.dotnet\" 2>/dev/null || true; else export HOME=\"{ContainerExecutorOptions.ContainerHomePath}\"; fi");
+        }
+        else
+        {
+            var customHome = ContainerMountAndDriftBuilder.ResolveContainerHomePath(_options);
+            await _stdin.WriteLineAsync($"export HOME=\"{customHome}\"; mkdir -p \"$HOME/.dotnet\" 2>/dev/null || true");
+        }
         if (!hasCustomPath)
         {
             await _stdin.WriteLineAsync("if [ -d \"$HOME/.cargo/bin\" ]; then case \":$PATH:\" in *\":$HOME/.cargo/bin:\"*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac; fi");
@@ -227,7 +237,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             }
         }
         await _stdin.WriteLineAsync($"mkdir -p \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" 2>/dev/null || true");
-        await _stdin.WriteLineAsync($"if [ -d \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ] && [ -w \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ]; then export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\"; else export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{FallbackHomePathExpression}/{ContainerExecutorOptions.VsTestArtifactsSubDirectoryName}\"; mkdir -p \"${ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}\" 2>/dev/null || true; fi");
+        await _stdin.WriteLineAsync($"if [ -d \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ] && [ -w \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ]; then export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\"; else export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{deterministicTmpHome}/{ContainerExecutorOptions.VsTestArtifactsSubDirectoryName}\"; mkdir -p \"${ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}\" 2>/dev/null || true; fi");
         await _stdin.WriteLineAsync("git config --global --add safe.directory '*' 2>/dev/null || true");
 
         var isOffline = _options.IsRestrictedReadOnly || _options.DisableNetwork;
@@ -715,7 +725,7 @@ if [ ${#targets[@]} -gt 0 ]; then
     kill -9 "${survivors[@]}" 2>/dev/null || true
   fi
 fi
-""";
+""".Replace("\r\n", "\n").Replace("\r", "\n");
     }
 
     private static bool IsSensitiveEnvVar(string key)

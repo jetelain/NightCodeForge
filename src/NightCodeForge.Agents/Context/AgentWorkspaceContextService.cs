@@ -148,6 +148,10 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
 
         var cloneDir = ResolveCloneDirectory(workspace);
 
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+
         string agentWorkingDir;
         if (workspace.ExecutionMode == ExecutionMode.ContainerSandbox)
         {
@@ -159,7 +163,9 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
             {
                 bool hasClone = (hasOverride && workspace.Id > 0) ||
                                 !string.IsNullOrEmpty(workspace.Ext4MirrorPath) ||
-                                (workspace.Id > 0 && Directory.Exists(_pathResolver.ResolveCruciblePath(workspace.Id, string.Empty)));
+                                (workspace.Id > 0 && Directory.Exists(wslDistro != null
+                                    ? _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty, null, wslDistro)
+                                    : _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty)));
                 agentWorkingDir = hasClone ? ContainerCloneDir : ContainerWorkspaceRoot;
             }
         }
@@ -167,7 +173,9 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         {
             agentWorkingDir = !string.IsNullOrEmpty(workspace.Ext4MirrorPath)
                 ? workspace.Ext4MirrorPath
-                : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                : (wslDistro != null
+                    ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, wslDistro)
+                    : _pathResolver.GetAgentWorkingClonePath(workspace.Id));
         }
         else
         {
@@ -179,9 +187,15 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
 
     private string? ResolveCloneDirectory(Workspace workspace)
     {
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
         {
-            var customClone = _pathResolver.ToHostPath(workspace.Ext4MirrorPath);
+            var customClone = wslDistro != null
+                ? _pathResolver.ToHostPath(workspace.Ext4MirrorPath, wslDistro)
+                : _pathResolver.ToHostPath(workspace.Ext4MirrorPath);
             if (Directory.Exists(customClone))
             {
                 return customClone;
@@ -192,10 +206,14 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         {
             try
             {
-                var canonicalClone = _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                var canonicalClone = wslDistro != null
+                    ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, wslDistro)
+                    : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
                 if (!string.IsNullOrWhiteSpace(canonicalClone))
                 {
-                    var hostClone = _pathResolver.ToHostPath(canonicalClone);
+                    var hostClone = wslDistro != null
+                        ? _pathResolver.ToHostPath(canonicalClone, wslDistro)
+                        : _pathResolver.ToHostPath(canonicalClone);
                     if (Directory.Exists(hostClone))
                     {
                         return hostClone;
@@ -253,7 +271,7 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
             skillsCatalog = await skillsService.GetSkillsCatalogPromptAsync(cancellationToken);
         }
 
-        var memory = await BuildMemoryPromptAsync(workspace.Id, repoPath, cancellationToken);
+        var memory = await BuildMemoryPromptAsync(workspace.Id, repoPath, cancellationToken, workspace.WslDistribution);
         var canWriteMemory = workspace.Id > 0 &&
             (permittedTools.Contains(CanonicalToolNames.Write, StringComparer.OrdinalIgnoreCase) ||
              permittedTools.Contains(CanonicalToolNames.Edit, StringComparer.OrdinalIgnoreCase));
@@ -266,9 +284,12 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         };
     }
 
-    public async Task<AgentMemoryPrompt> BuildMemoryPromptAsync(int workspaceId, string repoPath, CancellationToken cancellationToken)
+    public Task<AgentMemoryPrompt> BuildMemoryPromptAsync(int workspaceId, string repoPath, CancellationToken cancellationToken) =>
+        BuildMemoryPromptAsync(workspaceId, repoPath, cancellationToken, wslDistribution: null);
+
+    public async Task<AgentMemoryPrompt> BuildMemoryPromptAsync(int workspaceId, string repoPath, CancellationToken cancellationToken, string? wslDistribution)
     {
-        var localMemoryDir = ResolveLocalMemoryDirectory(workspaceId);
+        var localMemoryDir = ResolveLocalMemoryDirectory(workspaceId, wslDistribution);
         var workspaceMemory = await _agentsMdService.BuildWorkspaceMemorySectionAsync(localMemoryDir, cancellationToken);
         var catalog = await _agentsMdService.BuildMemoryCatalogAsync(repoPath, localMemoryDir, cancellationToken);
         return new AgentMemoryPrompt(workspaceMemory, catalog);
@@ -289,15 +310,25 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         CancellationToken cancellationToken) =>
         _memoryTracker.PublishChangesAsync(before, repositoryWorkingDirectory, taskId, stageId, sessionId, cancellationToken);
 
-    private string? ResolveLocalMemoryDirectory(int workspaceId)
+    private string? ResolveLocalMemoryDirectory(int workspaceId, string? wslDistribution = null)
     {
         if (workspaceId <= 0)
         {
             return null;
         }
 
-        var memoryPath = _pathResolver.GetWorkspaceMemoryPath(workspaceId);
-        return string.IsNullOrWhiteSpace(memoryPath) ? null : _pathResolver.ToHostPath(memoryPath);
+        var wslDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var memoryPath = wslDistro != null
+            ? _pathResolver.GetWorkspaceMemoryPath(workspaceId, wslDistro)
+            : _pathResolver.GetWorkspaceMemoryPath(workspaceId);
+        if (string.IsNullOrWhiteSpace(memoryPath))
+        {
+            return null;
+        }
+
+        return wslDistro != null
+            ? _pathResolver.ToHostPath(memoryPath, wslDistro)
+            : _pathResolver.ToHostPath(memoryPath);
     }
 
     public Task<string> GetSymbolMapPromptAsync(string workspacePath, string taskText, LocalOptimizationFlags flags, CancellationToken cancellationToken) =>
@@ -307,7 +338,10 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
     {
         try
         {
-            var hostDir = _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty);
+            var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
+            var hostDir = wslDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty, null, wslDistro)
+                : _pathResolver.ResolveCruciblePath(workspace.Id, string.Empty);
             if (string.IsNullOrEmpty(hostDir) || !Directory.Exists(hostDir))
             {
                 hostDir = repoPath;

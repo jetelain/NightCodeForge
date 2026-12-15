@@ -283,7 +283,12 @@ public abstract class ExternalProcessAgentHarnessBase : IAgentHarness
         {
             if (context.Workspace != null)
             {
-                workingDir = _pathResolver.ResolveCruciblePath(context.Workspace.Id, string.Empty, context.ForgeTask.Id);
+                var distro = string.IsNullOrWhiteSpace(context.Workspace.WslDistribution)
+                    ? null
+                    : context.Workspace.WslDistribution.Trim();
+                workingDir = distro != null
+                    ? _pathResolver.ResolveCruciblePath(context.Workspace.Id, string.Empty, context.ForgeTask.Id, distro)
+                    : _pathResolver.ResolveCruciblePath(context.Workspace.Id, string.Empty, context.ForgeTask.Id);
             }
             else
             {
@@ -316,7 +321,12 @@ public abstract class ExternalProcessAgentHarnessBase : IAgentHarness
         {
             if (context.Workspace != null)
             {
-                localWorkspaceRoot = _pathResolver.ResolveCruciblePath(context.Workspace.Id, string.Empty, context.ForgeTask.Id);
+                var distro = string.IsNullOrWhiteSpace(context.Workspace.WslDistribution)
+                    ? null
+                    : context.Workspace.WslDistribution.Trim();
+                localWorkspaceRoot = distro != null
+                    ? _pathResolver.ResolveCruciblePath(context.Workspace.Id, string.Empty, context.ForgeTask.Id, distro)
+                    : _pathResolver.ResolveCruciblePath(context.Workspace.Id, string.Empty, context.ForgeTask.Id);
             }
             else if (context.SandboxScope != null)
             {
@@ -388,34 +398,12 @@ public abstract class ExternalProcessAgentHarnessBase : IAgentHarness
     }
 
     /// <summary>
-    /// Expands a leading POSIX tilde (<c>~</c> or <c>~/...</c>) into the WSL user's home directory
+    /// Expands a leading POSIX tilde (<c>~</c>, <c>~/...</c>, or <c>~\...</c>) into the WSL user's home directory
     /// (<c>/home/&lt;user&gt;/...</c> or <c>/root/...</c>) when <paramref name="wslUserName"/> is known,
     /// because direct process spawns without a shell and Go <c>os.Chdir</c> do not expand <c>~</c>.
     /// </summary>
-    public static string ExpandWslTildePath(string path, string? wslUserName)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('~') || string.IsNullOrWhiteSpace(wslUserName))
-        {
-            return path;
-        }
-
-        var trimmedUser = wslUserName.Trim();
-        var homeDir = string.Equals(trimmedUser, "root", StringComparison.Ordinal)
-            ? "/root"
-            : $"/home/{trimmedUser}";
-
-        if (string.Equals(path, "~", StringComparison.Ordinal))
-        {
-            return homeDir;
-        }
-
-        if (path.StartsWith("~/", StringComparison.Ordinal))
-        {
-            return $"{homeDir}/{path[2..]}";
-        }
-
-        return path;
-    }
+    public static string ExpandWslTildePath(string path, string? wslUserName) =>
+        NightCodeForge.Core.Execution.WslHomePathHelper.ExpandPosixTilde(path, wslUserName);
 
     /// <summary>
     /// Resolves the WSL2-side working directory for <see cref="ExecutionMode.WslDirect"/> runs.
@@ -452,7 +440,12 @@ public abstract class ExternalProcessAgentHarnessBase : IAgentHarness
         }
         else if (context.Workspace != null)
         {
-            resolved = pathResolver.GetAgentWorkingClonePath(context.Workspace.Id);
+            var wslDistro = string.IsNullOrWhiteSpace(context.Workspace.WslDistribution)
+                ? null
+                : context.Workspace.WslDistribution.Trim();
+            resolved = wslDistro != null
+                ? pathResolver.GetAgentWorkingClonePath(context.Workspace.Id, wslDistro)
+                : pathResolver.GetAgentWorkingClonePath(context.Workspace.Id);
         }
         else
         {
@@ -461,7 +454,16 @@ public abstract class ExternalProcessAgentHarnessBase : IAgentHarness
                 : Directory.GetCurrentDirectory();
         }
 
-        return ExpandWslTildePath(resolved, pathResolver.GetWslUserName());
+        var targetDistro = string.IsNullOrWhiteSpace(context.Workspace?.WslDistribution)
+            ? null
+            : context.Workspace!.WslDistribution!.Trim();
+        var resolvedDistroUser = targetDistro != null
+            ? pathResolver.GetWslUserName(targetDistro)
+            : null;
+        var wslUser = !string.IsNullOrWhiteSpace(resolvedDistroUser)
+            ? resolvedDistroUser
+            : pathResolver.GetWslUserName();
+        return ExpandWslTildePath(resolved, wslUser);
     }
 
     protected string ResolveWslDirectSessionWorkingDirectory(AgentSessionContext context)
@@ -537,8 +539,15 @@ public abstract class ExternalProcessAgentHarnessBase : IAgentHarness
             return promptText;
         }
 
-        var memoryPath = _pathResolver.GetWorkspaceMemoryPath(workspace.Id);
-        var localMemoryDir = string.IsNullOrWhiteSpace(memoryPath) ? null : _pathResolver.ToHostPath(memoryPath);
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+        var memoryPath = wslDistro != null
+            ? _pathResolver.GetWorkspaceMemoryPath(workspace.Id, wslDistro)
+            : _pathResolver.GetWorkspaceMemoryPath(workspace.Id);
+        var localMemoryDir = string.IsNullOrWhiteSpace(memoryPath)
+            ? null
+            : (wslDistro != null ? _pathResolver.ToHostPath(memoryPath, wslDistro) : _pathResolver.ToHostPath(memoryPath));
         var workspaceMemory = await _agentsMdService.BuildWorkspaceMemorySectionAsync(localMemoryDir, cancellationToken);
         var catalog = await _agentsMdService.BuildMemoryCatalogAsync(localWorkspaceRoot, localMemoryDir, cancellationToken);
 

@@ -325,10 +325,14 @@ public class AttachmentUiService : IAttachmentUiService
             ? await _workspaceRepository.GetByIdAsync(attachment.WorkspaceId, cancellationToken)
             : null;
 
+        var wslDistro = string.IsNullOrWhiteSpace(workspace?.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+
         try
         {
-            var hostAttachmentsDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(attachment.WorkspaceId, _pathResolver);
-            var isTargetReachable = IsSymlinkTargetReachable(attachment);
+            var hostAttachmentsDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(attachment.WorkspaceId, _pathResolver, wslDistro);
+            var isTargetReachable = IsSymlinkTargetReachable(attachment, wslDistro);
 
             if (attachment.IsSymlink && !isTargetReachable)
             {
@@ -347,6 +351,7 @@ public class AttachmentUiService : IAttachmentUiService
                     attachment,
                     hostAttachmentsDir,
                     downscaleForThumbnail: false,
+                    wslDistro,
                     cancellationToken);
 
                 return new AttachmentPreviewModel
@@ -363,7 +368,9 @@ public class AttachmentUiService : IAttachmentUiService
             var candidates = AttachmentHostPathResolver.EnumerateReadableAttachmentPaths(
                 attachment,
                 hostAttachmentsDir,
-                _pathResolver);
+                _pathResolver,
+                readPrimaryFile: false,
+                wslDistribution: wslDistro);
 
             var markdownContent = string.Empty;
             string? lastReadError = null;
@@ -622,8 +629,15 @@ public class AttachmentUiService : IAttachmentUiService
             return null;
         }
 
-        var hostAttachmentsDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(attachment.WorkspaceId, _pathResolver);
-        var isTargetReachable = IsSymlinkTargetReachable(attachment);
+        var workspace = attachment.WorkspaceId > 0
+            ? await _workspaceRepository.GetByIdAsync(attachment.WorkspaceId, cancellationToken)
+            : null;
+        var wslDistro = string.IsNullOrWhiteSpace(workspace?.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+
+        var hostAttachmentsDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(attachment.WorkspaceId, _pathResolver, wslDistro);
+        var isTargetReachable = IsSymlinkTargetReachable(attachment, wslDistro);
         if (attachment.IsSymlink && !isTargetReachable)
         {
             return null;
@@ -633,6 +647,7 @@ public class AttachmentUiService : IAttachmentUiService
             attachment,
             hostAttachmentsDir,
             downscaleForThumbnail: true,
+            wslDistro,
             cancellationToken);
         return dataUri;
     }
@@ -641,13 +656,15 @@ public class AttachmentUiService : IAttachmentUiService
         TaskAttachment attachment,
         string hostAttachmentsDir,
         bool downscaleForThumbnail,
+        string? wslDistribution,
         CancellationToken cancellationToken)
     {
         var candidates = AttachmentHostPathResolver.EnumerateReadableAttachmentPaths(
             attachment,
             hostAttachmentsDir,
             _pathResolver,
-            readPrimaryFile: true);
+            readPrimaryFile: true,
+            wslDistribution: wslDistribution);
 
         string? lastError = null;
         foreach (var imagePath in candidates)
@@ -697,14 +714,14 @@ public class AttachmentUiService : IAttachmentUiService
             ?? throw new AttachmentNotFoundException(attachmentId);
     }
 
-    private bool IsSymlinkTargetReachable(TaskAttachment attachment)
+    private bool IsSymlinkTargetReachable(TaskAttachment attachment, string? wslDistribution = null)
     {
         if (!attachment.IsSymlink)
         {
             return true;
         }
 
-        var resolvedTarget = AttachmentHostPathResolver.ResolveHostReadableSourceRef(attachment.SourceRef, _pathResolver);
+        var resolvedTarget = AttachmentHostPathResolver.ResolveHostReadableSourceRef(attachment.SourceRef, _pathResolver, wslDistribution);
         return !string.IsNullOrWhiteSpace(resolvedTarget) && File.Exists(resolvedTarget);
     }
 }

@@ -42,6 +42,44 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
         _distribution = distribution;
     }
 
+    internal bool? IsWindowsOverride { get; set; }
+
+    internal static ProcessStartSpec BuildProcessStartSpec(
+        string command,
+        string targetDir,
+        int timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        bool isWindows)
+    {
+        if (isWindows)
+        {
+            var effectiveDir = WslPathConverter.IsWslMountPath(targetDir)
+                ? WslPathConverter.ToWindowsPath(targetDir)
+                : targetDir;
+            var trimmedCommand = command.Trim();
+
+            return new ProcessStartSpec
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/d /s /c \"{trimmedCommand}\"",
+                WorkingDirectory = effectiveDir,
+                TimeoutSeconds = timeoutSeconds,
+                EnvironmentVariables = environmentVariables
+            };
+        }
+
+        var normalizedCommand = command.Replace("\r\n", "\n").Replace("\r", "\n");
+        var unixCmd = $"cd {ShellQuoting.QuotePosix(targetDir)} && {normalizedCommand}";
+        return new ProcessStartSpec
+        {
+            FileName = "/bin/bash",
+            ArgumentList = ["-c", unixCmd],
+            WorkingDirectory = targetDir,
+            TimeoutSeconds = timeoutSeconds,
+            EnvironmentVariables = environmentVariables
+        };
+    }
+
     public async Task<NightCodeForge.Core.Interfaces.CommandResult> ExecuteAsync(
         string command,
         string? workingDirectory = null,
@@ -54,45 +92,13 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        ProcessStartSpec spec;
-
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            var distro = _distribution ?? _pathResolver?.GetWslDistributionName();
-            var wslTargetDir = WslPathConverter.ToWslPath(targetDir);
-            var wslCmd = $"cd \"{wslTargetDir}\" && {command}";
-
-            var args = new List<string>();
-            if (!string.IsNullOrWhiteSpace(distro))
-            {
-                args.Add("-d");
-                args.Add(distro);
-            }
-            args.Add("--");
-            args.Add("bash");
-            args.Add("-c");
-            args.Add(wslCmd);
-
-            spec = new ProcessStartSpec
-            {
-                FileName = "wsl.exe",
-                ArgumentList = args,
-                TimeoutSeconds = (int)timeout.TotalSeconds,
-                EnvironmentVariables = environmentVariables
-            };
-        }
-        else
-        {
-            var unixCmd = $"cd \"{targetDir}\" && {command}";
-            spec = new ProcessStartSpec
-            {
-                FileName = "/bin/bash",
-                ArgumentList = ["-c", unixCmd],
-                WorkingDirectory = targetDir,
-                TimeoutSeconds = (int)timeout.TotalSeconds,
-                EnvironmentVariables = environmentVariables
-            };
-        }
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var spec = BuildProcessStartSpec(
+            command,
+            targetDir,
+            (int)timeout.TotalSeconds,
+            environmentVariables,
+            isWindows);
 
         var sw = Stopwatch.StartNew();
         try

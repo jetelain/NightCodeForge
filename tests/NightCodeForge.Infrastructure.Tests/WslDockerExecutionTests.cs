@@ -426,7 +426,21 @@ public class WslDockerExecutionTests
         Assert.Contains("/home/dev/.nightcodeforge/wks/123:/workspace", args);
         Assert.Contains("~/.nuget/packages:/cache/nuget", args);
         Assert.Contains("~/.npm:/cache/npm", args);
-        Assert.Contains("/usr/share/dotnet:/usr/share/dotnet:ro", args);
+        // Custom images must NOT mount host .NET SDK paths to prevent CoreCLR ABI mismatch
+        Assert.DoesNotContain("/usr/share/dotnet:/usr/share/dotnet:ro", args);
+
+        var managedOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-sandbox-123",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/home/dev/.nightcodeforge/wks/123",
+            ContainerWorkspacePath = "/workspace",
+            DefaultWorkingDirectory = "/workspace",
+            MountPackageCaches = true,
+            MountHostSdks = true
+        };
+        var managedArgs = NightCodeForgeContainerExecutor.BuildDockerRunArgs(managedOptions);
+        Assert.Contains("/usr/share/dotnet:/usr/share/dotnet:ro", managedArgs);
 
         Assert.Contains("-w", args);
         Assert.Contains("/workspace", args);

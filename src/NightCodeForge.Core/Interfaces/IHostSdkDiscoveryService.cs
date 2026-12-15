@@ -36,6 +36,12 @@ public interface IHostSdkDiscoveryService
     HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution = null);
 
     /// <summary>
+    /// Discovers detailed SDK and toolchain information, respecting whether WSL2 probing should be used on Windows.
+    /// </summary>
+    HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution, bool useWsl) =>
+        DiscoverSdkDetails(distribution);
+
+    /// <summary>
     /// Asynchronously discovers and returns SDK directories to mount read-only into container sandboxes.
     /// Results are cached across invocations.
     /// </summary>
@@ -50,6 +56,12 @@ public interface IHostSdkDiscoveryService
     /// <param name="distribution">Optional WSL2 distribution name when probing WSL2 on Windows. Null uses the default host/distribution.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Asynchronously discovers detailed SDK and toolchain information, respecting whether WSL2 probing should be used on Windows.
+    /// </summary>
+    Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution, bool useWsl, CancellationToken cancellationToken = default) =>
+        DiscoverSdkDetailsAsync(distribution, cancellationToken);
 
     /// <summary>
     /// Clears any cached SDK discovery results, forcing subsequent calls to re-probe the host environment.

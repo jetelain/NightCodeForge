@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 
@@ -185,7 +186,7 @@ public class ContainerMountAndDriftBuilder
                     continue;
                 }
 
-                var sourcePath = !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+                var sourcePath = options.UseWsl && !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
                     ? entry.WslTargetDirectoryPath
                     : entry.HostDirectoryPath;
 
@@ -210,12 +211,13 @@ public class ContainerMountAndDriftBuilder
                 : "/workspace";
             AddMount(hostWks, containerWks, isReadOnly: options.IsRestrictedReadOnly);
 
-            var normHost = hostWks.TrimEnd('/', '\\');
-            var normContainer = containerWks.TrimEnd('/', '\\');
+            var normHost = hostWks.Replace('\\', '/').TrimEnd('/');
+            var normContainer = containerWks.Replace('\\', '/').TrimEnd('/');
+            string? protectedCloneSubPath = null;
 
             if (!string.IsNullOrWhiteSpace(options.CanonicalClonePath))
             {
-                var normClone = ResolveHostPath(options.CanonicalClonePath, options).TrimEnd('/', '\\');
+                var normClone = ResolveHostPath(options.CanonicalClonePath, options).Replace('\\', '/').TrimEnd('/');
                 if (!normClone.StartsWith(normHost + "/", StringComparison.OrdinalIgnoreCase) &&
                     !normClone.Equals(normHost, StringComparison.OrdinalIgnoreCase))
                 {
@@ -223,10 +225,14 @@ public class ContainerMountAndDriftBuilder
                     AddMount($"{normClone}/.git", "/clone/.git", isReadOnly: options.IsRestrictedReadOnly);
                 }
             }
-            else if (options.ProtectCloneWorkingTree && !options.IsRestrictedReadOnly)
+
+            if (options.ProtectCloneWorkingTree &&
+                !options.IsRestrictedReadOnly &&
+                TryResolveInWorkspaceCloneSubPath(options, out var protectedHostClone, out var protectedContainerClone, out var relCloneSubPath))
             {
-                AddMount($"{normHost}/clone", $"{normContainer}/clone", isReadOnly: true);
-                AddMount($"{normHost}/clone/.git", $"{normContainer}/clone/.git", isReadOnly: false);
+                protectedCloneSubPath = relCloneSubPath;
+                AddMount(protectedHostClone, protectedContainerClone, isReadOnly: true);
+                AddMount($"{protectedHostClone}/.git", $"{protectedContainerClone}/.git", isReadOnly: false);
             }
 
             // 1C. External or read-only sub-mounts declared in SandboxMountTable alongside HostWorkspacePath
@@ -234,18 +240,20 @@ public class ContainerMountAndDriftBuilder
                 !string.Equals(options.MountTable.VirtualRootPath, SandboxMountTable.NightwatchVirtualRoot, StringComparison.OrdinalIgnoreCase))
             {
                 var normCloneResolved = !string.IsNullOrWhiteSpace(options.CanonicalClonePath)
-                    ? ResolveHostPath(options.CanonicalClonePath, options).TrimEnd('/', '\\')
+                    ? ResolveHostPath(options.CanonicalClonePath, options).Replace('\\', '/').TrimEnd('/')
                     : null;
 
                 foreach (var entry in options.MountTable.Entries)
                 {
                     if (string.IsNullOrWhiteSpace(entry.VirtualSubPath) ||
-                        string.Equals(entry.VirtualSubPath, "clone", StringComparison.OrdinalIgnoreCase))
+                        string.Equals(entry.VirtualSubPath, "clone", StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(protectedCloneSubPath) &&
+                         string.Equals(entry.VirtualSubPath, protectedCloneSubPath, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
 
-                    var sourcePath = !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+                    var sourcePath = options.UseWsl && !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
                         ? entry.WslTargetDirectoryPath
                         : entry.HostDirectoryPath;
 
@@ -255,7 +263,7 @@ public class ContainerMountAndDriftBuilder
                     }
 
                     var resolvedSource = ResolveHostPath(sourcePath, options);
-                    var normSource = resolvedSource.TrimEnd('/', '\\');
+                    var normSource = resolvedSource.Replace('\\', '/').TrimEnd('/');
                     var isAttachmentsMount = string.Equals(
                         NormalizeContainerPath(entry.VirtualMountPath),
                         AttachmentConstants.VirtualAttachmentsMountPath,
@@ -911,7 +919,7 @@ public class ContainerMountAndDriftBuilder
                     continue;
                 }
 
-                var backing = !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+                var backing = options.UseWsl && !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
                     ? entry.WslTargetDirectoryPath
                     : entry.HostDirectoryPath;
 
@@ -927,11 +935,11 @@ public class ContainerMountAndDriftBuilder
         }
 
         if (!string.IsNullOrWhiteSpace(options.HostWorkspacePath) &&
-            string.IsNullOrWhiteSpace(options.CanonicalClonePath) &&
             !options.ProtectCloneWorkingTree &&
-            !options.IsRestrictedReadOnly)
+            !options.IsRestrictedReadOnly &&
+            TryResolveInWorkspaceCloneSubPath(options, out _, out var protectedCloneContainerPath, out _))
         {
-            var normProtectedClone = NormalizeContainerPath($"{normWks}/clone");
+            var normProtectedClone = NormalizeContainerPath(protectedCloneContainerPath);
             var expectedHasProtectedClone = expectedMounts.Any(m =>
                 string.Equals(NormalizeContainerPath(m.ContainerPath), normProtectedClone, StringComparison.OrdinalIgnoreCase));
             if (!expectedHasProtectedClone &&
@@ -941,7 +949,7 @@ public class ContainerMountAndDriftBuilder
                 problems.Add($"{normProtectedClone} (expected absent or rw)");
             }
 
-            var normProtectedCloneGit = NormalizeContainerPath($"{normWks}/clone/.git");
+            var normProtectedCloneGit = NormalizeContainerPath($"{protectedCloneContainerPath}/.git");
             var expectedHasProtectedCloneGit = expectedMounts.Any(m =>
                 string.Equals(NormalizeContainerPath(m.ContainerPath), normProtectedCloneGit, StringComparison.OrdinalIgnoreCase));
             if (!expectedHasProtectedCloneGit &&
@@ -978,17 +986,21 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
-        if (!IsManagedBaseImage(options.ContainerImage))
         {
             var expectedDestSet = expectedMounts
                 .Select(m => NormalizeContainerPath(m.ContainerPath))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
             foreach (var (dest, info) in actual)
             {
-                if (IsHostMultiarchSharedLibraryPath(dest) &&
-                    !string.IsNullOrEmpty(info.Source) &&
-                    !expectedDestSet.Contains(dest))
+                if (string.IsNullOrEmpty(info.Source) || expectedDestSet.Contains(dest))
+                {
+                    continue;
+                }
+
+                if (IsHostMultiarchSharedLibraryPath(dest) ||
+                    (!isManagedBaseImage && IsHostDotnetSdkPath(dest)))
                 {
                     problems.Add($"{dest} (expected absent)");
                 }
@@ -1009,12 +1021,15 @@ public class ContainerMountAndDriftBuilder
         }
         else
         {
-            var possibleNugetConfigDests = new[]
-            {
-                nugetConfigDest,
-                NormalizeContainerPath($"{ContainerExecutorOptions.ContainerHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"),
-                NormalizeContainerPath($"{ContainerExecutorOptions.CustomImageDefaultHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}")
-            }.Distinct(StringComparer.OrdinalIgnoreCase);
+            var nugetRelSuffix = "/" + ContainerExecutorOptions.NuGetConfigRelativeContainerPath;
+            var possibleNugetConfigDests = actual.Keys
+                .Where(dest => dest.EndsWith(nugetRelSuffix, StringComparison.OrdinalIgnoreCase))
+                .Concat([
+                    nugetConfigDest,
+                    NormalizeContainerPath($"{ContainerExecutorOptions.ContainerHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"),
+                    NormalizeContainerPath($"{ContainerExecutorOptions.CustomImageDefaultHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}")
+                ])
+                .Distinct(StringComparer.OrdinalIgnoreCase);
 
             foreach (var candidateDest in possibleNugetConfigDests)
             {
@@ -1132,6 +1147,11 @@ public class ContainerMountAndDriftBuilder
         var expectedMappings = expectedBlockedHosts
             .Select(host => $"{host}:{BlockedHostLoopbackIp}")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!expectedBlockedHosts.Any(h => string.Equals(h, ContainerExecutorOptions.HostDockerInternalHostName, StringComparison.OrdinalIgnoreCase)))
+        {
+            expectedMappings.Add(ContainerExecutorOptions.HostDockerInternalGatewayMapping);
+        }
 
         var missing = expectedMappings
             .Where(mapping => !actualHosts.Contains(mapping))
@@ -1335,6 +1355,25 @@ public class ContainerMountAndDriftBuilder
             return path;
         }
 
+        if (options.ExpandTildeInMounts && (path == "~" || path.StartsWith("~/") || path.StartsWith("~\\")))
+        {
+            var subPath = path.Length > 1 ? path[1..].TrimStart('/', '\\').Replace('\\', '/') : string.Empty;
+            if (options.UseWsl)
+            {
+                if (!string.IsNullOrWhiteSpace(options.WslUserName))
+                {
+                    var homeDir = WslHomePathHelper.GetLinuxHomeDirectory(options.WslUserName);
+                    return string.IsNullOrEmpty(subPath) ? homeDir : $"{homeDir}/{subPath}";
+                }
+
+                return string.IsNullOrEmpty(subPath) ? "~" : $"~/{subPath}";
+            }
+
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var hostHome = !string.IsNullOrWhiteSpace(profile) ? profile.Replace('\\', '/').TrimEnd('/') : "~";
+            return string.IsNullOrEmpty(subPath) ? hostHome : $"{hostHome}/{subPath}";
+        }
+
         if (options.UseWsl)
         {
             if (Git.WslPathConverter.TryExtractWslUnc(path, out _, out var wslLinuxPath))
@@ -1356,28 +1395,6 @@ public class ContainerMountAndDriftBuilder
                 }
                 return norm;
             }
-        }
-
-        if (options.ExpandTildeInMounts && (path == "~" || path.StartsWith("~/") || path.StartsWith("~\\")))
-        {
-            string homeDir;
-            if (options.UseWsl && !string.IsNullOrWhiteSpace(options.WslUserName))
-            {
-                homeDir = $"/home/{options.WslUserName}";
-            }
-            else
-            {
-                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                homeDir = !string.IsNullOrWhiteSpace(profile) ? profile.Replace('\\', '/') : "~";
-            }
-
-            var subPath = path.Length > 1 ? path[1..].TrimStart('/', '\\') : string.Empty;
-            var resolved = string.IsNullOrEmpty(subPath) ? homeDir : $"{homeDir}/{subPath}";
-            if (options.UseWsl && (resolved.Contains(":\\") || resolved.Contains(":/")))
-            {
-                return Git.WslPathConverter.ToWslPath(resolved);
-            }
-            return resolved;
         }
 
         return path;
@@ -1452,7 +1469,9 @@ public class ContainerMountAndDriftBuilder
                 : $"{defaultDir}/{cloneRelFromHost}";
         }
 
-        var hostWks = options.HostWorkspacePath;
+        var hostWks = !string.IsNullOrWhiteSpace(options.HostWorkspacePath)
+            ? ResolveHostPath(options.HostWorkspacePath, options)
+            : null;
         if (!string.IsNullOrWhiteSpace(hostWks) &&
             TryMatchHostOrWslPrefix(normTarget, hostWks, out var wksRel))
         {
@@ -1461,7 +1480,12 @@ public class ContainerMountAndDriftBuilder
                 : $"{containerWks}/{wksRel}";
         }
 
-        if (targetDir.Contains(":\\") || targetDir.Contains(":/") || targetDir.StartsWith("/mnt/") || targetDir.StartsWith("/home/"))
+        if (targetDir.Contains(":\\") ||
+            targetDir.Contains(":/") ||
+            targetDir.StartsWith("/mnt/") ||
+            targetDir.StartsWith("/home/") ||
+            targetDir.Equals(WslHomePathHelper.RootHomeDirectory, StringComparison.Ordinal) ||
+            targetDir.StartsWith(WslHomePathHelper.RootHomeDirectory + "/", StringComparison.Ordinal))
         {
             return defaultDir;
         }
@@ -1479,6 +1503,8 @@ public class ContainerMountAndDriftBuilder
         {
             pathEntries.AddRange(options.ExtraPathDirectories.Where(p => !string.IsNullOrWhiteSpace(p)));
         }
+
+        var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
 
         if (options.MountHostSdks && options.SdkMountPaths != null)
         {
@@ -1498,21 +1524,23 @@ public class ContainerMountAndDriftBuilder
             }
 
             var containerHomeDotnet = GetUserDotnetContainerPath(options);
-            var userDotnetRoots = options.SdkMountPaths
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p =>
-                {
-                    var resolvedContainer = ResolveContainerSdkPath(p, options);
-                    if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+            var userDotnetRoots = isManagedBaseImage
+                ? options.SdkMountPaths
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p =>
                     {
-                        return resolvedContainer;
-                    }
+                        var resolvedContainer = ResolveContainerSdkPath(p, options);
+                        if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+                        {
+                            return resolvedContainer;
+                        }
 
-                    var rawTrimmed = p.Trim().TrimEnd('/');
-                    return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
-                })
-                .Where(p => p != null)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
+                        var rawTrimmed = p.Trim().TrimEnd('/');
+                        return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
+                    })
+                    .Where(p => p != null)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase)!
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var sdk in options.SdkMountPaths)
             {
@@ -1528,6 +1556,7 @@ public class ContainerMountAndDriftBuilder
                     trimmedSdk.Equals("/etc", StringComparison.OrdinalIgnoreCase) ||
                     trimmedSdk.StartsWith("/usr/share/fonts", StringComparison.OrdinalIgnoreCase) ||
                     IsHostMultiarchSharedLibraryPath(trimmedSdk) ||
+                    (!isManagedBaseImage && (IsHostDotnetSdkPath(trimmedSdk) || IsHostDotnetSdkPath(rawTrimmed))) ||
                     trimmedSdk.Equals("/usr/lib/snapd", StringComparison.OrdinalIgnoreCase) ||
                     trimmedSdk.StartsWith("/snap", StringComparison.OrdinalIgnoreCase) ||
                     IsRustupHomePath(trimmedSdk))
@@ -1638,7 +1667,11 @@ public class ContainerMountAndDriftBuilder
         }
         else
         {
-            pathEntries.Add("/usr/share/dotnet");
+            if (isManagedBaseImage)
+            {
+                pathEntries.Add("/usr/share/dotnet");
+            }
+
             if (options.MountHostDotnetTools)
             {
                 pathEntries.Add("/root/.dotnet/tools");
@@ -1777,21 +1810,23 @@ public class ContainerMountAndDriftBuilder
         HashSet<string>? existingContainerPaths)
     {
         var isManagedBaseImage = IsManagedBaseImage(options.ContainerImage);
-        var userDotnetRoots = options.SdkMountPaths!
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(p =>
-            {
-                var resolvedContainer = ResolveContainerSdkPath(p, options);
-                if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+        var userDotnetRoots = isManagedBaseImage
+            ? options.SdkMountPaths!
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p =>
                 {
-                    return resolvedContainer;
-                }
+                    var resolvedContainer = ResolveContainerSdkPath(p, options);
+                    if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+                    {
+                        return resolvedContainer;
+                    }
 
-                var rawTrimmed = p.Trim().TrimEnd('/');
-                return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
-            })
-            .Where(p => p != null)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase)!;
+                    var rawTrimmed = p.Trim().TrimEnd('/');
+                    return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
+                })
+                .Where(p => p != null)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)!
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rustupHomes = options.SdkMountPaths!
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Select(p => NormalizeContainerPath(ResolveHostPath(p, options)))
@@ -1819,7 +1854,12 @@ public class ContainerMountAndDriftBuilder
             }
 
             var normSdk = NormalizeContainerPath(trimmedSdk);
-            if (!isManagedBaseImage && IsHostMultiarchSharedLibraryPath(normSdk))
+            if (IsHostMultiarchSharedLibraryPath(normSdk))
+            {
+                continue;
+            }
+
+            if (!isManagedBaseImage && (IsHostDotnetSdkPath(normSdk) || IsHostDotnetSdkPath(rawTrimmed)))
             {
                 continue;
             }
@@ -1934,6 +1974,9 @@ public class ContainerMountAndDriftBuilder
         var containerLocale = isManagedBaseImage
             ? ContainerExecutorOptions.ManagedBaseImageLocale
             : ContainerExecutorOptions.CustomImageFallbackLocale;
+        var vsTestArtifactsBaseDir = isManagedBaseImage
+            ? ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory
+            : $"{containerHome}/{ContainerExecutorOptions.VsTestArtifactsSubDirectoryName}";
 
         var computedPath = ComputePathEnvironmentVariable(options);
         args.AddRange(["-e", $"PATH={computedPath}"]);
@@ -1941,11 +1984,14 @@ public class ContainerMountAndDriftBuilder
         args.AddRange(["-e", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0"]);
         args.AddRange(["-e", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1"]);
         args.AddRange(["-e", $"{ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}"]);
-        args.AddRange(["-e", $"{ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}={ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}"]);
+        args.AddRange(["-e", $"{ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}={vsTestArtifactsBaseDir}"]);
         args.AddRange(["-e", $"LANG={containerLocale}"]);
         args.AddRange(["-e", $"LC_ALL={containerLocale}"]);
 
-        args.AddRange(["-e", $"{ContainerExecutorOptions.DotNetRootEnvVarName}={ResolveDotnetRootPath(options)}"]);
+        if (isManagedBaseImage)
+        {
+            args.AddRange(["-e", $"{ContainerExecutorOptions.DotNetRootEnvVarName}={ResolveDotnetRootPath(options)}"]);
+        }
 
         foreach (var (envVarName, envValue) in ResolveHostSdkEnvironmentVariables(options))
         {
@@ -2027,9 +2073,15 @@ public class ContainerMountAndDriftBuilder
             args.AddRange(["-e", $"{ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}"]);
             args.AddRange(["-e", $"{ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}"]);
         }
-        else if (options.BlockedHosts is { Count: > 0 })
+        else
         {
-            foreach (var host in NormalizeBlockedHosts(options.BlockedHosts))
+            var blockedHosts = NormalizeBlockedHosts(options.BlockedHosts);
+            if (!blockedHosts.Any(h => string.Equals(h, ContainerExecutorOptions.HostDockerInternalHostName, StringComparison.OrdinalIgnoreCase)))
+            {
+                args.AddRange(["--add-host", ContainerExecutorOptions.HostDockerInternalGatewayMapping]);
+            }
+
+            foreach (var host in blockedHosts)
             {
                 args.AddRange(["--add-host", $"{host}:{BlockedHostLoopbackIp}"]);
             }
@@ -2166,14 +2218,124 @@ public class ContainerMountAndDriftBuilder
     }
 
     /// <summary>
-    /// Returns the container <c>HOME</c> path for the configured image.
+    /// Returns the deterministic container <c>HOME</c> path for the configured image.
     /// </summary>
     public static string ResolveContainerHomePath(ContainerExecutorOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         return IsManagedBaseImage(options.ContainerImage)
             ? ContainerExecutorOptions.ContainerHomePath
-            : ContainerExecutorOptions.CustomImageDefaultHomePath;
+            : ResolveDeterministicTmpHomePath(options);
+    }
+
+    /// <summary>
+    /// Returns the deterministic fallback <c>/tmp/ncf-home</c> (or <c>/tmp/ncf-home-&lt;uid&gt;</c>) path
+    /// that can be resolved consistently at both <c>docker run</c> mount time and shell preamble time.
+    /// </summary>
+    public static string ResolveDeterministicTmpHomePath(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var effectiveUser = options.IsRestrictedReadOnly
+            ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid
+            : options.UserUidGid;
+
+        if (!string.IsNullOrWhiteSpace(effectiveUser))
+        {
+            var colonIdx = effectiveUser.IndexOf(':');
+            var uidSegment = (colonIdx >= 0 ? effectiveUser[..colonIdx] : effectiveUser).Trim();
+            if (int.TryParse(uidSegment, NumberStyles.None, CultureInfo.InvariantCulture, out var uid) && uid >= 0)
+            {
+                return $"{ContainerExecutorOptions.CustomImageHomePrefix}-{uid}";
+            }
+        }
+
+        return ContainerExecutorOptions.CustomImageHomePrefix;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="path"/> targets a host <c>.NET</c> SDK or runtime installation.
+    /// </summary>
+    public static bool IsHostDotnetSdkPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var norm = NormalizeContainerPath(path);
+        if (norm.Equals(ContainerExecutorOptions.HostDotnetToolsContainerPath, StringComparison.OrdinalIgnoreCase) ||
+            norm.EndsWith(DotnetToolsDirectorySuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var containerHomeDotnet = $"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}";
+        var rootHomeDotnet = $"{WslHomePathHelper.RootHomeDirectory}{DotnetDirectorySuffix}";
+        var tildeDotnet = $"~{DotnetDirectorySuffix}";
+
+        return MatchesPathOrSubpath(norm, "/usr/share/dotnet") ||
+               MatchesPathOrSubpath(norm, "/usr/lib/dotnet") ||
+               MatchesPathOrSubpath(norm, ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath) ||
+               MatchesPathOrSubpath(norm, containerHomeDotnet) ||
+               MatchesPathOrSubpath(norm, rootHomeDotnet) ||
+               MatchesPathOrSubpath(norm, tildeDotnet) ||
+               IsNonRootUserDotnetRoot(norm) ||
+               (norm.StartsWith("/home/", StringComparison.OrdinalIgnoreCase) &&
+                norm.Contains($"{DotnetDirectorySuffix}/", StringComparison.OrdinalIgnoreCase)) ||
+               (norm.EndsWith("/dotnet", StringComparison.OrdinalIgnoreCase) &&
+                !norm.StartsWith($"{SandboxMountTable.WorkspaceVirtualRoot}/", StringComparison.OrdinalIgnoreCase) &&
+                !norm.StartsWith($"{SandboxMountTable.NightwatchVirtualRoot}/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool MatchesPathOrSubpath(string normalizedPath, string rootPath) =>
+        normalizedPath.Equals(rootPath, StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.StartsWith(rootPath + "/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryResolveInWorkspaceCloneSubPath(
+        ContainerExecutorOptions options,
+        out string hostClonePath,
+        out string containerClonePath,
+        out string relativeSubPath)
+    {
+        hostClonePath = string.Empty;
+        containerClonePath = string.Empty;
+        relativeSubPath = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(options.HostWorkspacePath))
+        {
+            return false;
+        }
+
+        var hostWks = ResolveHostPath(options.HostWorkspacePath, options);
+        var normHost = hostWks.Replace('\\', '/').TrimEnd('/');
+        var containerWks = !string.IsNullOrWhiteSpace(options.ContainerWorkspacePath)
+            ? options.ContainerWorkspacePath
+            : "/workspace";
+        var normContainer = containerWks.Replace('\\', '/').TrimEnd('/');
+
+        if (!string.IsNullOrWhiteSpace(options.CanonicalClonePath))
+        {
+            var normClone = ResolveHostPath(options.CanonicalClonePath, options).Replace('\\', '/').TrimEnd('/');
+            if (!normClone.StartsWith(normHost + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            relativeSubPath = normClone[(normHost.Length + 1)..].Trim('/');
+            if (string.IsNullOrEmpty(relativeSubPath))
+            {
+                return false;
+            }
+
+            hostClonePath = normClone;
+            containerClonePath = $"{normContainer}/{relativeSubPath}";
+            return true;
+        }
+
+        relativeSubPath = "clone";
+        hostClonePath = $"{normHost}/{relativeSubPath}";
+        containerClonePath = $"{normContainer}/{relativeSubPath}";
+        return true;
     }
 
     /// <summary>

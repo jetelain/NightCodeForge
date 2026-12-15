@@ -386,7 +386,7 @@ public class DevQueueService : IDevQueueService
 
                 if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
                 {
-                    GitLockPurgeHelper.PurgeDanglingLocks(workspace.Ext4MirrorPath, workspaceId, _pathResolver, _logger);
+                    GitLockPurgeHelper.PurgeDanglingLocks(workspace.Ext4MirrorPath, workspaceId, _pathResolver, _logger, workspace.WslDistribution);
                 }
             }
 

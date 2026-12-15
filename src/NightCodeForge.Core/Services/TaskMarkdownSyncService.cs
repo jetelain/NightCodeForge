@@ -32,7 +32,10 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
     private const int MaxCommonMarkIndentSpaces = 3;
     private const int MinCodeFenceLength = 3;
+    private const int WatcherInternalBufferSizeBytes = 32_768;
+    private const string MarkdownFileExtension = ".md";
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private volatile bool _disposed;
 
     public static bool IsArchivedStatus(TaskOverallStatus status) =>
         status is TaskOverallStatus.Closed or TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected;
@@ -390,10 +393,16 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             return null;
         }
 
+        var wslDistro = string.IsNullOrWhiteSpace(workspace?.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+
         // 1. If explicit Ext4MirrorPath is present on workspace
         if (workspace != null && !string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
         {
-            var hostMirror = _pathResolver.ToHostPath(workspace.Ext4MirrorPath);
+            var hostMirror = wslDistro != null
+                ? _pathResolver.ToHostPath(workspace.Ext4MirrorPath, wslDistro)
+                : _pathResolver.ToHostPath(workspace.Ext4MirrorPath);
             if (!string.IsNullOrWhiteSpace(hostMirror) && Directory.Exists(hostMirror))
             {
                 return NormalizeCloneTasksDirectory(hostMirror);
@@ -403,10 +412,14 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         // 2. Canonical working clone path
         try
         {
-            var canonicalClone = _pathResolver.GetAgentWorkingClonePath(workspaceId);
+            var canonicalClone = wslDistro != null
+                ? _pathResolver.GetAgentWorkingClonePath(workspaceId, wslDistro)
+                : _pathResolver.GetAgentWorkingClonePath(workspaceId);
             if (!string.IsNullOrWhiteSpace(canonicalClone))
             {
-                var hostClone = _pathResolver.ToHostPath(canonicalClone);
+                var hostClone = wslDistro != null
+                    ? _pathResolver.ToHostPath(canonicalClone, wslDistro)
+                    : _pathResolver.ToHostPath(canonicalClone);
                 if (!string.IsNullOrWhiteSpace(hostClone) && Directory.Exists(hostClone))
                 {
                     return NormalizeCloneTasksDirectory(hostClone);
@@ -421,7 +434,9 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         // 3. Fallback: Crucible path resolver targeting the clone (taskId = null)
         try
         {
-            var cruciblePath = _pathResolver.ResolveCruciblePath(workspaceId, string.Empty, null);
+            var cruciblePath = wslDistro != null
+                ? _pathResolver.ResolveCruciblePath(workspaceId, string.Empty, null, wslDistro)
+                : _pathResolver.ResolveCruciblePath(workspaceId, string.Empty, null);
             if (!string.IsNullOrWhiteSpace(cruciblePath) && Directory.Exists(cruciblePath))
             {
                 return NormalizeCloneTasksDirectory(cruciblePath);
@@ -2844,6 +2859,11 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
     public void StartWatching(int workspaceId, string workspacePath)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (_ownershipStore.IsStandby)
         {
             _logger.LogInformation("Skipping StartWatching for workspace #{WorkspaceId}: instance is in Standby mode.", workspaceId);
@@ -2857,14 +2877,83 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
         var watcher = new FileSystemWatcher(tasksDir, TaskSyncConstants.MarkdownPattern)
         {
-            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+            InternalBufferSize = WatcherInternalBufferSizeBytes
         };
 
         watcher.Changed += (_, e) => OnFileEvent(e.FullPath, workspaceId);
         watcher.Created += (_, e) => OnFileEvent(e.FullPath, workspaceId);
-        watcher.EnableRaisingEvents = true;
+        watcher.Renamed += (_, e) =>
+        {
+            if (e.FullPath.EndsWith(MarkdownFileExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                OnFileEvent(e.FullPath, workspaceId);
+            }
+        };
+        watcher.Error += (_, e) => HandleWatcherError(workspaceId, workspacePath, tasksDir, watcher, e.GetException());
 
-        _watchers[workspaceId] = watcher;
+        if (!_watchers.TryAdd(workspaceId, watcher))
+        {
+            watcher.Dispose();
+            return;
+        }
+
+        try
+        {
+            watcher.EnableRaisingEvents = true;
+        }
+        catch
+        {
+            _watchers.TryRemove(new KeyValuePair<int, FileSystemWatcher>(workspaceId, watcher));
+            watcher.Dispose();
+            throw;
+        }
+    }
+
+    internal bool TryGetWatcher(int workspaceId, out FileSystemWatcher? watcher) =>
+        _watchers.TryGetValue(workspaceId, out watcher);
+
+    internal void HandleWatcherError(
+        int workspaceId,
+        string workspacePath,
+        string tasksDir,
+        FileSystemWatcher brokenWatcher,
+        Exception? exception)
+    {
+        _logger.LogWarning(
+            exception,
+            "FileSystemWatcher error in '{TasksDir}' for workspace #{WorkspaceId}; attempting watcher recovery.",
+            tasksDir,
+            workspaceId);
+
+        if (!_watchers.TryRemove(new KeyValuePair<int, FileSystemWatcher>(workspaceId, brokenWatcher)))
+        {
+            return;
+        }
+
+        try
+        {
+            brokenWatcher.EnableRaisingEvents = false;
+            brokenWatcher.Dispose();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Error disposing failed FileSystemWatcher for workspace #{WorkspaceId}", workspaceId);
+        }
+
+        if (_disposed || _ownershipStore.IsStandby || !Directory.Exists(tasksDir))
+        {
+            return;
+        }
+
+        try
+        {
+            StartWatching(workspaceId, workspacePath);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to restart FileSystemWatcher for workspace #{WorkspaceId} after error.", workspaceId);
+        }
     }
 
     public void StopWatching(int workspaceId)
@@ -2883,12 +2972,18 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             StopWatching(workspaceId);
         }
 
-        foreach (var path in _debounceTokens.Keys.ToList())
+        foreach (var kvp in _debounceTokens.ToArray())
         {
-            if (_debounceTokens.TryRemove(path, out var cts))
+            if (_debounceTokens.TryRemove(kvp))
             {
-                cts.Cancel();
-                cts.Dispose();
+                try
+                {
+                    kvp.Value.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Already disposed by RunDebouncedFileEventAsync finally block
+                }
             }
         }
     }
@@ -2900,28 +2995,58 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             return;
         }
 
-        if (_debounceTokens.TryGetValue(fullPath, out var existingCts))
-        {
-            existingCts.Cancel();
-            existingCts.Dispose();
-        }
-
         var cts = new CancellationTokenSource();
-        _debounceTokens[fullPath] = cts;
+        CancellationTokenSource? previousCts = null;
+        _debounceTokens.AddOrUpdate(
+            fullPath,
+            cts,
+            (_, existing) =>
+            {
+                previousCts = existing;
+                return cts;
+            });
 
-        Task.Delay(_debounceWindow, cts.Token).ContinueWith(async t =>
+        if (previousCts != null)
         {
-            if (t.IsCanceled || _ownershipStore.IsStandby) return;
-            _debounceTokens.TryRemove(fullPath, out _);
             try
             {
-                await ProcessFileChangedAsync(fullPath, workspaceId);
+                previousCts.Cancel();
             }
-            catch (Exception ex)
+            catch (ObjectDisposedException)
             {
-                _logger.LogDebug(ex, "Ignored transient I/O conflict during watcher dispatch for '{FilePath}'", fullPath);
+                // Previous CTS already completed and disposed itself
             }
-        }, TaskScheduler.Default);
+        }
+
+        _ = RunDebouncedFileEventAsync(fullPath, workspaceId, cts);
+    }
+
+    private async Task RunDebouncedFileEventAsync(string fullPath, int workspaceId, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(_debounceWindow, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested || _ownershipStore.IsStandby)
+            {
+                return;
+            }
+
+            _debounceTokens.TryRemove(new KeyValuePair<string, CancellationTokenSource>(fullPath, cts));
+            await ProcessFileChangedAsync(fullPath, workspaceId).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer file event or watcher shutdown
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Ignored transient I/O conflict during watcher dispatch for '{FilePath}'", fullPath);
+        }
+        finally
+        {
+            _debounceTokens.TryRemove(new KeyValuePair<string, CancellationTokenSource>(fullPath, cts));
+            cts.Dispose();
+        }
     }
 
     public static string ExtractDescriptionFromBody(string body)
@@ -3545,6 +3670,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
     public void Dispose()
     {
+        _disposed = true;
         _ownershipStore.OwnershipChanged -= OnOwnershipChanged;
         StopAllWatching();
     }

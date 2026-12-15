@@ -119,9 +119,9 @@ adb=/usr/bin/adb=/home/user/Android/Sdk/platform-tools/adb
         Assert.Contains("/home/user/.cargo", details.MountPaths);
         Assert.Contains("/etc/ssl/certs", details.MountPaths);
         Assert.Contains("/etc/java-17-openjdk", details.MountPaths);
-        Assert.Contains("/usr/lib/x86_64-linux-gnu", details.MountPaths);
+        Assert.DoesNotContain("/usr/lib/x86_64-linux-gnu", details.MountPaths);
 
-        // Crucial safety check: system roots must NEVER be included
+        // Crucial safety check: system roots and multiarch shared libs must NEVER be included
         Assert.DoesNotContain("/usr", details.MountPaths);
         Assert.DoesNotContain("/usr/bin", details.MountPaths);
         Assert.DoesNotContain("/", details.MountPaths);

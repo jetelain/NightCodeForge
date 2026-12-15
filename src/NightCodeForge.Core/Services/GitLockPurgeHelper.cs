@@ -10,6 +10,8 @@ namespace NightCodeForge.Core.Services;
 /// </summary>
 public static class GitLockPurgeHelper
 {
+    internal static bool? IsWindowsOverride { get; set; }
+
     /// <summary>
     /// Purges all dangling *.lock files located in the target repository or worktree .git directory.
     /// Resolves worktree gitdir pointer files and translates WSL paths if running on Windows.
@@ -27,18 +29,13 @@ public static class GitLockPurgeHelper
         ArgumentNullException.ThrowIfNull(logger);
 
         var purgedCount = 0;
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var effectiveDistro = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? wslDistribution.Trim()
+            : (isWindows ? TryExtractWslUncDistribution(repoPath) : null);
         try
         {
-            var effectivePath = repoPath;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (repoPath.StartsWith('/') || repoPath.StartsWith('~')))
-            {
-                var resolvedCrucible = !string.IsNullOrWhiteSpace(wslDistribution)
-                    ? pathResolver.ResolveCruciblePath(workspaceId, string.Empty, null, wslDistribution.Trim())
-                    : null;
-                effectivePath = !string.IsNullOrWhiteSpace(resolvedCrucible)
-                    ? resolvedCrucible
-                    : pathResolver.ResolveCruciblePath(workspaceId, string.Empty);
-            }
+            var effectivePath = TranslatePathToHostIfNeeded(repoPath, pathResolver, effectiveDistro, isWindows);
 
             if (!Directory.Exists(effectivePath) && !File.Exists(effectivePath))
             {
@@ -57,10 +54,16 @@ public static class GitLockPurgeHelper
                     if (gitDirLine != null)
                     {
                         var targetGitDir = gitDirLine[7..].Trim();
-                        if (!Path.IsPathRooted(targetGitDir))
+                        if ((isWindows && (targetGitDir.StartsWith('/') || targetGitDir.StartsWith('~'))) ||
+                            (!isWindows && (targetGitDir == "~" || targetGitDir.StartsWith("~/", StringComparison.Ordinal))))
                         {
-                            targetGitDir = Path.GetFullPath(Path.Combine(effectivePath, targetGitDir));
+                            targetGitDir = TranslatePathToHostIfNeeded(targetGitDir, pathResolver, effectiveDistro, isWindows);
                         }
+                        else if (!Path.IsPathRooted(targetGitDir))
+                        {
+                            targetGitDir = Path.GetFullPath(Path.Combine(effectivePath, targetGitDir.Replace('/', Path.DirectorySeparatorChar)));
+                        }
+
                         if (Directory.Exists(targetGitDir))
                         {
                             gitDir = targetGitDir;
@@ -111,5 +114,56 @@ public static class GitLockPurgeHelper
         }
 
         return purgedCount;
+    }
+
+    internal static string? TryExtractWslUncDistribution(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var normalized = path.Trim().Replace('/', '\\');
+        string? remainder = null;
+        if (normalized.StartsWith(@"\\wsl.localhost\", StringComparison.OrdinalIgnoreCase))
+        {
+            remainder = normalized[@"\\wsl.localhost\".Length..];
+        }
+        else if (normalized.StartsWith(@"\\wsl$\", StringComparison.OrdinalIgnoreCase))
+        {
+            remainder = normalized[@"\\wsl$\".Length..];
+        }
+
+        if (string.IsNullOrWhiteSpace(remainder))
+        {
+            return null;
+        }
+
+        var slashIndex = remainder.IndexOf('\\');
+        var distro = (slashIndex >= 0 ? remainder[..slashIndex] : remainder).Trim();
+        return string.IsNullOrWhiteSpace(distro) ? null : distro;
+    }
+
+    private static string TranslatePathToHostIfNeeded(
+        string path,
+        IWorkspacePathResolver pathResolver,
+        string? wslDistribution,
+        bool isWindows)
+    {
+        if (isWindows && (path.StartsWith('/') || path.StartsWith('~')))
+        {
+            var resolved = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? pathResolver.ToHostPath(path, wslDistribution.Trim())
+                : pathResolver.ToHostPath(path);
+            return !string.IsNullOrWhiteSpace(resolved) ? resolved : path;
+        }
+
+        if (!isWindows && (path == "~" || path.StartsWith("~/", StringComparison.Ordinal)))
+        {
+            var resolved = pathResolver.ToHostPath(path);
+            return !string.IsNullOrWhiteSpace(resolved) ? resolved : path;
+        }
+
+        return path;
     }
 }

@@ -20,4 +20,8 @@
     <EmbeddedResource Include="..\..\skills\**\*" LogicalName="skills/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="NightCodeForge.Core.Tests" />
+  </ItemGroup>
+
 </Project>

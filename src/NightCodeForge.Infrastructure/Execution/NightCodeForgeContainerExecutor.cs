@@ -40,6 +40,10 @@ public class ContainerExecutorOptions
     public const string AlternateAgentBaseImage = "nightcodeforge-agent:v6";
     public const string ContainerHomePath = "/ncf-home";
     public const string CustomImageDefaultHomePath = "/tmp";
+    public const string CustomImageHomePrefix = "/tmp/ncf-home";
+    public const string HostDockerInternalHostName = "host.docker.internal";
+    public const string HostGatewayTarget = "host-gateway";
+    public const string HostDockerInternalGatewayMapping = $"{HostDockerInternalHostName}:{HostGatewayTarget}";
     public const string ManagedBaseImageLocale = "en_US.UTF-8";
     public const string CustomImageFallbackLocale = "C.UTF-8";
     public const string CargoHomeEnvVarName = "CARGO_HOME";
@@ -237,7 +241,6 @@ ENV CARGO_HOME=/cache/cargo
     {
         "/usr/share/dotnet",
         "/usr/lib/dotnet",
-        "/usr/lib/x86_64-linux-gnu",
         "/usr/lib/jvm",
         "/opt/android-sdk",
         "/etc/ssl/certs",

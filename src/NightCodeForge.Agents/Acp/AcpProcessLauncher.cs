@@ -215,7 +215,13 @@ public class AcpProcessLauncher : IAcpProcessLauncher
 
         var wslWorkDir = ExternalProcessAgentHarnessBase.ResolveWslDirectSessionWorkingDirectory(context, _pathResolver);
         var rawWslExe = ResolveWslExecutable(configuredExecutablePath);
-        var wslExe = ExternalProcessAgentHarnessBase.ExpandWslTildePath(rawWslExe, _pathResolver.GetWslUserName());
+        var resolvedDistroUser = !string.IsNullOrWhiteSpace(distro)
+            ? _pathResolver.GetWslUserName(distro)
+            : null;
+        var wslUser = !string.IsNullOrWhiteSpace(resolvedDistroUser)
+            ? resolvedDistroUser
+            : _pathResolver.GetWslUserName();
+        var wslExe = ExternalProcessAgentHarnessBase.ExpandWslTildePath(rawWslExe, wslUser);
 
         var argList = new List<string>();
         if (!string.IsNullOrWhiteSpace(distro))

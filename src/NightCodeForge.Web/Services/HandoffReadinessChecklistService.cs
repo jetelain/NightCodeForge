@@ -234,8 +234,8 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (usesWsl || !string.IsNullOrWhiteSpace(wslDistro)))
             {
                 var wslArgs = string.IsNullOrWhiteSpace(wslDistro)
-                    ? new[] { "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1 || command -v podman >/dev/null" }
-                    : new[] { "-d", wslDistro, "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1 || command -v podman >/dev/null" };
+                    ? new[] { "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1" }
+                    : new[] { "-d", wslDistro, "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1" };
 
                 result = await _processRunner.RunAsync(
                     new ProcessStartSpec
@@ -263,13 +263,13 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
                 return new HandoffReadinessCheckItem(
                     "Container & Sandbox Runtime",
                     ReadinessCheckSeverity.Pass,
-                    "Docker/Podman daemon is reachable.");
+                    "Docker daemon is reachable.");
             }
 
             return new HandoffReadinessCheckItem(
                 "Container & Sandbox Runtime",
                 needsContainer ? ReadinessCheckSeverity.Warning : ReadinessCheckSeverity.Pass,
-                needsContainer ? "Docker/Podman daemon is not currently reachable." : "No ContainerSandbox workspaces configured (Docker not active).",
+                needsContainer ? "Docker daemon is not currently reachable." : "No ContainerSandbox workspaces configured (Docker not active).",
                 string.IsNullOrWhiteSpace(result.StandardError) ? null : result.StandardError.Trim());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -278,7 +278,7 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
             return new HandoffReadinessCheckItem(
                 "Container & Sandbox Runtime",
                 needsContainer ? ReadinessCheckSeverity.Warning : ReadinessCheckSeverity.Pass,
-                needsContainer ? "Could not probe Docker/Podman runtime." : "No ContainerSandbox workspaces configured.",
+                needsContainer ? "Could not probe Docker runtime." : "No ContainerSandbox workspaces configured.",
                 ex.Message);
         }
     }

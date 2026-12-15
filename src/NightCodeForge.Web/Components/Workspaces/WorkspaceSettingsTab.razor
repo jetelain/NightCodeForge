@@ -190,7 +190,7 @@
                     <select class="forge-input ws-control-full" @bind="ws.ExecutionMode">
                         <option value="@ExecutionMode.BareHost">BareHost (Unrestricted Local Execution)</option>
                         <option value="@ExecutionMode.WslDirect">WslDirect (Native Linux inside WSL2)</option>
-                        <option value="@ExecutionMode.ContainerSandbox">ContainerSandbox (Rootless Docker/Podman)</option>
+                        <option value="@ExecutionMode.ContainerSandbox">ContainerSandbox (Isolated Docker Container)</option>
                     </select>
                 </div>
 
@@ -398,8 +398,14 @@
     {
         try
         {
-            _wslDistro = WslService.GetDefaultDistributionName();
-            _wslUser = WslService.GetDefaultUserName();
+            var ws = WorkspaceState.ActiveWorkspace;
+            var configuredDistro = ws != null && !string.IsNullOrWhiteSpace(ws.WslDistribution)
+                ? ws.WslDistribution.Trim()
+                : null;
+            _wslDistro = configuredDistro ?? WslService.GetDefaultDistributionName();
+            _wslUser = !string.IsNullOrWhiteSpace(_wslDistro)
+                ? WslService.GetDefaultUserName(_wslDistro)
+                : WslService.GetDefaultUserName();
         }
         catch (Exception)
         {

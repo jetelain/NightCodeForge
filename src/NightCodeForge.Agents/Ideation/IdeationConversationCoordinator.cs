@@ -1717,7 +1717,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         foreach (var att in imageAttachments)
         {
             var virtualPath = AttachmentDigestFormatter.ResolveVirtualAttachmentPath(att);
-            var hostPath = ResolveIdeationAttachmentHostPath(att, session.WorkspaceId, pathResolver);
+            var hostPath = ResolveIdeationAttachmentHostPath(att, session.WorkspaceId, pathResolver, workspace.WslDistribution);
             if (string.IsNullOrWhiteSpace(hostPath) || !File.Exists(hostPath))
             {
                 throw new AttachmentTargetNotFoundException(
@@ -1746,11 +1746,13 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
     private static string? ResolveIdeationAttachmentHostPath(
         TaskAttachment attachment,
         int workspaceId,
-        IWorkspacePathResolver pathResolver)
+        IWorkspacePathResolver pathResolver,
+        string? wslDistribution = null)
     {
-        var hostDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(workspaceId, pathResolver);
+        var wslDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var hostDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(workspaceId, pathResolver, wslDistro);
         return AttachmentHostPathResolver
-            .EnumerateReadableAttachmentPaths(attachment, hostDir, pathResolver, readPrimaryFile: true)
+            .EnumerateReadableAttachmentPaths(attachment, hostDir, pathResolver, readPrimaryFile: true, wslDistribution: wslDistro)
             .FirstOrDefault();
     }
 

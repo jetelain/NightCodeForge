@@ -39,9 +39,10 @@ public sealed class Step1166ContainerHardeningTests
             string mountsInspectOut,
             string readonlyRootfsOut = "false",
             string networkModeOut = "bridge",
-            string extraHostsOut = "",
+            string extraHostsOut = $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};",
             string envOut = "npm_config_cache=/cache/npm\n",
-            string tmpfsOut = "")
+            string tmpfsOut = "",
+            string imageOut = "alpine")
         {
             var runner = new Mock<IProcessRunner>();
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
@@ -53,9 +54,9 @@ public sealed class Step1166ContainerHardeningTests
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, tmpfsOut, string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}")), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new ProcessExecutionResult(0, "alpine\n", string.Empty));
+                .ReturnsAsync(new ProcessExecutionResult(0, imageOut + "\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}"))))
-                .Returns(new ProcessExecutionResult(0, "alpine\n", string.Empty));
+                .Returns(new ProcessExecutionResult(0, imageOut + "\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, readonlyRootfsOut + "\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}"))))
@@ -159,7 +160,7 @@ public sealed class Step1166ContainerHardeningTests
         var dotnetToolsEnabledOptions = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1166-tools-on",
-            ContainerImage = "alpine",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/tmp/bench-wks",
             MountPackageCaches = false,
             MountHostSdks = true,
@@ -173,11 +174,16 @@ public sealed class Step1166ContainerHardeningTests
         var staleTmpfsRunner = CreateOnlineDriftRunner(
             dotnetMountsOut,
             envOut: string.Empty,
-            tmpfsOut: $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools=ro,noexec,nosuid,size=1m;");
+            tmpfsOut: $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools=ro,noexec,nosuid,size=1m;",
+            imageOut: ContainerExecutorOptions.DefaultAgentBaseImage);
         var staleTmpfsDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleTmpfsRunner.Object, dotnetToolsEnabledOptions);
         Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools (stale tmpfs mask)", staleTmpfsDrift);
 
-        var cleanToolsRunner = CreateOnlineDriftRunner(dotnetMountsOut, envOut: string.Empty, tmpfsOut: string.Empty);
+        var cleanToolsRunner = CreateOnlineDriftRunner(
+            dotnetMountsOut,
+            envOut: string.Empty,
+            tmpfsOut: string.Empty,
+            imageOut: ContainerExecutorOptions.DefaultAgentBaseImage);
         Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(cleanToolsRunner.Object, dotnetToolsEnabledOptions));
     }
 
@@ -187,7 +193,7 @@ public sealed class Step1166ContainerHardeningTests
         var options = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1166-null",
-            ContainerImage = "alpine",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/tmp/bench-wks",
             UserUidGid = "1000:1000",
             MountPackageCaches = false,
@@ -223,7 +229,7 @@ public sealed class Step1166ContainerHardeningTests
             SetupToken("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}",
                 nullInspectToken == "tmpfs" ? null : new ProcessExecutionResult(0, validTmpfs, string.Empty));
             SetupToken("{{.Config.Image}}",
-                nullInspectToken == "image" ? null : new ProcessExecutionResult(0, "alpine\n", string.Empty));
+                nullInspectToken == "image" ? null : new ProcessExecutionResult(0, $"{ContainerExecutorOptions.DefaultAgentBaseImage}\n", string.Empty));
             SetupToken("{{.Config.User}}",
                 nullInspectToken == "user" ? null : new ProcessExecutionResult(0, "1000:1000\n", string.Empty));
             SetupToken("{{.HostConfig.ReadonlyRootfs}}",
@@ -231,7 +237,7 @@ public sealed class Step1166ContainerHardeningTests
             SetupToken("{{.HostConfig.NetworkMode}}",
                 nullInspectToken == "network" ? null : new ProcessExecutionResult(0, "bridge\n", string.Empty));
             SetupToken("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}",
-                nullInspectToken == "extraHosts" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
+                nullInspectToken == "extraHosts" ? null : new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             SetupToken("{{range .Config.Env}}{{.}}\n{{end}}",
                 nullInspectToken == "env" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
 
@@ -279,11 +285,11 @@ public sealed class Step1166ContainerHardeningTests
         Assert.Contains("/home/alice/.cargo/bin", pathEntries);
         Assert.DoesNotContain(pathEntries, p => p.StartsWith('~'));
 
-        // 1. MountHostSdks = false must default DOTNET_ROOT to /usr/share/dotnet even when DefaultSdkMountPaths contains /usr/lib/dotnet
+        // 1. MountHostSdks = false on managed base image must default DOTNET_ROOT to /usr/share/dotnet even when DefaultSdkMountPaths contains /usr/lib/dotnet
         var noHostSdkOptions = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1166-no-sdk",
-            ContainerImage = "alpine",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/alice/wks",
             MountPackageCaches = false,
             MountHostSdks = false
@@ -292,11 +298,11 @@ public sealed class Step1166ContainerHardeningTests
         Assert.Contains("DOTNET_ROOT=/usr/share/dotnet", noHostSdkArgs);
         Assert.DoesNotContain("DOTNET_ROOT=/usr/lib/dotnet", noHostSdkArgs);
 
-        // 2. Tilde-prefixed ~/dotnet expands in DOTNET_ROOT, and non-POSIX Windows drive paths are never leaked when UseWsl = false
+        // 2. Tilde-prefixed ~/dotnet expands in DOTNET_ROOT on managed base image, and non-POSIX Windows drive paths are never leaked when UseWsl = false
         var tildeDotnetOptions = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1166-tilde-dotnet",
-            ContainerImage = "alpine",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/alice/wks",
             UseWsl = true,
             WslUserName = "alice",
@@ -310,7 +316,7 @@ public sealed class Step1166ContainerHardeningTests
         var unexpandedToolsAndWindowsOptions = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1166-unexpanded",
-            ContainerImage = "alpine",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/tmp/wks",
             UseWsl = false,
             ExpandTildeInMounts = false,

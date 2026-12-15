@@ -856,9 +856,12 @@ public class AcpAgentHarness : ExternalProcessAgentHarnessBase
         AgentSessionContext context,
         SandboxPathResolver? sandboxPathResolver)
     {
+        var wslDistro = string.IsNullOrWhiteSpace(context.Workspace?.WslDistribution)
+            ? null
+            : context.Workspace!.WslDistribution!.Trim();
         if (attachment.IsSymlink && !string.IsNullOrWhiteSpace(attachment.SourceRef))
         {
-            var directTarget = AttachmentHostPathResolver.ResolveHostReadableSourceRef(attachment.SourceRef, PathResolver);
+            var directTarget = AttachmentHostPathResolver.ResolveHostReadableSourceRef(attachment.SourceRef, PathResolver, wslDistro);
             return !string.IsNullOrWhiteSpace(directTarget) && File.Exists(directTarget)
                 ? directTarget
                 : null;
@@ -883,9 +886,9 @@ public class AcpAgentHarness : ExternalProcessAgentHarnessBase
         int workspaceId = attachment.WorkspaceId > 0 ? attachment.WorkspaceId : (context.Workspace?.Id ?? 0);
         if (workspaceId > 0)
         {
-            var hostDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(workspaceId, PathResolver);
+            var hostDir = AttachmentHostPathResolver.ResolveHostAttachmentsDirectory(workspaceId, PathResolver, wslDistro);
             return AttachmentHostPathResolver
-                .EnumerateReadableAttachmentPaths(attachment, hostDir, PathResolver, readPrimaryFile: true)
+                .EnumerateReadableAttachmentPaths(attachment, hostDir, PathResolver, readPrimaryFile: true, wslDistribution: wslDistro)
                 .FirstOrDefault();
         }
 

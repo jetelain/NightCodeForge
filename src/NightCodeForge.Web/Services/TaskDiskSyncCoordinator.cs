@@ -66,21 +66,31 @@ public class TaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
             "Initiating immediate docs/tasks sync for workspace #{WorkspaceId} ({WorkspaceName}) at '{RepoPath}'",
             workspace.Id, workspace.Name, workspace.RepositoryPath);
 
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
+            ? null
+            : workspace.WslDistribution.Trim();
+
         // 1. Resolve host clone path if available (read-only mirror target for agent exploration)
         string? hostCloneDir = null;
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
         {
-            var p = _pathResolver.ToHostPath(workspace.Ext4MirrorPath);
+            var p = wslDistro != null
+                ? _pathResolver.ToHostPath(workspace.Ext4MirrorPath, wslDistro)
+                : _pathResolver.ToHostPath(workspace.Ext4MirrorPath);
             if (Directory.Exists(p)) hostCloneDir = p;
         }
         if (hostCloneDir == null && workspace.Id > 0)
         {
             try
             {
-                var canonicalClone = _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                var canonicalClone = wslDistro != null
+                    ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, wslDistro)
+                    : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
                 if (!string.IsNullOrWhiteSpace(canonicalClone))
                 {
-                    var p = _pathResolver.ToHostPath(canonicalClone);
+                    var p = wslDistro != null
+                        ? _pathResolver.ToHostPath(canonicalClone, wslDistro)
+                        : _pathResolver.ToHostPath(canonicalClone);
                     if (Directory.Exists(p)) hostCloneDir = p;
                 }
             }

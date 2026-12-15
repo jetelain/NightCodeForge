@@ -119,7 +119,10 @@ public class GitCliRunnerTests : IDisposable
             mockRunner,
             new WorkspacePathResolver(new Mock<IWslMetadataService>().Object, Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions())),
             new Mock<IWslMetadataService>().Object,
-            NullLogger<GitCliRunner>.Instance);
+            NullLogger<GitCliRunner>.Instance)
+        {
+            IsWindowsOverride = true
+        };
 
         // Act
         var result = await gitRunner.ExecuteAsync(_repo.RepositoryPath, ["status", "--porcelain"]);
@@ -129,6 +132,11 @@ public class GitCliRunnerTests : IDisposable
         Assert.Equal("mock-output", result.StandardOutput.Trim());
         Assert.NotNull(capturedSpec);
         Assert.Equal("git", capturedSpec.FileName);
+        Assert.Equal(["-c", "safe.directory=*", "status", "--porcelain"], capturedSpec.ArgumentList);
+
+        // Non-Windows host git should not inject safe.directory=*
+        gitRunner.IsWindowsOverride = false;
+        await gitRunner.ExecuteAsync(_repo.RepositoryPath, ["status", "--porcelain"]);
         Assert.Equal(["status", "--porcelain"], capturedSpec.ArgumentList);
     }
 

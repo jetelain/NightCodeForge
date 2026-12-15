@@ -113,7 +113,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             runner.Setup(r => r.RunAsync(
                     It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}")),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+                .ReturnsAsync(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             runner.Setup(r => r.RunAsync(
                     It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}")),
                     It.IsAny<CancellationToken>()))
@@ -307,7 +307,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             MountHostSdks = false
         });
 
-        Assert.Contains("HOME=/tmp", customArgs);
+        Assert.Contains($"HOME={ContainerExecutorOptions.CustomImageHomePrefix}", customArgs);
         Assert.Contains("LANG=C.UTF-8", customArgs);
         Assert.Contains("LC_ALL=C.UTF-8", customArgs);
         Assert.Contains("CARGO_HOME=/cache/cargo", customArgs);

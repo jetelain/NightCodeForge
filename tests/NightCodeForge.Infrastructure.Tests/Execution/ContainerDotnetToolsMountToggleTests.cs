@@ -95,7 +95,8 @@ public sealed class ContainerDotnetToolsMountToggleTests
 
         var blockedArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(blockedOptions);
         Assert.DoesNotContain("--network", blockedArgs);
-        Assert.Equal(2, blockedArgs.Count(a => a == "--add-host"));
+        Assert.Equal(3, blockedArgs.Count(a => a == "--add-host"));
+        Assert.Contains(ContainerExecutorOptions.HostDockerInternalGatewayMapping, blockedArgs);
         Assert.Contains("github.com:127.0.0.1", blockedArgs);
         Assert.Contains("api.github.com:127.0.0.1", blockedArgs);
 
@@ -253,7 +254,7 @@ public sealed class ContainerDotnetToolsMountToggleTests
         var options = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-drift-tools",
-            ContainerImage = "alpine",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/tmp/bench-wks",
             MountHostDotnetTools = false,
             MountPackageCaches = false,
@@ -277,9 +278,9 @@ public sealed class ContainerDotnetToolsMountToggleTests
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, tmpfsOut, string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}")), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new ProcessExecutionResult(0, "alpine\n", string.Empty));
+                .ReturnsAsync(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.DefaultAgentBaseImage}\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}"))))
-                .Returns(new ProcessExecutionResult(0, "alpine\n", string.Empty));
+                .Returns(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.DefaultAgentBaseImage}\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, "false\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}"))))
@@ -289,9 +290,9 @@ public sealed class ContainerDotnetToolsMountToggleTests
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.NetworkMode}}"))))
                 .Returns(new ProcessExecutionResult(0, "bridge\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}")), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+                .ReturnsAsync(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}"))))
-                .Returns(new ProcessExecutionResult(0, string.Empty, string.Empty));
+                .Returns(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}"))))
@@ -333,7 +334,7 @@ public sealed class ContainerDotnetToolsMountToggleTests
         static Mock<IProcessRunner> CreateRunner(
             ContainerExecutorOptions opts,
             string? networkMode = null,
-            string extraHosts = "",
+            string extraHosts = $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};",
             string envOut = "",
             string? readonlyRootfs = null)
         {
@@ -405,13 +406,13 @@ public sealed class ContainerDotnetToolsMountToggleTests
             MountHostSdks = false,
             BlockedHosts = ["github.com", "api.github.com"]
         };
-        var missingHostRunner = CreateRunner(blockedOptions, extraHosts: "github.com:127.0.0.1;");
+        var missingHostRunner = CreateRunner(blockedOptions, extraHosts: $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};github.com:127.0.0.1;");
         var hostsDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(missingHostRunner.Object, blockedOptions);
         Assert.NotNull(hostsDrift);
         Assert.Contains("api.github.com:127.0.0.1", hostsDrift!);
         Assert.Equal(hostsDrift, ContainerMountAndDriftBuilder.DetectContainerDrift(missingHostRunner.Object, blockedOptions));
 
-        var presentHostsRunner = CreateRunner(blockedOptions, extraHosts: "github.com:127.0.0.1;api.github.com:127.0.0.1;");
+        var presentHostsRunner = CreateRunner(blockedOptions, extraHosts: $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};github.com:127.0.0.1;api.github.com:127.0.0.1;");
         Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(presentHostsRunner.Object, blockedOptions));
         Assert.Null(ContainerMountAndDriftBuilder.DetectContainerDrift(presentHostsRunner.Object, blockedOptions));
 

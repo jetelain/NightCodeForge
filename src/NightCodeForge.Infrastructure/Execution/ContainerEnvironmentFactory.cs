@@ -179,11 +179,12 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     {
         ArgumentNullException.ThrowIfNull(scope);
 
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var useWsl = ShouldUseWslForScope(scope);
         var targetDistro = ResolveTargetWslDistribution(scope.WslDistribution, useWsl);
         var containerName = ContainerMountAndDriftBuilder.ResolveContainerName(scope);
 
-        var effectiveDistro = targetDistro ?? scope.WslDistribution;
+        var effectiveDistro = useWsl ? targetDistro : null;
 
         // Docker would auto-create a missing bind source as root:root; pre-create the memory directory for any
         // scope that mounts it (including the read-only Stage 0 Triage scope).
@@ -208,7 +209,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 EnsureHostAttachmentsDirectory(scope.WorkspaceId.Value, scope.HostWorkspacePath, effectiveDistro);
             }
 
-            var resolvedAttachmentsPath = ResolveContainerAttachmentsPath(scope);
+            var resolvedAttachmentsPath = ResolveContainerAttachmentsPath(scope, useWsl, effectiveDistro);
             if (!EnsureHostDirectoryIfParentExists(resolvedAttachmentsPath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro))
             {
                 var attachmentsEntry = scope.MountTable.Entries.FirstOrDefault(e =>
@@ -226,10 +227,13 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 EnsureHostWorkspaceMountpoint(scope.HostWorkspacePath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro);
             }
         }
-        var sdkDetails = _sdkDiscoveryService.DiscoverSdkDetails(useWsl ? targetDistro : null);
+        var sdkDetails = isWindows && !useWsl
+            ? _sdkDiscoveryService.DiscoverSdkDetails(null, useWsl: false)
+            : _sdkDiscoveryService.DiscoverSdkDetails(useWsl ? targetDistro : null);
         var sdkMountPaths = sdkDetails?.MountPaths ?? Array.Empty<string>();
+        var mountHostDotnetTools = scope.MountHostDotnetTools && (useWsl || !isWindows);
 
-        if (scope.MountHostDotnetTools)
+        if (mountHostDotnetTools)
         {
             var rawPath = !string.IsNullOrWhiteSpace(scope.Ext4MirrorPath)
                 ? scope.Ext4MirrorPath
@@ -262,7 +266,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 isReadOnly: true));
         }
 
-        if (scope.MountHostDotnetTools)
+        if (mountHostDotnetTools)
         {
             var hostToolsSource = useWsl
                 ? "~/.dotnet/tools"
@@ -279,7 +283,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         if (scope.MountTable.SandboxTmpMount != null)
         {
             var tmpMount = scope.MountTable.SandboxTmpMount;
-            var tmpSource = !string.IsNullOrWhiteSpace(tmpMount.WslTargetDirectoryPath)
+            var tmpSource = useWsl && !string.IsNullOrWhiteSpace(tmpMount.WslTargetDirectoryPath)
                 ? tmpMount.WslTargetDirectoryPath
                 : tmpMount.HostDirectoryPath;
             if (!string.IsNullOrWhiteSpace(tmpSource))
@@ -299,7 +303,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             var (hasAgyBinary, hasGeminiDir) = await ProbeAcpHostPathsOnceAsync(useWsl, targetDistro, cancellationToken);
             var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-            if (hasAgyBinary)
+            if (hasAgyBinary && (useWsl || !isWindows))
             {
                 var agySource = useWsl
                     ? WslAgyBinaryPath
@@ -323,7 +327,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             }
         }
 
-        var attachmentsPath = ResolveContainerAttachmentsPath(scope);
+        var attachmentsPath = ResolveContainerAttachmentsPath(scope, useWsl, effectiveDistro);
         var nugetConfigPath = await ResolveNuGetConfigPathAsync(scope, useWsl, targetDistro, cancellationToken);
         var nugetFallbackPackagesPath = ResolveNuGetFallbackPackagesPath(scope, useWsl);
 
@@ -341,8 +345,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             MountPackageCaches = true,
             NugetConfigPath = nugetConfigPath,
             NugetFallbackPackagesPath = nugetFallbackPackagesPath,
-            MountHostSdks = true,
-            MountHostDotnetTools = scope.MountHostDotnetTools,
+            MountHostSdks = !(isWindows && !useWsl),
+            MountHostDotnetTools = mountHostDotnetTools,
             SdkMountPaths = sdkMountPaths?.ToList() ?? new List<string>(),
             JavaHomePath = HostSdkDiscoveryService.ResolveMountableJavaHome(sdkDetails),
             AndroidHomePath = HostSdkDiscoveryService.ResolveMountableAndroidHome(sdkDetails),
@@ -353,9 +357,11 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             UseWsl = useWsl,
             WslDistribution = targetDistro,
             WslExecutable = _options.WslExecutable,
-            WslUserName = (!string.IsNullOrWhiteSpace(targetDistro)
-                ? _pathResolver.GetWslUserName(targetDistro)
-                : null) ?? _pathResolver.GetWslUserName(),
+            WslUserName = useWsl
+                ? ((!string.IsNullOrWhiteSpace(targetDistro)
+                    ? _pathResolver.GetWslUserName(targetDistro)
+                    : null) ?? _pathResolver.GetWslUserName())
+                : null,
             ExpandTildeInMounts = true,
             ProtectCloneWorkingTree = scope.ProtectCloneWorkingTree && scope.ScopeKind != SandboxScopeKind.SystemNightwatch,
             DisableNetwork = scope.DisableNetwork,
@@ -1047,7 +1053,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
                         if (!string.IsNullOrWhiteSpace(options.WslUserName))
                         {
-                            var expanded = $"/home/{options.WslUserName}/{subPath}".TrimEnd('/');
+                            var expanded = $"{WslHomePathHelper.GetLinuxHomeDirectory(options.WslUserName)}/{subPath}".TrimEnd('/');
                             targetPathKey = expanded;
                             shellExpr = ShellQuoting.QuotePosix(expanded);
                         }
@@ -1257,7 +1263,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         return leafName.StartsWith(NightCodeForgeCachePrefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    private string? ResolveContainerAttachmentsPath(SandboxScopeDescriptor scope)
+    private string? ResolveContainerAttachmentsPath(SandboxScopeDescriptor scope, bool useWsl, string? effectiveDistro)
     {
         if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch)
         {
@@ -1271,12 +1277,12 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             return null;
         }
 
-        var entryPath = !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+        var entryPath = useWsl && !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
             ? entry.WslTargetDirectoryPath
             : entry.HostDirectoryPath;
         return !string.IsNullOrWhiteSpace(entryPath)
             ? entryPath
-            : EnsureHostAttachmentsDirectory(scope.WorkspaceId ?? 0, scope.HostWorkspacePath, scope.WslDistribution);
+            : EnsureHostAttachmentsDirectory(scope.WorkspaceId ?? 0, scope.HostWorkspacePath, effectiveDistro);
     }
 
     private string? EnsureHostAttachmentsDirectory(int workspaceId, string? hostWorkspacePath, string? wslDistribution = null)

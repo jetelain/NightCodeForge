@@ -65,7 +65,7 @@ for c in dotnet node npm java javac go rustc cargo python3 python uv mvn gradle 
   fi
 done
 echo ""---DIR---""
-for d in /usr/share/dotnet /usr/lib/dotnet /usr/lib/jvm /opt/android-sdk /etc/ssl/certs /etc/fonts /usr/share/fonts /etc/java-* /usr/lib/x86_64-linux-gnu /usr/local/go ""$HOME/Android/Sdk"" ""$HOME/android-sdk"" ""$HOME/.dotnet"" ""$HOME/.cargo"" ""$HOME/.rustup"" ""$HOME/.nvm""; do
+for d in /usr/share/dotnet /usr/lib/dotnet /usr/lib/jvm /opt/android-sdk /etc/ssl/certs /etc/fonts /usr/share/fonts /etc/java-* /usr/local/go ""$HOME/Android/Sdk"" ""$HOME/android-sdk"" ""$HOME/.dotnet"" ""$HOME/.cargo"" ""$HOME/.rustup"" ""$HOME/.nvm""; do
   if [ -d ""$d"" ]; then
     if [ ""$d"" = ""/usr/share/dotnet"" ] || [ ""$d"" = ""/usr/lib/dotnet"" ]; then
       ([ -f ""$d/dotnet"" ] || [ -d ""$d/shared"" ]) && echo ""$d""
@@ -155,8 +155,16 @@ done";
         return DiscoverSdkDetails(distribution).MountPaths;
     }
 
-    public HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution = null)
+    public HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution = null) =>
+        DiscoverSdkDetails(distribution, useWsl: true);
+
+    public HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution, bool useWsl)
     {
+        if (IsWindows && !useWsl)
+        {
+            return CreateNonWslWindowsEmptyDetails();
+        }
+
         var cacheKey = GetCacheKey(distribution);
         if (_cachedDetails.TryGetValue(cacheKey, out var cached))
         {
@@ -198,8 +206,16 @@ done";
         return details.MountPaths;
     }
 
-    public async Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution = null, CancellationToken cancellationToken = default)
+    public Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution = null, CancellationToken cancellationToken = default) =>
+        DiscoverSdkDetailsAsync(distribution, useWsl: true, cancellationToken);
+
+    public async Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution, bool useWsl, CancellationToken cancellationToken = default)
     {
+        if (IsWindows && !useWsl)
+        {
+            return CreateNonWslWindowsEmptyDetails();
+        }
+
         var cacheKey = GetCacheKey(distribution);
         if (_cachedDetails.TryGetValue(cacheKey, out var cached))
         {
@@ -697,7 +713,8 @@ done";
     public static bool IsExcludedDirectory(string path)
     {
         var normalized = NormalizePath(path);
-        if (ExcludedDirectories.Contains(normalized))
+        if (ExcludedDirectories.Contains(normalized) ||
+            ContainerMountAndDriftBuilder.IsHostMultiarchSharedLibraryPath(normalized))
         {
             return true;
         }
@@ -800,4 +817,11 @@ done";
             new Dictionary<string, string>(),
             new Dictionary<string, string>());
     }
+
+    private static HostSdkDiscoveryDetails CreateNonWslWindowsEmptyDetails() =>
+        new(
+            Array.Empty<string>(),
+            new Dictionary<string, string>(),
+            new Dictionary<string, string>(),
+            new Dictionary<string, string>());
 }

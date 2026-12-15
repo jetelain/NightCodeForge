@@ -1090,9 +1090,23 @@ public class WorkspaceWizardComponentTests : BunitContext
             .Add(p => p.IsWindowsOverride, true));
 
         Assert.Null(model.WslDistribution);
+        Assert.False(model.UseWslForContainers);
         var banner = cut.Find("#wsl-probe-error-banner");
         Assert.Contains("WSL2: Unavailable", banner.TextContent);
         Assert.Contains("WSL2 has no installed distributions.", banner.TextContent);
+    }
+
+    [Fact]
+    public void WizardStep3Environment_WslDirectInitialState_DisablesUseWslForContainers()
+    {
+        _wslMetadataService.ProbeResult = new WslProbeResult(true, "Ubuntu-24.04", ["Ubuntu-24.04"], null);
+        var model = new WorkspaceCreationModel { ExecutionMode = ExecutionMode.WslDirect };
+
+        Render<WizardStep3Environment>(ps => ps
+            .Add(p => p.Model, model)
+            .Add(p => p.IsWindowsOverride, true));
+
+        Assert.False(model.UseWslForContainers);
     }
 
     [Fact]

@@ -538,6 +538,10 @@ public class ExecutionEnvironmentTests
             {
                 return new ProcessExecutionResult(0, "bridge\n", string.Empty);
             }
+            if (args.Contains("inspect") && args.Contains(".HostConfig.ExtraHosts"))
+            {
+                return new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};\n", string.Empty);
+            }
             if (args.Contains("inspect") && args.Contains(".Config.Env"))
             {
                 return new ProcessExecutionResult(
@@ -806,6 +810,10 @@ public class ExecutionEnvironmentTests
             if (args.Contains("inspect") && args.Contains(".HostConfig.NetworkMode"))
             {
                 return new ProcessExecutionResult(0, "bridge\n", string.Empty);
+            }
+            if (args.Contains("inspect") && args.Contains(".HostConfig.ExtraHosts"))
+            {
+                return new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};\n", string.Empty);
             }
             if (args.Contains("inspect") && args.Contains(".Config.Env"))
             {

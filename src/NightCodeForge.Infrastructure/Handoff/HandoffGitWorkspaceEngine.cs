@@ -119,7 +119,8 @@ public sealed class HandoffGitWorkspaceEngine
                 hostClonePath,
                 cloneBundlePath,
                 knownCloneCommits,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                workspace.WslDistribution).ConfigureAwait(false);
         }
 
         // 5. Workspace attachments (dereferencing symlinks cleanly)
@@ -293,8 +294,11 @@ public sealed class HandoffGitWorkspaceEngine
         string extractedWorkspaceDir,
         CancellationToken cancellationToken)
     {
-        var agentWorkspaceRoot = _pathResolver.GetAgentWorkspaceRootPath(workspaceId);
-        var hostWorkspaceRoot = TryToHostPath(agentWorkspaceRoot, binding.WslDistribution);
+        var wslDistro = string.IsNullOrWhiteSpace(binding.WslDistribution) ? null : binding.WslDistribution.Trim();
+        var agentWorkspaceRoot = wslDistro != null
+            ? _pathResolver.GetAgentWorkspaceRootPath(workspaceId, wslDistro)
+            : _pathResolver.GetAgentWorkspaceRootPath(workspaceId);
+        var hostWorkspaceRoot = TryToHostPath(agentWorkspaceRoot, wslDistro);
         if (!wsManifest.HasCloneGitBundle &&
             !binding.UseWslForContainers &&
             (string.IsNullOrWhiteSpace(hostWorkspaceRoot) || !Directory.Exists(hostWorkspaceRoot)))
@@ -316,7 +320,7 @@ public sealed class HandoffGitWorkspaceEngine
         }
 
         var cloneTargetPath = $"{agentWorkspaceRoot.TrimEnd('/')}/clone";
-        var hostClonePath = TryToHostPath(cloneTargetPath, binding.WslDistribution);
+        var hostClonePath = TryToHostPath(cloneTargetPath, wslDistro);
         if (string.IsNullOrWhiteSpace(hostClonePath))
         {
             throw new HandoffBindingException($"Could not resolve host clone path for '{cloneTargetPath}'.");
@@ -341,7 +345,7 @@ public sealed class HandoffGitWorkspaceEngine
             }
             else
             {
-                GitWorktreeMetadataSanitizer.Sanitize(hostClonePath, _pathResolver, _logger);
+                GitWorktreeMetadataSanitizer.Sanitize(hostClonePath, _pathResolver, _logger, wslDistribution: wslDistro);
                 try
                 {
                     await _gitCliRunner.ExecuteAsync(hostClonePath, ["worktree", "prune"], cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -366,7 +370,8 @@ public sealed class HandoffGitWorkspaceEngine
                     ["fetch", "--update-head-ok", bundleArg, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
                     timeoutSeconds: HandoffConstants.GitBundleOperationTimeoutSeconds,
                     cancellationToken: cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                wslDistro).ConfigureAwait(false);
 
             await _gitCliRunner.ExecuteAsync(hostClonePath, ["config", "--local", "core.autocrlf", "false"], cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
@@ -382,7 +387,7 @@ public sealed class HandoffGitWorkspaceEngine
         }
         else if (Directory.Exists(hostClonePath) && await IsGitWorkTreeAsync(hostClonePath, cancellationToken).ConfigureAwait(false))
         {
-            GitWorktreeMetadataSanitizer.Sanitize(hostClonePath, _pathResolver, _logger);
+            GitWorktreeMetadataSanitizer.Sanitize(hostClonePath, _pathResolver, _logger, wslDistribution: wslDistro);
             await _gitCliRunner.ExecuteAsync(hostClonePath, ["worktree", "prune"], cancellationToken: cancellationToken).ConfigureAwait(false);
             await ConfigureCloneRemotesAndSettingsAsync(hostClonePath, cloneTargetPath, targetRepoPath, cancellationToken).ConfigureAwait(false);
         }
@@ -435,8 +440,11 @@ public sealed class HandoffGitWorkspaceEngine
         string extractedWorkspaceDir,
         CancellationToken cancellationToken)
     {
-        var agentRoot = _pathResolver.GetAgentWorkspaceRootPath(workspaceId);
-        var hostRoot = TryToHostPath(agentRoot, binding.WslDistribution);
+        var wslDistro = string.IsNullOrWhiteSpace(binding.WslDistribution) ? null : binding.WslDistribution.Trim();
+        var agentRoot = wslDistro != null
+            ? _pathResolver.GetAgentWorkspaceRootPath(workspaceId, wslDistro)
+            : _pathResolver.GetAgentWorkspaceRootPath(workspaceId);
+        var hostRoot = TryToHostPath(agentRoot, wslDistro);
         if (string.IsNullOrWhiteSpace(hostRoot))
         {
             return;
@@ -787,8 +795,11 @@ public sealed class HandoffGitWorkspaceEngine
         IReadOnlySet<string>? knownAttachmentShas,
         CancellationToken cancellationToken)
     {
-        var attachmentsAgentPath = _pathResolver.GetAttachmentsPath(workspace.Id);
-        var hostAttachmentsDir = TryToHostPath(attachmentsAgentPath, workspace.WslDistribution);
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
+        var attachmentsAgentPath = wslDistro != null
+            ? _pathResolver.GetAttachmentsPath(workspace.Id, wslDistro)
+            : _pathResolver.GetAttachmentsPath(workspace.Id);
+        var hostAttachmentsDir = TryToHostPath(attachmentsAgentPath, wslDistro);
 
         if (attachments.Count == 0 && (string.IsNullOrWhiteSpace(hostAttachmentsDir) || !Directory.Exists(hostAttachmentsDir)))
         {
@@ -887,8 +898,11 @@ public sealed class HandoffGitWorkspaceEngine
         string workspaceStagingDir,
         CancellationToken cancellationToken)
     {
-        var memoryPath = _pathResolver.GetWorkspaceMemoryPath(workspace.Id);
-        var hostMemoryDir = TryToHostPath(memoryPath, workspace.WslDistribution);
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
+        var memoryPath = wslDistro != null
+            ? _pathResolver.GetWorkspaceMemoryPath(workspace.Id, wslDistro)
+            : _pathResolver.GetWorkspaceMemoryPath(workspace.Id);
+        var hostMemoryDir = TryToHostPath(memoryPath, wslDistro);
         if (string.IsNullOrWhiteSpace(hostMemoryDir) || !Directory.Exists(hostMemoryDir))
         {
             return 0;
@@ -916,7 +930,8 @@ public sealed class HandoffGitWorkspaceEngine
         string repoPath,
         string bundleOutputPath,
         IReadOnlySet<string>? knownCommits,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? wslDistribution = null)
     {
         var hasHead = await HasHeadCommitAsync(repoPath, cancellationToken).ConfigureAwait(false);
         if (!hasHead && !await HasAnyRefsOrHeadAsync(repoPath, cancellationToken).ConfigureAwait(false))
@@ -988,7 +1003,8 @@ public sealed class HandoffGitWorkspaceEngine
                     timeoutSeconds: HandoffConstants.GitBundleOperationTimeoutSeconds,
                     cancellationToken: cancellationToken);
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            wslDistribution).ConfigureAwait(false);
 
         return File.Exists(bundleOutputPath);
     }
@@ -1276,10 +1292,18 @@ public sealed class HandoffGitWorkspaceEngine
         }
     }
 
-    private string ResolveSourceClonePath(Workspace workspace) =>
-        !string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath)
-            ? workspace.Ext4MirrorPath
+    private string ResolveSourceClonePath(Workspace workspace)
+    {
+        if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
+        {
+            return workspace.Ext4MirrorPath;
+        }
+
+        var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
+        return wslDistro != null
+            ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, wslDistro)
             : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+    }
 
     private string? TryToHostPath(string? path, string? wslDistribution)
     {
@@ -1317,7 +1341,7 @@ public sealed class HandoffGitWorkspaceEngine
               WslPathConverter.IsWslPath(repoPath) &&
               !WslPathConverter.IsWslPath(hostFilePath);
 
-    internal (string HostStagingPath, string GitCliArgPath) ResolveWslStagingPaths(string repoPath, string hostFilePath)
+    internal (string HostStagingPath, string GitCliArgPath) ResolveWslStagingPaths(string repoPath, string hostFilePath, string? wslDistribution = null)
     {
         if (WslStagingPathFactoryOverride is not null)
         {
@@ -1329,6 +1353,10 @@ public sealed class HandoffGitWorkspaceEngine
             !string.IsNullOrWhiteSpace(extractedDistro))
         {
             distro = extractedDistro;
+        }
+        else if (!string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            distro = wslDistribution.Trim();
         }
         else
         {
@@ -1349,7 +1377,8 @@ public sealed class HandoffGitWorkspaceEngine
         string repoPath,
         string hostInputFilePath,
         Func<string, Task> action,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? wslDistribution = null)
     {
         if (!ShouldStageInWsl(repoPath, hostInputFilePath))
         {
@@ -1357,7 +1386,7 @@ public sealed class HandoffGitWorkspaceEngine
             return;
         }
 
-        var (hostStagingPath, gitArgPath) = ResolveWslStagingPaths(repoPath, hostInputFilePath);
+        var (hostStagingPath, gitArgPath) = ResolveWslStagingPaths(repoPath, hostInputFilePath, wslDistribution);
         if (WslStagingPathFactoryOverride is not null)
         {
             var stagingDir = Path.GetDirectoryName(hostStagingPath);
@@ -1382,7 +1411,8 @@ public sealed class HandoffGitWorkspaceEngine
         string repoPath,
         string hostOutputFilePath,
         Func<string, Task> action,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? wslDistribution = null)
     {
         if (!ShouldStageInWsl(repoPath, hostOutputFilePath))
         {
@@ -1390,7 +1420,7 @@ public sealed class HandoffGitWorkspaceEngine
             return;
         }
 
-        var (hostStagingPath, gitArgPath) = ResolveWslStagingPaths(repoPath, hostOutputFilePath);
+        var (hostStagingPath, gitArgPath) = ResolveWslStagingPaths(repoPath, hostOutputFilePath, wslDistribution);
         if (WslStagingPathFactoryOverride is not null)
         {
             var stagingDir = Path.GetDirectoryName(hostStagingPath);

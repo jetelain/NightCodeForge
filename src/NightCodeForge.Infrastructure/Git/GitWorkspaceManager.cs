@@ -1474,9 +1474,12 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 return;
             }
 
-            var excludePath = Path.IsPathRooted(excludeRelOrAbs)
-                ? excludeRelOrAbs
-                : Path.Combine(targetCanonical, excludeRelOrAbs);
+            var excludePath = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+                              (excludeRelOrAbs.StartsWith('/') || excludeRelOrAbs.StartsWith('~'))
+                ? ResolveHostAccessiblePath(excludeRelOrAbs, wslDistribution)
+                : (Path.IsPathRooted(excludeRelOrAbs)
+                    ? excludeRelOrAbs
+                    : Path.Combine(targetCanonical, excludeRelOrAbs.Replace('/', Path.DirectorySeparatorChar)));
 
             if (File.Exists(excludePath))
             {
@@ -1614,19 +1617,45 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
     private bool WorktreeDirectoryExists(string worktreePath, Workspace workspace)
     {
+        if (string.IsNullOrWhiteSpace(worktreePath))
+        {
+            return false;
+        }
+
+        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (!isWindows && (worktreePath == "~" || worktreePath.StartsWith("~/", StringComparison.Ordinal) || worktreePath.StartsWith("~\\", StringComparison.Ordinal)))
+        {
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+            {
+                var rel = worktreePath.Length > 1 ? worktreePath[1..].TrimStart('/', '\\') : string.Empty;
+                var expanded = string.IsNullOrEmpty(rel) ? userProfile : Path.Combine(userProfile, rel);
+                return Directory.Exists(expanded);
+            }
+        }
+
         if (Directory.Exists(worktreePath))
         {
             return true;
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (worktreePath.StartsWith('/') || worktreePath.StartsWith('~')))
+        if (isWindows && (worktreePath.StartsWith('/') || worktreePath.StartsWith('~')))
         {
             try
             {
                 var hostPath = ResolveHostAccessiblePath(worktreePath, workspace.WslDistribution);
-                if (!string.Equals(hostPath, worktreePath, StringComparison.OrdinalIgnoreCase) && Directory.Exists(hostPath))
+                if (!string.Equals(hostPath, worktreePath, StringComparison.OrdinalIgnoreCase))
                 {
-                    return true;
+                    if (Directory.Exists(hostPath))
+                    {
+                        return true;
+                    }
+
+                    var uncRoot = Path.GetPathRoot(hostPath);
+                    if (!string.IsNullOrWhiteSpace(uncRoot) && Directory.Exists(uncRoot))
+                    {
+                        return false;
+                    }
                 }
             }
             catch (Exception ex)
@@ -1634,16 +1663,63 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 _logger.LogDebug(ex, "Failed to resolve host-accessible path for worktree '{WorktreePath}'", worktreePath);
             }
 
-            // In ContainerSandbox mode, the worktree path resides inside the container/WSL environment
-            // and may not be accessible via Windows host file APIs (or when mocked in unit tests).
-            // Defer existence validation to IGitCliRunner which validates via WSL or container context.
-            if (workspace.ExecutionMode == ExecutionMode.ContainerSandbox)
-            {
-                return true;
-            }
+            return TryCheckWslDirectoryViaTestD(worktreePath, workspace.WslDistribution);
         }
 
         return false;
+    }
+
+    private bool TryCheckWslDirectoryViaTestD(string worktreePath, string? wslDistribution)
+    {
+        try
+        {
+            var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                ? wslDistribution.Trim()
+                : _wslMetadataService.GetDefaultDistributionName();
+            if (string.IsNullOrWhiteSpace(distro))
+            {
+                distro = _pathResolver.GetWslDistributionName();
+            }
+
+            if (string.IsNullOrWhiteSpace(distro))
+            {
+                return false;
+            }
+
+            var targetLinuxPath = worktreePath.Trim();
+            if (targetLinuxPath == "~" || targetLinuxPath.StartsWith("~/", StringComparison.Ordinal) || targetLinuxPath.StartsWith("~\\", StringComparison.Ordinal))
+            {
+                var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? _wslMetadataService.GetDefaultUserName(distro)
+                    : _wslMetadataService.GetDefaultUserName();
+                if (string.IsNullOrWhiteSpace(user))
+                {
+                    user = _pathResolver.GetWslUserName(distro);
+                }
+
+                if (string.IsNullOrWhiteSpace(user))
+                {
+                    return false;
+                }
+
+                targetLinuxPath = Core.Execution.WslHomePathHelper.ExpandPosixTilde(targetLinuxPath, user);
+            }
+
+            var spec = new ProcessStartSpec
+            {
+                FileName = "wsl.exe",
+                ArgumentList = ["-d", distro, "--", "test", "-d", targetLinuxPath],
+                TimeoutSeconds = 5
+            };
+
+            var result = _processRunner.Run(spec);
+            return result is { ExitCode: 0 };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "WSL test -d fallback check failed for '{WorktreePath}'", worktreePath);
+            return false;
+        }
     }
 
     private string ResolveTempIndexPath(string worktreePath, int taskId)
@@ -1846,41 +1922,36 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     {
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        var hostPath = ResolveHostAccessiblePath(path, wslDistribution);
-        if (Directory.Exists(hostPath))
+        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isWslTarget = isWindows && (path.StartsWith('/') || path.StartsWith('~') || WslPathConverter.IsWslUncPath(path));
+
+        if (isWslTarget)
         {
             try
             {
-                foreach (var file in Directory.EnumerateFiles(hostPath, "*", SearchOption.AllDirectories))
+                string? distro;
+                string targetLinuxPath;
+
+                if (WslPathConverter.TryExtractWslUnc(path, out var uncDistro, out var uncLinuxPath))
                 {
-                    try
-                    {
-                        File.SetAttributes(file, FileAttributes.Normal);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogDebug(ex, "Failed to clear attributes on file '{File}'", file);
-                    }
+                    distro = !string.IsNullOrWhiteSpace(uncDistro) ? uncDistro.Trim() : null;
+                    targetLinuxPath = uncLinuxPath;
+                }
+                else
+                {
+                    distro = null;
+                    targetLinuxPath = path.Trim();
                 }
 
-                Directory.Delete(hostPath, true);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to delete directory '{HostPath}'", hostPath);
-            }
-        }
-
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (path.StartsWith('/') || path.StartsWith('~')))
-        {
-            try
-            {
-                var distro = !string.IsNullOrWhiteSpace(wslDistribution)
-                    ? wslDistribution.Trim()
-                    : _wslMetadataService.GetDefaultDistributionName();
                 if (string.IsNullOrWhiteSpace(distro))
                 {
-                    distro = _pathResolver.GetWslDistributionName();
+                    distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                        ? wslDistribution.Trim()
+                        : _wslMetadataService.GetDefaultDistributionName();
+                    if (string.IsNullOrWhiteSpace(distro))
+                    {
+                        distro = _pathResolver.GetWslDistributionName();
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(distro))
@@ -1889,25 +1960,91 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                     return;
                 }
 
+                if (targetLinuxPath == "~" || targetLinuxPath.StartsWith("~/", StringComparison.Ordinal) || targetLinuxPath.StartsWith("~\\", StringComparison.Ordinal))
+                {
+                    var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                        ? _wslMetadataService.GetDefaultUserName(distro)
+                        : _wslMetadataService.GetDefaultUserName();
+                    if (string.IsNullOrWhiteSpace(user))
+                    {
+                        user = _pathResolver.GetWslUserName(distro);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(user))
+                    {
+                        _logger.LogWarning("Cannot remove tilde directory '{Path}' in WSL: No WSL user name resolved.", path);
+                        return;
+                    }
+
+                    targetLinuxPath = Core.Execution.WslHomePathHelper.ExpandPosixTilde(targetLinuxPath, user);
+                }
+
+                if (IsUnsafeWslDeletionTarget(targetLinuxPath))
+                {
+                    _logger.LogWarning("Refusing unsafe WSL rm -rf target '{TargetPath}'.", targetLinuxPath);
+                    return;
+                }
+
                 var spec = new ProcessStartSpec
                 {
                     FileName = "wsl.exe",
-                    ArgumentList = ["-d", distro, "-u", "root", "--", "rm", "-rf", path],
-                    TimeoutSeconds = 10
+                    ArgumentList = ["-d", distro, "-u", "root", "--", "rm", "-rf", targetLinuxPath],
+                    TimeoutSeconds = 30
                 };
 
                 var result = await _processRunner.RunAsync(spec, cancellationToken).ConfigureAwait(false);
                 if (result.ExitCode != 0)
                 {
                     _logger.LogWarning("Failed to remove directory in WSL at '{Path}'. Exit code: {ExitCode}. Stderr: {StdErr}",
-                        path, result.ExitCode, result.StandardError);
+                        targetLinuxPath, result.ExitCode, result.StandardError);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex, "Failed to remove directory in WSL at '{Path}'", path);
             }
+
+            return;
         }
+
+        var hostPath = ResolveHostAccessiblePath(path, wslDistribution);
+        await DirectoryCleanupHelper.DeleteDirectoryWithReadOnlyClearAndRetryAsync(hostPath, _logger, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal static bool IsUnsafeWslDeletionTarget(string? targetLinuxPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetLinuxPath))
+        {
+            return true;
+        }
+
+        var normalized = targetLinuxPath.Trim().Replace('\\', '/');
+        var trimmed = normalized.TrimEnd('/');
+        if (string.IsNullOrEmpty(trimmed) || !trimmed.StartsWith('/'))
+        {
+            return true;
+        }
+
+        if (trimmed is "/" or "/home" ||
+            string.Equals(trimmed, Core.Execution.WslHomePathHelper.RootHomeDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var segments = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 2 || segments.Any(s => s == ".."))
+        {
+            return true;
+        }
+
+        // Refuse direct user home directories (/home/<user>) so "~" cannot wipe an entire WSL home.
+        if (segments.Length == 2 && string.Equals(segments[0], "home", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private Task<GitCommandResult> ExecuteGitAsync(

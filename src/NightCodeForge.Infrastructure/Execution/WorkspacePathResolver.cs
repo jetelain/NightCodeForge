@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Infrastructure.Git;
@@ -150,7 +151,7 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             var user = !string.IsNullOrWhiteSpace(wslDistribution)
                 ? GetWslUserName(wslDistribution)
                 : GetWslUserName();
-            return $"/home/{user}/.nightcodeforge/wks/{workspaceId}";
+            return $"{WslHomePathHelper.GetLinuxHomeDirectory(user)}/.nightcodeforge/wks/{workspaceId}";
         }
 
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -240,11 +241,13 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             ? GetWslUserName(effectiveDistro)
             : GetWslUserName();
 
+        var uncHomeRel = WslHomePathHelper.GetWslUncHomeRelativePath(effectiveUser).Replace('/', '\\');
+
         if (workspaceId > 0 && TryGetLocalMemoryRelativePath(raw, out var memoryRel))
         {
             return IsWindows
                 ? JoinMemoryPath(
-                    $@"\\wsl.localhost\{effectiveDistro}\home\{effectiveUser}\.nightcodeforge\wks\{workspaceId}\{AgentMemoryConstants.LocalMemoryDirectoryName}",
+                    $@"\\wsl.localhost\{effectiveDistro}\{uncHomeRel}\.nightcodeforge\wks\{workspaceId}\{AgentMemoryConstants.LocalMemoryDirectoryName}",
                     memoryRel,
                     '\\')
                 : JoinMemoryPath(GetWorkspaceMemoryPath(workspaceId, wslDistribution), memoryRel, '/');
@@ -254,8 +257,8 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
         if (IsWindows)
         {
             baseWorkingRoot = effectiveTaskId.HasValue
-                ? $@"\\wsl.localhost\{effectiveDistro}\home\{effectiveUser}\.nightcodeforge\wks\{workspaceId}\task-{effectiveTaskId.Value}"
-                : $@"\\wsl.localhost\{effectiveDistro}\home\{effectiveUser}\.nightcodeforge\wks\{workspaceId}\clone";
+                ? $@"\\wsl.localhost\{effectiveDistro}\{uncHomeRel}\.nightcodeforge\wks\{workspaceId}\task-{effectiveTaskId.Value}"
+                : $@"\\wsl.localhost\{effectiveDistro}\{uncHomeRel}\.nightcodeforge\wks\{workspaceId}\clone";
         }
         else
         {

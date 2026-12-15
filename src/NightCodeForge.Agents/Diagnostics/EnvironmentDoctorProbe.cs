@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
@@ -16,6 +17,7 @@ internal static class EnvironmentDoctorProbe
     internal const string GitMarker = "===NCF_DOC:GIT===";
     internal const string ToolsMarker = "===NCF_DOC:TOOLS===";
     internal const string IcuMarker = "===NCF_DOC:ICU===";
+    internal const string WindowsNativeIcuToken = "windows-native";
 
     private static readonly string[] CoreTools = ["git", "rg", "dotnet"];
     private static readonly string[] CompanionTools = ["csnav", "mdfetch", "codecondenser"];
@@ -24,11 +26,29 @@ internal static class EnvironmentDoctorProbe
 
     public static string BuildScript(
         SandboxScopeDescriptor scope,
-        IReadOnlyList<EnvironmentMountInfo> expectedMounts)
+        IReadOnlyList<EnvironmentMountInfo> expectedMounts,
+        ExecutionTier? runtimeTier = null,
+        bool? isWindowsOverride = null)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(expectedMounts);
 
+        var effectiveTier = runtimeTier ?? MapExecutionTier(scope.ExecutionMode);
+        var isWindows = isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
+        if (isWindows && effectiveTier == ExecutionTier.BareHost)
+        {
+            return BuildWindowsBareHostScript(scope, expectedMounts, effectiveTier);
+        }
+
+        return BuildPosixScript(scope, expectedMounts, effectiveTier);
+    }
+
+    private static string BuildPosixScript(
+        SandboxScopeDescriptor scope,
+        IReadOnlyList<EnvironmentMountInfo> expectedMounts,
+        ExecutionTier effectiveTier)
+    {
         var sb = new StringBuilder();
         sb.AppendLine("set +e");
 
@@ -50,14 +70,17 @@ internal static class EnvironmentDoctorProbe
 
         // 3. Virtual mount integrity
         sb.AppendLine($"echo \"{MountsMarker}\"");
-        var mountsToCheck = SelectMountsToProbe(scope, expectedMounts);
+        var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier);
         foreach (var mount in mountsToCheck)
         {
             var expectedMode = mount.IsReadOnly ? "RO" : "RW";
-            var quotedPath = ShellQuoting.QuotePosix(mount.ContainerPath);
-            var missingPayload = ShellQuoting.QuotePosix($"MOUNT|{mount.ContainerPath}|{expectedMode}|MISSING");
-            var rwPayload = ShellQuoting.QuotePosix($"MOUNT|{mount.ContainerPath}|{expectedMode}|RW");
-            var roPayload = ShellQuoting.QuotePosix($"MOUNT|{mount.ContainerPath}|{expectedMode}|RO");
+            var probePath = effectiveTier == ExecutionTier.ContainerSandbox
+                ? mount.ContainerPath
+                : (!string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath);
+            var quotedPath = ShellQuoting.QuotePosix(probePath);
+            var missingPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|MISSING");
+            var rwPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|RW");
+            var roPayload = ShellQuoting.QuotePosix($"MOUNT|{probePath}|{expectedMode}|RO");
             sb.AppendLine(
                 $"if [ ! -e {quotedPath} ]; then echo {missingPayload}; " +
                 $"elif [ -w {quotedPath} ]; then echo {rwPayload}; " +
@@ -99,17 +122,92 @@ internal static class EnvironmentDoctorProbe
         sb.AppendLine("echo \"ICU_LIB=$icu_lib\"");
         sb.AppendLine("dotnet --info 2>&1 | head -n 20");
 
-        return sb.ToString();
+        return sb.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
     }
+
+    private static string BuildWindowsBareHostScript(
+        SandboxScopeDescriptor scope,
+        IReadOnlyList<EnvironmentMountInfo> expectedMounts,
+        ExecutionTier effectiveTier)
+    {
+        static string QuotePs(string value) => $"'{value.Replace("'", "''", StringComparison.Ordinal)}'";
+
+        var statements = new List<string>
+        {
+            $"Write-Output {QuotePs(IdentityMarker)}",
+            "Write-Output ('UID=' + $env:USERNAME)",
+            "Write-Output 'GID=windows'",
+            "Write-Output ('USER=' + $env:USERNAME)",
+            "Write-Output ('HOME=' + $env:USERPROFILE)",
+            "$hw='0'; try { $tf=Join-Path $env:USERPROFILE ('.ncf-doc-' + [guid]::NewGuid().ToString('N')); [IO.File]::WriteAllText($tf,''); Remove-Item -Force $tf -ErrorAction SilentlyContinue; $hw='1' } catch {}; Write-Output ('HOME_WRITABLE=' + $hw)",
+            $"Write-Output {QuotePs(TmpCachesMarker)}",
+            "$tmp=$env:TEMP; if (-not $tmp) { $tmp=$env:TMP }; if (-not $tmp -or -not (Test-Path -LiteralPath $tmp)) { Write-Output 'DIR|/tmp|MISSING' } else { $tw='RO'; try { $tf=Join-Path $tmp ('.ncf-doc-' + [guid]::NewGuid().ToString('N')); [IO.File]::WriteAllText($tf,''); Remove-Item -Force $tf -ErrorAction SilentlyContinue; $tw='RW' } catch {}; Write-Output ('DIR|/tmp|' + $tw) }",
+            $"Write-Output {QuotePs(MountsMarker)}"
+        };
+
+        foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier))
+        {
+            var probePath = !string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath;
+            if (string.IsNullOrWhiteSpace(probePath))
+            {
+                continue;
+            }
+
+            var expectedMode = mount.IsReadOnly ? "RO" : "RW";
+            var quotedPath = QuotePs(probePath);
+            var prefix = QuotePs($"MOUNT|{probePath}|{expectedMode}|");
+            statements.Add(
+                $"if (-not (Test-Path -LiteralPath {quotedPath})) {{ Write-Output ({prefix} + 'MISSING') }} " +
+                $"else {{ $item=Get-Item -LiteralPath {quotedPath}; $ro=((-not $item.PSIsContainer) -and (($item.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0)); Write-Output ({prefix} + $(if ($ro) {{ 'RO' }} else {{ 'RW' }})) }}");
+        }
+
+        statements.Add($"Write-Output {QuotePs(GitMarker)}");
+        if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch)
+        {
+            statements.Add("Write-Output 'GIT_SKIPPED=nightwatch'");
+        }
+        else
+        {
+            statements.Add(
+                "$wt=(git rev-parse --is-inside-work-tree 2>$null); " +
+                "if ($LASTEXITCODE -eq 0 -and $wt -eq 'true') { Write-Output 'GIT_WORKTREE=true'; $gd=(git rev-parse --git-dir 2>&1); Write-Output ('GIT_DIR=' + $gd); git status --short --branch 2>&1 } " +
+                "else { Write-Output 'GIT_WORKTREE=false'; git status 2>&1 }");
+        }
+
+        statements.Add($"Write-Output {QuotePs(ToolsMarker)}");
+        var toolsArray = string.Join(',', AllProbedTools.Select(QuotePs));
+        statements.Add(
+            $"foreach ($c in @({toolsArray})) {{ $cmd=Get-Command $c -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source; Write-Output ('TOOL|' + $c + '|' + $cmd) }}");
+
+        statements.Add($"Write-Output {QuotePs(IcuMarker)}");
+        statements.Add("Write-Output ('INVARIANT=' + $(if ($env:DOTNET_SYSTEM_GLOBALIZATION_INVARIANT) { $env:DOTNET_SYSTEM_GLOBALIZATION_INVARIANT } else { 'unset' }))");
+        statements.Add("Write-Output ('LANG=' + $(if ($env:LANG) { $env:LANG } else { 'unset' }))");
+        statements.Add("Write-Output ('LC_ALL=' + $(if ($env:LC_ALL) { $env:LC_ALL } else { 'unset' }))");
+        statements.Add($"Write-Output {QuotePs($"ICU_LIB={WindowsNativeIcuToken}")}");
+        statements.Add("dotnet --info 2>&1 | Select-Object -First 20");
+        statements.Add("exit 0");
+
+        var scriptBody = string.Join("; ", statements);
+        return $"powershell.exe -NoProfile -NonInteractive -Command \"{scriptBody}\"";
+    }
+
+    private static ExecutionTier MapExecutionTier(ExecutionMode mode) => mode switch
+    {
+        ExecutionMode.ContainerSandbox => ExecutionTier.ContainerSandbox,
+        ExecutionMode.WslDirect => ExecutionTier.WslDirect,
+        _ => ExecutionTier.BareHost
+    };
 
     public static IReadOnlyList<EnvironmentDoctorCheckItem> ParseOutput(
         string output,
         string error,
         int exitCode,
-        SandboxScopeDescriptor scope)
+        SandboxScopeDescriptor scope,
+        ExecutionTier? runtimeTier = null)
     {
         ArgumentNullException.ThrowIfNull(scope);
 
+        var effectiveTier = runtimeTier ?? MapExecutionTier(scope.ExecutionMode);
         var sections = SplitSections(output ?? string.Empty);
         if (sections.Count == 0)
         {
@@ -134,7 +232,7 @@ internal static class EnvironmentDoctorProbe
 
         if (sections.TryGetValue(TmpCachesMarker, out var storageLines))
         {
-            results.Add(ParseStorage(storageLines, scope.SecurityTier));
+            results.Add(ParseStorage(storageLines, scope.SecurityTier, effectiveTier));
         }
 
         if (sections.TryGetValue(MountsMarker, out var mountLines))
@@ -172,8 +270,12 @@ internal static class EnvironmentDoctorProbe
 
     private static IReadOnlyList<EnvironmentMountInfo> SelectMountsToProbe(
         SandboxScopeDescriptor scope,
-        IReadOnlyList<EnvironmentMountInfo> expectedMounts)
+        IReadOnlyList<EnvironmentMountInfo> expectedMounts,
+        ExecutionTier effectiveTier)
     {
+        var useWsl = effectiveTier == ExecutionTier.WslDirect ||
+                     (effectiveTier == ExecutionTier.ContainerSandbox && scope.UseWslForContainers);
+
         var virtualMounts = expectedMounts
             .Where(m => m.ContainerPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
                         m.ContainerPath.StartsWith(SandboxMountTable.NightwatchVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
@@ -191,7 +293,7 @@ internal static class EnvironmentDoctorProbe
             var isRestricted = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
             return scope.MountTable.Entries
                 .Select(e => new EnvironmentMountInfo(
-                    !string.IsNullOrWhiteSpace(e.WslTargetDirectoryPath) ? e.WslTargetDirectoryPath : e.HostDirectoryPath,
+                    useWsl && !string.IsNullOrWhiteSpace(e.WslTargetDirectoryPath) ? e.WslTargetDirectoryPath : e.HostDirectoryPath,
                     e.VirtualMountPath,
                     e.IsReadOnly || (isRestricted && !e.AllowWriteInReadOnlyScope)))
                 .DistinctBy(m => m.ContainerPath, StringComparer.OrdinalIgnoreCase)
@@ -252,7 +354,10 @@ internal static class EnvironmentDoctorProbe
             string.Join('\n', lines));
     }
 
-    private static EnvironmentDoctorCheckItem ParseStorage(List<string> lines, SandboxSecurityTier securityTier)
+    private static EnvironmentDoctorCheckItem ParseStorage(
+        List<string> lines,
+        SandboxSecurityTier securityTier,
+        ExecutionTier effectiveTier)
     {
         var entries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in lines)
@@ -284,12 +389,15 @@ internal static class EnvironmentDoctorProbe
             }
         }
 
-        foreach (var cachePath in StorageProbePaths.Skip(1))
+        if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            var state = entries.GetValueOrDefault(cachePath, "MISSING");
-            if (state != "RW")
+            foreach (var cachePath in StorageProbePaths.Skip(1))
             {
-                warnings.Add($"{cachePath}={state}");
+                var state = entries.GetValueOrDefault(cachePath, "MISSING");
+                if (state != "RW")
+                {
+                    warnings.Add($"{cachePath}={state}");
+                }
             }
         }
 
@@ -299,7 +407,9 @@ internal static class EnvironmentDoctorProbe
 
         var summary = status switch
         {
-            DoctorCheckStatus.Passed => "/tmp and package caches (/cache/nuget, /cache/npm) are writable.",
+            DoctorCheckStatus.Passed => effectiveTier == ExecutionTier.ContainerSandbox
+                ? "/tmp and package caches (/cache/nuget, /cache/npm) are writable."
+                : "Temporary storage is writable.",
             DoctorCheckStatus.Warning => $"Storage warnings: {string.Join(", ", warnings)}.",
             _ => $"Storage failures: {string.Join(", ", failures.Concat(warnings))}."
         };

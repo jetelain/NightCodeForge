@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
 
@@ -42,6 +43,8 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    internal bool? IsWindowsOverride { get; set; }
+
     /// <inheritdoc />
     public async Task ConfigureHostRepositoryAsync(string hostRepoPath, CancellationToken cancellationToken = default)
     {
@@ -59,6 +62,14 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             hostRepoPath,
             ["config", "receive.denyCurrentBranch", "updateInstead"],
             cancellationToken: cancellationToken);
+
+        if (IsWindowsOverride ?? OperatingSystem.IsWindows())
+        {
+            await _gitCliRunner.ExecuteAsync(
+                hostRepoPath,
+                ["config", "core.filemode", "false"],
+                cancellationToken: cancellationToken);
+        }
     }
 
     /// <inheritdoc />
@@ -347,7 +358,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         await ConfigureHostRepositoryAsync(workspace.RepositoryPath, cancellationToken);
 
         var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
-        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var isTargetWsl = isWindows && (targetMirrorDir.StartsWith('/') || targetMirrorDir.StartsWith('~'));
         var remoteUrl = isTargetWsl
             ? _pathResolver.GetHostRemoteUrl(workspace.RepositoryPath)
@@ -355,15 +366,32 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
         // 2. Clone repository into targetMirrorDir if not already initialized
         var isAlreadyInitialized = false;
-        var checkPath = targetMirrorDir;
         string? resolvedWslDistro = wslDistro;
         string? resolvedWslUser = null;
         if (isTargetWsl)
         {
             resolvedWslDistro ??= _wslMetadataService.GetDefaultDistributionName();
-            resolvedWslUser = _wslMetadataService.GetDefaultUserName(resolvedWslDistro);
-            checkPath = WslPathConverter.ToWslUncPath(targetMirrorDir, resolvedWslDistro, resolvedWslUser);
+            resolvedWslUser = !string.IsNullOrWhiteSpace(resolvedWslDistro)
+                ? _wslMetadataService.GetDefaultUserName(resolvedWslDistro)
+                : _wslMetadataService.GetDefaultUserName();
+            if (!string.IsNullOrWhiteSpace(resolvedWslUser))
+            {
+                targetMirrorDir = WslHomePathHelper.ExpandPosixTilde(targetMirrorDir, resolvedWslUser);
+            }
         }
+        else if (!isWindows && (targetMirrorDir == "~" || targetMirrorDir.StartsWith("~/", StringComparison.Ordinal) || targetMirrorDir.StartsWith("~\\", StringComparison.Ordinal)))
+        {
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+            {
+                var rel = targetMirrorDir.Length > 1 ? targetMirrorDir[1..].TrimStart('/', '\\') : string.Empty;
+                targetMirrorDir = string.IsNullOrEmpty(rel) ? userProfile : Path.Combine(userProfile, rel);
+            }
+        }
+
+        var checkPath = isTargetWsl
+            ? WslPathConverter.ToWslUncPath(targetMirrorDir, resolvedWslDistro!, resolvedWslUser!)
+            : targetMirrorDir;
 
         if (Directory.Exists(checkPath))
         {
@@ -388,14 +416,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
             if (!isAlreadyInitialized)
             {
-                try
-                {
-                    Directory.Delete(checkPath, true);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to clean incomplete mirror directory '{CheckPath}'", checkPath);
-                }
+                await DirectoryCleanupHelper.DeleteDirectoryWithReadOnlyClearAndRetryAsync(checkPath, _logger, cancellationToken);
             }
         }
 

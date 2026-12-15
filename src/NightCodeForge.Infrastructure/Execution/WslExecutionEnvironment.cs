@@ -63,8 +63,11 @@ public class WslExecutionEnvironment : IExecutionEnvironment
         int timeoutSeconds,
         IReadOnlyDictionary<string, string>? environmentVariables,
         bool isWindows,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        string? existingWslEnvOverride = null)
     {
+        var normalizedCommand = command.Replace("\r\n", "\n").Replace("\r", "\n");
+
         if (isWindows)
         {
             var wslTargetDir = WslPathConverter.ToWslPath(targetDir);
@@ -75,12 +78,12 @@ public class WslExecutionEnvironment : IExecutionEnvironment
                 var quotedHomeTarget = string.IsNullOrEmpty(homeSub)
                     ? "\"$HOME\""
                     : $"\"$HOME\"/{NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(homeSub)}";
-                wslCmd = $"mkdir -p {quotedHomeTarget} && cd {quotedHomeTarget} && {WslDotnetShellBootstrap.BootstrapSnippet} && {command}";
+                wslCmd = $"mkdir -p {quotedHomeTarget} && cd {quotedHomeTarget} && {WslDotnetShellBootstrap.BootstrapSnippet} && {normalizedCommand}";
             }
             else
             {
                 var quotedTargetDir = NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(wslTargetDir);
-                wslCmd = $"cd {quotedTargetDir} && {WslDotnetShellBootstrap.BootstrapSnippet} && {command}";
+                wslCmd = $"cd {quotedTargetDir} && {WslDotnetShellBootstrap.BootstrapSnippet} && {normalizedCommand}";
             }
 
             var args = new List<string>();
@@ -95,12 +98,14 @@ public class WslExecutionEnvironment : IExecutionEnvironment
             args.Add("-lc");
             args.Add(wslCmd);
 
+            var forwardedEnv = WslEnvHelper.BuildForwardedEnvironment(environmentVariables, existingWslEnvOverride);
+
             return new ProcessStartSpec
             {
                 FileName = "wsl.exe",
                 ArgumentList = args,
                 TimeoutSeconds = timeoutSeconds,
-                EnvironmentVariables = environmentVariables
+                EnvironmentVariables = forwardedEnv
             };
         }
 
@@ -121,7 +126,7 @@ public class WslExecutionEnvironment : IExecutionEnvironment
             }
         }
 
-        var unixCmd = $"cd {NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(targetDir)} && {WslDotnetShellBootstrap.BootstrapSnippet} && {command}";
+        var unixCmd = $"cd {NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(targetDir)} && {WslDotnetShellBootstrap.BootstrapSnippet} && {normalizedCommand}";
         return new ProcessStartSpec
         {
             FileName = "/bin/bash",
@@ -160,7 +165,9 @@ public class WslExecutionEnvironment : IExecutionEnvironment
             var res = await _processRunner.RunAsync(spec, cts.Token).ConfigureAwait(false);
             sw.Stop();
 
-            if (res.ExitCode == TimeoutExitCode)
+            if (res.ExitCode == TimeoutExitCode &&
+                res.StandardError is not null &&
+                res.StandardError.Contains("Process timed out", StringComparison.OrdinalIgnoreCase))
             {
                 await RunWslTimeoutRecoveryAsync().ConfigureAwait(false);
                 return new NightCodeForge.Core.Interfaces.CommandResult(
@@ -175,7 +182,7 @@ public class WslExecutionEnvironment : IExecutionEnvironment
             headTailOut.Append(res.StandardOutput);
 
             var headTailErr = new HeadTailBuffer();
-            headTailErr.Append(res.StandardError);
+            headTailErr.Append(res.StandardError ?? string.Empty);
 
             return new NightCodeForge.Core.Interfaces.CommandResult(
                 res.ExitCode,
