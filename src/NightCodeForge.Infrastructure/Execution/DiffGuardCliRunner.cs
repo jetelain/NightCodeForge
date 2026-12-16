@@ -39,7 +39,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
     private readonly ICompanionToolInstaller _companionToolInstaller;
     private readonly IDiffGuardConfigManager _configManager;
     private readonly IDiffGuardEndpointResolver _endpointResolver;
-    private readonly IOptions<SecurityOptions> _securityOptions;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
     private readonly bool? _isWindowsOverride;
     private readonly ILogger<DiffGuardCliRunner> _logger;
 
@@ -52,7 +52,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         ICompanionToolInstaller companionToolInstaller,
         IDiffGuardConfigManager configManager,
         IDiffGuardEndpointResolver endpointResolver,
-        IOptions<SecurityOptions> securityOptions,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         ILogger<DiffGuardCliRunner> logger)
         : this(
             processRunner,
@@ -76,7 +76,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         ICompanionToolInstaller companionToolInstaller,
         IDiffGuardConfigManager configManager,
         IDiffGuardEndpointResolver endpointResolver,
-        IOptions<SecurityOptions> securityOptions,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         bool? isWindowsOverride,
         ILogger<DiffGuardCliRunner> logger)
     {
@@ -483,7 +483,7 @@ public class DiffGuardCliRunner : IDiffRiskScanner
             return;
         }
 
-        if (_securityOptions.Value.AirGappedMode)
+        if (_securityOptions.CurrentValue.AirGappedMode)
         {
             throw new SecurityGuardrailExecutionException(
                 BuildUnavailableMessage(useWsl, wslDistro, airGappedMode: true),

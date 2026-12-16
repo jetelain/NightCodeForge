@@ -243,12 +243,13 @@ public class OpenAiCapabilityResolverTests
     }
 
     [Fact]
-    public void CreateChatOptions_WhenCachedModelSupportsReasoning_PopulatesReasoningAndSuppressesTemperature()
+    public void CreateChatOptions_WhenCachedModelSupportsReasoning_PopulatesReasoningAndPreservesTemperatureForNonRestrictedModels()
     {
         var cache = new OpenAiModelAllowlistCache();
         cache.SetDiscoveredModels([
             new AvailableModelInfo("custom/reasoning-alpha", "Alpha", SupportsReasoning: true),
-            new AvailableModelInfo("custom/standard-beta", "Beta", SupportsReasoning: false)
+            new AvailableModelInfo("custom/standard-beta", "Beta", SupportsReasoning: false),
+            new AvailableModelInfo("openai/o3-mini", "o3-mini", SupportsReasoning: true)
         ]);
 
         var options = new LlmProviderOptions { ReasoningEffort = "xhigh" };
@@ -260,8 +261,17 @@ public class OpenAiCapabilityResolverTests
             Temperature = 0.7,
             ThinkingEffort = ThinkingEffort.High
         });
-        Assert.Null(reasoningOpts.Temperature);
+        Assert.Equal(0.7f, reasoningOpts.Temperature);
         Assert.Equal(ReasoningEffort.High, reasoningOpts.Reasoning?.Effort);
+
+        var restrictedOpts = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = "openai/o3-mini",
+            Temperature = 0.7,
+            ThinkingEffort = ThinkingEffort.High
+        });
+        Assert.Null(restrictedOpts.Temperature);
+        Assert.Equal(ReasoningEffort.High, restrictedOpts.Reasoning?.Effort);
 
         var nonReasoningOpts = resolver.CreateChatOptions(new AgentProfile
         {
@@ -293,6 +303,61 @@ public class OpenAiCapabilityResolverTests
 
         Assert.Equal(0.6f, chatOptions.Temperature);
         Assert.Equal(ReasoningEffort.Medium, chatOptions.Reasoning?.Effort);
+    }
+
+    [Theory]
+    [InlineData("deepseek/deepseek-r1", true, false)]
+    [InlineData("qwen/qwen3-235b-a22b-thinking-2507", true, false)]
+    [InlineData("google/gemini-2.5-pro", true, false)]
+    [InlineData("anthropic/claude-sonnet-4", true, false)]
+    [InlineData("gpt-4o", false, false)]
+    [InlineData("o1-preview", true, true)]
+    [InlineData("o3-mini", true, true)]
+    [InlineData("o4-mini", true, true)]
+    [InlineData("gpt-5", true, true)]
+    public void ShouldSuppressTemperature_RestrictsOnlyOpenAiStrictReasoningFamilies(
+        string modelId,
+        bool expectedSupportsReasoning,
+        bool expectedSuppressTemperature)
+    {
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([
+            new AvailableModelInfo("google/gemini-2.5-pro", "Gemini 2.5 Pro", SupportsReasoning: true),
+            new AvailableModelInfo("anthropic/claude-sonnet-4", "Claude Sonnet 4", SupportsReasoning: true)
+        ]);
+
+        var options = new LlmProviderOptions { DefaultModelId = modelId };
+        var resolver = new OpenAiCapabilityResolver(
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(options),
+            cache,
+            EmptyLlmContextWindowCache.Instance);
+
+        var chatOptions = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = modelId,
+            Temperature = 0.5,
+            ThinkingEffort = ThinkingEffort.High
+        });
+
+        Assert.Equal(expectedSupportsReasoning, resolver.SupportsReasoning(modelId));
+        Assert.Equal(expectedSuppressTemperature, resolver.ShouldSuppressTemperature(modelId));
+        if (expectedSuppressTemperature)
+        {
+            Assert.Null(chatOptions.Temperature);
+        }
+        else
+        {
+            Assert.Equal(0.5f, chatOptions.Temperature);
+        }
+
+        if (expectedSupportsReasoning)
+        {
+            Assert.Equal(ReasoningEffort.High, chatOptions.Reasoning?.Effort);
+        }
+        else
+        {
+            Assert.Null(chatOptions.Reasoning);
+        }
     }
 }
 

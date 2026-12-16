@@ -1040,4 +1040,109 @@ public class OpenAiCompatibleChatClientFactoryTests
             yield return update;
         }
     }
+
+    [Fact]
+    public async Task CreateClient_SendsCorrelationHeadersOnlyForLoopbackEndpoints_NotExternalEndpoints()
+    {
+        Assert.True(OpenAiCompatibleChatClientFactory.ShouldAttachCorrelationHeaders("http://localhost:1234/v1"));
+        Assert.True(OpenAiCompatibleChatClientFactory.ShouldAttachCorrelationHeaders("http://127.0.0.1:1234/v1"));
+        Assert.False(OpenAiCompatibleChatClientFactory.ShouldAttachCorrelationHeaders("https://openrouter.ai/api/v1"));
+        Assert.False(OpenAiCompatibleChatClientFactory.ShouldAttachCorrelationHeaders("http://192.168.1.50:8000/v1"));
+        Assert.False(OpenAiCompatibleChatClientFactory.ShouldAttachCorrelationHeaders("http://127.0.0.2:1234/v1"));
+
+        var capturedHeaders = new List<string>();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(cts.Token); }
+                catch (Exception) when (cts.IsCancellationRequested) { break; }
+                catch (SocketException) { break; }
+                catch (ObjectDisposedException) { break; }
+
+                using (client)
+                using (var stream = client.GetStream())
+                {
+                    var req = await ReadHttpRequestHeadersAsync(stream, cts.Token);
+                    if (req != null)
+                    {
+                        lock (capturedHeaders) { capturedHeaders.Add(req.Value.HeaderText); }
+                    }
+                    const string body = "{\"id\":\"chatcmpl-test\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
+                    var resp = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}";
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(resp), cts.Token);
+                    await stream.FlushAsync(cts.Token);
+                }
+            }
+        });
+
+        try
+        {
+            var loopbackEndpoint = $"http://127.0.0.1:{port}/v1";
+            var cache = new OpenAiModelAllowlistCache();
+            cache.SetDiscoveredModels([new AvailableModelInfo("gpt-4o", "GPT-4o")]);
+
+            var loopbackOptions = new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = loopbackEndpoint }
+            };
+            using var loopbackFactory = CreateFactory(loopbackOptions, cache);
+            await loopbackFactory.CreateClient("gpt-4o", OllamaRoutingTarget.Auto, "ncf-task42-impl")
+                .GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], cancellationToken: cts.Token);
+
+            Assert.Single(capturedHeaders);
+            Assert.Contains(LlmCorrelationHeaders.SessionId, capturedHeaders[0], StringComparison.OrdinalIgnoreCase);
+
+            // Non-loopback 127.0.0.2 routes to loopback NIC on Windows/Linux, testing wire header omission
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+            {
+                using var nonLoopbackListener = new TcpListener(IPAddress.Parse("127.0.0.2"), 0);
+                nonLoopbackListener.Start();
+                var nonLoopbackPort = ((IPEndPoint)nonLoopbackListener.LocalEndpoint).Port;
+                var nonLoopbackTask = Task.Run(async () =>
+                {
+                    using var client = await nonLoopbackListener.AcceptTcpClientAsync(cts.Token);
+                    using var stream = client.GetStream();
+                    var req = await ReadHttpRequestHeadersAsync(stream, cts.Token);
+                    if (req != null)
+                    {
+                        lock (capturedHeaders) { capturedHeaders.Add(req.Value.HeaderText); }
+                    }
+                    const string body = "{\"id\":\"chatcmpl-test\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}";
+                    var resp = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}";
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(resp), cts.Token);
+                    await stream.FlushAsync(cts.Token);
+                });
+
+                var externalOptions = new LlmProviderOptions
+                {
+                    ProviderType = LlmProviderType.OpenAiCompatible,
+                    OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = $"http://127.0.0.2:{nonLoopbackPort}/v1" }
+                };
+                using var externalFactory = CreateFactory(externalOptions, cache);
+                await externalFactory.CreateClient("gpt-4o", OllamaRoutingTarget.Auto, "ncf-task42-impl")
+                    .GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], cancellationToken: cts.Token);
+                await nonLoopbackTask;
+                nonLoopbackListener.Stop();
+
+                Assert.Equal(2, capturedHeaders.Count);
+                Assert.DoesNotContain(LlmCorrelationHeaders.SessionId, capturedHeaders[1], StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(LlmCorrelationHeaders.TaskId, capturedHeaders[1], StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(LlmCorrelationHeaders.StageId, capturedHeaders[1], StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+            await serverTask;
+        }
+    }
 }

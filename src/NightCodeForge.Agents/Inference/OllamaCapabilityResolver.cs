@@ -26,9 +26,11 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
     public string ResolveReasoningEffort(string? modelId, string? requestedEffort = null)
     {
-        if (!string.IsNullOrWhiteSpace(modelId)
-            && _capabilityCache.TryGetThinkingCapability(modelId, out var capability)
-            && ShouldUseDynamicCapability(modelId, capability))
+        var effectiveModel = ResolveEffectiveModel(modelId);
+
+        if (!string.IsNullOrWhiteSpace(effectiveModel)
+            && _capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
+            && ShouldUseDynamicCapability(effectiveModel, capability))
         {
             if (capability.StringLevels.Count > 0)
             {
@@ -50,7 +52,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         }
 
         var options = _options.CurrentValue;
-        var profile = ModelCapabilityResolver.FindProfile(options, modelId);
+        var profile = ModelCapabilityResolver.FindProfile(options, effectiveModel);
         var requested = !string.IsNullOrWhiteSpace(requestedEffort)
             ? requestedEffort
             : (!string.IsNullOrWhiteSpace(options.ReasoningEffort) ? options.ReasoningEffort : profile?.DefaultEffort);
@@ -92,9 +94,14 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
     public AdditionalPropertiesDictionary BuildReasoningProperties(string? modelId, string? requestedEffort = null)
     {
-        if (!string.IsNullOrWhiteSpace(modelId)
-            && _capabilityCache.TryGetThinkingCapability(modelId, out var capability)
-            && ShouldUseDynamicCapability(modelId, capability))
+        var effectiveModel = ResolveEffectiveModel(modelId);
+        var actualEffort = !string.IsNullOrWhiteSpace(requestedEffort)
+            ? requestedEffort
+            : _options.CurrentValue.ReasoningEffort;
+
+        if (!string.IsNullOrWhiteSpace(effectiveModel)
+            && _capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
+            && ShouldUseDynamicCapability(effectiveModel, capability))
         {
             if (!capability.SupportsThinking)
             {
@@ -103,8 +110,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
             if (capability.SupportsBooleanOnly && capability.StringLevels.Count == 0)
             {
-                bool enableThink = !string.Equals(requestedEffort?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(requestedEffort?.Trim(), "none", StringComparison.OrdinalIgnoreCase);
+                bool enableThink = !IsThinkDisabledEffort(actualEffort);
                 return new AdditionalPropertiesDictionary
                 {
                     ["think"] = enableThink
@@ -113,8 +119,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
             if (capability.StringLevels.Count > 0)
             {
-                if (string.Equals(requestedEffort?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(requestedEffort?.Trim(), "none", StringComparison.OrdinalIgnoreCase))
+                if (IsThinkDisabledEffort(actualEffort))
                 {
                     return new AdditionalPropertiesDictionary
                     {
@@ -122,11 +127,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
                     };
                 }
 
-                var actual = !string.IsNullOrWhiteSpace(requestedEffort)
-                    ? requestedEffort
-                    : _options.CurrentValue.ReasoningEffort;
-
-                var resolved = OllamaThinkingEffortMapper.ResolveReasoningEffort(actual, capability);
+                var resolved = OllamaThinkingEffortMapper.ResolveReasoningEffort(actualEffort, capability);
                 return new AdditionalPropertiesDictionary
                 {
                     ["think"] = resolved
@@ -135,13 +136,25 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         }
 
         // https://docs.ollama.com/capabilities/thinking
-        // think = false, true (default effort), or the effort
+        // Only emit "think" on cold cache when a matching static ModelCapabilityProfile indicates thinking support;
+        // unknown models fall back conservatively to None (omit "think") so non-thinking models do not return HTTP 400.
+        var staticProfile = ModelCapabilityResolver.FindProfile(_options.CurrentValue, effectiveModel);
+        if (!StaticProfileSupportsThinking(staticProfile))
+        {
+            return new AdditionalPropertiesDictionary();
+        }
 
-        var actualEffort = !string.IsNullOrWhiteSpace(requestedEffort)
-            ? requestedEffort
-            : _options.CurrentValue.ReasoningEffort;
+        if (IsThinkDisabledEffort(actualEffort))
+        {
+            return new AdditionalPropertiesDictionary
+            {
+                ["think"] = false
+            };
+        }
 
-        if (string.IsNullOrWhiteSpace(actualEffort))
+        if (string.IsNullOrWhiteSpace(staticProfile?.DefaultEffort)
+            && (staticProfile?.SupportedEfforts.Count ?? 0) == 0
+            && (staticProfile?.EffortMap.Count ?? 0) == 0)
         {
             return new AdditionalPropertiesDictionary
             {
@@ -151,7 +164,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
         return new AdditionalPropertiesDictionary
         {
-            ["think"] = ResolveReasoningEffort(modelId, actualEffort)
+            ["think"] = ResolveReasoningEffort(effectiveModel, actualEffort)
         };
     }
 
@@ -194,6 +207,12 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             return chatOptions;
         }
 
+        var staticProfile = ModelCapabilityResolver.FindProfile(_options.CurrentValue, effectiveModel);
+        if (!StaticProfileSupportsThinking(staticProfile))
+        {
+            return chatOptions;
+        }
+
         if (profile?.ThinkingEffort == ThinkingEffort.None)
         {
             chatOptions.AdditionalProperties = new AdditionalPropertiesDictionary
@@ -207,7 +226,11 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             ? MapThinkingEffort(profile.ThinkingEffort)
             : null;
 
-        chatOptions.AdditionalProperties = BuildReasoningProperties(effectiveModel, requestedEffort);
+        var staticProps = BuildReasoningProperties(effectiveModel, requestedEffort);
+        if (staticProps.Count > 0)
+        {
+            chatOptions.AdditionalProperties = staticProps;
+        }
         return chatOptions;
     }
 
@@ -235,6 +258,24 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         }
 
         return false;
+    }
+
+    public bool SupportsThinking(string? modelId)
+    {
+        var effectiveModel = ResolveEffectiveModel(modelId);
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            return false;
+        }
+
+        if (_capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
+            && ShouldUseDynamicCapability(effectiveModel, capability))
+        {
+            return capability.SupportsThinking;
+        }
+
+        var staticProfile = ModelCapabilityResolver.FindProfile(_options.CurrentValue, effectiveModel);
+        return StaticProfileSupportsThinking(staticProfile);
     }
 
     public bool SupportsReasoning(string? modelId)
@@ -284,9 +325,36 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         return ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel);
     }
 
+    private string? ResolveEffectiveModel(string? modelId) =>
+        !string.IsNullOrWhiteSpace(modelId)
+            ? modelId.Trim()
+            : _options.CurrentValue.DefaultModelId?.Trim();
+
+    private static bool StaticProfileSupportsThinking(ModelCapabilityProfile? profile)
+    {
+        if (profile == null || profile.SupportsReasoning == false)
+        {
+            return false;
+        }
+
+        return profile.SupportsReasoning == true
+            || profile.SupportedEfforts.Count > 0
+            || profile.EffortMap.Count > 0
+            || !string.IsNullOrWhiteSpace(profile.DefaultEffort);
+    }
+
+    private static bool IsThinkDisabledEffort(string? effort) =>
+        string.Equals(effort?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(effort?.Trim(), "none", StringComparison.OrdinalIgnoreCase);
+
     private bool ShouldUseDynamicCapability(string modelId, ModelThinkingCapability capability)
     {
         var staticProfile = ModelCapabilityResolver.FindProfile(_options.CurrentValue, modelId);
+        if (staticProfile?.SupportsReasoning == false)
+        {
+            return false;
+        }
+
         bool hasStaticEfforts = staticProfile != null && staticProfile.SupportedEfforts.Count > 0;
         return !(capability.SupportsBooleanOnly && capability.StringLevels.Count == 0 && hasStaticEfforts);
     }

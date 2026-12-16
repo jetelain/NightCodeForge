@@ -27,10 +27,12 @@ public class DiffGuardEndpointResolverTests
         Mock<IApiKeySecretStore>? secretStoreMock = null,
         Mock<ILlmModelCatalogService>? catalogMock = null,
         Mock<ITaskRepository>? taskRepoMock = null,
-        Mock<IProcessRunner>? processRunnerMock = null)
+        Mock<IProcessRunner>? processRunnerMock = null,
+        IOptionsMonitor<SecurityOptions>? securityOptions = null)
     {
         return new DiffGuardEndpointResolver(
             new MutableOptionsMonitor<LlmProviderOptions>(providerOptions),
+            securityOptions ?? new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             (secretStoreMock ?? new Mock<IApiKeySecretStore>()).Object,
             (catalogMock ?? new Mock<ILlmModelCatalogService>()).Object,
             (taskRepoMock ?? new Mock<ITaskRepository>()).Object,
@@ -153,6 +155,7 @@ public class DiffGuardEndpointResolverTests
 
         var resolver = new DiffGuardEndpointResolver(
             monitor,
+            new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             secretMock.Object,
             new Mock<ILlmModelCatalogService>().Object,
             new Mock<ITaskRepository>().Object,
@@ -584,5 +587,106 @@ public class DiffGuardEndpointResolverTests
         Assert.Equal("openai", res.LlmProvider);
         Assert.Equal(expectedEndpoint, res.LlmEndpoint);
         Assert.Equal("sk-test", res.ApiKey);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenAirGappedModeBlocksNonLoopbackEndpointWithExplicitJudgeModel_DegradesCleanlyToStaticOnly()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>(MockBehavior.Strict);
+        var processMock = new Mock<IProcessRunner>(MockBehavior.Strict);
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+            },
+            catalogMock: catalogMock,
+            processRunnerMock: processMock,
+            securityOptions: new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = true }));
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "openai/gpt-4o-mini" },
+            TaskId: 99,
+            UseWsl: true,
+            WslDistribution: "Ubuntu",
+            ImplementationModelId: "qwen3:32b"));
+
+        Assert.False(res.UseLlmJudge);
+        Assert.True(res.JudgeModelUnavailable);
+        Assert.Null(res.LlmModel);
+        Assert.Null(res.LlmEndpoint);
+        Assert.Null(res.ApiKey);
+        catalogMock.VerifyNoOtherCalls();
+        processMock.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenAirGappedModeWithWslLoopbackEndpoint_ValidatesBeforeTranslationAndTranslatesToWslGatewayIp()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>();
+        catalogMock
+            .Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new AvailableModelInfo("qwen3-judge:latest", "Judge")]);
+
+        var processMock = new Mock<IProcessRunner>();
+        processMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("/dev/tcp/127.0.0.1/"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "connection refused"));
+        processMock
+            .Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe" && s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("ip route"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "172.24.16.1\n", string.Empty));
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions { ProviderType = LlmProviderType.Ollama, Endpoint = "http://localhost:11434" },
+            catalogMock: catalogMock,
+            processRunnerMock: processMock,
+            securityOptions: new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = true }));
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "qwen3-judge:latest" },
+            TaskId: 100,
+            UseWsl: true,
+            WslDistribution: "Ubuntu"));
+
+        Assert.True(res.UseLlmJudge);
+        Assert.False(res.JudgeModelUnavailable);
+        Assert.Equal("http://172.24.16.1:11434", res.LlmEndpoint);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenAirGappedModeBlocksNonLoopbackOllamaRouterEndpoint_DegradesCleanlyToStaticOnly()
+    {
+        var catalogMock = new Mock<ILlmModelCatalogService>(MockBehavior.Strict);
+        var processMock = new Mock<IProcessRunner>(MockBehavior.Strict);
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OllamaRouter,
+                Endpoint = "http://192.168.1.50:11434"
+            },
+            catalogMock: catalogMock,
+            processRunnerMock: processMock,
+            securityOptions: new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = true }));
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "qwen3-judge:latest" },
+            TaskId: 101,
+            UseWsl: true,
+            WslDistribution: "Ubuntu",
+            ImplementationModelId: "qwen3:32b"));
+
+        Assert.False(res.UseLlmJudge);
+        Assert.True(res.JudgeModelUnavailable);
+        Assert.Null(res.LlmModel);
+        Assert.Null(res.LlmEndpoint);
+        Assert.Null(res.ApiKey);
+        catalogMock.VerifyNoOtherCalls();
+        processMock.VerifyNoOtherCalls();
     }
 }

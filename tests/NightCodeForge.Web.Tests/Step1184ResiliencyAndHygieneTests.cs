@@ -476,7 +476,6 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
         [
             Path.Combine("src", "NightCodeForge.Web", "Components", "Layout", "TopNavBar.razor"),
             Path.Combine("src", "NightCodeForge.Web", "Components", "Monitoring", "ActiveOperationsHero.razor"),
-            Path.Combine("src", "NightCodeForge.Agents", "Inference", "OllamaChatClient.cs"),
             Path.Combine("src", "NightCodeForge.Web", "Services", "WorkspaceProvisioningService.cs"),
             Path.Combine("src", "NightCodeForge.Cli", "Commands", "AuditCommand.cs"),
             Path.Combine("src", "NightCodeForge.Agents", "Mcp", "McpClientManager.cs")

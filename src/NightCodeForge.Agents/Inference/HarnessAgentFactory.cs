@@ -8,6 +8,8 @@ using NightCodeForge.Agents.Optimizations;
 using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using OllamaSharp;
+using OllamaSharp.Models;
 using Pmad.AI.Tools;
 
 namespace NightCodeForge.Agents.Inference;
@@ -193,8 +195,26 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
             }
         }
 
+        var (explicitContext, resolutionSource) = await ResolveContextWindowAsync(profile, effectiveModel, cancellationToken);
+        var (resolvedContextWindow, resolvedContextSource) = ModelCapabilityResolver.ResolveContextWindowBudget(
+            llmOptions,
+            effectiveModel,
+            explicitContext ?? profile.ContextWindowTokens,
+            resolutionSource);
+
+        int? effectiveNumCtx = llmOptions.ProviderType == LlmProviderType.Ollama && resolvedContextWindow > 0
+            ? resolvedContextWindow
+            : (llmOptions.ProviderType == LlmProviderType.OllamaRouter && profile.ContextWindowTokens is > 0
+                ? profile.ContextWindowTokens.Value
+                : null);
+
         var chatOptions = _capabilityResolver.CreateChatOptions(profile, effectiveModel);
         chatOptions.Tools = request.Tools;
+
+        if (effectiveNumCtx is > 0)
+        {
+            chatOptions.AddOllamaOption(OllamaOption.NumCtx, effectiveNumCtx.Value);
+        }
 
         if (request.GrammarFlags is { GuidedGrammarDecoding: true } grammarFlags)
         {
@@ -212,15 +232,16 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
             chatOptions.Temperature = request.DefaultTemperature.Value;
         }
 
-        var (explicitContext, resolutionSource) = await ResolveContextWindowAsync(profile, effectiveModel, cancellationToken);
-
         var compactionStrategy = ModelCapabilityResolver.BuildCompactionStrategy(
             llmOptions,
             effectiveModel,
             _logger,
-            explicitContextWindowTokens: explicitContext ?? profile.ContextWindowTokens,
+            explicitContextWindowTokens: resolvedContextWindow,
             summarizerClient: baseClient,
-            explicitResolutionSource: resolutionSource);
+            explicitResolutionSource: resolvedContextSource,
+            supportsReasoning: _capabilityResolver.SupportsReasoning(effectiveModel),
+            supportsThinking: _capabilityResolver.SupportsThinking(effectiveModel),
+            numCtx: effectiveNumCtx);
 
         if (compactionStrategy is PiStyleCrucibleCompactionStrategy piStrategy)
         {

@@ -7,6 +7,22 @@ namespace NightCodeForge.Core.Tests;
 public class HttpErrorDetailHelperTests
 {
     private sealed class OllamaException(string message) : Exception(message);
+
+    private sealed class FakePipelineResponse(string content, bool throwOnContent = false)
+    {
+        public string Content => throwOnContent
+            ? throw new InvalidOperationException("Response content has not been buffered.")
+            : content;
+    }
+
+    private class ClientResultException(int status, string message, string rawContent, bool throwOnContent = false) : Exception(message)
+    {
+        public int Status { get; } = status;
+        public object GetRawResponse() => new FakePipelineResponse(rawContent, throwOnContent);
+    }
+
+    private sealed class DerivedClientResultException(int status, string message, string rawContent)
+        : ClientResultException(status, message, rawContent);
     [Fact]
     public void ExtractErrorMessageFromBody_WhenOllamaRouterErrorJson_ExtractsMessage()
     {
@@ -287,5 +303,49 @@ public class HttpErrorDetailHelperTests
 
         Assert.Equal(expectedIsHttpTimeout, TransientErrorDetector.IsHttpTimeout(ex));
         Assert.Equal(expectedIsTransient, TransientErrorDetector.IsTransient(ex));
+    }
+
+    [Fact]
+    public void FormatLlmInvocationError_UnwrapsClientResultExceptionStatusAndRawBodyWithoutCorePackageReference()
+    {
+        var clientEx = new ClientResultException(
+            429,
+            "HTTP 429",
+            """{"error":{"message":"Rate limit exceeded for model"}}""");
+
+        var formatted = HttpErrorDetailHelper.FormatLlmInvocationError(clientEx);
+
+        Assert.Equal("HTTP 429 (TooManyRequests): Rate limit exceeded for model", formatted);
+
+        // Verify NightCodeForge.Core remains free of System.ClientModel dependency
+        var coreCsproj = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "NightCodeForge.Core", "NightCodeForge.Core.csproj"));
+        if (File.Exists(coreCsproj))
+        {
+            var content = File.ReadAllText(coreCsproj);
+            Assert.DoesNotContain("System.ClientModel", content, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void FormatLlmInvocationError_UnwrapsDerivedClientResultExceptionSubclass()
+    {
+        var derivedEx = new DerivedClientResultException(
+            400,
+            "HTTP 400",
+            """{"error":{"message":"invalid model"}}""");
+
+        var formatted = HttpErrorDetailHelper.FormatLlmInvocationError(derivedEx);
+
+        Assert.Equal("HTTP 400 (BadRequest): invalid model", formatted);
+    }
+
+    [Fact]
+    public void FormatLlmInvocationError_WhenClientResultRawContentThrows_FallsBackWithoutDuplicateHttpPrefix()
+    {
+        var alreadyPrefixed = new ClientResultException(429, "HTTP 429 (Too Many Requests)", string.Empty, throwOnContent: true);
+        Assert.Equal("HTTP 429 (Too Many Requests)", HttpErrorDetailHelper.FormatLlmInvocationError(alreadyPrefixed));
+
+        var plainMessage = new ClientResultException(429, "Rate limited", string.Empty, throwOnContent: true);
+        Assert.Equal("HTTP 429 (TooManyRequests): Rate limited", HttpErrorDetailHelper.FormatLlmInvocationError(plainMessage));
     }
 }

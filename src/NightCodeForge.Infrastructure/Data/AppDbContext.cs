@@ -1072,6 +1072,8 @@ VALUES ('" + AddOpenAiSessionUsageCheckpointsMigrationId + @"', '10.0.12');";
     /// Reconciles stored untrusted-intake triage profiles (global and workspace-scoped) to grant
     /// <see cref="DefaultAgentTools.Triage"/> (<c>propose_tasks</c>, <c>get_task</c>, <c>edit_task</c>, <c>remove_task</c>)
     /// while stripping disallowed tools such as <c>web_search</c>, <c>ask</c>, filesystem writes, and priority reordering.
+    /// Deliberately leaves <see cref="AgentProfile.RoutingTarget"/> untouched so explicit user pins are preserved
+    /// while freshly seeded profiles default to <see cref="OllamaRoutingTarget.Auto"/>.
     /// </summary>
     private async Task ReconcileTriageProfilesAsync(CancellationToken cancellationToken)
     {

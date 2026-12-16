@@ -129,5 +129,5 @@ internal static class OllamaApiPaths
     public const string RouterMonitorSessionsPrefix = "api/router/monitor/sessions/";
     public const string PreloadSuffix = "preload";
 
-    public static string RouterModelPreload(string modelName) => $"{RouterModels}/{modelName.TrimStart('/')}/{PreloadSuffix}";
+    public static string RouterModelPreload(string modelName) => $"{RouterModels}/{Uri.EscapeDataString(modelName.Trim())}/{PreloadSuffix}";
 }

@@ -803,6 +803,22 @@ public class MonitoringPageTests : BunitContext
     }
 
     [Fact]
+    public void OllamaRouterClusterMonitor_WhenRemoteOllamaRouterActive_HidesProtocolLink()
+    {
+        _mockGatewayService.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(
+                IsConnected: true,
+                ProviderType: LlmProviderType.OllamaRouter,
+                BaseUrl: "http://192.168.1.50:11434",
+                Version: "1.0.0",
+                FleetTargets: []));
+
+        var cut = Render<OllamaRouterClusterMonitor>();
+
+        Assert.Empty(cut.FindAll("#link-open-ollamarouter-app"));
+    }
+
+    [Fact]
     public void LlmCallsHistoryTable_And_InferenceInspectionModal_RenderCachedTokensAndValidCost_AndIgnoreInvalidCost()
     {
         var pricedCall = new LlmCallRecord(

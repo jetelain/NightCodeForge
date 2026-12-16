@@ -301,7 +301,7 @@ public class TelemetryChatClient : DelegatingChatClient
         int? streamingOutputTokens = null;
         long? streamingCachedInputTokens = null;
         decimal? streamingProviderReportedCostUsd = null;
-        bool inThinkTag = false;
+        var thinkTagParser = new ThinkTagStreamParser();
         bool completionRecorded = false;
         bool completedNaturally = false;
 
@@ -458,13 +458,13 @@ public class TelemetryChatClient : DelegatingChatClient
                         }
                         else if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         {
-                            ProcessTextChunk(text.Text, ref inThinkTag, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                            ProcessTextChunk(text.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                         }
                     }
                 }
                 else if (!string.IsNullOrEmpty(update.Text))
                 {
-                    ProcessTextChunk(update.Text, ref inThinkTag, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                    ProcessTextChunk(update.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                 }
 
                 if (update.RawRepresentation is StreamingChatCompletionUpdate openAiUpdate
@@ -643,6 +643,7 @@ public class TelemetryChatClient : DelegatingChatClient
         }
         finally
         {
+            FlushThinkTagParser(thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
             if (!completionRecorded)
             {
                 var elapsedFinal = _timeProvider.GetElapsedTime(startTimestamp);
@@ -972,7 +973,7 @@ public class TelemetryChatClient : DelegatingChatClient
         var textBuffer = new StringBuilder();
         int reasoningTokens = 0;
         int tokenCount = 0;
-        bool inThinkTag = false;
+        var thinkTagParser = new ThinkTagStreamParser();
 
         if (response.Messages != null && response.Messages.Count > 0)
         {
@@ -991,7 +992,7 @@ public class TelemetryChatClient : DelegatingChatClient
                         }
                         else if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         {
-                            ProcessTextChunk(text.Text, ref inThinkTag, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                            ProcessTextChunk(text.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                         }
                         else if (content is FunctionCallContent fcc)
                         {
@@ -1001,14 +1002,16 @@ public class TelemetryChatClient : DelegatingChatClient
                 }
                 else if (!string.IsNullOrEmpty(message.Text))
                 {
-                    ProcessTextChunk(message.Text, ref inThinkTag, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                    ProcessTextChunk(message.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                 }
             }
         }
         else if (!string.IsNullOrEmpty(response.Text))
         {
-            ProcessTextChunk(response.Text, ref inThinkTag, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+            ProcessTextChunk(response.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
         }
+
+        FlushThinkTagParser(thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
 
         var preview = BuildCombinedPreview(reasoningBuffer, textBuffer);
         var textTokens = Math.Max(0, tokenCount - reasoningTokens);
@@ -1162,63 +1165,57 @@ public class TelemetryChatClient : DelegatingChatClient
 
     private static void ProcessTextChunk(
         string chunk,
-        ref bool inThinkTag,
+        ThinkTagStreamParser thinkTagParser,
         ref int reasoningTokens,
         ref int tokenCount,
         StringBuilder reasoningBuffer,
         StringBuilder textBuffer,
         HeuristicTokenEstimator estimator)
     {
-        while (!string.IsNullOrEmpty(chunk))
+        foreach (var (text, isReasoning) in thinkTagParser.ProcessChunk(chunk))
         {
-            if (!inThinkTag)
-            {
-                var thinkIdx = chunk.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
-                if (thinkIdx >= 0)
-                {
-                    var before = chunk[..thinkIdx];
-                    if (!string.IsNullOrEmpty(before))
-                    {
-                        var beforeTokens = EstimateTokens(before, estimator);
-                        tokenCount += beforeTokens;
-                        if (textBuffer.Length < 1000) textBuffer.Append(before);
-                    }
-                    inThinkTag = true;
-                    chunk = chunk[(thinkIdx + 7)..];
-                }
-                else
-                {
-                    var tokens = EstimateTokens(chunk, estimator);
-                    tokenCount += tokens;
-                    if (textBuffer.Length < 1000) textBuffer.Append(chunk);
-                    chunk = string.Empty;
-                }
-            }
-            else
-            {
-                var endThinkIdx = chunk.IndexOf("</think>", StringComparison.OrdinalIgnoreCase);
-                if (endThinkIdx >= 0)
-                {
-                    var thinkPart = chunk[..endThinkIdx];
-                    if (!string.IsNullOrEmpty(thinkPart))
-                    {
-                        var thinkTokens = EstimateTokens(thinkPart, estimator);
-                        reasoningTokens += thinkTokens;
-                        tokenCount += thinkTokens;
-                        if (reasoningBuffer.Length < 1000) reasoningBuffer.Append(thinkPart);
-                    }
-                    inThinkTag = false;
-                    chunk = chunk[(endThinkIdx + 8)..];
-                }
-                else
-                {
-                    var thinkTokens = EstimateTokens(chunk, estimator);
-                    reasoningTokens += thinkTokens;
-                    tokenCount += thinkTokens;
-                    if (reasoningBuffer.Length < 1000) reasoningBuffer.Append(chunk);
-                    chunk = string.Empty;
-                }
-            }
+            RecordParsedSegment(text, isReasoning, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+        }
+    }
+
+    private static void FlushThinkTagParser(
+        ThinkTagStreamParser thinkTagParser,
+        ref int reasoningTokens,
+        ref int tokenCount,
+        StringBuilder reasoningBuffer,
+        StringBuilder textBuffer,
+        HeuristicTokenEstimator estimator)
+    {
+        if (thinkTagParser.Flush() is { } flushed && !string.IsNullOrEmpty(flushed.Text))
+        {
+            RecordParsedSegment(flushed.Text, flushed.IsReasoning, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+        }
+    }
+
+    private static void RecordParsedSegment(
+        string segmentText,
+        bool isReasoning,
+        ref int reasoningTokens,
+        ref int tokenCount,
+        StringBuilder reasoningBuffer,
+        StringBuilder textBuffer,
+        HeuristicTokenEstimator estimator)
+    {
+        if (string.IsNullOrEmpty(segmentText))
+        {
+            return;
+        }
+
+        var tokens = EstimateTokens(segmentText, estimator);
+        tokenCount += tokens;
+        if (isReasoning)
+        {
+            reasoningTokens += tokens;
+            if (reasoningBuffer.Length < 1000) reasoningBuffer.Append(segmentText);
+        }
+        else
+        {
+            if (textBuffer.Length < 1000) textBuffer.Append(segmentText);
         }
     }
 

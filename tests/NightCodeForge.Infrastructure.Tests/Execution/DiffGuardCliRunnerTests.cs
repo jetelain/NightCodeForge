@@ -142,7 +142,7 @@ public class DiffGuardCliRunnerTests : IDisposable
             installer ?? installerMock.Object,
             new DiffGuardConfigManager(NullLogger<DiffGuardConfigManager>.Instance),
             endpointResolver ?? endpointMock.Object,
-            Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = airGappedMode }),
             useWslOverride,
             NullLogger<DiffGuardCliRunner>.Instance);
     }
@@ -796,7 +796,7 @@ public class DiffGuardCliRunnerTests : IDisposable
                 installerMock.Object,
                 new DiffGuardConfigManager(NullLogger<DiffGuardConfigManager>.Instance),
                 endpointMock.Object,
-                Options.Create(new SecurityOptions()),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
                 isWindowsOverride: true,
                 NullLogger<DiffGuardCliRunner>.Instance);
 
@@ -821,7 +821,7 @@ public class DiffGuardCliRunnerTests : IDisposable
                 installerMock.Object,
                 new DiffGuardConfigManager(NullLogger<DiffGuardConfigManager>.Instance),
                 endpointMock.Object,
-                Options.Create(new SecurityOptions()),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
                 isWindowsOverride: false,
                 NullLogger<DiffGuardCliRunner>.Instance);
 

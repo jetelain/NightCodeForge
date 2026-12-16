@@ -1,7 +1,9 @@
 namespace NightCodeForge.Core.Resilience;
 
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -156,6 +158,11 @@ public static class HttpErrorDetailHelper
                 }
             }
 
+            if (TryFormatClientResultException(ex, out var clientResultDetail))
+            {
+                return clientResultDetail;
+            }
+
             // Check if any exception in the chain provides a distinct message (e.g. OllamaException)
             var recognizedEx = FindRecognizedLlmException(ex);
             if (recognizedEx != null && !string.IsNullOrWhiteSpace(recognizedEx.Message))
@@ -302,6 +309,116 @@ public static class HttpErrorDetailHelper
                 ? $"LLM inference request timed out ({retryClause}; {effectiveAttempts} attempts exhausted). The prompt context may be too large or the inference server is overloaded."
                 : "LLM inference request timed out (retried once; attempts exhausted). The prompt context may be too large or the inference server is overloaded.")
             : "LLM inference request timed out. The prompt context may be too large or the inference server is overloaded.";
+    }
+
+    private static bool TryFormatClientResultException(Exception? ex, out string formatted)
+    {
+        var clientEx = FindExceptionByTypeName(ex, "ClientResultException");
+        if (clientEx == null)
+        {
+            formatted = string.Empty;
+            return false;
+        }
+
+        int? status = null;
+        var type = clientEx.GetType();
+        var statusProp = type.GetProperty("Status", BindingFlags.Instance | BindingFlags.Public);
+        if (statusProp?.GetValue(clientEx) is int statusVal && statusVal > 0)
+        {
+            status = statusVal;
+        }
+
+        var rawContent = TryReadRawResponseContent(clientEx, type);
+        var detail = ExtractErrorMessageFromBody(rawContent);
+        if (!string.IsNullOrWhiteSpace(detail))
+        {
+            formatted = FormatHttpStatusAndDetail(status, detail);
+            return true;
+        }
+
+        if (status.HasValue && !string.IsNullOrWhiteSpace(clientEx.Message))
+        {
+            var trimmedMessage = clientEx.Message.Trim();
+            formatted = trimmedMessage.StartsWith($"HTTP {status.Value}", StringComparison.OrdinalIgnoreCase)
+                ? trimmedMessage
+                : FormatHttpStatusAndDetail(status, trimmedMessage);
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(clientEx.Message))
+        {
+            formatted = clientEx.Message;
+            return true;
+        }
+
+        formatted = string.Empty;
+        return false;
+    }
+
+    private static string? TryReadRawResponseContent(object clientEx, Type type)
+    {
+        try
+        {
+            var getRawResponseMethod = type.GetMethod("GetRawResponse", BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes);
+            var rawResponse = getRawResponseMethod?.Invoke(clientEx, null);
+            if (rawResponse == null)
+            {
+                return null;
+            }
+
+            var contentProp = rawResponse.GetType().GetProperty("Content", BindingFlags.Instance | BindingFlags.Public);
+            return contentProp?.GetValue(rawResponse)?.ToString();
+        }
+        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or ObjectDisposedException)
+        {
+            // Justification: Unbuffered or disposed SDK PipelineResponse cannot be read; fall back to HTTP status and exception message.
+            return null;
+        }
+    }
+
+    private static string FormatHttpStatusAndDetail(int? status, string detail)
+    {
+        if (!status.HasValue)
+        {
+            return detail;
+        }
+
+        var statusCode = (HttpStatusCode)status.Value;
+        return Enum.IsDefined(statusCode)
+            ? $"HTTP {status.Value} ({statusCode}): {detail}"
+            : $"HTTP {status.Value}: {detail}";
+    }
+
+    private static Exception? FindExceptionByTypeName(Exception? ex, string typeName)
+    {
+        while (ex != null)
+        {
+            for (var t = ex.GetType(); t != null; t = t.BaseType)
+            {
+                if (string.Equals(t.Name, typeName, StringComparison.Ordinal))
+                {
+                    return ex;
+                }
+            }
+
+            if (ex is AggregateException agg)
+            {
+                foreach (var inner in agg.InnerExceptions)
+                {
+                    var match = FindExceptionByTypeName(inner, typeName);
+                    if (match != null)
+                    {
+                        return match;
+                    }
+                }
+
+                return null;
+            }
+
+            ex = ex.InnerException;
+        }
+
+        return null;
     }
 
     private static Exception? FindRecognizedLlmException(Exception? ex)

@@ -1,4 +1,5 @@
 using System.Net;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,7 +39,8 @@ public class LlmChatClientFactoryRoutingTests
         new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance);
+        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance,
+        new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()));
 
     private static StandaloneOllamaChatClientFactory StandaloneFactory() => new(
         new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
@@ -138,5 +140,92 @@ public class LlmChatClientFactoryRoutingTests
         Assert.NotEqual(LlmSessionIds.ForStage(7, "implement"), LlmSessionIds.ForStage(8, "implement"));
         Assert.NotEqual(LlmSessionIds.ForStage(7, "implement"), LlmSessionIds.ForStage(7, "review"));
         Assert.Throws<ArgumentException>(() => LlmSessionIds.ForStage(7, " "));
+    }
+
+    [Fact]
+    public void OllamaRouterFactory_WhenAirGappedModeEnabled_BlocksCloudRoutingTargetAndInvalidatesCacheOnChange()
+    {
+        var securityMonitor = new MutableSecurityOptionsMonitor(new SecurityOptions { AirGappedMode = false });
+        using var factory = new OllamaRouterChatClientFactory(
+            new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
+            new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
+            TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
+            new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance,
+            securityMonitor);
+
+        // Warm cloud client while air-gap is off
+        var cloudBefore = factory.CreateClient("m:1", OllamaRoutingTarget.Cloud);
+        Assert.NotNull(cloudBefore);
+
+        // Enable air-gapped mode dynamically -> Cloud must throw and cached Cloud client must not be returned
+        securityMonitor.TriggerChange(new SecurityOptions { AirGappedMode = true });
+
+        Assert.Throws<AirGappedOperationException>(() => factory.CreateClient("m:1", OllamaRoutingTarget.Cloud));
+        Assert.Throws<AirGappedOperationException>(() => factory.CreateClient("m:1", OllamaRoutingTarget.Cloud, "ncf-task1-impl"));
+        Assert.NotNull(factory.CreateClient("m:1", OllamaRoutingTarget.Auto));
+        Assert.NotNull(factory.CreateClient("m:1", OllamaRoutingTarget.Local));
+        Assert.NotNull(factory.CreateClient("m:1", OllamaRoutingTarget.Remote));
+    }
+
+    [Fact]
+    public void LlmChatClientFactoryBase_CreateClient_InvokesValidateBeforeCreateClientOnlyOnce()
+    {
+        using var factory = new CountingValidationFactory();
+        var client = factory.CreateClient("m:1", OllamaRoutingTarget.Auto);
+
+        Assert.NotNull(client);
+        Assert.Equal(1, factory.SingleArgValidationCalls);
+        Assert.Equal(1, factory.TwoArgValidationCalls);
+    }
+
+    private sealed class CountingValidationFactory() : LlmChatClientFactoryBase(
+        new StaticOptionsMonitor<LlmProviderOptions>(Options),
+        NullLoggerFactory.Instance,
+        new Mock<IOperationsTelemetryService>().Object,
+        new Mock<IOperationsControlService>().Object,
+        TimeProvider.System,
+        Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
+        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
+        NoOpMachineRoutingOverrideProvider.Instance)
+    {
+        public int SingleArgValidationCalls { get; private set; }
+        public int TwoArgValidationCalls { get; private set; }
+
+        protected override void ValidateBeforeCreateClient(LlmProviderOptions options)
+        {
+            SingleArgValidationCalls++;
+        }
+
+        protected override void ValidateBeforeCreateClient(LlmProviderOptions options, OllamaRoutingTarget effectiveRoutingTarget)
+        {
+            TwoArgValidationCalls++;
+            base.ValidateBeforeCreateClient(options, effectiveRoutingTarget);
+        }
+
+        protected override IChatClient CreateRawChatClient(
+            LlmProviderOptions options,
+            string effectiveModel,
+            OllamaRoutingTarget routingTarget,
+            string? sessionId,
+            SocketsHttpHandler socketsHandler) =>
+            new Mock<IChatClient>().Object;
+    }
+
+    private sealed class MutableSecurityOptionsMonitor(SecurityOptions initialValue) : IOptionsMonitor<SecurityOptions>
+    {
+        private Action<SecurityOptions, string?>? _listener;
+        public SecurityOptions CurrentValue { get; set; } = initialValue;
+        public SecurityOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<SecurityOptions, string?> listener)
+        {
+            _listener += listener;
+            return new Subscription(() => _listener -= listener);
+        }
+        public void TriggerChange(SecurityOptions next)
+        {
+            CurrentValue = next;
+            _listener?.Invoke(next, Microsoft.Extensions.Options.Options.DefaultName);
+        }
+        private sealed class Subscription(Action onDispose) : IDisposable { public void Dispose() => onDispose(); }
     }
 }

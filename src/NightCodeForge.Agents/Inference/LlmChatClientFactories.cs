@@ -8,6 +8,7 @@ using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 
 namespace NightCodeForge.Agents.Inference;
@@ -81,6 +82,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         ValidateBeforeCreateClient(options);
         var effectiveModel = ResolveEffectiveModelId(modelId, options);
         var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(routingTarget, _routingOverrideProvider.CurrentOverride);
+        ValidateBeforeCreateClient(options, effectiveRoutingTarget);
 
         // Session-bound clients are not cached: session ids are unbounded (one per task stage).
         if (!string.IsNullOrWhiteSpace(sessionId))
@@ -128,12 +130,17 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     {
     }
 
+    protected virtual void ValidateBeforeCreateClient(LlmProviderOptions options, OllamaRoutingTarget effectiveRoutingTarget)
+    {
+    }
+
     protected virtual IOpenAiCallCostCalculator? CallCostCalculator => null;
     protected virtual IOpenAiSessionUsageStore? SessionUsageStore => null;
 
     private IChatClient BuildClient(LlmProviderOptions options, string effectiveModel, OllamaRoutingTarget routingTarget, string? sessionId)
     {
         var rawClient = CreateRawChatClient(options, effectiveModel, routingTarget, sessionId, _sharedSocketsHandler);
+        var normalizedClient = new ReasoningNormalizationChatClient(rawClient);
         var targetLabel = options.ProviderType == LlmProviderType.OpenAiCompatible ? "OpenAI Compatible" : routingTarget.ToString();
         var timeoutMinutes = Math.Max(1, options.RequestTimeoutMinutes);
         var firstTokenTimeout = _retryOptions.Value.PerAttemptTimeout ?? TimeSpan.FromMinutes(timeoutMinutes);
@@ -142,7 +149,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
             : TimeSpan.FromMinutes(options.StreamIdleTimeoutMinutes > 0 ? options.StreamIdleTimeoutMinutes : LlmProviderOptions.DefaultStreamIdleTimeoutMinutes);
 
         var telemetryClient = new TelemetryChatClient(
-            rawClient,
+            normalizedClient,
             _telemetryService,
             _loggerFactory.CreateLogger<TelemetryChatClient>(),
             _timeProvider,
@@ -411,6 +418,9 @@ public abstract class OllamaChatClientFactoryBase : LlmChatClientFactoryBase
 /// <summary>Chat client factory for OllamaRouter: pins targets and sets the session id for affinity/KV cache.</summary>
 public sealed class OllamaRouterChatClientFactory : OllamaChatClientFactoryBase
 {
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
+    private IDisposable? _securityOptionsSubscription;
+
     public OllamaRouterChatClientFactory(
         IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
@@ -419,13 +429,46 @@ public sealed class OllamaRouterChatClientFactory : OllamaChatClientFactoryBase
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
         IAgentActivityStreamer activityStreamer,
-        IMachineRoutingOverrideProvider routingOverrideProvider)
+        IMachineRoutingOverrideProvider routingOverrideProvider,
+        IOptionsMonitor<SecurityOptions> securityOptions)
         : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
     {
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
+        _securityOptionsSubscription = _securityOptions.OnChange(OnSecurityOptionsChanged);
+    }
+
+    protected override void ValidateBeforeCreateClient(LlmProviderOptions options, OllamaRoutingTarget effectiveRoutingTarget)
+    {
+        base.ValidateBeforeCreateClient(options, effectiveRoutingTarget);
+
+        if (_securityOptions.CurrentValue.AirGappedMode && effectiveRoutingTarget == OllamaRoutingTarget.Cloud)
+        {
+            InvalidateClientCache();
+            throw new AirGappedOperationException(
+                "Air-Gapped mode (Security:AirGappedMode) prohibits OllamaRouter Cloud overflow dispatch (OllamaRoutingTarget.Cloud).");
+        }
+    }
+
+    private void OnSecurityOptionsChanged(SecurityOptions options, string? _)
+    {
+        if (options.AirGappedMode)
+        {
+            InvalidateClientCache();
+        }
     }
 
     protected override void ConfigureRouting(HttpClient httpClient, OllamaRoutingTarget routingTarget, string? sessionId) =>
         OllamaRoutingHeaders.Apply(httpClient, routingTarget, sessionId);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            Interlocked.Exchange(ref _securityOptionsSubscription, null)?.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
 }
 
 /// <summary>Chat client factory for a standalone Ollama server: no router headers are sent.</summary>

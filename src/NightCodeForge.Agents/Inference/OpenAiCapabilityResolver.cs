@@ -105,7 +105,7 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
             return !supportsTemperature;
         }
 
-        return SupportsReasoning(effectiveModel);
+        return ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel);
     }
 
     public ChatOptions CreateChatOptions(AgentProfile? profile, string? modelId = null)

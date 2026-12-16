@@ -274,7 +274,12 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
             Timeout = effectiveRetryOptions.PerAttemptTimeout.HasValue ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(timeoutMinutes)
         };
 
-        LlmCorrelationHeaders.Apply(httpClient, sessionId);
+        // Suppress internal X-NCF-* correlation headers on external non-loopback endpoints;
+        // retry notices preserve correlation via LlmChatClientFactoryBase's captured sessionId fallback.
+        if (ShouldAttachCorrelationHeaders(normalizedEndpoint))
+        {
+            LlmCorrelationHeaders.Apply(httpClient, sessionId);
+        }
 
         // Strict header hygiene: suppress X-OllamaRouter-* headers
         clientOptions.Transport = new HttpClientPipelineTransport(httpClient);
@@ -282,6 +287,9 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         var openAiClient = new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions);
         return openAiClient.GetChatClient(effectiveModel).AsIChatClient();
     }
+
+    internal static bool ShouldAttachCorrelationHeaders(string? normalizedEndpoint) =>
+        SecurityOptions.IsExplicitLoopbackHttpUrl(normalizedEndpoint);
 
     private static string NormalizeEndpointOrRaw(string? endpoint)
     {

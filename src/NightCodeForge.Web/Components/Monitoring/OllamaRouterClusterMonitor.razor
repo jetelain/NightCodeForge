@@ -33,7 +33,7 @@
             </p>
         </div>
         <div class="or-header-actions">
-            @if (EffectiveProviderType == LlmProviderType.OllamaRouter)
+            @if (EffectiveProviderType == LlmProviderType.OllamaRouter && OllamaRouterGatewayUiHelper.IsLocalRouterEndpoint(_status?.BaseUrl))
             {
                 <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline or-link-btn">
                     🖥️ Open OllamaRouter App

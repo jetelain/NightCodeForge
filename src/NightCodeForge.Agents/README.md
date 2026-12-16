@@ -16,7 +16,7 @@
 | `CrucibleAgentHarness` | Class | Flagship agent harness leveraging Microsoft Agent Framework and local Ollama models. |
 | `CanonicalTools` | Class | Implementation of canonical agent tools (`read`, `edit`, `write`, `bash`, `ask`, `propose_tasks`). |
 | `LenientToolDispatcher` | Class | Normalizes tool arguments, repairs malformed JSON, and forgives parameter casing mismatches. |
-| `OllamaChatClient` | Class | High-throughput streaming chat client communicating directly with Ollama endpoints. |
+| `ILlmChatClientFactory` | Interface | Provider-polymorphic factory building normalized `IChatClient` pipelines for Ollama, OllamaRouter, and OpenAI-compatible endpoints. |
 | `SessionTranscriptService` | Class | Records full agent turn histories and model call snapshots to disk in JSONL format. |
 
 ## 3. Dependencies & Interaction Graph

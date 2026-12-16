@@ -232,7 +232,7 @@ public static class AgentProfileSettingsPresentationHelper
         }
 
         var normalizedExpected = expectedModelName.Trim();
-        if (!discoveredContextWindows.TryGetValue(normalizedExpected, out var ctxTokens))
+        if (!discoveredContextWindows.TryGetValue(normalizedExpected, out var ctxTokens) || ctxTokens <= 0)
         {
             return;
         }
@@ -464,7 +464,8 @@ public static class AgentProfileSettingsPresentationHelper
             if (!isStdAcp)
             {
                 profile.ContextWindowTokens = !string.IsNullOrWhiteSpace(profile.ModelName) &&
-                                              discoveredContextWindows.TryGetValue(profile.ModelName, out var stdTokens)
+                                              discoveredContextWindows.TryGetValue(profile.ModelName, out var stdTokens) &&
+                                              stdTokens > 0
                     ? stdTokens
                     : null;
             }
@@ -511,7 +512,8 @@ public static class AgentProfileSettingsPresentationHelper
             }
 
             if (!string.IsNullOrWhiteSpace(ov.ModelName) &&
-                discoveredContextWindows.TryGetValue(ov.ModelName, out var ovTokens))
+                discoveredContextWindows.TryGetValue(ov.ModelName, out var ovTokens) &&
+                ovTokens > 0)
             {
                 ov.ContextWindowTokens = ovTokens;
             }
@@ -542,7 +544,8 @@ public static class AgentProfileSettingsPresentationHelper
                 AgentProfileAcpPresentationHelper.NormalizeAcpProfileSettings(profile, acpStatus);
             }
             else if (!string.IsNullOrWhiteSpace(profile.ModelName) &&
-                     discoveredContextWindows.TryGetValue(profile.ModelName, out var ctxTokens))
+                     discoveredContextWindows.TryGetValue(profile.ModelName, out var ctxTokens) &&
+                     ctxTokens > 0)
             {
                 profile.ContextWindowTokens = ctxTokens;
             }
@@ -567,7 +570,8 @@ public static class AgentProfileSettingsPresentationHelper
             ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, ov.ModelName, ov.ThinkingEffort);
         }
         else if (!string.IsNullOrWhiteSpace(ov.ModelName) &&
-                 discoveredContextWindows.TryGetValue(ov.ModelName, out var ctxTokens))
+                 discoveredContextWindows.TryGetValue(ov.ModelName, out var ctxTokens) &&
+                 ctxTokens > 0)
         {
             ov.ContextWindowTokens = ctxTokens;
         }
@@ -920,7 +924,7 @@ public static class AgentProfileSettingsPresentationHelper
                     ov.ModelName,
                     ov.ThinkingEffort);
             }
-            else if (discoveredContextWindows.TryGetValue(ov.ModelName, out var ctxTokens))
+            else if (discoveredContextWindows.TryGetValue(ov.ModelName, out var ctxTokens) && ctxTokens > 0)
             {
                 ov.ContextWindowTokens = ctxTokens;
             }

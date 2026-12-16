@@ -621,7 +621,7 @@
                                                         @if (!string.IsNullOrWhiteSpace(tier.ModelName))
                                                         {
                                                             <div class="tier-capability-badges">
-                                                                @if (_discoveredContextWindows.TryGetValue(tier.ModelName, out var pTokens))
+                                                                @if (_discoveredContextWindows.TryGetValue(tier.ModelName, out var pTokens) && pTokens > 0)
                                                                 {
                                                                     <span class="forge-badge badge-teal profile-capability-badge">
                                                                         ⚡ @pTokens.ToString("N0") tokens discovered
@@ -787,7 +787,7 @@
                                         @if (!string.IsNullOrWhiteSpace(profile.ModelName))
                                         {
                                             <div class="tier-capability-badges">
-                                                @if (_discoveredContextWindows.TryGetValue(profile.ModelName, out var pTokens))
+                                                @if (_discoveredContextWindows.TryGetValue(profile.ModelName, out var pTokens) && pTokens > 0)
                                                 {
                                                     <span class="forge-badge badge-teal profile-capability-badge">
                                                         ⚡ @pTokens.ToString("N0") tokens discovered
@@ -1176,7 +1176,7 @@
             return;
         }
 
-        if (ContextWindowCache.TryGetContextWindow(modelName, out var cached))
+        if (ContextWindowCache.TryGetContextWindow(modelName, out var cached) && cached > 0)
         {
             _discoveredContextWindows[modelName] = cached;
         }
@@ -1251,7 +1251,7 @@
                 _modelFilterState.NormalizeCategory(_availableModels, _providerType);
                 foreach (var m in _availableModels)
                 {
-                    if (m.ContextWindowTokens.HasValue)
+                    if (m.ContextWindowTokens is > 0)
                     {
                         _discoveredContextWindows[m.ModelId] = m.ContextWindowTokens.Value;
                         ContextWindowCache.SetContextWindow(m.ModelId, m.ContextWindowTokens.Value);
@@ -1312,7 +1312,7 @@
             var probeTasks = new List<Task>();
             foreach (var modelName in distinctModels)
             {
-                var hasCachedContext = ContextWindowCache.TryGetContextWindow(modelName, out var cached);
+                var hasCachedContext = ContextWindowCache.TryGetContextWindow(modelName, out var cached) && cached > 0;
                 if (hasCachedContext)
                 {
                     _discoveredContextWindows[modelName] = cached;

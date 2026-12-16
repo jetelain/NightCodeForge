@@ -47,12 +47,15 @@
         <div class="gw-header-actions">
             @if (_selectedProvider == LlmProviderType.OllamaRouter)
             {
-                <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline gw-action-btn">
-                    🖥️ Open OllamaRouter App
-                </a>
-                <a id="link-run-ollamarouter-wizard" href="@OllamaRouterGatewayUiHelper.SetupWizardUri" class="forge-btn forge-btn-outline gw-action-btn">
-                    🧙 Run Router Setup Wizard
-                </a>
+                @if (OllamaRouterGatewayUiHelper.IsLocalRouterEndpoint(_ollamaEndpoint))
+                {
+                    <a id="link-open-ollamarouter-app" href="@OllamaRouterGatewayUiHelper.OpenAppUri" class="forge-btn forge-btn-outline gw-action-btn">
+                        🖥️ Open OllamaRouter App
+                    </a>
+                    <a id="link-run-ollamarouter-wizard" href="@OllamaRouterGatewayUiHelper.SetupWizardUri" class="forge-btn forge-btn-outline gw-action-btn">
+                        🧙 Run Router Setup Wizard
+                    </a>
+                }
                 <button type="button" id="btn-sync-recommended-models" class="forge-btn forge-btn-outline gw-action-btn" @onclick="SyncRecommendedModelsAsync" disabled="@(_isSyncingRecommendations || _isLoading || _isSaving)">
                     @(_isSyncingRecommendations ? "Syncing..." : "🔄 Sync Recommended Models")
                 </button>

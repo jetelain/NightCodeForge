@@ -45,7 +45,7 @@ public static class OllamaChatClientFactory
         ArgumentNullException.ThrowIfNull(innerHandler);
         ArgumentNullException.ThrowIfNull(configureRouting);
 
-        var endpoint = string.IsNullOrWhiteSpace(options.Endpoint) ? "http://localhost:11434" : options.Endpoint;
+        var endpoint = string.IsNullOrWhiteSpace(options.Endpoint) ? LlmProviderOptions.DefaultEndpoint : options.Endpoint;
         var timeoutMinutes = Math.Max(1, options.RequestTimeoutMinutes);
         var effectiveRetryOptions = retryOptions.PerAttemptTimeout.HasValue
             ? retryOptions
@@ -72,7 +72,7 @@ public static class OllamaChatClientFactory
 
         var httpClient = new HttpClient(retryHandler, disposeHandler: false)
         {
-            BaseAddress = new Uri(endpoint),
+            BaseAddress = new Uri(endpoint.Trim().TrimEnd('/') + "/"),
             Timeout = effectiveRetryOptions.PerAttemptTimeout.HasValue ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(timeoutMinutes)
         };
 

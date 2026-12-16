@@ -38,6 +38,11 @@ public interface ILlmCapabilityResolver
     bool SupportsReasoning(string? modelId) => ReasoningModelClassifier.IsReasoningModelName(modelId);
 
     /// <summary>
+    /// Determines whether the target model supports Ollama's native <c>think</c> parameter.
+    /// </summary>
+    bool SupportsThinking(string? modelId) => false;
+
+    /// <summary>
     /// Determines whether temperature must be omitted for the target model (e.g. OpenAI reasoning models).
     /// </summary>
     bool ShouldSuppressTemperature(string? modelId) => false;

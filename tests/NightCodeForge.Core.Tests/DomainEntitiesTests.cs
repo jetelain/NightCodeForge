@@ -480,7 +480,7 @@ public class DomainEntitiesTests
         var triage = profiles.Single(p => p.Id == StandardStageIds.Triage);
         Assert.Equal("qwen3.8:72b", triage.ModelName);
         Assert.Equal(ThinkingEffort.High, triage.ThinkingEffort);
-        Assert.Equal(OllamaRoutingTarget.Local, triage.RoutingTarget);
+        Assert.Equal(OllamaRoutingTarget.Auto, triage.RoutingTarget);
 
         var taskReview = profiles.Single(p => p.Id == StandardStageIds.TaskReview);
         Assert.Equal("qwen3.8:72b", taskReview.ModelName);

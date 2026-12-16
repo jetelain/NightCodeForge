@@ -20,8 +20,8 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
     /// <summary>Context window Ollama applies when a model declares none (its documented default <c>num_ctx</c>).</summary>
     public const int OllamaDefaultContextTokens = 4096;
 
-    protected static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
-    protected static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(3);
+    protected static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
+    protected static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(5);
 
     private readonly ILlmContextWindowCache _contextWindowCache;
     private readonly IOptionsMonitor<LlmEndpointOptions> _options;
@@ -134,9 +134,10 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
             }
         }
 
-        // Discovery failed (not cached so a later call can retry): Ollama's own default applies.
-        Logger.LogWarning("Could not discover the context window of '{Model}'; assuming Ollama default {Tokens} tokens.", modelName, OllamaDefaultContextTokens);
-        return OllamaDefaultContextTokens;
+        // Discovery failed (not cached so a later call can retry): return 0 (unknown) so callers fall back
+        // to ModelCapabilityProfile / LlmProviderOptions.ContextWindowTokens instead of shadowing them with 4096.
+        Logger.LogWarning("Could not discover the context window of '{Model}'; returning 0 (unknown) to allow configured fallback.", modelName);
+        return 0;
     }
 
     public async Task<ModelThinkingCapability?> ResolveThinkingCapabilityAsync(string modelName, CancellationToken cancellationToken = default)

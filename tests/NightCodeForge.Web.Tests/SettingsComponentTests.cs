@@ -1232,6 +1232,20 @@ public class SettingsComponentTests : BunitContext, IDisposable
     }
 
     [Fact]
+    public void OllamaRouterGatewayCard_WhenRemoteEndpointConfigured_HidesProtocolLinksButKeepsSyncButton()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _llmOptions.Endpoint = "http://192.168.1.50:11434";
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        Assert.Empty(cut.FindAll("#link-open-ollamarouter-app"));
+        Assert.Empty(cut.FindAll("#link-run-ollamarouter-wizard"));
+        Assert.NotNull(cut.Find("#btn-sync-recommended-models"));
+    }
+
+    [Fact]
     public void OllamaRouterGatewayCard_SyncRecommendedModels_PopulatesRolesAndPersistsConfig()
     {
         _llmOptions.ProviderType = LlmProviderType.OllamaRouter;

@@ -398,4 +398,99 @@ public class OllamaCapabilityResolverTests
             Assert.Equal(0.6f, chatOptions.Temperature);
         }
     }
+
+    [Fact]
+    public void ColdCache_UnknownModel_OmitsThinkPropertyAndReportsSupportsThinkingFalse()
+    {
+        var options = new LlmProviderOptions { DefaultModelId = "llama3.3:70b" };
+        var resolver = CreateResolver(options);
+
+        Assert.False(resolver.SupportsThinking("llama3.3:70b"));
+        Assert.True(resolver.SupportsThinking("Qwen3.8-27b"));
+        Assert.Empty(resolver.BuildReasoningProperties("llama3.3:70b", "high"));
+
+        var highOpts = resolver.CreateChatOptions(new AgentProfile { ModelName = "llama3.3:70b", ThinkingEffort = ThinkingEffort.High });
+        Assert.False(highOpts.AdditionalProperties?.ContainsKey("think") == true);
+
+        var noneOpts = resolver.CreateChatOptions(new AgentProfile { ModelName = "llama3.3:70b", ThinkingEffort = ThinkingEffort.None });
+        Assert.False(noneOpts.AdditionalProperties?.ContainsKey("think") == true);
+
+        var nullProfileOpts = resolver.CreateChatOptions(null);
+        Assert.False(nullProfileOpts.AdditionalProperties?.ContainsKey("think") == true);
+    }
+
+    [Fact]
+    public void StaticProfileWithBooleanSupportsReasoningOnly_EmitsBooleanThinkTrueInsteadOfStringEffort()
+    {
+        var options = new LlmProviderOptions
+        {
+            ReasoningEffort = "xhigh",
+            ModelProfiles = new Dictionary<string, ModelCapabilityProfile>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["deepseek-r1"] = new() { SupportsReasoning = true }
+            }
+        };
+        var resolver = CreateResolver(options);
+
+        var props = resolver.BuildReasoningProperties("deepseek-r1:32b", "high");
+        Assert.Equal(true, props["think"]);
+
+        var highOpts = resolver.CreateChatOptions(new AgentProfile { ModelName = "deepseek-r1:32b", ThinkingEffort = ThinkingEffort.High });
+        Assert.Equal(true, highOpts.AdditionalProperties?["think"]);
+
+        var noneOpts = resolver.CreateChatOptions(new AgentProfile { ModelName = "deepseek-r1:32b", ThinkingEffort = ThinkingEffort.None });
+        Assert.Equal(false, noneOpts.AdditionalProperties?["think"]);
+    }
+
+    [Fact]
+    public void ExplicitStaticSupportsReasoningFalse_OverridesCachedDynamicThinkingCapability()
+    {
+        var cache = new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions()));
+        cache.SetThinkingCapability("custom-model:latest", new ModelThinkingCapability(
+            SupportsThinking: true,
+            StringLevels: ["low", "high"],
+            SupportsBooleanOnly: false,
+            DefaultLevel: "low"));
+
+        var options = new LlmProviderOptions
+        {
+            ModelProfiles = new Dictionary<string, ModelCapabilityProfile>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["custom-model"] = new() { SupportsReasoning = false }
+            }
+        };
+        var resolver = CreateResolver(options, cache);
+
+        Assert.False(resolver.SupportsThinking("custom-model:latest"));
+        Assert.False(resolver.SupportsReasoning("custom-model:latest"));
+        Assert.Empty(resolver.BuildReasoningProperties("custom-model:latest", "high"));
+
+        var chatOptions = resolver.CreateChatOptions(new AgentProfile { ModelName = "custom-model:latest", ThinkingEffort = ThinkingEffort.High });
+        Assert.False(chatOptions.AdditionalProperties?.ContainsKey("think") == true);
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("false")]
+    public void BuildReasoningProperties_WhenOptionsReasoningEffortIsNoneOrFalse_SetsThinkFalse(string configuredEffort)
+    {
+        var cache = new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions()));
+        cache.SetThinkingCapability("bool-thinker", new ModelThinkingCapability(true, [], SupportsBooleanOnly: true, DefaultLevel: null));
+        cache.SetThinkingCapability("level-thinker", new ModelThinkingCapability(true, ["low", "high"], SupportsBooleanOnly: false, DefaultLevel: "low"));
+
+        var options = new LlmProviderOptions { ReasoningEffort = configuredEffort };
+        var resolver = CreateResolver(options, cache);
+
+        Assert.Equal(false, resolver.BuildReasoningProperties("bool-thinker", null)["think"]);
+        Assert.Equal(false, resolver.BuildReasoningProperties("level-thinker", null)["think"]);
+    }
+
+    [Fact]
+    public void ResolveReasoningEffort_WhenModelIdNull_UsesDefaultModelIdProfile()
+    {
+        var options = new LlmProviderOptions { DefaultModelId = "Qwen3.8-27b" };
+        var resolver = CreateResolver(options);
+
+        Assert.Equal("xhigh", resolver.ResolveReasoningEffort(null, "high"));
+    }
 }

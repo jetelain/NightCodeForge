@@ -271,7 +271,7 @@ Avoid over-decomposing into micro-tasks; structure cohesive PR-sized tasks with 
         var archEffort = options.ArchitectThinkingEffort ?? (options.DefaultThinkingEffort == ThinkingEffort.None ? ThinkingEffort.None : ThinkingEffort.High);
 
         var autoOrLocal = OllamaRoutingTarget.Auto;
-        var triageTarget = options.ProviderType == LlmProviderType.OllamaRouter ? OllamaRoutingTarget.Local : OllamaRoutingTarget.Auto;
+        var triageTarget = OllamaRoutingTarget.Auto;
 
         var ideationProfile = CreateDefaultIdeationProfile(null, archModel);
         ideationProfile.ThinkingEffort = archEffort;

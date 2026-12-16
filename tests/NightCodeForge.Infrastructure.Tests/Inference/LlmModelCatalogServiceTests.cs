@@ -272,7 +272,7 @@ public class LlmModelCatalogServiceTests
         var model = Assert.Single(models);
         Assert.Equal("resilient-model:1", model.ModelId);
         Assert.Equal(65536, model.ContextWindowTokens);
-        Assert.True(model.SupportsReasoning);
+        Assert.False(model.SupportsReasoning);
         Assert.Null(model.ThinkingCapability);
         Assert.True(_cache.TryGetContextWindow("resilient-model:1", out var cachedCtx));
         Assert.Equal(65536, cachedCtx);

@@ -97,7 +97,8 @@ public class OllamaApiClientTests
             TimeProvider.System,
             retryOptions,
             new Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
-            NoOpMachineRoutingOverrideProvider.Instance);
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()));
 
         var profileCoder = new Core.Domain.AgentProfile { Name = "Coder", ModelName = "qwen2.5-coder:32b" };
         var client1 = factory.CreateClient(profileCoder);
@@ -135,7 +136,8 @@ public class OllamaApiClientTests
             TimeProvider.System,
             retryOptions,
             new Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
-            NoOpMachineRoutingOverrideProvider.Instance);
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()));
 
         var clientCloud1 = factory.CreateClient("model-x", OllamaRoutingTarget.Cloud);
         var clientCloud2 = factory.CreateClient("model-x", OllamaRoutingTarget.Cloud);
@@ -369,5 +371,49 @@ public class OllamaApiClientTests
             yield return new ChatResponseUpdate(ChatRole.Assistant, "Done");
         }
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
+    }
+
+    [Fact]
+    public void OllamaChatClientFactory_PreservesEndpointPathPrefixWithTrailingSlash()
+    {
+        var options = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.Ollama,
+            Endpoint = "http://proxy.lan:8080/ollama",
+            DefaultModelId = "qwen3:8b"
+        };
+
+        using var client = OllamaChatClientFactory.CreateOllama(
+            options,
+            "qwen3:8b",
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            TimeProvider.System,
+            new NightCodeForge.Core.Resilience.RetryPolicyOptions(),
+            OllamaRoutingTarget.Auto);
+
+        var ollamaApi = Assert.IsType<OllamaSharp.OllamaApiClient>(client);
+        Assert.Equal("http://proxy.lan:8080/ollama/", ollamaApi.Uri.AbsoluteUri);
+    }
+
+    [Fact]
+    public void OllamaChatClientFactory_WhenEndpointEmpty_DefaultsToLlmProviderOptionsDefaultEndpointWithTrailingSlash()
+    {
+        var options = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.Ollama,
+            Endpoint = "   ",
+            DefaultModelId = "qwen3:8b"
+        };
+
+        using var client = OllamaChatClientFactory.CreateOllama(
+            options,
+            "qwen3:8b",
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            TimeProvider.System,
+            new NightCodeForge.Core.Resilience.RetryPolicyOptions(),
+            OllamaRoutingTarget.Auto);
+
+        var ollamaApi = Assert.IsType<OllamaSharp.OllamaApiClient>(client);
+        Assert.Equal($"{LlmProviderOptions.DefaultEndpoint}/", ollamaApi.Uri.AbsoluteUri);
     }
 }

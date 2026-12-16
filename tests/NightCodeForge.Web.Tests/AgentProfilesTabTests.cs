@@ -430,4 +430,38 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
 
         Assert.Contains("Endpoint unreachable", cut.Markup);
     }
+
+    [Fact]
+    public void AgentProfilesTab_WhenGatewayProbeReturnsZero_DoesNotPopulateOrPersist4096IntoSqlite()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.SetupGet(g => g.ProviderType).Returns(LlmProviderType.OllamaRouter);
+        _gatewayService
+            .Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(true, LlmProviderType.OllamaRouter, "http://localhost:11434", "v1", []));
+        _gatewayService
+            .Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(0);
+        _catalogService
+            .Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
+
+        Assert.DoesNotContain("tokens discovered", cut.Markup);
+        cut.Find("#btn-save-profiles").Click();
+
+        using var db = new AppDbContext(_dbOptions);
+        var savedProfiles = db.AgentProfiles.Where(p => p.WorkspaceId == null).ToList();
+        Assert.All(savedProfiles, p => Assert.Null(p.ContextWindowTokens));
+
+        // Direct helper guard check: zero or negative discovered tokens never overwrite ContextWindowTokens
+        var profile = new AgentProfile { Id = "implementation", HarnessId = StandardHarnessIds.Crucible, ModelName = "qwen3:32b" };
+        AgentProfileSettingsPresentationHelper.ApplyDiscoveredContextWindowIfUnchanged(
+            profile,
+            TaskDifficulty.Standard,
+            "qwen3:32b",
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["qwen3:32b"] = 0 });
+        Assert.Null(profile.ContextWindowTokens);
+    }
 }

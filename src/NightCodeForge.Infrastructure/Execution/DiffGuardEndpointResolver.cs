@@ -25,6 +25,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
     private const string ResolvConfNameserverCommand = "awk '/^nameserver/{print $2}' /etc/resolv.conf";
 
     private readonly IOptionsMonitor<LlmProviderOptions> _llmProviderOptions;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
     private readonly IApiKeySecretStore _apiKeySecretStore;
     private readonly ILlmModelCatalogService _modelCatalogService;
     private readonly ITaskRepository _taskRepository;
@@ -33,6 +34,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
 
     public DiffGuardEndpointResolver(
         IOptionsMonitor<LlmProviderOptions> llmProviderOptions,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         IApiKeySecretStore apiKeySecretStore,
         ILlmModelCatalogService modelCatalogService,
         ITaskRepository taskRepository,
@@ -40,6 +42,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
         ILogger<DiffGuardEndpointResolver> logger)
     {
         _llmProviderOptions = llmProviderOptions ?? throw new ArgumentNullException(nameof(llmProviderOptions));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _apiKeySecretStore = apiKeySecretStore ?? throw new ArgumentNullException(nameof(apiKeySecretStore));
         _modelCatalogService = modelCatalogService ?? throw new ArgumentNullException(nameof(modelCatalogService));
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
@@ -70,21 +73,33 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
         var llmOptions = _llmProviderOptions.CurrentValue
             ?? throw new SecurityGuardrailExecutionException("LLM provider options are unavailable for DiffGuard endpoint resolution.");
 
+        var preCheckEndpoint = ResolveRawEndpointCandidate(llmOptions);
+        if (_securityOptions.CurrentValue.AirGappedMode &&
+            !string.IsNullOrWhiteSpace(preCheckEndpoint) &&
+            !SecurityOptions.IsExplicitLoopbackHttpUrl(preCheckEndpoint))
+        {
+            _logger.LogWarning(
+                "Air-Gapped mode (Security:AirGappedMode) blocks DiffGuard LLM judge endpoint '{Endpoint}'; degrading cleanly to static analysis (--no-llm).",
+                preCheckEndpoint);
+            return CreateStaticOnlyResolution(llmOptions.ProviderType, request.ImplementationModelId, judgeModelUnavailable: true);
+        }
+
         var selectedJudgeModel = await ResolveJudgeModelAsync(request.Options, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(selectedJudgeModel))
         {
-            return new DiffGuardEndpointResolution(
-                UseLlmJudge: false,
-                LlmProvider: ResolveProviderName(llmOptions.ProviderType),
-                LlmModel: null,
-                LlmEndpoint: null,
-                ApiKey: null,
-                JudgeModelUnavailable: true,
-                ImplementationModelId: request.ImplementationModelId,
-                ModelFamilyWarningNotice: null);
+            return CreateStaticOnlyResolution(llmOptions.ProviderType, request.ImplementationModelId, judgeModelUnavailable: true);
         }
 
         var (providerName, rawEndpoint, apiKey) = ResolveProviderAndEndpoint(llmOptions);
+        if (_securityOptions.CurrentValue.AirGappedMode &&
+            !SecurityOptions.IsExplicitLoopbackHttpUrl(rawEndpoint))
+        {
+            _logger.LogWarning(
+                "Air-Gapped mode (Security:AirGappedMode) blocks DiffGuard LLM judge endpoint '{Endpoint}'; degrading cleanly to static analysis (--no-llm).",
+                rawEndpoint);
+            return CreateStaticOnlyResolution(llmOptions.ProviderType, request.ImplementationModelId, judgeModelUnavailable: true);
+        }
+
         var effectiveEndpoint = request.UseWsl
             ? await TranslateWslLoopbackEndpointAsync(rawEndpoint, request.WslDistribution, cancellationToken).ConfigureAwait(false)
             : rawEndpoint;
@@ -113,6 +128,40 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
             JudgeModelUnavailable: false,
             ImplementationModelId: implementationModelId,
             ModelFamilyWarningNotice: familyWarning);
+    }
+
+    private static DiffGuardEndpointResolution CreateStaticOnlyResolution(
+        LlmProviderType providerType,
+        string? implementationModelId,
+        bool judgeModelUnavailable) =>
+        new(
+            UseLlmJudge: false,
+            LlmProvider: ResolveProviderName(providerType),
+            LlmModel: null,
+            LlmEndpoint: null,
+            ApiKey: null,
+            JudgeModelUnavailable: judgeModelUnavailable,
+            ImplementationModelId: implementationModelId,
+            ModelFamilyWarningNotice: null);
+
+    private static string? ResolveRawEndpointCandidate(LlmProviderOptions llmOptions)
+    {
+        if (llmOptions.ProviderType == LlmProviderType.OpenAiCompatible)
+        {
+            var rawOpenAiEndpoint = llmOptions.EffectiveEndpoint;
+            if (string.IsNullOrWhiteSpace(rawOpenAiEndpoint))
+            {
+                return null;
+            }
+
+            return ApiKeyEndpointNormalizer.TryNormalizeEndpoint(rawOpenAiEndpoint, out var normalized)
+                ? normalized
+                : rawOpenAiEndpoint.Trim().TrimEnd('/');
+        }
+
+        return string.IsNullOrWhiteSpace(llmOptions.EffectiveEndpoint)
+            ? LlmProviderOptions.DefaultEndpoint
+            : llmOptions.EffectiveEndpoint.Trim();
     }
 
     private static string ResolveProviderName(LlmProviderType providerType) =>

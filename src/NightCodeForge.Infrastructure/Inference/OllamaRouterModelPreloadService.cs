@@ -5,9 +5,11 @@ using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 
 namespace NightCodeForge.Infrastructure.Inference;
@@ -22,6 +24,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly IOptionsMonitor<LlmEndpointOptions> _options;
     private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
     private readonly ILogger<OllamaRouterModelPreloadService> _logger;
 
     public OllamaRouterModelPreloadService(
@@ -31,6 +34,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         IOperationsTelemetryService telemetryService,
         IOptionsMonitor<LlmEndpointOptions> options,
         IMachineRoutingOverrideProvider routingOverrideProvider,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         ILogger<OllamaRouterModelPreloadService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
@@ -39,6 +43,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         LlmEndpointHttpClient.Configure(httpClient, options);
     }
@@ -61,6 +66,16 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
 
         var path = OllamaApiPaths.RouterModelPreload(modelName);
         var effectiveTarget = MachineRoutingOverrideResolver.TryApplyToTargetString(options?.Target, _routingOverrideProvider.CurrentOverride);
+
+        if (_securityOptions.CurrentValue.AirGappedMode &&
+            string.Equals(effectiveTarget?.Trim(), nameof(OllamaRoutingTarget.Cloud), StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(
+                "Rejecting JIT model preload for '{ModelName}' targeting Cloud because Air-Gapped mode (Security:AirGappedMode) is enabled.",
+                modelName);
+            throw new AirGappedOperationException(
+                $"Air-Gapped mode (Security:AirGappedMode) prohibits preloading model '{modelName}' on OllamaRoutingTarget.Cloud.");
+        }
 
         _telemetryService.RecordModelPreload(new ModelPreloadTelemetryRecord(
             Model: modelName,

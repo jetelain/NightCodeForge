@@ -8,6 +8,8 @@ namespace NightCodeForge.Infrastructure.Inference;
 /// </summary>
 public class LlmContextWindowCache : ILlmContextWindowCache
 {
+    public static readonly TimeSpan DefaultEntryTtl = TimeSpan.FromMinutes(15);
+
     private const string KeyPrefix = "llm-ctx-window:";
     private const string ThinkingKeyPrefix = "llm-thinking-cap:";
     private const string VisionKeyPrefix = "llm-vision-cap:";
@@ -45,7 +47,7 @@ public class LlmContextWindowCache : ILlmContextWindowCache
         }
 
         var key = BuildKey(modelName);
-        _memoryCache.Set(key, tokens);
+        _memoryCache.Set(key, tokens, CreateEntryOptions());
     }
 
     public bool TryGetThinkingCapability(string modelName, out ModelThinkingCapability capability)
@@ -75,7 +77,7 @@ public class LlmContextWindowCache : ILlmContextWindowCache
         }
 
         var key = BuildThinkingKey(modelName);
-        _memoryCache.Set(key, capability);
+        _memoryCache.Set(key, capability, CreateEntryOptions());
     }
 
     public bool TryGetVisionCapability(string modelName, out bool supportsVision)
@@ -105,8 +107,13 @@ public class LlmContextWindowCache : ILlmContextWindowCache
         }
 
         var key = BuildVisionKey(modelName);
-        _memoryCache.Set(key, supportsVision);
+        _memoryCache.Set(key, supportsVision, CreateEntryOptions());
     }
+
+    private static MemoryCacheEntryOptions CreateEntryOptions() => new()
+    {
+        AbsoluteExpirationRelativeToNow = DefaultEntryTtl
+    };
 
     private static string BuildKey(string modelName) => $"{KeyPrefix}{modelName.Trim().ToLowerInvariant()}";
 

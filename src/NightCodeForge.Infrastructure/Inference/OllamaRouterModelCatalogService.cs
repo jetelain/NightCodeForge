@@ -92,7 +92,7 @@ public sealed class OllamaRouterModelCatalogService : LlmModelCatalogServiceBase
     {
         int? context = model.EffectiveContextWindow;
         ModelThinkingCapability? thinking = null;
-        var supportsReasoning = true;
+        var supportsReasoning = false;
         var supportsVision = false;
 
         try

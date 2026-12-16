@@ -12,7 +12,7 @@ namespace NightCodeForge.Infrastructure.Inference;
 /// </summary>
 public abstract class LlmModelCatalogServiceBase : ILlmModelCatalogService
 {
-    protected static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
+    protected static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
     private readonly IDefaultModelSelector _defaultModelSelector;
     private readonly IOptionsMonitor<LlmEndpointOptions>? _endpointOptionsMonitor;
     private readonly IOptionsMonitor<LlmProviderOptions>? _providerOptionsMonitor;

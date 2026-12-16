@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Workflow;
+using OllamaSharp;
+using OllamaSharp.Models;
 using Pmad.AI.Tokens;
 
 namespace NightCodeForge.Agents.Compaction;
@@ -279,6 +281,25 @@ Keep each section concise. Preserve exact file paths, function names, and error 
             ? options.MaxCompactedContextTokens
             : CrucibleCompactionOptions.DefaultMaxCompactedContextTokens;
         return Math.Min(GetWindowCeilingTokens(options), maxCompacted);
+    }
+
+    internal static int ResolveEffectiveMaxSummarizerInputTokens(CrucibleCompactionOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        int configured = options.MaxSummarizerInputTokens > 0
+            ? options.MaxSummarizerInputTokens
+            : CrucibleCompactionOptions.DefaultMaxSummarizerInputTokens;
+
+        if (options.ContextWindowTokens > 0)
+        {
+            int reserveFloor = Math.Min(1024, options.ContextWindowTokens);
+            int windowHeadroomLimit = Math.Min(
+                options.ContextWindowTokens,
+                Math.Max(reserveFloor, options.ContextWindowTokens - Math.Max(0, options.ReserveTokens)));
+            return Math.Min(configured, windowHeadroomLimit);
+        }
+
+        return configured;
     }
 
     /// <summary>
@@ -779,11 +800,9 @@ Keep each section concise. Preserve exact file paths, function names, and error 
         }
         var fileOpsXml = fileTracker.FormatFileOperationsXml();
 
-        // 5. Pre-Serialize Messages to Text with Clamped Tool Results & 96k Summarizer Token Budget
+        // 5. Pre-Serialize Messages to Text with Clamped Tool Results & Clamped Summarizer Token Budget
         var messagesToSummarize = groupsToSummarize.SelectMany(g => g.Messages).ToList();
-        int maxSummarizerTokens = _options.MaxSummarizerInputTokens > 0
-            ? _options.MaxSummarizerInputTokens
-            : CrucibleCompactionOptions.DefaultMaxSummarizerInputTokens;
+        int maxSummarizerTokens = ResolveEffectiveMaxSummarizerInputTokens(_options);
         int overheadTokens = EstimateSummarizerOverheadTokens(previousSummary, estimator);
         int maxTranscriptTokens = Math.Max(1024, maxSummarizerTokens - overheadTokens);
         var serializedTranscript = ConversationSerializer.SerializeConversation(
@@ -1161,9 +1180,7 @@ Keep each section concise. Preserve exact file paths, function names, and error 
         CancellationToken cancellationToken)
     {
         var estimator = ResolveTokenEstimator();
-        int maxSummarizerTokens = _options.MaxSummarizerInputTokens > 0
-            ? _options.MaxSummarizerInputTokens
-            : CrucibleCompactionOptions.DefaultMaxSummarizerInputTokens;
+        int maxSummarizerTokens = ResolveEffectiveMaxSummarizerInputTokens(_options);
 
         string effectivePreviousSummary = previousSummary ?? string.Empty;
         int overheadTokens = EstimateSummarizerOverheadTokens(effectivePreviousSummary, estimator);
@@ -1200,13 +1217,34 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 
         var options = new ChatOptions
         {
-            ModelId = _options.SummarizerModelId,
-            AdditionalProperties = new AdditionalPropertiesDictionary
-            {
-                ["think"] = false,
-                ["reasoning_effort"] = "low"
-            }
+            ModelId = _options.SummarizerModelId
         };
+
+        if (_options.ProviderType == LlmProviderType.OpenAiCompatible)
+        {
+            if (_options.SupportsReasoning)
+            {
+                options.Reasoning = new ReasoningOptions
+                {
+                    Effort = ReasoningEffort.Low
+                };
+            }
+        }
+        else
+        {
+            if (_options.SupportsThinking)
+            {
+                options.AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    ["think"] = false
+                };
+            }
+
+            if (_options.NumCtx is > 0)
+            {
+                options.AddOllamaOption(OllamaOption.NumCtx, _options.NumCtx.Value);
+            }
+        }
 
         ChatResponse response;
         long inferenceStartTicks = Stopwatch.GetTimestamp();

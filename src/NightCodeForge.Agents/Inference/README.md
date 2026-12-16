@@ -14,8 +14,9 @@
 | Type | Kind | Description |
 | :--- | :--- | :--- |
 | `ILlmChatClientFactory` | Interface | Factory contract for generating configured `IChatClient` instances for target models. |
-| `OllamaChatClient` | Class | High-performance HTTP client communicating with Ollama's `/api/chat` streaming endpoint. |
-| `ThinkingAndActivityTracingChatClient` | Class | Middleware extracting thinking blocks (`<think>...</think>`) and emitting activity events. |
+| `OllamaChatClientFactory` | Class | Factory instantiating `OllamaApiClient` instances configured with normalized endpoint URIs and retry handlers. |
+| `ReasoningNormalizationChatClient` | Class | Middleware normalizing provider `delta.reasoning`/`message.reasoning` patches and cross-chunk `<think>` tags into `TextReasoningContent`. |
+| `ThinkingAndActivityTracingChatClient` | Class | Middleware capturing thinking traces and emitting agent activity events. |
 | `LenientToolCallChatClient` | Class | Middleware detecting and repairing unstructured tool calls emitted in standard message content. |
 | `ModelCapabilityResolver` | Class | Detects model features (native tool calling, context window sizes, optimal temperature). |
 | `LlmProviderOptions` | Class | Strongly-typed configuration options for endpoints, timeouts, and fallback policies. |

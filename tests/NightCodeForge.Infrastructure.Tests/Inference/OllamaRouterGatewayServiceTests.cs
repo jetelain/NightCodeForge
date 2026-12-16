@@ -165,12 +165,12 @@ public class OllamaRouterGatewayServiceTests
     }
 
     [Fact]
-    public async Task ResolveContextWindowAsync_WhenNothingKnown_UsesOllamaDefaultWithoutCaching()
+    public async Task ResolveContextWindowAsync_WhenNothingKnown_ReturnsZeroWithoutCaching()
     {
         var handler = new StubHttpHandler(_ => StubHttpHandler.Status(HttpStatusCode.NotFound));
         var service = CreateService(handler);
 
-        Assert.Equal(OllamaGatewayServiceBase.OllamaDefaultContextTokens, await service.ResolveContextWindowAsync("m1"));
+        Assert.Equal(0, await service.ResolveContextWindowAsync("m1"));
         var before = handler.Requests.Count;
         await service.ResolveContextWindowAsync("m1");
         Assert.True(handler.Requests.Count > before);

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Infrastructure.Inference;
 
@@ -62,6 +63,7 @@ public class PreloadRoutingOverrideTests
             new Mock<IOperationsTelemetryService>().Object,
             new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" }),
             new FixedOverrideProvider(overridePolicy),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             NullLogger<OllamaRouterModelPreloadService>.Instance);
 
         await service.PreloadModelAsync("qwen3:32b", new ModelPreloadOptions(Target: inputTarget));

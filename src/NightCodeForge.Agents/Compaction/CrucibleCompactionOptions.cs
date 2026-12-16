@@ -1,4 +1,5 @@
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Domain;
 
 namespace NightCodeForge.Agents.Compaction;
 
@@ -160,6 +161,26 @@ public sealed class CrucibleCompactionOptions
     /// Must match the model the agent runs on when a per-profile override is in effect.
     /// </summary>
     public string? SummarizerModelId { get; set; }
+
+    /// <summary>
+    /// Active LLM provider type used to format provider-specific summarizer options.
+    /// </summary>
+    public LlmProviderType ProviderType { get; set; } = LlmProviderType.OllamaRouter;
+
+    /// <summary>
+    /// Whether the target model supports OpenAI-style <see cref="Microsoft.Extensions.AI.ChatOptions.Reasoning"/> parameters.
+    /// </summary>
+    public bool SupportsReasoning { get; set; }
+
+    /// <summary>
+    /// Whether the target model supports Ollama's native <c>think</c> parameter.
+    /// </summary>
+    public bool SupportsThinking { get; set; }
+
+    /// <summary>
+    /// Optional explicit Ollama <c>num_ctx</c> context allocation passed to the summarizer request.
+    /// </summary>
+    public int? NumCtx { get; set; }
 
     /// <summary>
     /// Calculates the trigger threshold above which compaction must execute.

@@ -6,6 +6,7 @@ using Moq;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Infrastructure.Inference;
 using Xunit;
@@ -24,7 +25,7 @@ public class OllamaRouterModelPreloadServiceTests
         _opsMock.Setup(o => o.IsPaused).Returns(false);
     }
 
-    private OllamaRouterModelPreloadService CreateService(HttpClient client)
+    private OllamaRouterModelPreloadService CreateService(HttpClient client, SecurityOptions? securityOptions = null)
     {
         return new OllamaRouterModelPreloadService(
             client,
@@ -33,6 +34,7 @@ public class OllamaRouterModelPreloadServiceTests
             _telemetryMock.Object,
             _options,
             NoOpMachineRoutingOverrideProvider.Instance,
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(securityOptions ?? new SecurityOptions()),
             NullLogger<OllamaRouterModelPreloadService>.Instance);
     }
 
@@ -93,7 +95,7 @@ public class OllamaRouterModelPreloadServiceTests
         var handler = new StubHttpHandler(req =>
         {
             Assert.Equal("POST", req.Method.Method);
-            Assert.Equal("/api/router/models/jetelain/qwen3.5-9b/preload", req.RequestUri!.AbsolutePath);
+            Assert.Equal("/api/router/models/jetelain%2Fqwen3.5-9b/preload", req.RequestUri!.AbsolutePath);
             return StubHttpHandler.Json(responseJson);
         });
 
@@ -307,5 +309,36 @@ public class OllamaRouterModelPreloadServiceTests
             !r.Success && !r.IsActive && r.Model == "qwen2.5-coder:32b")), Times.Once);
         _streamerMock.Verify(s => s.BroadcastAsync(It.Is<AgentActivityEvent>(e =>
             e.Kind == AgentActivityKind.Notice && e.Content.Contains("JIT Model Preload Warning")), default), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("Cloud")]
+    [InlineData(" cloud ")]
+    public async Task PreloadModelAsync_WhenAirGappedModeBlocksCloudTarget_ThrowsAirGappedOperationExceptionBeforeHttp(string target)
+    {
+        var handler = new StubHttpHandler(_ => StubHttpHandler.Status(HttpStatusCode.OK));
+        var service = CreateService(StubHttpHandler.Client(handler), new SecurityOptions { AirGappedMode = true });
+
+        await Assert.ThrowsAsync<AirGappedOperationException>(() =>
+            service.PreloadModelAsync("qwen3:32b", new ModelPreloadOptions(Target: target)));
+
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task PreloadModelAsync_UrlEncodesHuggingFaceModelIdSlashAndColon()
+    {
+        string? capturedRawAbsoluteUri = null;
+        var handler = new StubHttpHandler(req =>
+        {
+            capturedRawAbsoluteUri = req.RequestUri!.OriginalString;
+            return StubHttpHandler.Json("""{"model":"hf.co/org/model:q4","loadAccepted":true}""");
+        });
+
+        var service = CreateService(StubHttpHandler.Client(handler));
+        await service.PreloadModelAsync("hf.co/org/model:q4");
+
+        Assert.NotNull(capturedRawAbsoluteUri);
+        Assert.EndsWith("/api/router/models/hf.co%2Forg%2Fmodel%3Aq4/preload", capturedRawAbsoluteUri);
     }
 }

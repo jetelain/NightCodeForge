@@ -317,7 +317,8 @@ public static class AgentProfileAcpPresentationHelper
             NormalizeAcpProfileSettings(source, acpStatus);
         }
         else if (!string.IsNullOrWhiteSpace(source.ModelName) &&
-                 discoveredContextWindows.TryGetValue(source.ModelName, out var ctxTokens))
+                 discoveredContextWindows.TryGetValue(source.ModelName, out var ctxTokens) &&
+                 ctxTokens > 0)
         {
             source.ContextWindowTokens = ctxTokens;
         }

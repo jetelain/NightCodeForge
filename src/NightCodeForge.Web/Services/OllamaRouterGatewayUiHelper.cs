@@ -16,6 +16,13 @@ public static class OllamaRouterGatewayUiHelper
     public const string OpenAppUri = OllamaRouterProtocolUris.OpenApp;
     public const string SetupWizardUri = OllamaRouterProtocolUris.SetupWizard;
 
+    /// <summary>
+    /// Returns <see langword="true"/> only when the OllamaRouter endpoint targets loopback
+    /// (the local workstation where <c>ollamarouter://</c> desktop protocol links can launch the local app).
+    /// </summary>
+    public static bool IsLocalRouterEndpoint(string? endpoint) =>
+        !string.IsNullOrWhiteSpace(endpoint) && SecurityOptions.IsExplicitLoopbackHttpUrl(endpoint);
+
     public static string FormatSyncedModelsSummary(MappedRouterRecommendations mapped, int reconciledProfileCount = 0)
     {
         ArgumentNullException.ThrowIfNull(mapped);

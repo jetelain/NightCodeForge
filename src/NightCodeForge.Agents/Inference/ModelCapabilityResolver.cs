@@ -28,7 +28,10 @@ public static class ModelCapabilityResolver
         int? explicitReserveTokens = null,
         int? explicitKeepRecentTokens = null,
         IChatClient? summarizerClient = null,
-        string? explicitResolutionSource = null)
+        string? explicitResolutionSource = null,
+        bool? supportsReasoning = null,
+        bool? supportsThinking = null,
+        int? numCtx = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(logger);
@@ -39,6 +42,9 @@ public static class ModelCapabilityResolver
                 ? "AgentProfile"
                 : (explicitContextWindowTokens.HasValue && explicitContextWindowTokens.Value > 0 ? "GatewayDiscovery" : null));
         var modelId = !string.IsNullOrWhiteSpace(profile.ModelName) ? profile.ModelName : options?.DefaultModelId;
+        int? effectiveNumCtx = numCtx ?? (options?.ProviderType == LlmProviderType.OllamaRouter && profile.ContextWindowTokens is > 0
+            ? profile.ContextWindowTokens.Value
+            : null);
         return BuildCompactionStrategy(
             options,
             modelId,
@@ -47,7 +53,41 @@ public static class ModelCapabilityResolver
             explicitReserveTokens: explicitReserveTokens,
             explicitKeepRecentTokens: explicitKeepRecentTokens,
             summarizerClient: summarizerClient,
-            explicitResolutionSource: resolutionSource);
+            explicitResolutionSource: resolutionSource,
+            supportsReasoning: supportsReasoning,
+            supportsThinking: supportsThinking,
+            numCtx: effectiveNumCtx);
+    }
+
+    /// <summary>
+    /// Resolves the effective context window budget and its resolution source using the standard precedence chain:
+    /// explicit override / gateway discovery → static model profile → <see cref="LlmProviderOptions.ContextWindowTokens"/> → 32k default.
+    /// </summary>
+    public static (int ContextWindowTokens, string ResolutionSource) ResolveContextWindowBudget(
+        LlmProviderOptions? options,
+        string? modelId,
+        int? explicitContextWindowTokens = null,
+        string? explicitResolutionSource = null)
+    {
+        var profile = FindProfile(options, modelId);
+
+        if (explicitContextWindowTokens.HasValue && explicitContextWindowTokens.Value > 0)
+        {
+            var source = !string.IsNullOrWhiteSpace(explicitResolutionSource) ? explicitResolutionSource : "AgentProfile";
+            return (explicitContextWindowTokens.Value, source);
+        }
+
+        if (profile?.ContextWindowTokens is { } profileTokens && profileTokens > 0)
+        {
+            return (profileTokens, "ModelCapabilityProfile");
+        }
+
+        if (options?.ContextWindowTokens is { } optionsTokens && optionsTokens > 0)
+        {
+            return (optionsTokens, "LlmProviderOptions (appsettings.json)");
+        }
+
+        return (LlmProviderOptions.DefaultContextWindowTokens, "Default (32k fallback)");
     }
 
     /// <summary>
@@ -67,33 +107,17 @@ public static class ModelCapabilityResolver
         int? explicitReserveTokens = null,
         int? explicitKeepRecentTokens = null,
         IChatClient? summarizerClient = null,
-        string? explicitResolutionSource = null)
+        string? explicitResolutionSource = null,
+        bool? supportsReasoning = null,
+        bool? supportsThinking = null,
+        int? numCtx = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
-        var profile = FindProfile(options, modelId);
-        string resolutionSource;
-        int contextWindow;
-
-        if (explicitContextWindowTokens.HasValue && explicitContextWindowTokens.Value > 0)
-        {
-            contextWindow = explicitContextWindowTokens.Value;
-            resolutionSource = !string.IsNullOrWhiteSpace(explicitResolutionSource) ? explicitResolutionSource : "AgentProfile";
-        }
-        else if (profile?.ContextWindowTokens is { } profileTokens && profileTokens > 0)
-        {
-            contextWindow = profileTokens;
-            resolutionSource = "ModelCapabilityProfile";
-        }
-        else if (options?.ContextWindowTokens is { } optionsTokens && optionsTokens > 0)
-        {
-            contextWindow = optionsTokens;
-            resolutionSource = "LlmProviderOptions (appsettings.json)";
-        }
-        else
-        {
-            contextWindow = LlmProviderOptions.DefaultContextWindowTokens;
-            resolutionSource = "Default (32k fallback)";
-        }
+        var (contextWindow, resolutionSource) = ResolveContextWindowBudget(
+            options,
+            modelId,
+            explicitContextWindowTokens,
+            explicitResolutionSource);
 
         bool isSmallWindow = contextWindow <= CrucibleCompactionOptions.SmallContextWindowTokens;
 
@@ -122,13 +146,20 @@ public static class ModelCapabilityResolver
             keepRecentTokens = Math.Max(1, usableTokens / 2);
         }
 
+        var providerType = options?.ProviderType ?? LlmProviderType.OllamaRouter;
+        int? effectiveNumCtx = numCtx ?? (providerType == LlmProviderType.Ollama ? contextWindow : null);
+
         var compactionOptions = new CrucibleCompactionOptions
         {
             ContextWindowTokens = contextWindow,
             ReserveTokens = reserveTokens,
             KeepRecentTokens = keepRecentTokens,
             SummarizerModelId = modelId,
-            ResolutionSource = resolutionSource
+            ResolutionSource = resolutionSource,
+            ProviderType = providerType,
+            SupportsReasoning = supportsReasoning ?? false,
+            SupportsThinking = supportsThinking ?? false,
+            NumCtx = effectiveNumCtx
         };
 
         return new PiStyleCrucibleCompactionStrategy(compactionOptions, summarizerClient, logger);
