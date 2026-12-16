@@ -121,11 +121,12 @@ public class GitCliRunnerTests : IDisposable
             new Mock<IWslMetadataService>().Object,
             NullLogger<GitCliRunner>.Instance)
         {
-            IsWindowsOverride = true
+            IsWindowsOverride = true,
+            SkipDirectoryValidation = true
         };
 
         // Act
-        var result = await gitRunner.ExecuteAsync(_repo.RepositoryPath, ["status", "--porcelain"]);
+        var result = await gitRunner.ExecuteAsync(@"C:\repos\sample", ["status", "--porcelain"]);
 
         // Assert
         Assert.Equal(0, result.ExitCode);
@@ -136,7 +137,9 @@ public class GitCliRunnerTests : IDisposable
 
         // Non-Windows host git should not inject safe.directory=*
         gitRunner.IsWindowsOverride = false;
+        gitRunner.SkipDirectoryValidation = false;
         await gitRunner.ExecuteAsync(_repo.RepositoryPath, ["status", "--porcelain"]);
+        Assert.Equal("git", capturedSpec.FileName);
         Assert.Equal(["status", "--porcelain"], capturedSpec.ArgumentList);
     }
 

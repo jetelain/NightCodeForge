@@ -256,7 +256,7 @@ public sealed class Step1190GitIsolationTests : IDisposable
 
         // 2. Native Windows host git passes -c safe.directory=*
         capturedSpecs.Clear();
-        await gitRunner.ExecuteAsync(_tempDir, ["rev-parse", "HEAD"]);
+        await gitRunner.ExecuteAsync(@"C:\repos\win-host", ["rev-parse", "HEAD"]);
         var hostWinCall = Assert.Single(capturedSpecs);
         Assert.Equal("git", hostWinCall.FileName);
         Assert.Equal(["-c", "safe.directory=*", "rev-parse", "HEAD"], hostWinCall.ArgumentList);

@@ -249,7 +249,7 @@ public static class AttachmentHostPathResolver
 
     private static string? ResolveHomeBaseDirectory(IWorkspacePathResolver? pathResolver, string? wslDistribution)
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && pathResolver != null)
+        if ((RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || !string.IsNullOrWhiteSpace(wslDistribution)) && pathResolver != null)
         {
             var wslUser = !string.IsNullOrWhiteSpace(wslDistribution)
                 ? pathResolver.GetWslUserName(wslDistribution.Trim())

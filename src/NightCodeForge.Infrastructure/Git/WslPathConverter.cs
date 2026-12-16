@@ -57,8 +57,8 @@ public static partial class WslPathConverter
         if (match.Success)
         {
             var driveLetter = char.ToUpperInvariant(match.Groups[1].Value[0]);
-            var relativePath = match.Groups[2].Value.Replace('/', Path.DirectorySeparatorChar);
-            return $"{driveLetter}:{Path.DirectorySeparatorChar}{relativePath}";
+            var relativePath = match.Groups[2].Value.Replace('/', '\\');
+            return $@"{driveLetter}:\{relativePath}";
         }
 
         return path;

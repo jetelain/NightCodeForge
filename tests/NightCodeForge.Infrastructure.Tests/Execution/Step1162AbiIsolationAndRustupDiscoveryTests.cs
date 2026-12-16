@@ -213,14 +213,17 @@ public sealed class Step1162AbiIsolationAndRustupDiscoveryTests
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false }),
+            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false, AutoDetectWsl = false }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
             sdkMock.Object,
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
-            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            NullLogger<NightCodeForgeContainerExecutor>.Instance)
+        {
+            IsWindowsOverride = false
+        };
 
         var scope = new SandboxScopeDescriptor(
             SandboxScopeKind.WorkspaceClone,

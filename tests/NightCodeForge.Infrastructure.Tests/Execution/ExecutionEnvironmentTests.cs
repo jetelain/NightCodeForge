@@ -201,7 +201,8 @@ public class ExecutionEnvironmentTests
         {
             Id = 42,
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            ContainerName = "my-test-container"
+            ContainerName = "my-test-container",
+            UseWslForContainers = true
         };
 
         var env = await provider.GetEnvironmentAsync(workspace);

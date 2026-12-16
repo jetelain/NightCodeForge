@@ -86,7 +86,8 @@ public class ContainerEnvironmentFactoryTests
             RepositoryPath = "/host/wks/1/clone",
             ContainerName = "ncf-sandbox-wks-1",
             ContainerImage = "ncf-sandbox:custom",
-            ExecutionMode = ExecutionMode.ContainerSandbox
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            UseWslForContainers = true
         };
 
         var env = await sut.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: 99);

@@ -1525,9 +1525,10 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
     }
 
-    private static bool ShouldAutoUseWslForContainers(string? ext4MirrorPath)
+    private bool ShouldAutoUseWslForContainers(string? ext4MirrorPath)
     {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (!isWindows)
         {
             return false;
         }

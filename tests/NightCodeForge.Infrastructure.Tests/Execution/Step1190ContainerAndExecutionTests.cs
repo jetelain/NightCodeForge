@@ -337,7 +337,10 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             identityResolverMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
             Mock.Of<ICompanionToolInstaller>(),
-            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            NullLogger<NightCodeForgeContainerExecutor>.Instance)
+        {
+            IsWindowsOverride = true
+        };
 
         var workspace = new Workspace
         {
@@ -352,12 +355,9 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         var env = Assert.IsType<NightCodeForgeContainerExecutor>(
             await factory.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: null));
 
-        if (OperatingSystem.IsWindows())
-        {
-            Assert.False(env.Options.MountHostSdks);
-            Assert.False(env.Options.MountHostDotnetTools);
-            Assert.Null(env.Options.WslUserName);
-        }
+        Assert.False(env.Options.MountHostSdks);
+        Assert.False(env.Options.MountHostDotnetTools);
+        Assert.Null(env.Options.WslUserName);
 
         sdkDiscoveryMock.Verify(s => s.DiscoverSdkDetails(It.IsAny<string?>(), false), Times.Once);
         pathResolverMock.Verify(p => p.GetAttachmentsPath(It.IsAny<int>(), It.IsAny<string>()), Times.Never);
