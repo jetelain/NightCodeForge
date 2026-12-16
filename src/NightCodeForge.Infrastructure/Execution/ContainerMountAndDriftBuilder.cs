@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -58,6 +59,7 @@ public sealed class ContainerImageBuildException : InvalidOperationException
 /// </summary>
 public class ContainerMountAndDriftBuilder
 {
+    private static readonly ConcurrentDictionary<string, object> ImageEnsureLocks = new(StringComparer.OrdinalIgnoreCase);
     public const string ReadOnlyContainerSuffix = SandboxScopeDescriptor.ReadOnlyContainerSuffix;
     private const string MountInspectFormat = "{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}";
     private const string ImageInspectFormat = "{{.Config.Image}}";
@@ -82,6 +84,11 @@ public class ContainerMountAndDriftBuilder
     private const int PosixCommandNotFoundExitCode = 127;
     private const int ImageRefreshMaxAgeDays = 30;
     private const int DockerBuildTimeoutSeconds = 600;
+    private const string DockerTargetHostPrefix = "host";
+    private const string DockerTargetWslPrefix = "wsl";
+    private const string DefaultDockerExecutable = "docker";
+    private const string DefaultWslExecutable = "wsl.exe";
+    private const string ManagedAlternateBaseImagePrefix = "nightcodeforge-agent";
     private static readonly TimeSpan ImageClockSkewTolerance = TimeSpan.FromMinutes(5);
     private static readonly string[] ManagedHostSdkEnvVarNames =
     [
@@ -2582,13 +2589,31 @@ public class ContainerMountAndDriftBuilder
         return false;
     }
 
+    internal static string BuildImageEnsureLockKey(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var shell = string.IsNullOrWhiteSpace(options.ShellExecutable)
+            ? DefaultDockerExecutable
+            : options.ShellExecutable.Trim();
+        if (!options.UseWsl)
+        {
+            return $"{DockerTargetHostPrefix}|{shell}";
+        }
+
+        var wslExe = string.IsNullOrWhiteSpace(options.WslExecutable)
+            ? DefaultWslExecutable
+            : options.WslExecutable.Trim();
+        var distro = options.WslDistribution?.Trim() ?? string.Empty;
+        return $"{DockerTargetWslPrefix}|{wslExe}|{distro}|{shell}";
+    }
+
     public static void EnsureImageReady(
         IProcessRunner processRunner,
         ContainerExecutorOptions options,
         ILogger logger)
     {
         var image = !string.IsNullOrWhiteSpace(options.ContainerImage)
-            ? options.ContainerImage
+            ? options.ContainerImage.Trim()
             : ContainerExecutorOptions.DefaultAgentBaseImage;
 
         if (!IsManagedBaseImage(image))
@@ -2596,119 +2621,124 @@ public class ContainerMountAndDriftBuilder
             return;
         }
 
-        try
+        var lockKey = BuildImageEnsureLockKey(options);
+        var imageLock = ImageEnsureLocks.GetOrAdd(lockKey, static _ => new object());
+        lock (imageLock)
         {
-            var maxAge = TimeSpan.FromDays(ImageRefreshMaxAgeDays);
-            var primaryState = InspectImage(processRunner, image, options, maxAge, logger);
-
-            if (primaryState.Status == ContainerImageInspectionStatus.DockerUnavailable)
+            try
             {
-                throw new DockerUnavailableException(primaryState.DiagnosticOutput!);
-            }
+                var maxAge = TimeSpan.FromDays(ImageRefreshMaxAgeDays);
+                var primaryState = InspectImage(processRunner, image, options, maxAge, logger);
 
-            if (primaryState.Status == ContainerImageInspectionStatus.Fresh)
-            {
-                return;
-            }
-
-            if (primaryState.Status == ContainerImageInspectionStatus.Expired)
-            {
-                if (options.AirGappedMode)
+                if (primaryState.Status == ContainerImageInspectionStatus.DockerUnavailable)
                 {
-                    logger.LogInformation(
-                        "AirGappedMode is enabled; preserving existing local base image {Image} (created {CreatedUtc:O}) without online rebuild.",
-                        image,
-                        primaryState.CreatedUtc);
+                    throw new DockerUnavailableException(primaryState.DiagnosticOutput!);
+                }
+
+                if (primaryState.Status == ContainerImageInspectionStatus.Fresh)
+                {
                     return;
                 }
 
-                try
+                if (primaryState.Status == ContainerImageInspectionStatus.Expired)
                 {
-                    BuildLocalAgentBaseImage(processRunner, image, options, logger);
-                }
-                catch (ContainerImageBuildException ex)
-                {
-                    logger.LogWarning(
-                        ex,
-                        "Refresh build for expired base image {Image} failed (exit code {ExitCode}); preserving existing local image (created {CreatedUtc:O}). Details: {Details}",
-                        image,
-                        ex.ExitCode,
-                        primaryState.CreatedUtc,
-                        ex.DiagnosticOutput);
-                }
-
-                return;
-            }
-
-            // Primary image is missing; check alternate base image tag before building.
-            var altImage = image.StartsWith("nightcodeforge-agent", StringComparison.OrdinalIgnoreCase)
-                ? ContainerExecutorOptions.DefaultAgentBaseImage
-                : ContainerExecutorOptions.AlternateAgentBaseImage;
-
-            var altState = InspectImage(processRunner, altImage, options, maxAge, logger);
-            if (altState.Status == ContainerImageInspectionStatus.DockerUnavailable)
-            {
-                throw new DockerUnavailableException(altState.DiagnosticOutput!);
-            }
-
-            if (altState.Status == ContainerImageInspectionStatus.Fresh)
-            {
-                if (TryTagExistingImage(processRunner, altImage, image, options, logger))
-                {
-                    return;
-                }
-            }
-            else if (altState.Status == ContainerImageInspectionStatus.Expired)
-            {
-                if (options.AirGappedMode)
-                {
-                    if (TryTagExistingImage(processRunner, altImage, image, options, logger))
+                    if (options.AirGappedMode)
                     {
                         logger.LogInformation(
-                            "AirGappedMode is enabled; preserved existing local alternate base image {AltImage} as {Image} without online rebuild.",
-                            altImage,
-                            image);
+                            "AirGappedMode is enabled; preserving existing local base image {Image} (created {CreatedUtc:O}) without online rebuild.",
+                            image,
+                            primaryState.CreatedUtc);
                         return;
                     }
-                }
-                else
-                {
+
                     try
                     {
                         BuildLocalAgentBaseImage(processRunner, image, options, logger);
-                        return;
                     }
                     catch (ContainerImageBuildException ex)
                     {
-                        if (TryTagExistingImage(processRunner, altImage, image, options, logger))
-                        {
-                            logger.LogWarning(
-                                ex,
-                                "Online build for {Image} failed (exit code {ExitCode}); fell back to tagging existing local image {AltImage}. Details: {Details}",
-                                image,
-                                ex.ExitCode,
-                                altImage,
-                                ex.DiagnosticOutput);
-                            return;
-                        }
+                        logger.LogWarning(
+                            ex,
+                            "Refresh build for expired base image {Image} failed (exit code {ExitCode}); preserving existing local image (created {CreatedUtc:O}). Details: {Details}",
+                            image,
+                            ex.ExitCode,
+                            primaryState.CreatedUtc,
+                            ex.DiagnosticOutput);
+                    }
 
-                        throw;
+                    return;
+                }
+
+                // Primary image is missing; check alternate base image tag before building.
+                var altImage = image.StartsWith(ManagedAlternateBaseImagePrefix, StringComparison.OrdinalIgnoreCase)
+                    ? ContainerExecutorOptions.DefaultAgentBaseImage
+                    : ContainerExecutorOptions.AlternateAgentBaseImage;
+
+                var altState = InspectImage(processRunner, altImage, options, maxAge, logger);
+                if (altState.Status == ContainerImageInspectionStatus.DockerUnavailable)
+                {
+                    throw new DockerUnavailableException(altState.DiagnosticOutput!);
+                }
+
+                if (altState.Status == ContainerImageInspectionStatus.Fresh)
+                {
+                    if (TryTagExistingImage(processRunner, altImage, image, options, logger))
+                    {
+                        return;
                     }
                 }
-            }
+                else if (altState.Status == ContainerImageInspectionStatus.Expired)
+                {
+                    if (options.AirGappedMode)
+                    {
+                        if (TryTagExistingImage(processRunner, altImage, image, options, logger))
+                        {
+                            logger.LogInformation(
+                                "AirGappedMode is enabled; preserved existing local alternate base image {AltImage} as {Image} without online rebuild.",
+                                altImage,
+                                image);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        try
+                        {
+                            BuildLocalAgentBaseImage(processRunner, image, options, logger);
+                            return;
+                        }
+                        catch (ContainerImageBuildException ex)
+                        {
+                            if (TryTagExistingImage(processRunner, altImage, image, options, logger))
+                            {
+                                logger.LogWarning(
+                                    ex,
+                                    "Online build for {Image} failed (exit code {ExitCode}); fell back to tagging existing local image {AltImage}. Details: {Details}",
+                                    image,
+                                    ex.ExitCode,
+                                    altImage,
+                                    ex.DiagnosticOutput);
+                                return;
+                            }
 
-            if (options.AirGappedMode)
+                            throw;
+                        }
+                    }
+                }
+
+                if (options.AirGappedMode)
+                {
+                    throw new InvalidOperationException(
+                        $"AirGappedMode is enabled and local base container image '{image}' is not present. " +
+                        $"Pre-load or build '{image}' before running in air-gapped mode.");
+                }
+
+                BuildLocalAgentBaseImage(processRunner, image, options, logger);
+            }
+            catch (NotImplementedException)
             {
-                throw new InvalidOperationException(
-                    $"AirGappedMode is enabled and local base container image '{image}' is not present. " +
-                    $"Pre-load or build '{image}' before running in air-gapped mode.");
+                // Unit test mock runner did not implement Run - ignore
             }
-
-            BuildLocalAgentBaseImage(processRunner, image, options, logger);
-        }
-        catch (NotImplementedException)
-        {
-            // Unit test mock runner did not implement Run - ignore
         }
     }
 

@@ -85,30 +85,38 @@ public class ContainerExecutorOptions
     public const string DefaultAgentBaseDockerfile = """
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    ripgrep \
-    curl \
-    ca-certificates \
-    jq \
-    procps \
-    build-essential \
-    unzip \
-    tar \
-    gzip \
-    python3 \
-    python3-venv \
-    python3-pip \
-    nodejs \
-    npm \
-    locales \
-    tzdata \
-    tzdata-legacy \
-    libicu-dev \
-    libunwind8 \
-    fontconfig \
-    fonts-liberation \
-    fonts-dejavu-core \
+RUN for attempt in 1 2 3; do \
+        apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 update \
+        && apt-get install -y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 \
+            git \
+            ripgrep \
+            curl \
+            ca-certificates \
+            jq \
+            procps \
+            build-essential \
+            unzip \
+            tar \
+            gzip \
+            python3 \
+            python3-venv \
+            python3-pip \
+            nodejs \
+            npm \
+            locales \
+            tzdata \
+            tzdata-legacy \
+            libicu-dev \
+            libunwind8 \
+            fontconfig \
+            fonts-liberation \
+            fonts-dejavu-core \
+        && break; \
+        rm -rf /var/lib/apt/lists/*; \
+        apt-get clean; \
+        [ "$attempt" -eq 3 ] && exit 1; \
+        sleep $((attempt * 5)); \
+    done \
     && locale-gen en_US.UTF-8 fr_FR.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
 

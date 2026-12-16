@@ -679,8 +679,10 @@ public class ModelCallTracingTests
         var overrideClient = new ScriptedTelemetryChatClient(streamFactory: _ => StreamWithFinalProviderPrefill());
         var overrideTracer = new ThinkingAndActivityTracingChatClient(overrideClient);
         await foreach (var _ in overrideTracer.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "override")], Options())) { }
-        Assert.Equal(5_000, overrideTracer.TotalPrefillDurationMs);
-        Assert.True(overrideTracer.TotalInferenceDurationMs < overrideTracer.TotalPrefillDurationMs);
+        Assert.Equal(300_000, overrideTracer.TotalPrefillDurationMs);
+        Assert.True(
+            overrideTracer.TotalInferenceDurationMs < overrideTracer.TotalPrefillDurationMs,
+            $"Expected wall-clock TotalInferenceDurationMs ({overrideTracer.TotalInferenceDurationMs}ms) to remain below provider-reported TotalPrefillDurationMs ({overrideTracer.TotalPrefillDurationMs}ms).");
 
         static async IAsyncEnumerable<ChatResponseUpdate> DelayedMetadataThenContentStream()
         {
@@ -707,7 +709,7 @@ public class ModelCallTracingTests
             yield return new ChatResponseUpdate
             {
                 Role = ChatRole.Assistant,
-                AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = 5_000_000_000L }
+                AdditionalProperties = new AdditionalPropertiesDictionary { ["prompt_eval_duration"] = 300_000_000_000L }
             };
         }
     }

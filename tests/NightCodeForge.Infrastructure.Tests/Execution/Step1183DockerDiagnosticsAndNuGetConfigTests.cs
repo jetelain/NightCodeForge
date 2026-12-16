@@ -1171,4 +1171,469 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         var configMount = Assert.Single(mounts, m => m.ContainerPath == "/ncf-home/.nuget/NuGet/NuGet.Config");
         Assert.Equal(expectedResolvedPath, configMount.HostPath);
     }
+
+    [Fact]
+    public async Task DefaultAgentBaseDockerfile_RetriesAptGetUpdate_AndEnsureImageReadySerializesConcurrentBuilds()
+    {
+        var dockerfile = ContainerExecutorOptions.DefaultAgentBaseDockerfile;
+        var loopStart = dockerfile.IndexOf("for attempt in 1 2 3; do", StringComparison.Ordinal);
+        var updateIndex = dockerfile.IndexOf("update", loopStart >= 0 ? loopStart : 0, StringComparison.Ordinal);
+        var installIndex = dockerfile.IndexOf("apt-get install", loopStart >= 0 ? loopStart : 0, StringComparison.Ordinal);
+        var breakIndex = dockerfile.IndexOf("&& break;", loopStart >= 0 ? loopStart : 0, StringComparison.Ordinal);
+        var doneIndex = dockerfile.IndexOf("done", loopStart >= 0 ? loopStart : 0, StringComparison.Ordinal);
+
+        Assert.True(loopStart >= 0);
+        Assert.True(updateIndex > loopStart);
+        Assert.True(installIndex > updateIndex);
+        Assert.True(breakIndex > installIndex);
+        Assert.True(doneIndex > breakIndex);
+
+        var updateSegment = dockerfile[loopStart..installIndex];
+        Assert.Contains("Acquire::Retries=5", updateSegment);
+        Assert.Contains("Acquire::http::No-Cache=true", updateSegment);
+        Assert.Contains("Acquire::http::Pipeline-Depth=0", updateSegment);
+
+        var installSegment = dockerfile[installIndex..breakIndex];
+        Assert.Contains("Acquire::Retries=5", installSegment);
+        Assert.Contains("Acquire::http::No-Cache=true", installSegment);
+        Assert.Contains("Acquire::http::Pipeline-Depth=0", installSegment);
+
+        var retryCleanupSegment = dockerfile[breakIndex..doneIndex];
+        Assert.Contains("rm -rf /var/lib/apt/lists/*", retryCleanupSegment);
+        Assert.Contains("apt-get clean;", retryCleanupSegment);
+        Assert.Contains("[ \"$attempt\" -eq 3 ] && exit 1;", retryCleanupSegment);
+
+        var imageReady = 0;
+        var inBuild = 0;
+        var buildCount = 0;
+        var concurrentCallsDuringBuild = 0;
+        var inspectCountAfterBuild = 0;
+        using var buildEntered = new ManualResetEventSlim(false);
+        using var releaseBuild = new ManualResetEventSlim(false);
+        using var secondCallerStarted = new ManualResetEventSlim(false);
+        var freshTime = DateTime.UtcNow.ToString("O");
+
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(spec =>
+            {
+                var args = spec.ArgumentList ?? Array.Empty<string>();
+                if (args.Contains("image") && args.Contains("inspect"))
+                {
+                    if (Volatile.Read(ref inBuild) == 1)
+                    {
+                        Interlocked.Increment(ref concurrentCallsDuringBuild);
+                    }
+
+                    if (Volatile.Read(ref imageReady) == 1)
+                    {
+                        Interlocked.Increment(ref inspectCountAfterBuild);
+                        return new ProcessExecutionResult(0, freshTime, string.Empty);
+                    }
+
+                    return new ProcessExecutionResult(1, string.Empty, "Error response from daemon: No such image");
+                }
+
+                if (args.Contains("build"))
+                {
+                    if (Interlocked.CompareExchange(ref inBuild, 1, 0) != 0)
+                    {
+                        Interlocked.Increment(ref concurrentCallsDuringBuild);
+                    }
+
+                    Interlocked.Increment(ref buildCount);
+                    buildEntered.Set();
+                    releaseBuild.Wait(TimeSpan.FromSeconds(5));
+                    Volatile.Write(ref imageReady, 1);
+                    Volatile.Write(ref inBuild, 0);
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false
+        };
+
+        Task task1;
+        Task task2;
+        try
+        {
+            task1 = Task.Run(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, options, NullLogger.Instance));
+
+            Assert.True(buildEntered.Wait(TimeSpan.FromSeconds(5)));
+
+            task2 = Task.Run(() =>
+            {
+                secondCallerStarted.Set();
+                ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, options, NullLogger.Instance);
+            });
+
+            Assert.True(secondCallerStarted.Wait(TimeSpan.FromSeconds(5)));
+            var completed = await Task.WhenAny(task2, Task.Delay(100));
+            Assert.NotSame(task2, completed);
+            Assert.False(task2.IsCompleted);
+            Assert.Equal(0, Volatile.Read(ref concurrentCallsDuringBuild));
+            Assert.Equal(1, Volatile.Read(ref buildCount));
+        }
+        finally
+        {
+            releaseBuild.Set();
+        }
+
+        await Task.WhenAll(task1, task2);
+
+        Assert.Equal(1, buildCount);
+        Assert.Equal(0, concurrentCallsDuringBuild);
+        Assert.True(inspectCountAfterBuild >= 1);
+    }
+
+    [Fact]
+    public async Task EnsureImageReady_SerializesConcurrentBuildsAcrossAlternateManagedTags_AndTagsFreshImage()
+    {
+        var primaryReady = 0;
+        var alternateTagged = 0;
+        var inBuild = 0;
+        var buildCount = 0;
+        var tagCount = 0;
+        var concurrentCallsDuringBuild = 0;
+        string[]? capturedTagArgs = null;
+        using var buildEntered = new ManualResetEventSlim(false);
+        using var releaseBuild = new ManualResetEventSlim(false);
+        using var secondCallerStarted = new ManualResetEventSlim(false);
+        var freshTime = DateTime.UtcNow.ToString("O");
+
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(spec =>
+            {
+                var args = (spec.ArgumentList ?? Array.Empty<string>()).ToArray();
+                if (args.Contains("image") && args.Contains("inspect"))
+                {
+                    if (Volatile.Read(ref inBuild) == 1)
+                    {
+                        Interlocked.Increment(ref concurrentCallsDuringBuild);
+                    }
+
+                    var inspectedImage = args[^1];
+                    if (string.Equals(inspectedImage, ContainerExecutorOptions.DefaultAgentBaseImage, StringComparison.Ordinal) &&
+                        Volatile.Read(ref primaryReady) == 1)
+                    {
+                        return new ProcessExecutionResult(0, freshTime, string.Empty);
+                    }
+
+                    if (string.Equals(inspectedImage, ContainerExecutorOptions.AlternateAgentBaseImage, StringComparison.Ordinal) &&
+                        Volatile.Read(ref alternateTagged) == 1)
+                    {
+                        return new ProcessExecutionResult(0, freshTime, string.Empty);
+                    }
+
+                    return new ProcessExecutionResult(1, string.Empty, "Error response from daemon: No such image");
+                }
+
+                if (args.Contains("build"))
+                {
+                    if (Interlocked.CompareExchange(ref inBuild, 1, 0) != 0)
+                    {
+                        Interlocked.Increment(ref concurrentCallsDuringBuild);
+                    }
+
+                    Interlocked.Increment(ref buildCount);
+                    buildEntered.Set();
+                    releaseBuild.Wait(TimeSpan.FromSeconds(5));
+                    Volatile.Write(ref primaryReady, 1);
+                    Volatile.Write(ref inBuild, 0);
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+
+                if (args.Contains("tag"))
+                {
+                    if (Volatile.Read(ref inBuild) == 1)
+                    {
+                        Interlocked.Increment(ref concurrentCallsDuringBuild);
+                    }
+
+                    Interlocked.Increment(ref tagCount);
+                    capturedTagArgs = args.ToArray();
+                    Volatile.Write(ref alternateTagged, 1);
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var primaryOptions = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false
+        };
+        var alternateOptions = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.AlternateAgentBaseImage,
+            UseWsl = false
+        };
+
+        Task task1;
+        Task task2;
+        try
+        {
+            task1 = Task.Run(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, primaryOptions, NullLogger.Instance));
+
+            Assert.True(buildEntered.Wait(TimeSpan.FromSeconds(5)));
+
+            task2 = Task.Run(() =>
+            {
+                secondCallerStarted.Set();
+                ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, alternateOptions, NullLogger.Instance);
+            });
+
+            Assert.True(secondCallerStarted.Wait(TimeSpan.FromSeconds(5)));
+            var completed = await Task.WhenAny(task2, Task.Delay(100));
+            Assert.NotSame(task2, completed);
+            Assert.False(task2.IsCompleted);
+            Assert.Equal(0, Volatile.Read(ref concurrentCallsDuringBuild));
+            Assert.Equal(1, Volatile.Read(ref buildCount));
+        }
+        finally
+        {
+            releaseBuild.Set();
+        }
+
+        await Task.WhenAll(task1, task2);
+
+        Assert.Equal(1, buildCount);
+        Assert.Equal(1, tagCount);
+        Assert.Equal(0, concurrentCallsDuringBuild);
+        Assert.NotNull(capturedTagArgs);
+        Assert.Equal(
+            ["tag", ContainerExecutorOptions.DefaultAgentBaseImage, ContainerExecutorOptions.AlternateAgentBaseImage],
+            capturedTagArgs);
+    }
+
+    [Fact]
+    public async Task EnsureImageReady_HostLockKeyIgnoresWslDistribution_AndDistinctWslDistrosRunConcurrently()
+    {
+        var hostOptionsNullDistro = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false,
+            WslDistribution = null
+        };
+        var hostOptionsWithDistro = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false,
+            WslDistribution = "Ubuntu-24.04"
+        };
+        Assert.Equal(
+            ContainerMountAndDriftBuilder.BuildImageEnsureLockKey(hostOptionsNullDistro),
+            ContainerMountAndDriftBuilder.BuildImageEnsureLockKey(hostOptionsWithDistro));
+
+        var wslDistroA = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = true,
+            WslDistribution = "ncf-concurrency-test-distro-a"
+        };
+        var wslDistroB = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = true,
+            WslDistribution = "ncf-concurrency-test-distro-b"
+        };
+        Assert.NotEqual(
+            ContainerMountAndDriftBuilder.BuildImageEnsureLockKey(wslDistroA),
+            ContainerMountAndDriftBuilder.BuildImageEnsureLockKey(wslDistroB));
+
+        // 1. Host mode ignores WslDistribution and serializes both callers on the same lock.
+        var hostImageReady = 0;
+        var hostInBuild = 0;
+        var hostBuildCount = 0;
+        var hostConcurrentCalls = 0;
+        using var hostBuildEntered = new ManualResetEventSlim(false);
+        using var hostReleaseBuild = new ManualResetEventSlim(false);
+        using var hostSecondCallerStarted = new ManualResetEventSlim(false);
+        var freshTime = DateTime.UtcNow.ToString("O");
+
+        var hostRunnerMock = new Mock<IProcessRunner>();
+        hostRunnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(spec =>
+            {
+                var args = spec.ArgumentList ?? Array.Empty<string>();
+                if (args.Contains("image") && args.Contains("inspect"))
+                {
+                    if (Volatile.Read(ref hostInBuild) == 1)
+                    {
+                        Interlocked.Increment(ref hostConcurrentCalls);
+                    }
+
+                    return Volatile.Read(ref hostImageReady) == 1
+                        ? new ProcessExecutionResult(0, freshTime, string.Empty)
+                        : new ProcessExecutionResult(1, string.Empty, "Error response from daemon: No such image");
+                }
+
+                if (args.Contains("build"))
+                {
+                    if (Interlocked.CompareExchange(ref hostInBuild, 1, 0) != 0)
+                    {
+                        Interlocked.Increment(ref hostConcurrentCalls);
+                    }
+
+                    Interlocked.Increment(ref hostBuildCount);
+                    hostBuildEntered.Set();
+                    hostReleaseBuild.Wait(TimeSpan.FromSeconds(5));
+                    Volatile.Write(ref hostImageReady, 1);
+                    Volatile.Write(ref hostInBuild, 0);
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        Task hostTask1;
+        Task hostTask2;
+        try
+        {
+            hostTask1 = Task.Run(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(hostRunnerMock.Object, hostOptionsNullDistro, NullLogger.Instance));
+
+            Assert.True(hostBuildEntered.Wait(TimeSpan.FromSeconds(5)));
+
+            hostTask2 = Task.Run(() =>
+            {
+                hostSecondCallerStarted.Set();
+                ContainerMountAndDriftBuilder.EnsureImageReady(hostRunnerMock.Object, hostOptionsWithDistro, NullLogger.Instance);
+            });
+
+            Assert.True(hostSecondCallerStarted.Wait(TimeSpan.FromSeconds(5)));
+            var hostCompleted = await Task.WhenAny(hostTask2, Task.Delay(100));
+            Assert.NotSame(hostTask2, hostCompleted);
+            Assert.False(hostTask2.IsCompleted);
+            Assert.Equal(0, Volatile.Read(ref hostConcurrentCalls));
+        }
+        finally
+        {
+            hostReleaseBuild.Set();
+        }
+
+        await Task.WhenAll(hostTask1, hostTask2);
+        Assert.Equal(1, hostBuildCount);
+        Assert.Equal(0, hostConcurrentCalls);
+
+        // 2. Distinct WSL distributions run concurrently without blocking each other.
+        var wslBuildCount = 0;
+        var bothBuildsOverlapped = false;
+        using var bothEnteredBuild = new CountdownEvent(2);
+        using var releaseWslBuilds = new ManualResetEventSlim(false);
+
+        var wslRunnerMock = new Mock<IProcessRunner>();
+        wslRunnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(spec =>
+            {
+                var args = spec.ArgumentList ?? Array.Empty<string>();
+                if (args.Contains("image") && args.Contains("inspect"))
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "Error response from daemon: No such image");
+                }
+
+                if (args.Contains("build"))
+                {
+                    Interlocked.Increment(ref wslBuildCount);
+                    bothEnteredBuild.Signal();
+                    if (bothEnteredBuild.Wait(TimeSpan.FromSeconds(5)))
+                    {
+                        Volatile.Write(ref bothBuildsOverlapped, true);
+                    }
+
+                    releaseWslBuilds.Wait(TimeSpan.FromSeconds(5));
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        Task wslTask1;
+        Task wslTask2;
+        try
+        {
+            wslTask1 = Task.Run(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(wslRunnerMock.Object, wslDistroA, NullLogger.Instance));
+            wslTask2 = Task.Run(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(wslRunnerMock.Object, wslDistroB, NullLogger.Instance));
+
+            Assert.True(bothEnteredBuild.Wait(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            releaseWslBuilds.Set();
+        }
+
+        await Task.WhenAll(wslTask1, wslTask2);
+        Assert.Equal(2, wslBuildCount);
+        Assert.True(bothBuildsOverlapped);
+    }
+
+    [Fact]
+    public void EnsureImageReady_TrimsWhitespacePaddedManagedImageName_BeforeInspectAndTag()
+    {
+        var capturedCommands = new List<IReadOnlyList<string>>();
+        var freshTime = DateTime.UtcNow.ToString("O");
+
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(spec =>
+            {
+                var args = (spec.ArgumentList ?? Array.Empty<string>()).ToArray();
+                capturedCommands.Add(args);
+
+                if (args.Contains("image") && args.Contains("inspect"))
+                {
+                    var inspectedImage = args[^1];
+                    if (string.Equals(inspectedImage, ContainerExecutorOptions.DefaultAgentBaseImage, StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, freshTime, string.Empty);
+                    }
+
+                    return new ProcessExecutionResult(1, string.Empty, "Error response from daemon: No such image");
+                }
+
+                if (args.Contains("tag"))
+                {
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = $"  {ContainerExecutorOptions.AlternateAgentBaseImage}  ",
+            UseWsl = false
+        };
+
+        ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, options, NullLogger.Instance);
+
+        Assert.Equal(3, capturedCommands.Count);
+        Assert.All(capturedCommands, cmd => Assert.All(cmd, arg => Assert.Equal(arg.Trim(), arg)));
+
+        Assert.Equal(
+            ["image", "inspect", "-f", "{{.Created}}", ContainerExecutorOptions.AlternateAgentBaseImage],
+            capturedCommands[0]);
+        Assert.Equal(
+            ["image", "inspect", "-f", "{{.Created}}", ContainerExecutorOptions.DefaultAgentBaseImage],
+            capturedCommands[1]);
+        Assert.Equal(
+            ["tag", ContainerExecutorOptions.DefaultAgentBaseImage, ContainerExecutorOptions.AlternateAgentBaseImage],
+            capturedCommands[2]);
+    }
 }
