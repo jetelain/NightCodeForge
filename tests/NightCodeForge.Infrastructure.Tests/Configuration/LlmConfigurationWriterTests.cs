@@ -1,10 +1,12 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Infrastructure.Configuration;
 using Xunit;
 
@@ -39,10 +41,13 @@ public class LlmConfigurationWriterTests : IDisposable
         }
     }
 
+    private static IOptionsMonitor<LlmProviderOptions> WrapMonitor(LlmProviderOptions options) =>
+        new StaticOptionsMonitor<LlmProviderOptions>(options);
+
     [Fact]
     public async Task SaveProviderConfigurationAsync_CreatesFileAndDirectory_WhenAbsent()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapMonitor(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OllamaRouter,
             Endpoint = "http://localhost:11434"
@@ -95,7 +100,7 @@ public class LlmConfigurationWriterTests : IDisposable
         """;
         await File.WriteAllTextAsync(configFilePath, legacyJson);
 
-        var options = Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible });
+        var options = WrapMonitor(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible });
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         await writer.SaveAllowedModelsAsync([new OpenAiAllowedModel { ModelId = "gpt-4o" }]);
@@ -147,7 +152,7 @@ public class LlmConfigurationWriterTests : IDisposable
         """;
         await File.WriteAllTextAsync(configFilePath, duplicateSectionJson);
 
-        var options = Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible });
+        var options = WrapMonitor(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible });
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         await writer.SaveAllowedModelsAsync([new OpenAiAllowedModel { ModelId = "gpt-4o" }]);
@@ -193,7 +198,7 @@ public class LlmConfigurationWriterTests : IDisposable
         """;
         await File.WriteAllTextAsync(configFilePath, existingJson);
 
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapMonitor(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.Ollama,
             Endpoint = "http://original:11434"
@@ -223,7 +228,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveAllowedModelsAsync_WritesAllowedModelsCorrectly()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var models = new List<OpenAiAllowedModel>
@@ -268,7 +273,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_IsThreadSafeUnderConcurrency()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var tasks = Enumerable.Range(0, 10).Select(i =>
@@ -289,7 +294,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_PreservesExistingAllowedModels()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var models = new List<OpenAiAllowedModel>
@@ -323,7 +328,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_PreservesSequentialMutations()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         // Mutation 1
@@ -356,7 +361,7 @@ public class LlmConfigurationWriterTests : IDisposable
         var invalidJson = "{ invalid json content: [";
         await File.WriteAllTextAsync(configFilePath, invalidJson);
 
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -372,7 +377,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveAllowedModelsAsync_FiltersNullEntries()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var models = new List<OpenAiAllowedModel?>
@@ -395,7 +400,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_PreservesBaseOptionsFromMemory_WhenConfigJsonOnlyHasPartialSection()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapMonitor(new LlmProviderOptions
         {
             Endpoint = "http://my-ollama:11434",
             CoderModelId = "coder-special:latest",
@@ -432,7 +437,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_DoesNotResurrectAllowedModels_WhenExplicitlyCleared()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapMonitor(new LlmProviderOptions
         {
             OpenAiCompatible = new OpenAiCompatibleOptions
             {
@@ -461,12 +466,17 @@ public class LlmConfigurationWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveProviderConfigurationAsync_DoesNotWriteNullProperties()
+    public async Task SaveProviderConfigurationAsync_WritesExplicitNullForClearableFields_AndOmitsOtherNullProperties()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapMonitor(new LlmProviderOptions
         {
+            DefaultModelId = null,
             CoderModelId = null,
-            ArchitectModelId = null
+            ArchitectModelId = null,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                OrganizationId = null
+            }
         });
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
@@ -482,14 +492,25 @@ public class LlmConfigurationWriterTests : IDisposable
 
         var llm = root["LlmProvider"] as JsonObject;
         Assert.NotNull(llm);
-        Assert.False(llm.ContainsKey("CoderModelId"));
-        Assert.False(llm.ContainsKey("ArchitectModelId"));
+        Assert.True(llm.ContainsKey("DefaultModelId"));
+        Assert.Null(llm["DefaultModelId"]);
+        Assert.True(llm.ContainsKey("CoderModelId"));
+        Assert.Null(llm["CoderModelId"]);
+        Assert.True(llm.ContainsKey("ArchitectModelId"));
+        Assert.Null(llm["ArchitectModelId"]);
+        Assert.False(llm.ContainsKey("ExpertModelId"));
+        Assert.False(llm.ContainsKey("ExpertHarnessId"));
+
+        var openAi = llm["OpenAiCompatible"] as JsonObject;
+        Assert.NotNull(openAi);
+        Assert.True(openAi.ContainsKey("OrganizationId"));
+        Assert.Null(openAi["OrganizationId"]);
     }
 
     [Fact]
     public async Task SaveAllowedModelsAsync_FiltersWhitespaceAndEmptyModelIds_AndTrimsValidIds()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var models = new List<OpenAiAllowedModel?>
@@ -514,7 +535,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveAllowedModelsAsync_DeduplicatesByModelId_CaseInsensitive()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var models = new List<OpenAiAllowedModel>
@@ -539,7 +560,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveAllowedModelsAsync_NormalizesNonPositiveContextTokens_AndOmitsMaxOutputTokens()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         var models = new List<OpenAiAllowedModel>
@@ -569,7 +590,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_SanitizesAllowedModels_WhenMutatedViaProviderUpdate()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         await writer.SaveProviderConfigurationAsync(opts =>
@@ -607,7 +628,7 @@ public class LlmConfigurationWriterTests : IDisposable
         """;
         await File.WriteAllTextAsync(configFilePath, existingJson);
 
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         await writer.SaveProviderConfigurationAsync(opts =>
@@ -619,9 +640,67 @@ public class LlmConfigurationWriterTests : IDisposable
         var root = JsonNode.Parse(updatedText) as JsonObject;
         Assert.NotNull(root);
 
-        // Normalized PascalCase exists, camelCase removed
+        // Normalized PascalCase exists, camelCase removed, and camelCase value preserved
         Assert.NotNull(root["LlmProvider"]);
         Assert.Null(root["llmProvider"]);
+        Assert.Equal("http://camel-case:11434", root["LlmProvider"]?["Endpoint"]?.ToString());
+    }
+
+    [Fact]
+    public async Task SaveProviderConfigurationAsync_PreservesCamelCaseValuesAndExplicitCamelCaseNulls()
+    {
+        var configFilePath = HostConfigurationSources.GetFullPath(_tempDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(configFilePath)!);
+
+        var existingJson = """
+        {
+          "llmProvider": {
+            "endpoint": "http://camel-endpoint:11434",
+            "defaultModelId": "camel-default",
+            "openAiCompatible": {
+              "organizationId": null
+            }
+          }
+        }
+        """;
+        await File.WriteAllTextAsync(configFilePath, existingJson);
+
+        // Memory baseline has DefaultModelId = null and OrganizationId = "org-baseline"
+        var options = WrapMonitor(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = null,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://api.openai.com/v1",
+                OrganizationId = "org-baseline"
+            }
+        });
+
+        var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
+
+        LlmProviderOptions? observed = null;
+        await writer.SaveProviderConfigurationAsync(opts =>
+        {
+            observed = opts;
+        });
+
+        Assert.NotNull(observed);
+        Assert.Equal("http://camel-endpoint:11434", observed!.Endpoint);
+        Assert.Equal("camel-default", observed.DefaultModelId);
+        Assert.Null(observed.OpenAiCompatible.OrganizationId);
+
+        var updatedText = await File.ReadAllTextAsync(configFilePath);
+        var root = JsonNode.Parse(updatedText) as JsonObject;
+        var providerNode = root?["LlmProvider"] as JsonObject;
+        Assert.NotNull(providerNode);
+        Assert.Equal("http://camel-endpoint:11434", providerNode!["Endpoint"]?.ToString());
+        Assert.Equal("camel-default", providerNode["DefaultModelId"]?.ToString());
+
+        var openAiNode = providerNode["OpenAiCompatible"] as JsonObject;
+        Assert.NotNull(openAiNode);
+        Assert.True(openAiNode!.ContainsKey("OrganizationId"));
+        Assert.Null(openAiNode["OrganizationId"]);
     }
 
     [Fact]
@@ -639,7 +718,7 @@ public class LlmConfigurationWriterTests : IDisposable
         """;
         await File.WriteAllTextAsync(configFilePath, existingJson);
 
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         string? observedDefaultModel = null;
@@ -659,7 +738,7 @@ public class LlmConfigurationWriterTests : IDisposable
     [Fact]
     public async Task SaveProviderConfigurationAsync_CleansUpTempFileOnCompletion()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapMonitor(new LlmProviderOptions());
         var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
 
         await writer.SaveProviderConfigurationAsync(opts =>
@@ -670,5 +749,101 @@ public class LlmConfigurationWriterTests : IDisposable
         var configDir = Path.GetDirectoryName(HostConfigurationSources.GetFullPath(_tempDirectory))!;
         var tempFiles = Directory.GetFiles(configDir, "*.tmp");
         Assert.Empty(tempFiles);
+    }
+
+    [Fact]
+    public async Task SaveProviderConfigurationAsync_ClearsNullableFieldsExplicitlyAsNull_AndPreventsAppSettingsResurrection()
+    {
+        var baselineJson = """
+        {
+          "LlmProvider": {
+            "ProviderType": "OpenAiCompatible",
+            "DefaultModelId": "baseline-default",
+            "CoderModelId": "baseline-coder",
+            "ArchitectModelId": "baseline-architect",
+            "OpenAiCompatible": {
+              "Endpoint": "https://api.openai.com/v1",
+              "OrganizationId": "org-baseline"
+            }
+          }
+        }
+        """;
+
+        var configFilePath = HostConfigurationSources.GetFullPath(_tempDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(configFilePath)!);
+        await File.WriteAllTextAsync(configFilePath, """
+        {
+          "LlmProvider": {
+            "ProviderType": "OpenAiCompatible",
+            "DefaultModelId": "saved-default",
+            "CoderModelId": "saved-coder",
+            "ArchitectModelId": "saved-architect",
+            "OpenAiCompatible": {
+              "Endpoint": "https://api.openai.com/v1",
+              "OrganizationId": "org-saved"
+            }
+          }
+        }
+        """);
+
+        // Monitor still holds non-null values from startup snapshot while user clears fields in form
+        var options = WrapMonitor(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            DefaultModelId = "saved-default",
+            CoderModelId = "saved-coder",
+            ArchitectModelId = "saved-architect",
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://api.openai.com/v1",
+                OrganizationId = "org-saved"
+            }
+        });
+
+        var writer = new LlmConfigurationWriter(_hostEnvMock.Object, options, NullLogger<LlmConfigurationWriter>.Instance);
+        await writer.SaveProviderConfigurationAsync(opts =>
+        {
+            opts.DefaultModelId = null;
+            opts.CoderModelId = null;
+            opts.ArchitectModelId = null;
+            opts.OpenAiCompatible.OrganizationId = null;
+        });
+
+        var updatedText = await File.ReadAllTextAsync(configFilePath);
+        var root = JsonNode.Parse(updatedText) as JsonObject;
+        var providerNode = root?["LlmProvider"] as JsonObject;
+        Assert.NotNull(providerNode);
+        Assert.True(providerNode!.ContainsKey("DefaultModelId"));
+        Assert.Null(providerNode["DefaultModelId"]);
+        Assert.True(providerNode.ContainsKey("CoderModelId"));
+        Assert.Null(providerNode["CoderModelId"]);
+        Assert.True(providerNode.ContainsKey("ArchitectModelId"));
+        Assert.Null(providerNode["ArchitectModelId"]);
+
+        var openAiNode = providerNode["OpenAiCompatible"] as JsonObject;
+        Assert.NotNull(openAiNode);
+        Assert.True(openAiNode!.ContainsKey("OrganizationId"));
+        Assert.Null(openAiNode["OrganizationId"]);
+
+        // Re-save without touching the cleared fields must not resurrect values from _optionsMonitor.CurrentValue
+        await writer.SaveProviderConfigurationAsync(opts =>
+        {
+            Assert.Null(opts.DefaultModelId);
+            Assert.Null(opts.CoderModelId);
+            Assert.Null(opts.ArchitectModelId);
+            Assert.Null(opts.OpenAiCompatible.OrganizationId);
+        });
+
+        // Overlaying config/config.json over appsettings.json baseline must keep cleared values null
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(baselineJson)))
+            .AddJsonFile(configFilePath, optional: false, reloadOnChange: false)
+            .Build();
+
+        var reloaded = config.GetSection(LlmProviderOptions.SectionName).Get<LlmProviderOptions>()!;
+        Assert.Null(reloaded.DefaultModelId);
+        Assert.Null(reloaded.CoderModelId);
+        Assert.Null(reloaded.ArchitectModelId);
+        Assert.Null(reloaded.OpenAiCompatible.OrganizationId);
     }
 }

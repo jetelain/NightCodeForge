@@ -13,12 +13,12 @@ namespace NightCodeForge.Agents.Inference;
 /// </summary>
 public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
 {
-    private readonly IOptions<LlmProviderOptions> _options;
+    private readonly IOptionsMonitor<LlmProviderOptions> _options;
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly ILlmContextWindowCache _capabilityCache;
 
     public OpenAiCapabilityResolver(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         IOpenAiModelAllowlistCache allowlistCache,
         ILlmContextWindowCache capabilityCache)
     {
@@ -29,7 +29,7 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
 
     public string ResolveReasoningEffort(string? modelId, string? requestedEffort = null)
     {
-        var options = _options.Value;
+        var options = _options.CurrentValue;
         var profile = ModelCapabilityResolver.FindProfile(options, modelId);
         var requested = !string.IsNullOrWhiteSpace(requestedEffort)
             ? requestedEffort
@@ -69,13 +69,14 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
             return false;
         }
 
-        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        var currentOptions = _options.CurrentValue;
+        var profile = ModelCapabilityResolver.FindProfile(currentOptions, effectiveModel);
         if (profile?.SupportsReasoning is { } profileOverride)
         {
             return profileOverride;
         }
 
-        var allowedModel = _options.Value.OpenAiCompatible?.AllowedModels?
+        var allowedModel = currentOptions.OpenAiCompatible?.AllowedModels?
             .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase));
         if (allowedModel?.SupportsReasoning == true)
         {
@@ -98,7 +99,7 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
             return false;
         }
 
-        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        var profile = ModelCapabilityResolver.FindProfile(_options.CurrentValue, effectiveModel);
         if (profile?.SupportsTemperature is { } supportsTemperature)
         {
             return !supportsTemperature;
@@ -137,22 +138,23 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
 
     public bool SupportsVision(string? modelId)
     {
+        var currentOptions = _options.CurrentValue;
         var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : _options.Value.DefaultModelId?.Trim();
+            : currentOptions.DefaultModelId?.Trim();
 
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             return false;
         }
 
-        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        var profile = ModelCapabilityResolver.FindProfile(currentOptions, effectiveModel);
         if (profile?.SupportsVision is { } profileOverride)
         {
             return profileOverride;
         }
 
-        var allowedModel = _options.Value.OpenAiCompatible?.AllowedModels?
+        var allowedModel = currentOptions.OpenAiCompatible?.AllowedModels?
             .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase));
         if (allowedModel?.SupportsVision is { } allowedOverride)
         {
@@ -175,7 +177,7 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
     private string? ResolveEffectiveModel(AgentProfile? profile, string? modelId) =>
         !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : (!string.IsNullOrWhiteSpace(profile?.ModelName) ? profile.ModelName.Trim() : _options.Value.DefaultModelId?.Trim());
+            : (!string.IsNullOrWhiteSpace(profile?.ModelName) ? profile.ModelName.Trim() : _options.CurrentValue.DefaultModelId?.Trim());
 
     private static ReasoningEffort MapToReasoningEffort(string resolvedEffort) => resolvedEffort switch
     {

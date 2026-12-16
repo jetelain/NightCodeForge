@@ -12,7 +12,7 @@ namespace NightCodeForge.Infrastructure.Tests.Inference;
 public class OllamaGatewayServiceTests
 {
     private static OllamaGatewayService CreateService(StubHttpHandler handler, ILlmContextWindowCache? cache = null) =>
-        new(StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), cache ?? new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions())), NullLogger<OllamaGatewayService>.Instance);
+        new(StubHttpHandler.Client(handler), new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), cache ?? new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions())), NullLogger<OllamaGatewayService>.Instance);
 
     private static HttpResponseMessage Routes(HttpRequestMessage req) => req.RequestUri!.AbsolutePath switch
     {

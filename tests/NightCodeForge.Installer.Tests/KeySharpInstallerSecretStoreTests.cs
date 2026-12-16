@@ -95,15 +95,15 @@ public sealed class KeySharpInstallerSecretStoreTests : IDisposable
 
         Assert.False(sut.HasOpenAiApiKey("https://openrouter.ai/api/v1"));
         Assert.Null(sut.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
-        Assert.Equal(2, backend.GetPasswordCalls);
+        Assert.Equal(4, backend.GetPasswordCalls);
 
         sut.SetOpenAiApiKey("https://api.openai.com/v1/", "sk-rotated");
         Assert.Equal("sk-rotated", sut.GetOpenAiApiKey("https://api.openai.com/v1"));
-        Assert.Equal(2, backend.GetPasswordCalls);
+        Assert.Equal(4, backend.GetPasswordCalls);
 
         sut.DeleteOpenAiApiKey("https://api.openai.com/v1");
         Assert.False(sut.HasOpenAiApiKey("https://api.openai.com/v1"));
-        Assert.Equal(2, backend.GetPasswordCalls);
+        Assert.Equal(4, backend.GetPasswordCalls);
     }
 
     [Fact]
@@ -209,5 +209,48 @@ public sealed class KeySharpInstallerSecretStoreTests : IDisposable
             _entries.Remove((package, service, username));
             return new InstallerKeyringMutationResult(InstallerKeyringErrorType.NoError, null, null);
         }
+    }
+
+    [Fact]
+    public void SecretStore_LegacyUnnormalizedRootKeys_ResolveViaCanonicalFallback_AndDeleteCleansBoth()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var backend = new FakeKeyringBackend(available: true);
+        backend.SetPassword(
+            InstallerConstants.KeyringPackageName,
+            InstallerConstants.KeyringOpenAiCompatibleServiceName,
+            "https://openrouter.ai",
+            "sk-legacy-installer");
+
+        var sut = new KeySharpInstallerSecretStore(platform.Object, backend);
+
+        Assert.True(sut.HasOpenAiApiKey("https://openrouter.ai/api/v1"));
+        Assert.Equal("sk-legacy-installer", sut.GetOpenAiApiKey("https://openrouter.ai/api/v1/chat/completions"));
+
+        sut.DeleteOpenAiApiKey("https://openrouter.ai/api/v1");
+        Assert.False(sut.HasOpenAiApiKey("https://openrouter.ai/api/v1"));
+        Assert.False(backend.Contains(
+            InstallerConstants.KeyringPackageName,
+            InstallerConstants.KeyringOpenAiCompatibleServiceName,
+            "https://openrouter.ai"));
+    }
+
+    [Fact]
+    public void SecretStore_MutatingLegacyRootKey_InvalidatesCachedCanonicalEntry()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var backend = new FakeKeyringBackend(available: true);
+        var sut = new KeySharpInstallerSecretStore(platform.Object, backend);
+
+        Assert.Null(sut.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+
+        sut.SetOpenAiApiKey("https://openrouter.ai", "sk-1");
+        Assert.Equal("sk-1", sut.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+
+        sut.SetOpenAiApiKey("https://openrouter.ai", "sk-2");
+        Assert.Equal("sk-2", sut.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+
+        sut.DeleteOpenAiApiKey("https://openrouter.ai");
+        Assert.Null(sut.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
     }
 }

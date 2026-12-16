@@ -11,7 +11,7 @@ namespace NightCodeForge.Agents.Tests.Inference;
 public class OpenAiCapabilityResolverTests
 {
     private static OpenAiCapabilityResolver CreateResolver(LlmProviderOptions options) =>
-        new(Options.Create(options), new OpenAiModelAllowlistCache(), EmptyLlmContextWindowCache.Instance);
+        new(new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(options), new OpenAiModelAllowlistCache(), EmptyLlmContextWindowCache.Instance);
 
     [Fact]
     public void Constructor_WhenOptionsNull_ThrowsArgumentNullException()
@@ -252,7 +252,7 @@ public class OpenAiCapabilityResolverTests
         ]);
 
         var options = new LlmProviderOptions { ReasoningEffort = "xhigh" };
-        var resolver = new OpenAiCapabilityResolver(Options.Create(options), cache, EmptyLlmContextWindowCache.Instance);
+        var resolver = new OpenAiCapabilityResolver(new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(options), cache, EmptyLlmContextWindowCache.Instance);
 
         var reasoningOpts = resolver.CreateChatOptions(new AgentProfile
         {

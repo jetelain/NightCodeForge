@@ -458,7 +458,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
         gateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(65536);
 
-        var llmOptions = Options.Create(new LlmProviderOptions());
+        var llmOptions = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions());
         var agentFactory = new HarnessAgentFactory(
             chatClientFactory.Object,
             gateway.Object,

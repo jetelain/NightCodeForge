@@ -71,7 +71,7 @@ public class LlmCorrelationHeadersTests
             .Returns(Task.CompletedTask);
 
         using var factory = new TestableChatClientFactory(
-            Options.Create(new LlmProviderOptions { Endpoint = "http://localhost:11434" }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { Endpoint = "http://localhost:11434" }),
             NullLoggerFactory.Instance,
             mockTelemetry.Object,
             mockOps.Object,
@@ -128,7 +128,7 @@ public class LlmCorrelationHeadersTests
             .Returns(Task.CompletedTask);
 
         using var factory = new TestableChatClientFactory(
-            Options.Create(new LlmProviderOptions { Endpoint = "http://localhost:11434" }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { Endpoint = "http://localhost:11434" }),
             NullLoggerFactory.Instance,
             mockTelemetry.Object,
             mockOps.Object,
@@ -193,7 +193,7 @@ public class LlmCorrelationHeadersTests
     private sealed class TestableChatClientFactory : LlmChatClientFactoryBase
     {
         public TestableChatClientFactory(
-            IOptions<LlmProviderOptions> options,
+            IOptionsMonitor<LlmProviderOptions> options,
             Microsoft.Extensions.Logging.ILoggerFactory loggerFactory,
             IOperationsTelemetryService telemetryService,
             IOperationsControlService operationsControlService,

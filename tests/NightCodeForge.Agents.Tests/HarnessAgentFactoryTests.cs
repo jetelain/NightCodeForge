@@ -22,7 +22,7 @@ public class HarnessAgentFactoryTests
         ILlmGatewayService? gateway = null,
         IGlobalOptimizationSettingsService? global = null)
     {
-        var llmOptions = Options.Create(new LlmProviderOptions { ModelId = "configured-model" });
+        var llmOptions = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ModelId = "configured-model" });
         return new HarnessAgentFactory(
             new TestCrucibleHarnessBuilder.TestSingleChatClientFactory(client),
             gateway ?? new Mock<ILlmGatewayService>().Object,
@@ -216,7 +216,7 @@ public class HarnessAgentFactoryTests
     [Fact]
     public void Constructor_RejectsNullDependencies()
     {
-        var llm = Options.Create(new LlmProviderOptions());
+        var llm = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions());
         Assert.Throws<ArgumentNullException>(() => new HarnessAgentFactory(
             null!, new Mock<ILlmGatewayService>().Object, new OllamaCapabilityResolver(llm, EmptyLlmContextWindowCache.Instance),
             new Mock<IGlobalOptimizationSettingsService>().Object, llm, NullLogger<HarnessAgentFactory>.Instance));
@@ -240,7 +240,7 @@ public class HarnessAgentFactoryTests
             })
             .ReturnsAsync(new ModelThinkingCapability(true, ["low", "medium", "xhigh"], false, "medium"));
 
-        var llmOptions = Options.Create(new LlmProviderOptions { ModelId = "configured-model" });
+        var llmOptions = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ModelId = "configured-model" });
         var factory = new HarnessAgentFactory(
             new TestCrucibleHarnessBuilder.TestSingleChatClientFactory(new Mock<IChatClient>().Object),
             gateway.Object,
@@ -277,7 +277,7 @@ public class HarnessAgentFactoryTests
     [Fact]
     public async Task CreateAsync_WarmsOpenAiAllowlistBeforeCreateClient_PreventingModelNotAllowedException()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = "openai/gpt-4o",
@@ -337,6 +337,7 @@ public class HarnessAgentFactoryTests
                 new OpenAiDefaultModelSelector(),
                 Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
                 Mock.Of<IApiKeySecretStore>(),
+                new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
                 NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance),
             new OpenAiCapabilityResolver(options, cache, EmptyLlmContextWindowCache.Instance),
             new Mock<IGlobalOptimizationSettingsService>().Object,
@@ -366,7 +367,7 @@ public class HarnessAgentFactoryTests
         string modelId,
         bool shouldAllowTemperature)
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = modelId
@@ -405,7 +406,7 @@ public class HarnessAgentFactoryTests
     [Fact]
     public async Task ResolveVisionCapabilityAsync_WhenAutoSelectWithEmptyCache_WarmsCatalogAndResolvesDiscoveredModelVision()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = null,
@@ -463,6 +464,7 @@ public class HarnessAgentFactoryTests
             new OpenAiDefaultModelSelector(),
             Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
             Mock.Of<IApiKeySecretStore>(),
+            new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
 
         var factory = new HarnessAgentFactory(
@@ -482,7 +484,7 @@ public class HarnessAgentFactoryTests
     [Fact]
     public async Task ResolveVisionCapabilityAsync_WhenAutoSelectAndNoModelsDiscovered_ReturnsFalseWithoutThrowing()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = null,
@@ -537,7 +539,7 @@ public class HarnessAgentFactoryTests
     [Fact]
     public async Task CreateAsync_WhenAutoSelect_PropagatesDiscoveredEffectiveModelToCompactionStrategy()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = null,
@@ -568,5 +570,46 @@ public class HarnessAgentFactoryTests
         Assert.Equal("auto-selected-model", piStrategy.Options.SummarizerModelId);
         Assert.Equal(64000, piStrategy.Options.ContextWindowTokens);
         Assert.Equal("ModelCapabilityProfile", piStrategy.Options.ResolutionSource);
+    }
+
+    [Fact]
+    public async Task CreateAsync_ObservesLiveIOptionsMonitorUpdatesForDefaultModelWithoutRestart()
+    {
+        var monitor = new MutableLlmMonitor(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.Ollama,
+            DefaultModelId = "initial-model:latest"
+        });
+
+        var factory = new HarnessAgentFactory(
+            new TestCrucibleHarnessBuilder.TestSingleChatClientFactory(new Mock<IChatClient>().Object),
+            Mock.Of<ILlmGatewayService>(),
+            new OllamaCapabilityResolver(monitor, EmptyLlmContextWindowCache.Instance),
+            new Mock<IGlobalOptimizationSettingsService>().Object,
+            monitor,
+            NullLogger<HarnessAgentFactory>.Instance);
+
+        var firstSetup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "ideation", ModelName = string.Empty, ContextWindowTokens = 32768 }),
+            CancellationToken.None);
+        Assert.Equal("initial-model:latest", firstSetup.EffectiveModelId);
+
+        monitor.CurrentValue = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.Ollama,
+            DefaultModelId = "reloaded-model:latest"
+        };
+
+        var secondSetup = await factory.CreateAsync(
+            AgentRequest(new AgentProfile { Id = "ideation", ModelName = string.Empty, ContextWindowTokens = 32768 }),
+            CancellationToken.None);
+        Assert.Equal("reloaded-model:latest", secondSetup.EffectiveModelId);
+    }
+
+    private sealed class MutableLlmMonitor(LlmProviderOptions initial) : IOptionsMonitor<LlmProviderOptions>
+    {
+        public LlmProviderOptions CurrentValue { get; set; } = initial;
+        public LlmProviderOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<LlmProviderOptions, string?> listener) => null;
     }
 }

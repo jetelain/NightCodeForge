@@ -124,13 +124,16 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
     {
         if (llmOptions.ProviderType == LlmProviderType.OpenAiCompatible)
         {
-            var endpoint = llmOptions.EffectiveEndpoint;
-            if (string.IsNullOrWhiteSpace(endpoint))
+            var rawOpenAiEndpoint = llmOptions.EffectiveEndpoint;
+            if (string.IsNullOrWhiteSpace(rawOpenAiEndpoint))
             {
                 throw new SecurityGuardrailExecutionException(
                     "OpenAI-compatible endpoint is not configured for DiffGuard LLM judge.");
             }
 
+            var endpoint = ApiKeyEndpointNormalizer.TryNormalizeEndpoint(rawOpenAiEndpoint, out var normalized)
+                ? normalized
+                : rawOpenAiEndpoint.Trim().TrimEnd('/');
             var apiKey = _apiKeySecretStore.ResolveEffectiveOpenAiApiKey(endpoint);
             return (SecurityConstants.DiffGuardProviderOpenAi, endpoint, apiKey);
         }

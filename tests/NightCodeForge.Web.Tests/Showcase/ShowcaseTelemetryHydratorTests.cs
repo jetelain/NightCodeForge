@@ -162,7 +162,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
 
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         var llmOptions = Options.Create(new LlmProviderOptions { MaxConcurrentInferenceTasks = 4 });
-        using var workerState = new WorkerStateService(telemetry, llmOptions);
+        using var workerState = new WorkerStateService(telemetry, new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value));
         var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
@@ -243,7 +243,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
 
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         var llmOptions = Options.Create(new LlmProviderOptions { MaxConcurrentInferenceTasks = 1 });
-        using var workerState = new WorkerStateService(telemetry, llmOptions);
+        using var workerState = new WorkerStateService(telemetry, new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value));
         var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
@@ -315,7 +315,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
 
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         var llmOptions = Options.Create(new LlmProviderOptions { DefaultModelId = "qwen3-coder:32b" });
-        using var workerState = new WorkerStateService(telemetry, llmOptions);
+        using var workerState = new WorkerStateService(telemetry, new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value));
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
             new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),
@@ -436,7 +436,7 @@ public class ShowcaseTelemetryHydratorTests : IDisposable
 
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
         var llmOptions = Options.Create(new LlmProviderOptions { DefaultModelId = "qwen3-coder:32b" });
-        using var workerState = new WorkerStateService(telemetry, llmOptions);
+        using var workerState = new WorkerStateService(telemetry, new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value));
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
             new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),

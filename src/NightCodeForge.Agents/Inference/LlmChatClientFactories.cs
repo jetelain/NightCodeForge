@@ -19,7 +19,7 @@ namespace NightCodeForge.Agents.Inference;
 /// </summary>
 public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposable
 {
-    protected readonly IOptions<LlmProviderOptions> _options;
+    protected readonly IOptionsMonitor<LlmProviderOptions> _options;
     protected readonly ILoggerFactory _loggerFactory;
     protected readonly IOperationsTelemetryService _telemetryService;
     protected readonly IOperationsControlService _operationsControlService;
@@ -29,11 +29,12 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     protected readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
     private readonly ConcurrentDictionary<string, IChatClient> _clientCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly SocketsHttpHandler _sharedSocketsHandler;
+    private IDisposable? _llmOptionsSubscription;
     private long _cacheGeneration;
     private bool _disposed;
 
     protected LlmChatClientFactoryBase(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
         IOperationsTelemetryService telemetryService,
         IOperationsControlService operationsControlService,
@@ -53,6 +54,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 
         _sharedSocketsHandler = OllamaHttpConstants.CreateSocketsHttpHandler();
         _routingOverrideProvider.RoutingOverrideChanged += OnRoutingOverrideChanged;
+        _llmOptionsSubscription = _options.OnChange(OnLlmProviderOptionsChanged);
     }
 
     public IChatClient CreateClient(string? modelId = null) =>
@@ -71,11 +73,11 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         Task.CompletedTask;
 
     public string? TryResolveEffectiveModelId(string? modelId = null) =>
-        TryResolveEffectiveModelId(modelId, _options.Value);
+        TryResolveEffectiveModelId(modelId, _options.CurrentValue);
 
     public IChatClient CreateClient(string? modelId, OllamaRoutingTarget routingTarget, string? sessionId)
     {
-        var options = _options.Value;
+        var options = _options.CurrentValue;
         ValidateBeforeCreateClient(options);
         var effectiveModel = ResolveEffectiveModelId(modelId, options);
         var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(routingTarget, _routingOverrideProvider.CurrentOverride);
@@ -285,7 +287,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
             effectiveStageId,
             effectiveSessionId);
 
-        var endpointStr = retryCtx.RequestUri?.ToString() ?? _options.Value.EffectiveEndpoint;
+        var endpointStr = retryCtx.RequestUri?.ToString() ?? _options.CurrentValue.EffectiveEndpoint;
         var statusOrError = retryCtx.StatusCode.HasValue
             ? $"HTTP {(int)retryCtx.StatusCode.Value} {retryCtx.StatusCode.Value} at {endpointStr}"
             : $"{retryCtx.ErrorMessage} at {endpointStr}";
@@ -322,6 +324,9 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 
     private void OnRoutingOverrideChanged(MachineRoutingTargetOverride _) => InvalidateClientCache();
 
+    private void OnLlmProviderOptionsChanged(LlmProviderOptions updatedOptions, string? name) =>
+        InvalidateClientCache();
+
     protected void InvalidateClientCache()
     {
         Interlocked.Increment(ref _cacheGeneration);
@@ -342,6 +347,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
         if (disposing)
         {
             _routingOverrideProvider.RoutingOverrideChanged -= OnRoutingOverrideChanged;
+            Interlocked.Exchange(ref _llmOptionsSubscription, null)?.Dispose();
             foreach (var client in _clientCache.Values)
             {
                 if (client is IDisposable d)
@@ -361,7 +367,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 public abstract class OllamaChatClientFactoryBase : LlmChatClientFactoryBase
 {
     protected OllamaChatClientFactoryBase(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
         IOperationsTelemetryService telemetryService,
         IOperationsControlService operationsControlService,
@@ -406,7 +412,7 @@ public abstract class OllamaChatClientFactoryBase : LlmChatClientFactoryBase
 public sealed class OllamaRouterChatClientFactory : OllamaChatClientFactoryBase
 {
     public OllamaRouterChatClientFactory(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
         IOperationsTelemetryService telemetryService,
         IOperationsControlService operationsControlService,
@@ -426,7 +432,7 @@ public sealed class OllamaRouterChatClientFactory : OllamaChatClientFactoryBase
 public sealed class StandaloneOllamaChatClientFactory : OllamaChatClientFactoryBase
 {
     public StandaloneOllamaChatClientFactory(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
         IOperationsTelemetryService telemetryService,
         IOperationsControlService operationsControlService,

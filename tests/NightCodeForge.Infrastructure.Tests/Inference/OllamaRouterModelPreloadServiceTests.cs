@@ -17,7 +17,7 @@ public class OllamaRouterModelPreloadServiceTests
     private readonly Mock<IOperationsControlService> _opsMock = new();
     private readonly Mock<IAgentActivityStreamer> _streamerMock = new();
     private readonly Mock<IOperationsTelemetryService> _telemetryMock = new();
-    private readonly IOptions<LlmEndpointOptions> _options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+    private readonly IOptionsMonitor<LlmEndpointOptions> _options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
 
     public OllamaRouterModelPreloadServiceTests()
     {

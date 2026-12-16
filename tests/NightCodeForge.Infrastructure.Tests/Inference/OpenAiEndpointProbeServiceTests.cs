@@ -813,4 +813,44 @@ public class OpenAiEndpointProbeServiceTests
         Assert.True(result.IsSuccess);
         Assert.Single(stub.CapturedRequests);
     }
+
+    [Theory]
+    [InlineData("http://localhost:1234/models", "http://localhost:1234", "http://localhost:1234/v1/models", "http://localhost:1234/v1")]
+    [InlineData("http://localhost:1234/v1/chat/completions", "http://localhost:1234/v1", "http://localhost:1234/v1/models", "http://localhost:1234/v1")]
+    [InlineData("https://proxy.corp/llm/v1/chat/completions", "https://proxy.corp/llm/v1", "https://proxy.corp/llm/v1/models", "https://proxy.corp/llm/v1")]
+    [InlineData("https://openrouter.ai/chat/completions", "https://openrouter.ai", "https://openrouter.ai/api/v1/models", "https://openrouter.ai/api/v1")]
+    public async Task ProbeEndpointAsync_StripsOperationSuffixesBeforeProbing_AndReturnsCanonicalResolvedBaseUrl(
+        string rawEndpoint,
+        string expectedKeyLookupEndpoint,
+        string respondingModelsUrl,
+        string expectedResolvedBaseUrl)
+    {
+        var stub = new DelegatingHandlerStub(req =>
+        {
+            if (string.Equals(req.RequestUri?.AbsoluteUri, respondingModelsUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"data":[{"id":"qwen3-coder"}]}""")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var secretStoreMock = new Mock<IApiKeySecretStore>();
+        secretStoreMock.Setup(s => s.ResolveEffectiveOpenAiApiKey(expectedKeyLookupEndpoint)).Returns("sk-probe");
+
+        var service = new OpenAiEndpointProbeService(
+            new HttpClient(stub),
+            secretStoreMock.Object,
+            CreateSecurityOptions(airGappedMode: false),
+            NullLogger<OpenAiEndpointProbeService>.Instance);
+
+        var result = await service.ProbeEndpointAsync(new OpenAiEndpointProbeRequest(Endpoint: rawEndpoint));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(expectedResolvedBaseUrl, result.ResolvedBaseUrl);
+        secretStoreMock.Verify(s => s.ResolveEffectiveOpenAiApiKey(expectedKeyLookupEndpoint), Times.Once);
+    }
 }

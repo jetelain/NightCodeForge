@@ -16,7 +16,7 @@ public static class OllamaRouterGatewayUiHelper
     public const string OpenAppUri = OllamaRouterProtocolUris.OpenApp;
     public const string SetupWizardUri = OllamaRouterProtocolUris.SetupWizard;
 
-    public static string FormatSyncedModelsSummary(MappedRouterRecommendations mapped)
+    public static string FormatSyncedModelsSummary(MappedRouterRecommendations mapped, int reconciledProfileCount = 0)
     {
         ArgumentNullException.ThrowIfNull(mapped);
 
@@ -25,7 +25,47 @@ public static class OllamaRouterGatewayUiHelper
         var defaultModel = string.IsNullOrWhiteSpace(mapped.DefaultModelId) ? "(auto)" : mapped.DefaultModelId;
         var contextText = mapped.ContextWindowTokens.ToString("N0", CultureInfo.InvariantCulture);
 
-        return $"Architect: {architect} | Coder: {coder} | Default: {defaultModel} | Context: {contextText} tokens. Saved to config/config.json.";
+        return $"Architect: {architect} | Coder: {coder} | Default: {defaultModel} | Context: {contextText} tokens. Saved to config/config.json.{FormatReconciledProfilesSuffix(reconciledProfileCount)}";
+    }
+
+    public static string FormatReconciledProfilesSuffix(int reconciledProfileCount) =>
+        reconciledProfileCount switch
+        {
+            <= 0 => string.Empty,
+            1 => " Reconciled 1 agent profile.",
+            _ => $" Reconciled {reconciledProfileCount.ToString(CultureInfo.InvariantCulture)} agent profiles."
+        };
+
+    public static bool IsOllamaFamily(LlmProviderType providerType) =>
+        providerType is LlmProviderType.Ollama or LlmProviderType.OllamaRouter;
+
+    public static GatewayDraftModelSelections ResolveDraftModelsOnProviderChange(
+        LlmProviderType previousProvider,
+        LlmProviderType nextProvider,
+        GatewayDraftModelSelections currentDraft,
+        GatewayRuntimeConfigSnapshot? savedSnapshot = null)
+    {
+        ArgumentNullException.ThrowIfNull(currentDraft);
+
+        if (IsOllamaFamily(previousProvider) == IsOllamaFamily(nextProvider))
+        {
+            return currentDraft;
+        }
+
+        if (savedSnapshot != null && IsOllamaFamily(savedSnapshot.ProviderType) == IsOllamaFamily(nextProvider))
+        {
+            var defaultModel = savedSnapshot.DefaultModelId ?? string.Empty;
+            var coderModel = savedSnapshot.CoderModelId ?? string.Empty;
+            var architectModel = savedSnapshot.ArchitectModelId ?? string.Empty;
+            var differentiate = !string.IsNullOrWhiteSpace(coderModel) || !string.IsNullOrWhiteSpace(architectModel);
+            return new GatewayDraftModelSelections(defaultModel, coderModel, architectModel, differentiate);
+        }
+
+        return new GatewayDraftModelSelections(
+            DefaultModelId: string.Empty,
+            CoderModelId: string.Empty,
+            ArchitectModelId: string.Empty,
+            DifferentiateRoles: false);
     }
 
     public static bool RequiresEndpointRestart(string? draftEndpoint, string? configuredEndpoint)
@@ -169,7 +209,56 @@ public static class OllamaRouterGatewayUiHelper
             return endpoint.Trim().TrimEnd('/');
         }
     }
+
+    public static LlmProviderOptions CloneOptionsSnapshot(LlmProviderOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        return new LlmProviderOptions
+        {
+            ProviderType = source.ProviderType,
+            Endpoint = source.Endpoint,
+            RequestTimeoutMinutes = source.RequestTimeoutMinutes,
+            MaxConcurrentInferenceTasks = source.MaxConcurrentInferenceTasks,
+            ContextWindowTokens = source.ContextWindowTokens,
+            StreamIdleTimeoutMinutes = source.StreamIdleTimeoutMinutes,
+            DefaultModelId = source.DefaultModelId,
+            DefaultThinkingEffort = source.DefaultThinkingEffort,
+            ReasoningEffort = source.ReasoningEffort,
+            CoderModelId = source.CoderModelId,
+            CoderThinkingEffort = source.CoderThinkingEffort,
+            ArchitectModelId = source.ArchitectModelId,
+            ArchitectThinkingEffort = source.ArchitectThinkingEffort,
+            ExpertHarnessId = source.ExpertHarnessId,
+            ExpertModelId = source.ExpertModelId,
+            ExpertThinkingEffort = source.ExpertThinkingEffort,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = source.OpenAiCompatible?.Endpoint ?? OpenAiCompatibleOptions.DefaultEndpoint,
+                OrganizationId = source.OpenAiCompatible?.OrganizationId,
+                DefaultDiscoveredContextTokens = source.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens,
+                AllowedModels = source.OpenAiCompatible?.AllowedModels?.Select(m => m == null ? null! : new OpenAiAllowedModel
+                {
+                    ModelId = m.ModelId,
+                    DisplayName = m.DisplayName,
+                    ContextWindowTokens = m.ContextWindowTokens,
+                    SupportsReasoning = m.SupportsReasoning,
+                    DefaultThinkingEffort = m.DefaultThinkingEffort,
+                    PromptCostPerMillion = m.PromptCostPerMillion,
+                    CompletionCostPerMillion = m.CompletionCostPerMillion,
+                    CachedInputCostPerMillion = m.CachedInputCostPerMillion,
+                    SupportsVision = m.SupportsVision
+                }).ToList() ?? []
+            }
+        };
+    }
 }
+
+public sealed record GatewayDraftModelSelections(
+    string DefaultModelId,
+    string CoderModelId,
+    string ArchitectModelId,
+    bool DifferentiateRoles);
 
 public sealed record GatewayRuntimeConfigSnapshot(
     LlmProviderType ProviderType,

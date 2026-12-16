@@ -156,7 +156,7 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
 
         var readiness = new GatewayReadinessUiService(
             gatewayMock.Object,
-            Options.Create(options),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(options),
             apiKeyUi,
             allowlistCache,
             NullLogger<GatewayReadinessUiService>.Instance);
@@ -187,7 +187,7 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
 
         var ollamaReadiness = new GatewayReadinessUiService(
             ollamaGatewayMock.Object,
-            Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter }),
             apiKeyUi,
             allowlistCache,
             NullLogger<GatewayReadinessUiService>.Instance);
@@ -221,7 +221,7 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
 
         var blankReadiness = new GatewayReadinessUiService(
             gatewayMock.Object,
-            Options.Create(blankOpenAiOptions),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(blankOpenAiOptions),
             apiKeyUi,
             allowlistCache,
             NullLogger<GatewayReadinessUiService>.Instance);
@@ -247,7 +247,7 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
 
         var offlineReadiness = new GatewayReadinessUiService(
             gatewayMock.Object,
-            Options.Create(configuredOptions),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(configuredOptions),
             apiKeyUi,
             allowlistCache,
             NullLogger<GatewayReadinessUiService>.Instance);
@@ -263,6 +263,61 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
         var unreachableWarning = await offlineReadiness.CheckReadinessAsync();
         Assert.NotNull(unreachableWarning);
         Assert.Equal("OpenAI-Compatible Gateway Unreachable", unreachableWarning!.Title);
+    }
+
+    [Fact]
+    public async Task GatewayReadinessUiService_LanUnauthenticatedReady_PublicWithoutKeyBlocked_AndEmptyAllowlistStillProbesGateway()
+    {
+        var secretStore = new FakeApiKeySecretStore();
+        var apiKeyUi = new ApiKeySettingsUiService(secretStore, _ => null);
+        var allowlistCache = new OpenAiModelAllowlistCache();
+
+        // 1. LAN endpoint without API key and empty allowlist cache still invokes GetGatewayStatusAsync and reports Ready (null warning)
+        var lanEndpoint = "http://192.168.1.50:1234/v1";
+        var lanOptions = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = lanEndpoint }
+        };
+        var lanGatewayMock = new Mock<ILlmGatewayService>();
+        lanGatewayMock.SetupGet(g => g.ProviderType).Returns(LlmProviderType.OpenAiCompatible);
+        lanGatewayMock.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(true, LlmProviderType.OpenAiCompatible, lanEndpoint, "v1", []));
+
+        var lanReadiness = new GatewayReadinessUiService(
+            lanGatewayMock.Object,
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(lanOptions),
+            apiKeyUi,
+            allowlistCache,
+            NullLogger<GatewayReadinessUiService>.Instance);
+
+        var lanWarning = await lanReadiness.CheckReadinessAsync();
+        Assert.Null(lanWarning);
+        lanGatewayMock.Verify(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()), Times.Once);
+
+        // 2. Public cloud endpoint without API key reports "OpenAI-Compatible API Key Missing" even if models return 200
+        var publicOptions = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://openrouter.ai/api/v1",
+                AllowedModels = [new OpenAiAllowedModel { ModelId = "openai/gpt-4o" }]
+            }
+        };
+        var publicGatewayMock = new Mock<ILlmGatewayService>();
+        publicGatewayMock.SetupGet(g => g.ProviderType).Returns(LlmProviderType.OpenAiCompatible);
+
+        var publicReadiness = new GatewayReadinessUiService(
+            publicGatewayMock.Object,
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(publicOptions),
+            apiKeyUi,
+            allowlistCache,
+            NullLogger<GatewayReadinessUiService>.Instance);
+
+        var publicWarning = await publicReadiness.CheckReadinessAsync();
+        Assert.NotNull(publicWarning);
+        Assert.Equal("OpenAI-Compatible API Key Missing", publicWarning!.Title);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -21,16 +22,35 @@ public class OpenAiCompatibleGatewayServiceTests
         return mock.Object;
     }
 
+    private static IOptionsMonitor<LlmProviderOptions> WrapProvider(LlmProviderOptions options) =>
+        new StaticOptionsMonitor<LlmProviderOptions>(options);
+
+    private static IOptionsMonitor<SecurityOptions> CreateSecurityOptions(bool airGappedMode = false) =>
+        new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = airGappedMode });
+
+    private static HttpClient CreateModelsClient(string modelsJson = """{"data":[{"id":"openai/gpt-4o","context_length":128000}]}""", HttpStatusCode status = HttpStatusCode.OK) =>
+        StubHttpHandler.Client(new StubHttpHandler(_ => status == HttpStatusCode.OK
+            ? StubHttpHandler.Json(modelsJson)
+            : StubHttpHandler.Status(status)));
+
     [Fact]
-    public async Task ProviderTypeAndDetectProvider_ReturnOpenAiCompatible()
+    public async Task ProviderTypeAndDetectProvider_ReturnOpenAiCompatible_WhenReachable()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapProvider(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://api.openai.com/v1" }
         });
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.Equal(LlmProviderType.OpenAiCompatible, gateway.ProviderType);
         var detected = await gateway.DetectProviderAsync();
@@ -40,14 +60,21 @@ public class OpenAiCompatibleGatewayServiceTests
     [Fact]
     public async Task GetGatewayStatusAsync_ReturnsOnlineReportWithEndpointAuthority_WhenConfiguredWithKeyAndModels()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapProvider(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
         });
         var cache = new OpenAiModelAllowlistCache();
-        cache.SetDiscoveredModels([new AvailableModelInfo("openai/gpt-4o", "GPT-4o")]);
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore("sk-or-v1"), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore("sk-or-v1"),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
 
@@ -59,9 +86,9 @@ public class OpenAiCompatibleGatewayServiceTests
     }
 
     [Fact]
-    public async Task GetGatewayStatusAsync_WhenRemoteApiKeyMissing_ReturnsOffline()
+    public async Task GetGatewayStatusAsync_WhenRemoteApiKeyMissing_ReturnsOfflineWithoutProbing()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapProvider(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             OpenAiCompatible = new OpenAiCompatibleOptions
@@ -70,25 +97,43 @@ public class OpenAiCompatibleGatewayServiceTests
                 AllowedModels = [new OpenAiAllowedModel { ModelId = "openai/gpt-4o" }]
             }
         });
+        var handler = new StubHttpHandler(_ => StubHttpHandler.Json("""{"data":[{"id":"openai/gpt-4o"}]}"""));
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(null), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            StubHttpHandler.Client(handler),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
 
         Assert.False(status.IsConnected);
         Assert.Equal(FleetLiveness.Offline, status.FleetTargets[0].Liveness);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
-    public async Task GetGatewayStatusAsync_WhenNoDiscoveredAndNoManualModels_ReturnsOffline()
+    public async Task GetGatewayStatusAsync_WhenEndpointReturnsEmptyModelsAndNoManualModels_ReturnsOffline()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapProvider(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://api.openai.com/v1" }
         });
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore("sk-test"), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient("""{"data":[]}"""),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore("sk-test"),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
 
@@ -97,9 +142,9 @@ public class OpenAiCompatibleGatewayServiceTests
     }
 
     [Fact]
-    public async Task GetGatewayStatusAsync_WhenLoopbackWithoutApiKeyAndManualModelsConfigured_ReturnsOnline()
+    public async Task GetGatewayStatusAsync_WhenLoopbackWithoutApiKeyAndManualModelsConfigured_ReturnsOnlineWhenReachable()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapProvider(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             OpenAiCompatible = new OpenAiCompatibleOptions
@@ -109,7 +154,15 @@ public class OpenAiCompatibleGatewayServiceTests
             }
         });
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(null), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(status: HttpStatusCode.NotFound),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
 
@@ -120,7 +173,7 @@ public class OpenAiCompatibleGatewayServiceTests
     [Fact]
     public async Task GetGatewayStatusAsync_WhenOpenAiEndpointIsBlank_ReturnsOfflineWithoutFallingBackToOllamaLoopback()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = WrapProvider(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             Endpoint = "http://localhost:11434",
@@ -131,7 +184,15 @@ public class OpenAiCompatibleGatewayServiceTests
             }
         });
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(null), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
 
@@ -143,9 +204,17 @@ public class OpenAiCompatibleGatewayServiceTests
     [Fact]
     public async Task GetResidentModelsAndReclaimVram_ReturnEmptyAndTrue()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapProvider(new LlmProviderOptions());
         var cache = new OpenAiModelAllowlistCache();
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var resident = await gateway.GetResidentModelsAsync();
         Assert.Empty(resident);
@@ -179,7 +248,15 @@ public class OpenAiCompatibleGatewayServiceTests
             new AvailableModelInfo("cached-without-tokens", "Cached Without Tokens", ContextWindowTokens: null)
         ]);
 
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), Options.Create(options), cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            WrapProvider(options),
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         // Priority 1: Manual AllowedModel override
         var ctx1 = await gateway.ResolveContextWindowAsync("manual-model");
@@ -217,7 +294,15 @@ public class OpenAiCompatibleGatewayServiceTests
             new AvailableModelInfo("cheap-model", "Cheap", ContextWindowTokens: 64000, PromptCostPerMillion: 0.10m)
         ]);
 
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), Options.Create(options), cache, new OpenAiDefaultModelSelector(), new OpenAiSessionUsageStore(TimeProvider.System), CreateSecretStore(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            WrapProvider(options),
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var ctx = await gateway.ResolveContextWindowAsync(null!);
         Assert.Equal(64000, ctx);
@@ -226,10 +311,18 @@ public class OpenAiCompatibleGatewayServiceTests
     [Fact]
     public async Task SessionUsageAndAffinityRelease_OnOpenAiCompatible_ReturnStoreUsageAndFalseForAffinity()
     {
-        var options = Options.Create(new LlmProviderOptions());
+        var options = WrapProvider(new LlmProviderOptions());
         var cache = new OpenAiModelAllowlistCache();
         var sessionStore = new OpenAiSessionUsageStore(TimeProvider.System);
-        var gateway = new OpenAiCompatibleGatewayService(new HttpClient(), options, cache, new OpenAiDefaultModelSelector(), sessionStore, CreateSecretStore(), NullLogger<OpenAiCompatibleGatewayService>.Instance);
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            sessionStore,
+            CreateSecretStore(),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.Null(await gateway.GetSessionUsageAsync("ncf-task1-stage-1"));
 
@@ -274,6 +367,175 @@ public class OpenAiCompatibleGatewayServiceTests
         Assert.NotNull(usage);
         Assert.Equal(0.002, usage!.Cost);
         Assert.Equal(100, usage.CachedInputTokens);
+    }
+
+    [Fact]
+    public async Task GetGatewayStatusAsync_LanUnauthenticatedEndpoint_ReturnsConnectedWhenReachable_AndOfflineWhenDown()
+    {
+        var options = WrapProvider(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "http://192.168.1.50:1234/v1",
+                AllowedModels = [new OpenAiAllowedModel { ModelId = "manual-local-model" }]
+            }
+        });
+
+        var reachableGateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            new OpenAiModelAllowlistCache(),
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(resolvedKey: null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+        var connectedStatus = await reachableGateway.GetGatewayStatusAsync();
+        Assert.True(connectedStatus.IsConnected);
+        Assert.Equal("http://192.168.1.50:1234/v1", connectedStatus.BaseUrl);
+
+        var downGateway = new OpenAiCompatibleGatewayService(
+            StubHttpHandler.Client(new StubHttpHandler(_ => throw new HttpRequestException("Connection refused"))),
+            options,
+            new OpenAiModelAllowlistCache(),
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(resolvedKey: null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+        var offlineStatus = await downGateway.GetGatewayStatusAsync();
+        Assert.False(offlineStatus.IsConnected);
+    }
+
+    [Fact]
+    public async Task GetGatewayStatusAsync_PublicCloudWithoutKey_ReturnsOfflineEvenWhenModelsEndpointReturns200()
+    {
+        var options = WrapProvider(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://openrouter.ai/api/v1"
+            }
+        });
+
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            new OpenAiModelAllowlistCache(),
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(resolvedKey: null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+        var status = await gateway.GetGatewayStatusAsync();
+        Assert.False(status.IsConnected);
+    }
+
+    [Fact]
+    public async Task GetGatewayStatusAndDetectProvider_WhenAirGappedModeBlocks_ReturnsOfflineAndNullCleanly()
+    {
+        var options = WrapProvider(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                Endpoint = "https://openrouter.ai/api/v1"
+            }
+        });
+
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient(),
+            options,
+            new OpenAiModelAllowlistCache(),
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore("sk-cloud"),
+            CreateSecurityOptions(airGappedMode: true),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+        var status = await gateway.GetGatewayStatusAsync();
+        var detected = await gateway.DetectProviderAsync();
+
+        Assert.False(status.IsConnected);
+        Assert.Null(detected);
+    }
+
+    [Fact]
+    public async Task GetGatewayStatusAsync_ReadsLiveEndpointUpdatesFromIOptionsMonitor()
+    {
+        var requestedUrls = new List<string>();
+        var client = StubHttpHandler.Client(new StubHttpHandler(req =>
+        {
+            requestedUrls.Add(req.RequestUri!.AbsoluteUri);
+            return StubHttpHandler.Json("""{"data":[{"id":"m1"}]}""");
+        }));
+
+        var monitor = new TestMutableOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://localhost:1234/v1" }
+        });
+
+        var gateway = new OpenAiCompatibleGatewayService(
+            client,
+            monitor,
+            new OpenAiModelAllowlistCache(),
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+        await gateway.GetGatewayStatusAsync();
+        monitor.CurrentValue = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://192.168.1.60:8000/v1" }
+        };
+        await gateway.GetGatewayStatusAsync();
+
+        Assert.Contains(requestedUrls, u => u.StartsWith("http://localhost:1234/v1/", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(requestedUrls, u => u.StartsWith("http://192.168.1.60:8000/v1/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetGatewayStatusAsync_WhenEndpointReturnsEmptyModelsAndCacheHadStaleModels_ClearsCacheAndReturnsOffline()
+    {
+        var options = WrapProvider(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://localhost:1234/v1" }
+        });
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([new AvailableModelInfo("stale-model", "Stale Model")]);
+
+        var gateway = new OpenAiCompatibleGatewayService(
+            CreateModelsClient("""{"data":[]}"""),
+            options,
+            cache,
+            new OpenAiDefaultModelSelector(),
+            new OpenAiSessionUsageStore(TimeProvider.System),
+            CreateSecretStore(null),
+            CreateSecurityOptions(),
+            NullLogger<OpenAiCompatibleGatewayService>.Instance);
+
+        var status = await gateway.GetGatewayStatusAsync();
+
+        Assert.False(status.IsConnected);
+        Assert.Equal(FleetLiveness.Offline, status.FleetTargets[0].Liveness);
+        Assert.Empty(cache.GetDiscoveredModels());
+    }
+
+    private sealed class TestMutableOptionsMonitor<T>(T initialValue) : IOptionsMonitor<T>
+    {
+        public T CurrentValue { get; set; } = initialValue;
+        public T Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<T, string?> listener) => null;
     }
 }
 

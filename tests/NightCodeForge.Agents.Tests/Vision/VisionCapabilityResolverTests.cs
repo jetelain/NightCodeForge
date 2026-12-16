@@ -19,7 +19,7 @@ public class VisionCapabilityResolverTests
         cache.SetVisionCapability("cached-vision", true);
         cache.SetVisionCapability("overridden-model", true);
 
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.Ollama,
             DefaultModelId = "cached-vision",
@@ -59,7 +59,7 @@ public class VisionCapabilityResolverTests
                 return true;
             });
 
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = "discovered-vl",

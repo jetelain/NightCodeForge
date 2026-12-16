@@ -338,12 +338,17 @@ try
             var llmOptions = builder.Configuration.GetSection(NightCodeForge.Agents.Inference.LlmProviderOptions.SectionName)
                 .Get<NightCodeForge.Agents.Inference.LlmProviderOptions>() ?? new NightCodeForge.Agents.Inference.LlmProviderOptions();
 
-            await LlmStartupWarmupCoordinator.WarmupCatalogAndResolveDefaultsAsync(
+            var warmedModels = await LlmStartupWarmupCoordinator.WarmupCatalogAndResolveDefaultsAsync(
                 scope.ServiceProvider,
                 llmOptions,
                 scope.ServiceProvider.GetRequiredService<ILogger<Program>>());
 
             await dbContext.EnsureDefaultGlobalAgentProfilesAsync(llmOptions);
+            var profileReconciler = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IAgentProfileProviderReconciliationService>();
+            await profileReconciler.ReconcileAsync(new NightCodeForge.Core.Interfaces.AgentProfileReconciliationRequest(
+                TargetOptions: llmOptions,
+                Mode: NightCodeForge.Core.Interfaces.AgentProfileReconciliationMode.Startup,
+                KnownAvailableModels: warmedModels));
             await dbContext.EnsureDefaultWorkflowsAsync();
 
             var gitPreflight = scope.ServiceProvider.GetRequiredService<NightCodeForge.Core.Interfaces.IGitWorkspaceManager>();

@@ -45,6 +45,8 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         _catalogService = new Mock<ILlmModelCatalogService>();
         _gatewayService = new Mock<ILlmGatewayService>();
         _gatewayService.SetupGet(g => g.ProviderType).Returns(LlmProviderType.OpenAiCompatible);
+        _gatewayService.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(true, LlmProviderType.OpenAiCompatible, "https://openrouter.ai/api/v1", "v1", []));
         _gatewayService.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(131072);
         _gatewayService.Setup(g => g.ResolveThinkingCapabilityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((ModelThinkingCapability?)null);
         _gatewayService.Setup(g => g.ResolveVisionCapabilityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
@@ -80,6 +82,7 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         Services.AddSingleton(_gatewayService.Object);
         Services.AddSingleton(_acpCatalogService.Object);
         Services.AddSingleton(Options.Create(_llmOptions));
+        Services.AddSingleton<IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(_llmOptions));
         Services.AddSingleton(_toastService);
     }
 
@@ -406,5 +409,25 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
 
         state.NormalizeCategory([new("qwen3:8b", "qwen3:8b")]);
         Assert.Equal(OpenAiModelGroupingHelper.AllCategoryKey, state.SelectedCategoryKey);
+    }
+
+    [Fact]
+    public void AgentProfilesTab_WhenGatewayOfflineWithManualAllowedModels_DisplaysEndpointUnreachable()
+    {
+        _llmOptions.OpenAiCompatible = new OpenAiCompatibleOptions
+        {
+            Endpoint = "http://192.168.1.50:1234/v1",
+            AllowedModels = [new OpenAiAllowedModel { ModelId = "manual-local-model", ContextWindowTokens = 65536 }]
+        };
+        _gatewayService
+            .Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(false, LlmProviderType.OpenAiCompatible, "http://192.168.1.50:1234/v1", "", []));
+        _catalogService
+            .Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new AvailableModelInfo("manual-local-model", "manual-local-model", 65536, ProviderType: LlmProviderType.OpenAiCompatible)]);
+
+        var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
+
+        Assert.Contains("Endpoint unreachable", cut.Markup);
     }
 }

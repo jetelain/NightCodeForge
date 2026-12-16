@@ -26,7 +26,7 @@ public class LlmModelCatalogServiceTests
     public async Task Ollama_EnrichesModelsFromApiShow()
     {
         var service = new OllamaModelCatalogService(
-            StubHttpHandler.Client(new StubHttpHandler(OllamaRoutes)), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
+            StubHttpHandler.Client(new StubHttpHandler(OllamaRoutes)), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
 
@@ -54,7 +54,7 @@ public class LlmModelCatalogServiceTests
             ? StubHttpHandler.Json("""{"capabilities":["completion"],"parameters":"num_ctx 4096"}""")
             : OllamaRoutes(req));
         var service = new OllamaModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
 
         var model = (await service.GetAvailableModelsAsync()).First();
 
@@ -78,7 +78,7 @@ public class LlmModelCatalogServiceTests
             ? StubHttpHandler.Json(qwenJson)
             : OllamaRoutes(req));
         var service = new OllamaModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
         var model = models.First();
@@ -100,7 +100,7 @@ public class LlmModelCatalogServiceTests
             ? StubHttpHandler.Json("""{"models":[{"name":"a:1","nativeContextWindow":131072,"recommendedContextWindow":65536},{"name":"b:2","nativeContextWindow":32768,"recommendedContextWindow":0}]}""")
             : OllamaRoutes(req));
         var service = new OllamaRouterModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
 
@@ -142,7 +142,7 @@ public class LlmModelCatalogServiceTests
         });
 
         var service = new OllamaRouterModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
 
@@ -164,7 +164,7 @@ public class LlmModelCatalogServiceTests
     {
         var service = new OllamaRouterModelCatalogService(
             StubHttpHandler.Client(new StubHttpHandler(_ => StubHttpHandler.Status(HttpStatusCode.InternalServerError))),
-            Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
+            new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
 
         Assert.Empty(await service.GetAvailableModelsAsync());
     }
@@ -174,7 +174,7 @@ public class LlmModelCatalogServiceTests
     {
         var service = new OllamaModelCatalogService(
             StubHttpHandler.Client(new StubHttpHandler(_ => StubHttpHandler.Status(HttpStatusCode.InternalServerError))),
-            Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
+            new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
 
         Assert.Empty(await service.GetAvailableModelsAsync());
     }
@@ -199,7 +199,7 @@ public class LlmModelCatalogServiceTests
         });
 
         var service = new OllamaModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
 
@@ -229,7 +229,7 @@ public class LlmModelCatalogServiceTests
         });
 
         var service = new OllamaRouterModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
 
@@ -248,7 +248,7 @@ public class LlmModelCatalogServiceTests
         });
 
         var service = new OllamaModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
         Assert.Empty(models);
@@ -265,7 +265,7 @@ public class LlmModelCatalogServiceTests
         });
 
         var service = new OllamaRouterModelCatalogService(
-            StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
+            StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), new OllamaDefaultModelSelector(), _cache, NullLogger<OllamaRouterModelCatalogService>.Instance);
 
         var models = await service.GetAvailableModelsAsync();
 

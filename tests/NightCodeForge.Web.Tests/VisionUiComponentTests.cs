@@ -87,7 +87,7 @@ public class VisionUiComponentTests : BunitContext
 
         var service = new VisionCapabilityUiService(
             workspaceRepo,
-            llmOptions,
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value),
             gatewayMock.Object,
             capMock.Object,
             NullLogger<VisionCapabilityUiService>.Instance);
@@ -261,12 +261,18 @@ public class VisionUiComponentTests : BunitContext
         gatewayMock.Setup(g => g.GetResidentModelsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
+        var reconciliationMock = new Mock<IAgentProfileProviderReconciliationService>();
+        reconciliationMock
+            .Setup(r => r.ReconcileAsync(It.IsAny<AgentProfileReconciliationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AgentProfileReconciliationResult(0, 0, []));
+
         Services.AddSingleton(catalogMock.Object);
         Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
         Services.AddSingleton<IOpenAiModelAllowlistCache>(new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache());
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(Mock.Of<ILlmConfigurationWriter>());
-        Services.AddSingleton(Options.Create(new LlmProviderOptions()));
+        Services.AddSingleton<IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions()));
+        Services.AddSingleton(reconciliationMock.Object);
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());
         Services.AddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
         Services.AddSingleton(Mock.Of<IHandoffHostRestartService>());
@@ -501,7 +507,7 @@ public class VisionUiComponentTests : BunitContext
 
         var service = new VisionCapabilityUiService(
             workspaceRepo,
-            Options.Create(new LlmProviderOptions()),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions()),
             gatewayMock.Object,
             capMock.Object,
             NullLogger<VisionCapabilityUiService>.Instance);

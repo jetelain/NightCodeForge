@@ -18,7 +18,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
 {
     public OllamaRouterGatewayService(
         HttpClient httpClient,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         ILlmContextWindowCache contextWindowCache,
         ILogger<OllamaRouterGatewayService> logger)
         : base(httpClient, options, contextWindowCache, logger)
@@ -57,7 +57,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
         try
         {
             using var response = await Http.PostAsJsonAsync(
-                OllamaApiPaths.RouterVramReclaim,
+                BuildRequestUri(OllamaApiPaths.RouterVramReclaim),
                 new RouterVramReclaimRequestDto { Target = string.IsNullOrWhiteSpace(targetName) ? null : targetName },
                 cancellationToken);
 
@@ -76,7 +76,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
         }
         catch (Exception ex) when (IsRecoverableProbeFailure(ex, cancellationToken))
         {
-            Logger.LogWarning(ex, "OllamaRouter VRAM reclaim request failed at {BaseAddress}.", Http.BaseAddress);
+            Logger.LogWarning(ex, "OllamaRouter VRAM reclaim request failed at {BaseAddress}.", BaseUrl);
             return false;
         }
     }
@@ -95,7 +95,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(StatusTimeout);
 
-            using var response = await Http.GetAsync(path, timeoutCts.Token);
+            using var response = await Http.GetAsync(BuildRequestUri(path), timeoutCts.Token);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 return null;
@@ -111,7 +111,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
         }
         catch (Exception ex) when (IsRecoverableProbeFailure(ex, cancellationToken))
         {
-            Logger.LogWarning(ex, "OllamaRouter session usage query failed for session '{SessionId}' at {BaseAddress}.", trimmedSessionId, Http.BaseAddress);
+            Logger.LogWarning(ex, "OllamaRouter session usage query failed for session '{SessionId}' at {BaseAddress}.", trimmedSessionId, BaseUrl);
             return null;
         }
     }
@@ -129,7 +129,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(StatusTimeout);
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, OllamaApiPaths.RouterSessionAffinityRelease);
+            using var request = new HttpRequestMessage(HttpMethod.Post, BuildRequestUri(OllamaApiPaths.RouterSessionAffinityRelease));
             request.Headers.TryAddWithoutValidation(OllamaRoutingHeaders.SessionId, trimmedSessionId);
 
             using var response = await Http.SendAsync(request, timeoutCts.Token);
@@ -144,7 +144,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
         }
         catch (Exception ex) when (IsRecoverableProbeFailure(ex, cancellationToken))
         {
-            Logger.LogWarning(ex, "OllamaRouter affinity release failed for session '{SessionId}' at {BaseAddress}.", trimmedSessionId, Http.BaseAddress);
+            Logger.LogWarning(ex, "OllamaRouter affinity release failed for session '{SessionId}' at {BaseAddress}.", trimmedSessionId, BaseUrl);
             return false;
         }
     }
@@ -156,7 +156,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(StatusTimeout);
 
-            using var response = await Http.GetAsync(OllamaApiPaths.RouterRecommendations, timeoutCts.Token);
+            using var response = await Http.GetAsync(BuildRequestUri(OllamaApiPaths.RouterRecommendations), timeoutCts.Token);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 return null;
@@ -172,7 +172,7 @@ public sealed class OllamaRouterGatewayService : OllamaGatewayServiceBase
         }
         catch (Exception ex) when (IsRecoverableProbeFailure(ex, cancellationToken))
         {
-            Logger.LogWarning(ex, "OllamaRouter recommendations query failed at {BaseAddress}.", Http.BaseAddress);
+            Logger.LogWarning(ex, "OllamaRouter recommendations query failed at {BaseAddress}.", BaseUrl);
             return null;
         }
     }

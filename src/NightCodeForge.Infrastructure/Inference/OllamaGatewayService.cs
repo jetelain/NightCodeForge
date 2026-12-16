@@ -17,7 +17,7 @@ public sealed class OllamaGatewayService : OllamaGatewayServiceBase
 
     public OllamaGatewayService(
         HttpClient httpClient,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         ILlmContextWindowCache contextWindowCache,
         ILogger<OllamaGatewayService> logger)
         : base(httpClient, options, contextWindowCache, logger)
@@ -48,7 +48,7 @@ public sealed class OllamaGatewayService : OllamaGatewayServiceBase
         var version = await TryGetOllamaVersionAsync(cancellationToken);
         if (version is null)
         {
-            Logger.LogWarning("Cannot reclaim VRAM: Ollama daemon is unreachable at {BaseAddress}.", Http.BaseAddress);
+            Logger.LogWarning("Cannot reclaim VRAM: Ollama daemon is unreachable at {BaseAddress}.", BaseUrl);
             return false;
         }
 
@@ -60,7 +60,7 @@ public sealed class OllamaGatewayService : OllamaGatewayServiceBase
             try
             {
                 using var response = await Http.PostAsJsonAsync(
-                    OllamaApiPaths.Generate,
+                    BuildRequestUri(OllamaApiPaths.Generate),
                     new { model = model.Name, keep_alive = UnloadKeepAlive },
                     cancellationToken);
 
@@ -72,7 +72,7 @@ public sealed class OllamaGatewayService : OllamaGatewayServiceBase
             }
             catch (HttpRequestException ex)
             {
-                Logger.LogWarning(ex, "Failed to unload '{Model}' from {BaseAddress}.", model.Name, Http.BaseAddress);
+                Logger.LogWarning(ex, "Failed to unload '{Model}' from {BaseAddress}.", model.Name, BaseUrl);
                 allUnloaded = false;
             }
         }

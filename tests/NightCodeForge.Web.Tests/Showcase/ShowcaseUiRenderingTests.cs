@@ -153,7 +153,7 @@ public class ShowcaseUiRenderingTests : BunitContext
         var overlayProvider = new ShowcaseOverlayProvider(true, _tempDir, null, overlay);
         var llmOptions = Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, MaxConcurrentInferenceTasks = 2 });
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
-        using var workerState = new WorkerStateService(telemetry, llmOptions);
+        using var workerState = new WorkerStateService(telemetry, new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value));
         var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,
@@ -324,7 +324,7 @@ public class ShowcaseUiRenderingTests : BunitContext
             new ShowcaseIdeationConversationCoordinator(attIdeationSp.GetRequiredService<IServiceScopeFactory>(), NullLogger<ShowcaseIdeationConversationCoordinator>.Instance),
             new VisionCapabilityUiService(
                 new EfCoreWorkspaceRepository(_dbFactory),
-                Options.Create(new LlmProviderOptions { DefaultModelId = "qwen3-coder:32b" }),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { DefaultModelId = "qwen3-coder:32b" }),
                 new ShowcaseLlmGatewayService(provider, Options.Create(new LlmProviderOptions()), TimeProvider.System, NullLogger<ShowcaseLlmGatewayService>.Instance),
                 new Moq.Mock<ILlmCapabilityResolver>().Object,
                 NullLogger<VisionCapabilityUiService>.Instance),

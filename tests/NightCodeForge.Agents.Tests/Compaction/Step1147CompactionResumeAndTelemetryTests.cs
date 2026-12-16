@@ -526,7 +526,7 @@ public class Step1147CompactionResumeAndTelemetryTests : IDisposable
             });
 
         using var factory = new StandaloneOllamaChatClientFactory(
-            Options.Create(providerOptions),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(providerOptions),
             NullLoggerFactory.Instance,
             mockTelemetry.Object,
             mockOps.Object,

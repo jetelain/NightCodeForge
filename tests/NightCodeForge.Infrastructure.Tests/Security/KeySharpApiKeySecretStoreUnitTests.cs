@@ -121,12 +121,12 @@ public class KeySharpApiKeySecretStoreUnitTests
         Assert.Equal("sk-openrouter-2", store.GetOpenAiApiKey("https://openrouter.ai/api/v1/"));
         Assert.Null(store.GetOpenAiApiKey("https://api.deepseek.com/v1"));
 
-        // Cached in memory: repeated lookups should NOT hit native backend repeatedly
-        Assert.Equal(1, backend.GetCalls); // Only deepseek hit backend (others populated cache on Set)
+        // Cached in memory: repeated lookups should NOT hit native backend repeatedly (miss checks canonical + legacy fallback)
+        Assert.Equal(2, backend.GetCalls); // Only deepseek hit backend (others populated cache on Set)
         _ = store.GetOpenAiApiKey("https://api.openai.com/v1");
         _ = store.HasOpenAiApiKey("https://api.openai.com/v1");
         _ = store.GetOpenAiApiKey("https://api.deepseek.com/v1");
-        Assert.Equal(1, backend.GetCalls);
+        Assert.Equal(2, backend.GetCalls);
 
         Assert.Equal(2, events.Count);
         Assert.Equal(new ApiKeySecretChangedEventArgs(ApiKeySecretKind.OpenAiCompatible, "https://api.openai.com/v1"), events[0]);
@@ -380,5 +380,50 @@ public class KeySharpApiKeySecretStoreUnitTests
                 Directory.Delete(tempRoot, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void OpenAiKeys_LegacyUnnormalizedRootKeys_ResolveViaCanonicalFallback_AndDeleteCleansBoth()
+    {
+        var backend = new FakeKeyringBackend();
+        backend.Entries[(
+            ApiKeySecretConstants.DefaultPackage,
+            ApiKeySecretConstants.OpenAiCompatibleService,
+            "https://openrouter.ai")] = "sk-legacy-openrouter";
+
+        var store = CreateStore(backend);
+
+        Assert.True(store.HasOpenAiApiKey("https://openrouter.ai/api/v1"));
+        Assert.Equal("sk-legacy-openrouter", store.GetOpenAiApiKey("https://openrouter.ai/api/v1/models"));
+
+        store.DeleteOpenAiApiKey("https://openrouter.ai/api/v1");
+        Assert.False(store.HasOpenAiApiKey("https://openrouter.ai/api/v1"));
+        Assert.False(backend.Entries.ContainsKey((
+            ApiKeySecretConstants.DefaultPackage,
+            ApiKeySecretConstants.OpenAiCompatibleService,
+            "https://openrouter.ai")));
+    }
+
+    [Fact]
+    public void OpenAiKeys_MutatingLegacyRootKey_InvalidatesCachedCanonicalEntry()
+    {
+        var backend = new FakeKeyringBackend();
+        var store = CreateStore(backend);
+
+        // Miss under canonical coordinate caches null
+        Assert.Null(store.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+
+        // Saving under legacy root must invalidate canonical cache
+        store.SetOpenAiApiKey("https://openrouter.ai", "sk-1");
+        Assert.Equal("sk-1", store.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+
+        // Rotating under legacy root must invalidate canonical cache
+        store.SetOpenAiApiKey("https://openrouter.ai", "sk-2");
+        Assert.Equal("sk-2", store.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+
+        // Deleting under legacy root must invalidate canonical cache and active secrets
+        store.DeleteOpenAiApiKey("https://openrouter.ai");
+        Assert.Null(store.GetOpenAiApiKey("https://openrouter.ai/api/v1"));
+        Assert.DoesNotContain("sk-2", store.GetKnownActiveSecrets());
     }
 }

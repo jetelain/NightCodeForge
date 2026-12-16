@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Web.Services;
 
@@ -16,7 +17,7 @@ public static class WorkerStateTestHelper
     {
         return new WorkerStateService(
             telemetryService,
-            llmOptions ?? Options.Create(new LlmProviderOptions()));
+            new StaticOptionsMonitor<LlmProviderOptions>(llmOptions?.Value ?? new LlmProviderOptions()));
     }
 
     public static WorkerStateService Create(
@@ -25,7 +26,7 @@ public static class WorkerStateTestHelper
     {
         return new WorkerStateService(
             telemetryService,
-            Options.Create(new LlmProviderOptions { MaxConcurrentInferenceTasks = maxConcurrentTasks }));
+            new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { MaxConcurrentInferenceTasks = maxConcurrentTasks }));
     }
 }
 

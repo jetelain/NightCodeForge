@@ -15,10 +15,10 @@ namespace NightCodeForge.Agents.Inference;
 public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 {
     private static readonly string[] EffortRank = ["minimal", "low", "medium", "high", "xhigh", "maximum"];
-    private readonly IOptions<LlmProviderOptions> _options;
+    private readonly IOptionsMonitor<LlmProviderOptions> _options;
     private readonly ILlmContextWindowCache _capabilityCache;
 
-    public OllamaCapabilityResolver(IOptions<LlmProviderOptions> options, ILlmContextWindowCache capabilityCache)
+    public OllamaCapabilityResolver(IOptionsMonitor<LlmProviderOptions> options, ILlmContextWindowCache capabilityCache)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _capabilityCache = capabilityCache ?? throw new ArgumentNullException(nameof(capabilityCache));
@@ -34,7 +34,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             {
                 var effortToResolve = !string.IsNullOrWhiteSpace(requestedEffort)
                     ? requestedEffort
-                    : _options.Value.ReasoningEffort;
+                    : _options.CurrentValue.ReasoningEffort;
                 return OllamaThinkingEffortMapper.ResolveReasoningEffort(effortToResolve, capability);
             }
 
@@ -49,7 +49,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             }
         }
 
-        var options = _options.Value;
+        var options = _options.CurrentValue;
         var profile = ModelCapabilityResolver.FindProfile(options, modelId);
         var requested = !string.IsNullOrWhiteSpace(requestedEffort)
             ? requestedEffort
@@ -124,7 +124,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
                 var actual = !string.IsNullOrWhiteSpace(requestedEffort)
                     ? requestedEffort
-                    : _options.Value.ReasoningEffort;
+                    : _options.CurrentValue.ReasoningEffort;
 
                 var resolved = OllamaThinkingEffortMapper.ResolveReasoningEffort(actual, capability);
                 return new AdditionalPropertiesDictionary
@@ -139,7 +139,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
         var actualEffort = !string.IsNullOrWhiteSpace(requestedEffort)
             ? requestedEffort
-            : _options.Value.ReasoningEffort;
+            : _options.CurrentValue.ReasoningEffort;
 
         if (string.IsNullOrWhiteSpace(actualEffort))
         {
@@ -159,7 +159,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
     {
         var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : (!string.IsNullOrWhiteSpace(profile?.ModelName) ? profile.ModelName.Trim() : _options.Value.DefaultModelId?.Trim());
+            : (!string.IsNullOrWhiteSpace(profile?.ModelName) ? profile.ModelName.Trim() : _options.CurrentValue.DefaultModelId?.Trim());
 
         var chatOptions = new ChatOptions
         {
@@ -213,16 +213,17 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
     public bool SupportsVision(string? modelId)
     {
+        var currentOptions = _options.CurrentValue;
         var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : _options.Value.DefaultModelId?.Trim();
+            : currentOptions.DefaultModelId?.Trim();
 
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             return false;
         }
 
-        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        var profile = ModelCapabilityResolver.FindProfile(currentOptions, effectiveModel);
         if (profile?.SupportsVision is { } overrideSupport)
         {
             return overrideSupport;
@@ -238,16 +239,17 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
     public bool SupportsReasoning(string? modelId)
     {
+        var currentOptions = _options.CurrentValue;
         var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : _options.Value.DefaultModelId?.Trim();
+            : currentOptions.DefaultModelId?.Trim();
 
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             return false;
         }
 
-        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        var profile = ModelCapabilityResolver.FindProfile(currentOptions, effectiveModel);
         if (profile?.SupportsReasoning is { } profileOverride)
         {
             return profileOverride;
@@ -263,16 +265,17 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
     public bool ShouldSuppressTemperature(string? modelId)
     {
+        var currentOptions = _options.CurrentValue;
         var effectiveModel = !string.IsNullOrWhiteSpace(modelId)
             ? modelId.Trim()
-            : _options.Value.DefaultModelId?.Trim();
+            : currentOptions.DefaultModelId?.Trim();
 
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             return false;
         }
 
-        var profile = ModelCapabilityResolver.FindProfile(_options.Value, effectiveModel);
+        var profile = ModelCapabilityResolver.FindProfile(currentOptions, effectiveModel);
         if (profile?.SupportsTemperature is { } supportsTemperature)
         {
             return !supportsTemperature;
@@ -283,7 +286,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
 
     private bool ShouldUseDynamicCapability(string modelId, ModelThinkingCapability capability)
     {
-        var staticProfile = ModelCapabilityResolver.FindProfile(_options.Value, modelId);
+        var staticProfile = ModelCapabilityResolver.FindProfile(_options.CurrentValue, modelId);
         bool hasStaticEfforts = staticProfile != null && staticProfile.SupportedEfforts.Count > 0;
         return !(capability.SupportsBooleanOnly && capability.StringLevels.Count == 0 && hasStaticEfforts);
     }

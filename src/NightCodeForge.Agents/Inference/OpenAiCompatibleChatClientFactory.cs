@@ -63,10 +63,14 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     private readonly IOpenAiSessionUsageStore _sessionUsageStore;
     private readonly IOpenAiAllowlistWarmupCoordinator _allowlistWarmupCoordinator;
     private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
+    private readonly object _optionsStateGate = new();
+    private string _lastObservedEndpoint;
+    private LlmProviderType _lastObservedProviderType;
     private IDisposable? _securityOptionsSubscription;
+    private IDisposable? _openAiOptionsSubscription;
 
     public OpenAiCompatibleChatClientFactory(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
         IOperationsTelemetryService telemetryService,
         IOperationsControlService operationsControlService,
@@ -85,14 +89,37 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         _sessionUsageStore = openAiDependencies.SessionUsageStore;
         _allowlistWarmupCoordinator = openAiDependencies.AllowlistWarmupCoordinator;
         _securityOptions = openAiDependencies.SecurityOptions;
+        var initialOptions = options.CurrentValue;
+        _lastObservedEndpoint = NormalizeEndpointOrRaw(initialOptions.EffectiveEndpoint);
+        _lastObservedProviderType = initialOptions.ProviderType;
         _secretStore.SecretChanged += OnSecretChanged;
         _securityOptionsSubscription = _securityOptions.OnChange(OnSecurityOptionsChanged);
+        _openAiOptionsSubscription = _options.OnChange(OnOpenAiOptionsChanged);
     }
 
     public override async Task EnsureModelCatalogWarmedAsync(CancellationToken cancellationToken = default)
     {
-        EnforceAirGappedPolicy(_options.Value);
+        EnforceAirGappedPolicy(_options.CurrentValue);
         await _allowlistWarmupCoordinator.EnsureWarmedAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void OnOpenAiOptionsChanged(LlmProviderOptions updatedOptions, string? name)
+    {
+        var nextEndpoint = NormalizeEndpointOrRaw(updatedOptions.EffectiveEndpoint);
+        var nextProviderType = updatedOptions.ProviderType;
+        bool shouldClearAllowlist;
+        lock (_optionsStateGate)
+        {
+            shouldClearAllowlist = !string.Equals(_lastObservedEndpoint, nextEndpoint, StringComparison.OrdinalIgnoreCase) ||
+                                   _lastObservedProviderType != nextProviderType;
+            _lastObservedEndpoint = nextEndpoint;
+            _lastObservedProviderType = nextProviderType;
+        }
+
+        if (shouldClearAllowlist)
+        {
+            _allowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
+        }
     }
 
     protected override IOpenAiCallCostCalculator? CallCostCalculator => _callCostCalculator;
@@ -140,6 +167,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         {
             _secretStore.SecretChanged -= OnSecretChanged;
             Interlocked.Exchange(ref _securityOptionsSubscription, null)?.Dispose();
+            Interlocked.Exchange(ref _openAiOptionsSubscription, null)?.Dispose();
         }
 
         base.Dispose(disposing);
@@ -211,7 +239,8 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         // 2. Resolve endpoint-scoped key from OS keyring (or OPENAI_API_KEY env fallback);
         //    ApiKeyCredential throws ArgumentException on null/empty strings, so unauthenticated
         //    local endpoints (LM Studio, local vLLM) fall back to KnownDefaultModels.LocalAuthBypassKey.
-        var resolvedKey = _secretStore.ResolveEffectiveOpenAiApiKey(options.EffectiveEndpoint);
+        var normalizedEndpoint = NormalizeEndpointOrRaw(options.EffectiveEndpoint);
+        var resolvedKey = _secretStore.ResolveEffectiveOpenAiApiKey(normalizedEndpoint);
         var apiKey = !string.IsNullOrWhiteSpace(resolvedKey)
             ? resolvedKey
             : KnownDefaultModels.LocalAuthBypassKey;
@@ -223,7 +252,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
 
         var clientOptions = new OpenAIClientOptions
         {
-            Endpoint = new Uri(options.EffectiveEndpoint.TrimEnd('/') + "/"),
+            Endpoint = new Uri(normalizedEndpoint.TrimEnd('/') + "/"),
             RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
             NetworkTimeout = effectiveRetryOptions.PerAttemptTimeout.HasValue ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(timeoutMinutes)
         };
@@ -252,5 +281,17 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
 
         var openAiClient = new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions);
         return openAiClient.GetChatClient(effectiveModel).AsIChatClient();
+    }
+
+    private static string NormalizeEndpointOrRaw(string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return string.Empty;
+        }
+
+        return ApiKeyEndpointNormalizer.TryNormalizeEndpoint(endpoint, out var normalized)
+            ? normalized
+            : endpoint.Trim().TrimEnd('/');
     }
 }

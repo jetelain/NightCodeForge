@@ -697,7 +697,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var gateway = new Mock<ILlmGatewayService>();
         gateway.Setup(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(131072);
-        var llmOptions = Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Agents.Inference.LlmProviderOptions());
+        var llmOptions = new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Agents.Inference.LlmProviderOptions>(new NightCodeForge.Agents.Inference.LlmProviderOptions());
         var capabilityResolver = new NightCodeForge.Agents.Inference.OllamaCapabilityResolver(
             llmOptions,
             EmptyLlmContextWindowCache.Instance);

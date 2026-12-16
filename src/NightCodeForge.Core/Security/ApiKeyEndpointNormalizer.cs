@@ -7,10 +7,16 @@ namespace NightCodeForge.Core.Security;
 /// </summary>
 public static class ApiKeyEndpointNormalizer
 {
+    private const string ChatCompletionsSuffix = "/chat/completions";
+    private const string ModelsSuffix = "/models";
+    private const string ApiV1Suffix = "/api/v1";
+    private const string V1Suffix = "/v1";
+
     /// <summary>
     /// Attempts to canonicalize an OpenAI-compatible endpoint URL.
     /// Trims whitespace, lowercases scheme and host, omits default ports (80/443),
-    /// strips trailing path slashes, and removes userinfo, query strings, and fragments.
+    /// strips trailing <c>/chat/completions</c> or <c>/models</c> resource suffixes and trailing path slashes,
+    /// and removes userinfo, query strings, and fragments.
     /// </summary>
     public static bool TryNormalizeEndpoint(string? endpoint, [NotNullWhen(true)] out string? normalizedEndpoint)
     {
@@ -40,10 +46,79 @@ public static class ApiKeyEndpointNormalizer
         var scheme = uri.Scheme.ToLowerInvariant();
         var host = uri.Host.ToLowerInvariant();
         var portPart = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
-        var path = uri.AbsolutePath.TrimEnd('/');
+        var path = StripTrailingResourceSegments(uri.AbsolutePath);
 
         normalizedEndpoint = $"{scheme}://{host}{portPart}{path}";
         return true;
+    }
+
+    /// <summary>
+    /// Derives legacy un-normalized parent endpoint keys (e.g. root URL without <c>/v1</c> or <c>/api/v1</c>)
+    /// for OS keyring fallback lookup when keys were stored prior to canonical base URL normalization.
+    /// </summary>
+    public static IReadOnlyList<string> GetLegacyFallbackEndpoints(string? normalizedEndpoint)
+    {
+        if (!TryNormalizeEndpoint(normalizedEndpoint, out var canonical) ||
+            !Uri.TryCreate(canonical, UriKind.Absolute, out var uri))
+        {
+            return Array.Empty<string>();
+        }
+
+        var authority = $"{uri.Scheme.ToLowerInvariant()}://{uri.Host.ToLowerInvariant()}{(uri.IsDefaultPort ? string.Empty : $":{uri.Port}")}";
+        var path = uri.AbsolutePath.TrimEnd('/');
+        if (string.IsNullOrEmpty(path))
+        {
+            return Array.Empty<string>();
+        }
+
+        var fallbacks = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { canonical };
+
+        void AddFallbackPath(string fallbackPath)
+        {
+            var candidate = string.IsNullOrEmpty(fallbackPath)
+                ? authority
+                : $"{authority}{fallbackPath}";
+            if (seen.Add(candidate))
+            {
+                fallbacks.Add(candidate);
+            }
+        }
+
+        if (path.EndsWith(ApiV1Suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            AddFallbackPath(path[..^ApiV1Suffix.Length]);
+            AddFallbackPath(path[..^V1Suffix.Length]);
+        }
+        else if (path.EndsWith(V1Suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            AddFallbackPath(path[..^V1Suffix.Length]);
+        }
+
+        return fallbacks;
+    }
+
+    private static string StripTrailingResourceSegments(string? absolutePath)
+    {
+        var path = (absolutePath ?? string.Empty).TrimEnd('/');
+        while (path.Length > 0)
+        {
+            if (path.EndsWith(ChatCompletionsSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^ChatCompletionsSuffix.Length].TrimEnd('/');
+                continue;
+            }
+
+            if (path.EndsWith(ModelsSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^ModelsSuffix.Length].TrimEnd('/');
+                continue;
+            }
+
+            break;
+        }
+
+        return path;
     }
 
     /// <summary>

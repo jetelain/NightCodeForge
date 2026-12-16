@@ -421,11 +421,12 @@ public sealed class CrashSafeOpenAiUsagePersistenceTests : IAsyncLifetime
     private OpenAiCompatibleGatewayService CreateOpenAiGateway(IOpenAiSessionUsageStore store) =>
         new(
             new HttpClient(),
-            Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible }),
             new OpenAiModelAllowlistCache(),
             new OpenAiDefaultModelSelector(),
             store,
             Mock.Of<IApiKeySecretStore>(),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
     private CrucibleConversationCoordinator CreateCrucibleCoordinator(ITaskRepository repo, ILlmGatewayService gateway) =>

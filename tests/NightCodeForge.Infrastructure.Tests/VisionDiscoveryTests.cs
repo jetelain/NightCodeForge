@@ -101,7 +101,7 @@ public class VisionDiscoveryTests
         var cache = new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions()));
         var gateway = new OllamaGatewayService(
             StubHttpHandler.Client(handler),
-            Options.Create(new LlmEndpointOptions()),
+            new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()),
             cache,
             NullLogger<OllamaGatewayService>.Instance);
 
@@ -167,11 +167,12 @@ public class VisionDiscoveryTests
 
         var gateway = new OpenAiCompatibleGatewayService(
             StubHttpHandler.Client(handler),
-            options,
+            optionsMonitor.Object,
             allowlistCache,
             new OpenAiDefaultModelSelector(),
             new OpenAiSessionUsageStore(TimeProvider.System),
             Mock.Of<IApiKeySecretStore>(),
+            securityMonitor.Object,
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.True(await gateway.ResolveVisionCapabilityAsync("discovered-vision"));
@@ -201,7 +202,7 @@ public class VisionDiscoveryTests
         var cache = new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions()));
         var routerGateway = new OllamaRouterGatewayService(
             StubHttpHandler.Client(handler),
-            Options.Create(new LlmEndpointOptions()),
+            new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()),
             cache,
             NullLogger<OllamaRouterGatewayService>.Instance);
 

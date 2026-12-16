@@ -404,7 +404,7 @@ public class StreamingIdleWatchdogIntegrationTests
         var (client, capturedRequests) = CreateTestPipeline(innerHandler, firstTokenTimeout, streamIdleTimeout);
 
         var resolver = new OllamaCapabilityResolver(
-            Options.Create(new LlmProviderOptions { DefaultModelId = "test-model" }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { DefaultModelId = "test-model" }),
             EmptyLlmContextWindowCache.Instance);
         var chatOptions = resolver.CreateChatOptions(new AgentProfile { ModelName = "test-model", ThinkingEffort = ThinkingEffort.Medium });
         Assert.Null(chatOptions.MaxOutputTokens);
@@ -615,7 +615,7 @@ public class StreamingIdleWatchdogIntegrationTests
     public async Task LlmChatClientFactoryBase_HonorsProviderStreamIdleTimeoutMinutes_WhenRetryOptionsUseDefault()
     {
         var timeProvider = new ManualControllableTimeProvider();
-        var providerOptions = Options.Create(new LlmProviderOptions
+        var providerOptions = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             Endpoint = "http://localhost:11434",
             DefaultModelId = "test-model",
@@ -889,7 +889,7 @@ public class StreamingIdleWatchdogIntegrationTests
 
         public StubChatClientFactory(
             IChatClient rawClient,
-            IOptions<LlmProviderOptions> options,
+            IOptionsMonitor<LlmProviderOptions> options,
             Microsoft.Extensions.Logging.ILoggerFactory loggerFactory,
             IOperationsTelemetryService telemetryService,
             IOperationsControlService operationsControlService,

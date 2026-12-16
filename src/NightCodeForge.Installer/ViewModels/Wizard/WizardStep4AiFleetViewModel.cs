@@ -870,6 +870,26 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
                 if (result.IsSuccess)
                 {
+                    if (!string.IsNullOrWhiteSpace(result.ResolvedBaseUrl) &&
+                        !string.Equals(OpenAiEndpointUrl?.Trim(), result.ResolvedBaseUrl, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _suppressOpenAiTracking = true;
+                        _synchronizingProvider = true;
+                        try
+                        {
+                            OpenAiEndpointUrl = result.ResolvedBaseUrl;
+                            SelectedOpenAiProvider = OpenAiProviderPresetCatalog.FindByEndpoint(result.ResolvedBaseUrl);
+                        }
+                        finally
+                        {
+                            _synchronizingProvider = false;
+                            _suppressOpenAiTracking = false;
+                        }
+
+                        RefreshOpenAiCredentialStatus();
+                        HasUnsavedOpenAiChanges = true;
+                    }
+
                     OpenAiDiscoveryStatusText = result.Message ?? $"Discovered {result.Models.Count} model(s).";
                     StatusMessage = OpenAiDiscoveryStatusText;
                     if (string.IsNullOrWhiteSpace(OpenAiDefaultModelId) && _allDiscoveredModels.Count > 0)

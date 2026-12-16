@@ -18,6 +18,7 @@ using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -57,7 +58,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
     public ITranscriptAnalysisService TranscriptAnalysisService { get; set; } = new TranscriptAnalysisService();
     public ILlmGatewayService GatewayService { get; set; } = CreateDefaultGatewayService();
     public ILlmCapabilityResolver? CapabilityResolver { get; set; }
-    public IOptions<LlmProviderOptions> LlmOptions { get; set; } = Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions());
+    public IOptionsMonitor<LlmProviderOptions> LlmOptions { get; set; } = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions());
     public IOperationsControlService OperationsControlService { get; set; } = CreateDefaultOperationsControlService();
     public IBackgroundTaskRunner BackgroundTaskRunner { get; set; } = new BackgroundTaskRunner(NullLogger<BackgroundTaskRunner>.Instance);
     public ILlmModelPreloadService PreloadService { get; set; } = CreateDefaultPreloadService();
@@ -268,7 +269,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
                 sp.GetRequiredService<ILlmGatewayService>(),
                 sp.GetRequiredService<ILlmCapabilityResolver>(),
                 sp.GetRequiredService<IGlobalOptimizationSettingsService>(),
-                sp.GetRequiredService<IOptions<LlmProviderOptions>>(),
+                sp.GetRequiredService<IOptionsMonitor<LlmProviderOptions>>(),
                 sp.GetRequiredService<ILogger<HarnessAgentFactory>>()));
         }
 

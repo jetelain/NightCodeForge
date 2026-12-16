@@ -159,6 +159,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
         probeCts.CancelAfter(effectiveTimeout);
 
         var anyValidEmptyDiscoveryResponse = false;
+        string? firstEmptyDiscoveryBaseUrl = null;
         var notFoundOrUnimplementedCount = 0;
         var probedCount = 0;
         string? lastError = null;
@@ -184,11 +185,13 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                                 IsSuccess: true,
                                 IsDiscoveryImplemented: true,
                                 DiscoveredCount: discovered.Count,
-                                VerifiedModels: finalModels);
+                                VerifiedModels: finalModels,
+                                ResolvedBaseUrl: DeriveCanonicalBaseUrlFromModelsUri(uri));
                         }
 
                         // Candidate returned 200 OK with a recognized catalog payload containing 0 models; continue probing other candidates
                         anyValidEmptyDiscoveryResponse = true;
+                        firstEmptyDiscoveryBaseUrl ??= DeriveCanonicalBaseUrlFromModelsUri(uri);
                         continue;
                     }
 
@@ -239,6 +242,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
         // Case 1: At least one candidate endpoint returned 200 OK with a recognized catalog payload, but 0 models were discovered across all candidates
         if (anyValidEmptyDiscoveryResponse)
         {
+            var resolvedEmptyBaseUrl = firstEmptyDiscoveryBaseUrl ?? sanitizedEndpoint;
             var manual = GetManualAllowedModels(request.AllowedModels, defaultTokens);
             if (manual.Count > 0)
             {
@@ -247,7 +251,8 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                     IsDiscoveryImplemented: true,
                     DiscoveredCount: 0,
                     VerifiedModels: manual,
-                    WarningMessage: "Remote endpoint returned 0 models. Configured manual models are active.");
+                    WarningMessage: "Remote endpoint returned 0 models. Configured manual models are active.",
+                    ResolvedBaseUrl: resolvedEmptyBaseUrl);
             }
 
             return new EndpointVerificationResult(
@@ -255,7 +260,8 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                 IsDiscoveryImplemented: true,
                 DiscoveredCount: 0,
                 VerifiedModels: [],
-                WarningMessage: "Remote endpoint implements model discovery (HTTP 200) but returned 0 available models.");
+                WarningMessage: "Remote endpoint implements model discovery (HTTP 200) but returned 0 available models.",
+                ResolvedBaseUrl: resolvedEmptyBaseUrl);
         }
 
         // Case 2: All probed candidates returned 404 Not Found or 501 Not Implemented
@@ -269,7 +275,8 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                     IsDiscoveryImplemented: false,
                     DiscoveredCount: 0,
                     VerifiedModels: manual,
-                    WarningMessage: "Remote endpoint does not implement /api/v1/models (HTTP 404/501). Manual model configuration is active.");
+                    WarningMessage: "Remote endpoint does not implement /api/v1/models (HTTP 404/501). Manual model configuration is active.",
+                    ResolvedBaseUrl: sanitizedEndpoint);
             }
 
             return new EndpointVerificationResult(
@@ -316,16 +323,21 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
             .ToList();
     }
 
+    private static string DeriveCanonicalBaseUrlFromModelsUri(Uri modelsUri) =>
+        ApiKeyEndpointNormalizer.TryNormalizeEndpoint(modelsUri.AbsoluteUri, out var resolved)
+            ? resolved
+            : modelsUri.AbsoluteUri.TrimEnd('/');
+
     private static (Uri? BaseUri, string? SecretScopeEndpoint) ResolveEndpointTarget(
         string? endpoint,
         Uri? fallbackBaseAddress)
     {
         if (!string.IsNullOrWhiteSpace(endpoint))
         {
-            var trimmed = endpoint.Trim();
-            if (TryCreateCleanHttpBaseUri(trimmed, out var cleanBaseUri))
+            if (ApiKeyEndpointNormalizer.TryNormalizeEndpoint(endpoint, out var canonicalInput) &&
+                TryCreateCleanHttpBaseUri(canonicalInput, out var cleanBaseUri))
             {
-                return (cleanBaseUri, trimmed);
+                return (cleanBaseUri, canonicalInput);
             }
 
             return (null, null);
@@ -335,9 +347,10 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
             fallbackBaseAddress.IsAbsoluteUri &&
             IsSupportedHttpScheme(fallbackBaseAddress) &&
             !string.IsNullOrWhiteSpace(fallbackBaseAddress.Host) &&
-            TryNormalizeHttpBaseUri(fallbackBaseAddress, out var cleanFallbackUri))
+            ApiKeyEndpointNormalizer.TryNormalizeEndpoint(fallbackBaseAddress.AbsoluteUri, out var canonicalFallback) &&
+            TryCreateCleanHttpBaseUri(canonicalFallback, out var cleanFallbackUri))
         {
-            return (cleanFallbackUri, fallbackBaseAddress.AbsoluteUri);
+            return (cleanFallbackUri, canonicalFallback);
         }
 
         return (null, null);

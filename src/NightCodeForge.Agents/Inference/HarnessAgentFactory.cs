@@ -65,7 +65,7 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
     private readonly ILlmGatewayService _gatewayService;
     private readonly ILlmCapabilityResolver _capabilityResolver;
     private readonly IGlobalOptimizationSettingsService _globalOptimizationSettings;
-    private readonly LlmProviderOptions _llmOptions;
+    private readonly IOptionsMonitor<LlmProviderOptions> _llmOptions;
     private readonly ILogger<HarnessAgentFactory> _logger;
 
     public HarnessAgentFactory(
@@ -73,15 +73,14 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         ILlmGatewayService gatewayService,
         ILlmCapabilityResolver capabilityResolver,
         IGlobalOptimizationSettingsService globalOptimizationSettings,
-        IOptions<LlmProviderOptions> llmOptions,
+        IOptionsMonitor<LlmProviderOptions> llmOptions,
         ILogger<HarnessAgentFactory> logger)
     {
         _chatClientFactory = chatClientFactory ?? throw new ArgumentNullException(nameof(chatClientFactory));
         _gatewayService = gatewayService ?? throw new ArgumentNullException(nameof(gatewayService));
         _capabilityResolver = capabilityResolver ?? throw new ArgumentNullException(nameof(capabilityResolver));
         _globalOptimizationSettings = globalOptimizationSettings ?? throw new ArgumentNullException(nameof(globalOptimizationSettings));
-        ArgumentNullException.ThrowIfNull(llmOptions);
-        _llmOptions = llmOptions.Value ?? throw new ArgumentNullException(nameof(llmOptions));
+        _llmOptions = llmOptions ?? throw new ArgumentNullException(nameof(llmOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -95,9 +94,10 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
     {
         ArgumentNullException.ThrowIfNull(profile);
 
+        var llmOptions = _llmOptions.CurrentValue;
         var effectiveModel = !string.IsNullOrWhiteSpace(profile.ModelName)
             ? profile.ModelName.Trim()
-            : _llmOptions.ModelId?.Trim();
+            : llmOptions.ModelId?.Trim();
 
         bool catalogWarmed = false;
         if (string.IsNullOrWhiteSpace(effectiveModel))
@@ -114,15 +114,15 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         }
 
         // Static overrides take strict precedence over gateway probing.
-        var staticProfile = ModelCapabilityResolver.FindProfile(_llmOptions, effectiveModel);
+        var staticProfile = ModelCapabilityResolver.FindProfile(llmOptions, effectiveModel);
         if (staticProfile?.SupportsVision is { } profileOverride)
         {
             return profileOverride;
         }
 
-        if (_llmOptions.ProviderType == LlmProviderType.OpenAiCompatible)
+        if (llmOptions.ProviderType == LlmProviderType.OpenAiCompatible)
         {
-            var allowedOverride = _llmOptions.OpenAiCompatible?.AllowedModels?
+            var allowedOverride = llmOptions.OpenAiCompatible?.AllowedModels?
                 .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase))?
                 .SupportsVision;
             if (allowedOverride.HasValue)
@@ -154,11 +154,12 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         ArgumentNullException.ThrowIfNull(request);
         var profile = request.Profile;
 
+        var llmOptions = _llmOptions.CurrentValue;
         await _chatClientFactory.EnsureModelCatalogWarmedAsync(cancellationToken).ConfigureAwait(false);
         var baseClient = _chatClientFactory.CreateClient(profile, request.SessionId);
         var effectiveModel = !string.IsNullOrWhiteSpace(profile.ModelName)
             ? profile.ModelName
-            : (baseClient.GetService<ChatClientMetadata>()?.DefaultModelId ?? _llmOptions.ModelId);
+            : (baseClient.GetService<ChatClientMetadata>()?.DefaultModelId ?? llmOptions.ModelId);
 
         // LenientToolDispatchChatClient sits immediately above baseClient so that the tracing client
         // and persisted chat history observe the healed, canonical FunctionCallContent items.
@@ -214,7 +215,7 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         var (explicitContext, resolutionSource) = await ResolveContextWindowAsync(profile, effectiveModel, cancellationToken);
 
         var compactionStrategy = ModelCapabilityResolver.BuildCompactionStrategy(
-            _llmOptions,
+            llmOptions,
             effectiveModel,
             _logger,
             explicitContextWindowTokens: explicitContext ?? profile.ContextWindowTokens,

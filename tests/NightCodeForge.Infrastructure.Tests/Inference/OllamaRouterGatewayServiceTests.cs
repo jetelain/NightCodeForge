@@ -38,7 +38,7 @@ public class OllamaRouterGatewayServiceTests
         """;
 
     private static OllamaRouterGatewayService CreateService(StubHttpHandler handler, ILlmContextWindowCache? cache = null) =>
-        new(StubHttpHandler.Client(handler), Options.Create(new LlmEndpointOptions()), cache ?? new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions())), NullLogger<OllamaRouterGatewayService>.Instance);
+        new(StubHttpHandler.Client(handler), new StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions()), cache ?? new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions())), NullLogger<OllamaRouterGatewayService>.Instance);
 
     private static HttpResponseMessage RouterRoutes(HttpRequestMessage req) => req.RequestUri!.AbsolutePath switch
     {
@@ -714,5 +714,39 @@ public class OllamaRouterGatewayServiceTests
         var emptyDefaultEndpointOpts = explicitEmptyConfig.GetSection(LlmProviderOptions.SectionName).Get<LlmEndpointOptions>();
         Assert.Equal(string.Empty, emptyDefaultProviderOpts!.DefaultModelId);
         Assert.Equal(string.Empty, emptyDefaultEndpointOpts!.DefaultModelId);
+    }
+
+    [Fact]
+    public async Task GetGatewayStatusAsync_UsesLiveIOptionsMonitorEndpointWithoutMutatingHttpClient()
+    {
+        var seenHosts = new List<string>();
+        var handler = new StubHttpHandler(req =>
+        {
+            seenHosts.Add($"{req.RequestUri!.Host}:{req.RequestUri.Port}");
+            return RouterRoutes(req);
+        });
+
+        var monitor = new TestMutableOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://router-one:11434" });
+        var service = new OllamaRouterGatewayService(
+            StubHttpHandler.Client(handler),
+            monitor,
+            new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions())),
+            NullLogger<OllamaRouterGatewayService>.Instance);
+
+        var first = await service.GetGatewayStatusAsync();
+        monitor.CurrentValue = new LlmEndpointOptions { Endpoint = "http://router-two:11435" };
+        var second = await service.GetGatewayStatusAsync();
+
+        Assert.Equal("http://router-one:11434", first.BaseUrl);
+        Assert.Equal("http://router-two:11435", second.BaseUrl);
+        Assert.Contains("router-one:11434", seenHosts);
+        Assert.Contains("router-two:11435", seenHosts);
+    }
+
+    private sealed class TestMutableOptionsMonitor<T>(T initialValue) : IOptionsMonitor<T>
+    {
+        public T CurrentValue { get; set; } = initialValue;
+        public T Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<T, string?> listener) => null;
     }
 }

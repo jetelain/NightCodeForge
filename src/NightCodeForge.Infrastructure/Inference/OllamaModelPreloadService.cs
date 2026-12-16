@@ -28,6 +28,7 @@ public class OllamaModelPreloadService : ILlmModelPreloadService
     private readonly IOperationsControlService _operationsControlService;
     private readonly IAgentActivityStreamer _streamer;
     private readonly IOperationsTelemetryService _telemetryService;
+    private readonly IOptionsMonitor<LlmEndpointOptions> _options;
     private readonly ILogger<OllamaModelPreloadService> _logger;
 
     public OllamaModelPreloadService(
@@ -35,13 +36,14 @@ public class OllamaModelPreloadService : ILlmModelPreloadService
         IOperationsControlService operationsControlService,
         IAgentActivityStreamer streamer,
         IOperationsTelemetryService telemetryService,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         ILogger<OllamaModelPreloadService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _operationsControlService = operationsControlService ?? throw new ArgumentNullException(nameof(operationsControlService));
         _streamer = streamer ?? throw new ArgumentNullException(nameof(streamer));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         LlmEndpointHttpClient.Configure(httpClient, options);
     }
@@ -80,7 +82,8 @@ public class OllamaModelPreloadService : ILlmModelPreloadService
         {
             _logger.LogInformation("Triggering JIT model preload for '{ModelName}' with keep_alive={KeepAlive}", modelName, keepAliveDisplay);
             var payload = new { model = modelName, keep_alive = keepAlivePayload };
-            using var request = new HttpRequestMessage(HttpMethod.Post, OllamaApiPaths.Generate)
+            var requestUri = LlmEndpointHttpClient.BuildRequestUri(_options, _httpClient, OllamaApiPaths.Generate);
+            using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
             {
                 Content = JsonContent.Create(payload)
             };

@@ -37,7 +37,7 @@ public sealed class OllamaRouterModelCatalogService : LlmModelCatalogServiceBase
 
     public OllamaRouterModelCatalogService(
         HttpClient httpClient,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         IDefaultModelSelector defaultModelSelector,
         ILlmContextWindowCache contextWindowCache,
         ILogger<OllamaRouterModelCatalogService> logger)
@@ -55,7 +55,7 @@ public sealed class OllamaRouterModelCatalogService : LlmModelCatalogServiceBase
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(ProbeTimeout);
 
-            var response = await HttpClient.GetFromJsonAsync<RouterModelsResponse>(OllamaApiPaths.RouterModels, timeoutCts.Token);
+            var response = await HttpClient.GetFromJsonAsync<RouterModelsResponse>(BuildEndpointRequestUri(OllamaApiPaths.RouterModels), timeoutCts.Token);
             if (response?.Models == null || response.Models.Count == 0)
             {
                 return Array.Empty<AvailableModelInfo>();
@@ -83,7 +83,7 @@ public sealed class OllamaRouterModelCatalogService : LlmModelCatalogServiceBase
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            Logger.LogWarning(ex, "Failed to read router models from {BaseAddress}", HttpClient.BaseAddress);
+            Logger.LogWarning(ex, "Failed to read router models from {BaseAddress}", CurrentEndpointDisplay);
             return Array.Empty<AvailableModelInfo>();
         }
     }
@@ -100,7 +100,7 @@ public sealed class OllamaRouterModelCatalogService : LlmModelCatalogServiceBase
             using var showCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             showCts.CancelAfter(ProbeTimeout);
 
-            using var response = await HttpClient.PostAsJsonAsync(OllamaApiPaths.Show, new { model = model.Name }, showCts.Token);
+            using var response = await HttpClient.PostAsJsonAsync(BuildEndpointRequestUri(OllamaApiPaths.Show), new { model = model.Name }, showCts.Token);
             if (response.IsSuccessStatusCode)
             {
                 using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(showCts.Token), cancellationToken: showCts.Token);

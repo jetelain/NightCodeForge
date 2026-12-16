@@ -140,7 +140,7 @@ public class OpenAiCompatibleChatClientFactoryTests
         IOpenAiAllowlistWarmupCoordinator? warmupCoordinator = null,
         IOptionsMonitor<SecurityOptions>? securityOptions = null) =>
         new(
-            Options.Create(options),
+            new StaticOptionsMonitor<LlmProviderOptions>(options),
             NullLoggerFactory.Instance,
             _telemetryMock.Object,
             _opsControlMock.Object,
@@ -603,7 +603,7 @@ public class OpenAiCompatibleChatClientFactoryTests
     [Fact]
     public async Task OpenAiAllowlistWarmupCoordinator_CoalescesConcurrentWarmups_AndRetriesAfterTransientFailure()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             DefaultModelId = "openai/gpt-4o",
@@ -814,7 +814,7 @@ public class OpenAiCompatibleChatClientFactoryTests
     [Fact]
     public async Task OpenAiAllowlistWarmupCoordinator_WhenCatalogThrowsAirGappedOperationException_RethrowsWithoutSwallowing()
     {
-        var options = Options.Create(new LlmProviderOptions
+        var options = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             ProviderType = LlmProviderType.OpenAiCompatible,
             OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
@@ -858,6 +858,178 @@ public class OpenAiCompatibleChatClientFactoryTests
 
         var client = factory.CreateClient("local-model");
         Assert.NotNull(client);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:1234/v1/chat/completions", "http://localhost:1234/v1")]
+    [InlineData("http://192.168.1.50:1234/models", "http://192.168.1.50:1234")]
+    [InlineData("https://proxy.corp/llm/v1/chat/completions", "https://proxy.corp/llm/v1")]
+    public void CreateClient_NormalizesOpenAiEndpointWithoutBlindlyAppendingV1(string configuredEndpoint, string expectedEndpointPrefix)
+    {
+        var secretStore = new FakeSecretStore();
+        secretStore.SetOpenAiApiKey(expectedEndpointPrefix, "sk-test");
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([new AvailableModelInfo("gpt-4o", "GPT-4o")]);
+
+        using var factory = CreateFactory(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = configuredEndpoint }
+            },
+            cache,
+            secretStore: secretStore);
+
+        _ = factory.CreateClient("gpt-4o");
+
+        Assert.Contains(expectedEndpointPrefix, secretStore.ResolveCalls);
+    }
+
+    [Fact]
+    public void OptionsMonitorOnChange_InvalidatesClientCacheAndClearsAllowlistCache_WhenEndpointOrProviderChanges()
+    {
+        var providerMonitor = new MutableProviderOptionsMonitor(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://localhost:1234/v1" }
+        });
+
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([new AvailableModelInfo("model-a", "Model A")]);
+        Assert.True(cache.IsModelAllowed("model-a"));
+
+        var secretStore = new FakeSecretStore();
+        secretStore.SetOpenAiApiKey("http://localhost:1234/v1", "sk-1");
+        secretStore.SetOpenAiApiKey("http://192.168.1.77:8000/v1", "sk-2");
+
+        using var factory = new OpenAiCompatibleChatClientFactory(
+            providerMonitor,
+            NullLoggerFactory.Instance,
+            _telemetryMock.Object,
+            _opsControlMock.Object,
+            TimeProvider.System,
+            _retryOptions,
+            _activityStreamer,
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new OpenAiChatClientDependencies(
+                cache,
+                new OpenAiDefaultModelSelector(),
+                secretStore,
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                Mock.Of<IOpenAiAllowlistWarmupCoordinator>(),
+                new MutableSecurityOptionsMonitor(new SecurityOptions())));
+
+        var firstClient = factory.CreateClient("model-a");
+        Assert.Same(firstClient, factory.CreateClient("model-a"));
+
+        // Switching endpoint triggers OnChange -> allowlist cache cleared + client cache invalidated
+        providerMonitor.TriggerChange(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://192.168.1.77:8000/v1" }
+        });
+
+        Assert.Empty(cache.GetDiscoveredModels());
+        Assert.False(cache.IsModelAllowed("model-a"));
+
+        // Repopulate allowlist for the new endpoint; new IChatClient instance must be built rather than reusing cached client
+        cache.SetDiscoveredModels([new AvailableModelInfo("model-a", "Model A")]);
+        var secondClient = factory.CreateClient("model-a");
+        Assert.NotSame(firstClient, secondClient);
+    }
+
+    [Fact]
+    public void Constructor_WhenOptionsMonitorInvokesOnChangeSynchronouslyDuringRegistration_DoesNotThrow_AndDisposesCleanly()
+    {
+        var providerMonitor = new MutableProviderOptionsMonitor(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://localhost:1234/v1" }
+            },
+            invokeOnSubscribe: true);
+
+        var cache = new OpenAiModelAllowlistCache();
+        cache.SetDiscoveredModels([new AvailableModelInfo("model-a", "Model A")]);
+
+        var secretStore = new FakeSecretStore();
+        secretStore.SetOpenAiApiKey("http://localhost:1234/v1", "sk-1");
+        secretStore.SetOpenAiApiKey("http://192.168.1.77:8000/v1", "sk-2");
+
+        var factory = new OpenAiCompatibleChatClientFactory(
+            providerMonitor,
+            NullLoggerFactory.Instance,
+            _telemetryMock.Object,
+            _opsControlMock.Object,
+            TimeProvider.System,
+            _retryOptions,
+            _activityStreamer,
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new OpenAiChatClientDependencies(
+                cache,
+                new OpenAiDefaultModelSelector(),
+                secretStore,
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiCallCostCalculator>(),
+                Mock.Of<NightCodeForge.Core.Inference.IOpenAiSessionUsageStore>(),
+                Mock.Of<IOpenAiAllowlistWarmupCoordinator>(),
+                new MutableSecurityOptionsMonitor(new SecurityOptions())));
+
+        Assert.True(cache.IsModelAllowed("model-a"));
+        var firstClient = factory.CreateClient("model-a");
+        Assert.Same(firstClient, factory.CreateClient("model-a"));
+
+        providerMonitor.TriggerChange(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://192.168.1.77:8000/v1" }
+        });
+
+        Assert.Empty(cache.GetDiscoveredModels());
+        cache.SetDiscoveredModels([new AvailableModelInfo("model-a", "Model A")]);
+        var secondClient = factory.CreateClient("model-a");
+        Assert.NotSame(firstClient, secondClient);
+
+        factory.Dispose();
+        Assert.False(providerMonitor.HasSubscribers);
+
+        // Post-dispose changes must not clear cache
+        providerMonitor.TriggerChange(new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://localhost:9999/v1" }
+        });
+        Assert.True(cache.IsModelAllowed("model-a"));
+    }
+
+    private sealed class MutableProviderOptionsMonitor(LlmProviderOptions initialValue, bool invokeOnSubscribe = false) : IOptionsMonitor<LlmProviderOptions>
+    {
+        private Action<LlmProviderOptions, string?>? _listener;
+        public LlmProviderOptions CurrentValue { get; set; } = initialValue;
+        public LlmProviderOptions Get(string? name) => CurrentValue;
+        public bool HasSubscribers => _listener != null;
+
+        public IDisposable? OnChange(Action<LlmProviderOptions, string?> listener)
+        {
+            _listener += listener;
+            if (invokeOnSubscribe)
+            {
+                listener(CurrentValue, Options.DefaultName);
+            }
+
+            return new Subscription(() => _listener -= listener);
+        }
+
+        public void TriggerChange(LlmProviderOptions next)
+        {
+            CurrentValue = next;
+            _listener?.Invoke(next, Options.DefaultName);
+        }
+
+        private sealed class Subscription(Action disposeAction) : IDisposable
+        {
+            public void Dispose() => disposeAction();
+        }
     }
 
     private static async IAsyncEnumerable<ChatResponseUpdate> ToAsyncEnumerable(params ChatResponseUpdate[] updates)

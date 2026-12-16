@@ -24,11 +24,11 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
     protected static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(3);
 
     private readonly ILlmContextWindowCache _contextWindowCache;
-    private readonly LlmEndpointOptions _options;
+    private readonly IOptionsMonitor<LlmEndpointOptions> _options;
 
     protected OllamaGatewayServiceBase(
         HttpClient httpClient,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         ILlmContextWindowCache contextWindowCache,
         ILogger logger)
     {
@@ -36,15 +36,18 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
         Http = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         Logger = logger;
         _contextWindowCache = contextWindowCache ?? throw new ArgumentNullException(nameof(contextWindowCache));
-        BaseUrl = LlmEndpointHttpClient.Configure(httpClient, options);
-        _options = options.Value;
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        LlmEndpointHttpClient.Configure(httpClient, options);
     }
 
     protected HttpClient Http { get; }
 
     protected ILogger Logger { get; }
 
-    protected string BaseUrl { get; }
+    protected string BaseUrl => LlmEndpointHttpClient.GetCurrentEndpoint(_options, Http);
+
+    protected Uri BuildRequestUri(string relativePath) =>
+        LlmEndpointHttpClient.BuildRequestUri(_options, Http, relativePath);
 
     public abstract LlmProviderType ProviderType { get; }
 
@@ -103,7 +106,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
     {
         if (string.IsNullOrWhiteSpace(modelName))
         {
-            return _options.ContextWindowTokens;
+            return _options.CurrentValue.ContextWindowTokens;
         }
 
         var normalizedModelName = modelName.Trim();
@@ -217,7 +220,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(timeout);
 
-            using var response = await Http.GetAsync(path, timeoutCts.Token);
+            using var response = await Http.GetAsync(BuildRequestUri(path), timeoutCts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 Logger.LogDebug("GET {Path} returned HTTP {Status}", path, (int)response.StatusCode);
@@ -228,7 +231,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
         }
         catch (Exception ex) when (IsRecoverableProbeFailure(ex, cancellationToken))
         {
-            Logger.LogDebug(ex, "GET {Path} failed at {BaseAddress}", path, Http.BaseAddress);
+            Logger.LogDebug(ex, "GET {Path} failed at {BaseAddress}", path, BaseUrl);
             return null;
         }
     }
@@ -246,7 +249,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
             using var showCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             showCts.CancelAfter(ProbeTimeout);
 
-            using var response = await Http.PostAsJsonAsync(OllamaApiPaths.Show, new { model = modelName }, showCts.Token);
+            using var response = await Http.PostAsJsonAsync(BuildRequestUri(OllamaApiPaths.Show), new { model = modelName }, showCts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 Logger.LogDebug("POST {Path} for {Model} returned HTTP {Status}", OllamaApiPaths.Show, modelName, (int)response.StatusCode);

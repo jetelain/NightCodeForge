@@ -114,12 +114,40 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
                 return cachedValue;
             }
 
-            if (TryReadFromBackendLocked(_openAiService, normalizedEndpoint, "OpenAI-compatible endpoint", out var value))
+            if (!TryReadFromBackendLocked(_openAiService, normalizedEndpoint, "OpenAI-compatible endpoint", out var value))
             {
-                _openAiCache[normalizedEndpoint] = value;
-                RebuildCachedKeyringSecretsLocked();
+                return null;
             }
 
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                foreach (var fallbackEndpoint in ApiKeyEndpointNormalizer.GetLegacyFallbackEndpoints(normalizedEndpoint))
+                {
+                    if (_openAiCache.TryGetValue(fallbackEndpoint, out var cachedFallback))
+                    {
+                        if (!string.IsNullOrWhiteSpace(cachedFallback))
+                        {
+                            value = cachedFallback;
+                            break;
+                        }
+                        continue;
+                    }
+
+                    if (!TryReadFromBackendLocked(_openAiService, fallbackEndpoint, "OpenAI-compatible endpoint", out var fallbackValue))
+                    {
+                        return null;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(fallbackValue))
+                    {
+                        value = fallbackValue;
+                        break;
+                    }
+                }
+            }
+
+            _openAiCache[normalizedEndpoint] = value;
+            RebuildCachedKeyringSecretsLocked();
             return value;
         }
     }
@@ -159,6 +187,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
 
             _isAvailable = true;
             _openAiCache[normalizedEndpoint] = trimmedKey;
+            InvalidateDependentOpenAiCacheEntriesLocked(normalizedEndpoint);
             RebuildCachedKeyringSecretsLocked();
         }
 
@@ -168,27 +197,70 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
     public void DeleteOpenAiApiKey(string endpoint)
     {
         var normalizedEndpoint = ApiKeyEndpointNormalizer.NormalizeEndpoint(endpoint);
+        var fallbackEndpoints = ApiKeyEndpointNormalizer.GetLegacyFallbackEndpoints(normalizedEndpoint);
 
         lock (_lock)
         {
             EnsureAvailableForMutationLocked("delete OpenAI-compatible API key");
-            var result = _backend.DeletePassword(_package, _openAiService, normalizedEndpoint);
-            if (result.ErrorType != ErrorType.NoError && result.ErrorType != ErrorType.NotFound)
+            DeleteOpenAiKeyCoordinateLocked(normalizedEndpoint);
+            foreach (var fallback in fallbackEndpoints)
             {
-                if (result.ErrorType == ErrorType.Unavailable)
-                {
-                    _isAvailable = false;
-                }
-
-                throw CreateAndLogKeyringException("delete", "in", "OpenAI-compatible API key", result.ErrorType, result.ErrorMessage, result.Exception);
+                DeleteOpenAiKeyCoordinateLocked(fallback);
             }
 
             _isAvailable = true;
+            InvalidateDependentOpenAiCacheEntriesLocked(normalizedEndpoint);
+            foreach (var fallback in fallbackEndpoints)
+            {
+                InvalidateDependentOpenAiCacheEntriesLocked(fallback);
+                _openAiCache[fallback] = null;
+            }
             _openAiCache[normalizedEndpoint] = null;
             RebuildCachedKeyringSecretsLocked();
         }
 
         RaiseSecretChanged(ApiKeySecretKind.OpenAiCompatible, normalizedEndpoint);
+    }
+
+    private void InvalidateDependentOpenAiCacheEntriesLocked(string mutatedEndpoint)
+    {
+        List<string>? keysToRemove = null;
+        foreach (var cachedEndpoint in _openAiCache.Keys)
+        {
+            if (string.Equals(cachedEndpoint, mutatedEndpoint, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (ApiKeyEndpointNormalizer.GetLegacyFallbackEndpoints(cachedEndpoint)
+                .Contains(mutatedEndpoint, StringComparer.OrdinalIgnoreCase))
+            {
+                keysToRemove ??= [];
+                keysToRemove.Add(cachedEndpoint);
+            }
+        }
+
+        if (keysToRemove != null)
+        {
+            foreach (var key in keysToRemove)
+            {
+                _openAiCache.Remove(key);
+            }
+        }
+    }
+
+    private void DeleteOpenAiKeyCoordinateLocked(string keyCoordinate)
+    {
+        var result = _backend.DeletePassword(_package, _openAiService, keyCoordinate);
+        if (result.ErrorType != ErrorType.NoError && result.ErrorType != ErrorType.NotFound)
+        {
+            if (result.ErrorType == ErrorType.Unavailable)
+            {
+                _isAvailable = false;
+            }
+
+            throw CreateAndLogKeyringException("delete", "in", "OpenAI-compatible API key", result.ErrorType, result.ErrorMessage, result.Exception);
+        }
     }
 
     public string? GetOllamaWebSearchApiKey()

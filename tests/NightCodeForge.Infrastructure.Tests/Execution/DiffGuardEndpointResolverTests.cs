@@ -548,4 +548,41 @@ public class DiffGuardEndpointResolverTests
         Assert.True(res.JudgeModelUnavailable);
         Assert.Null(res.LlmModel);
     }
+
+    [Theory]
+    [InlineData("https://proxy.corp/llm/v1/chat/completions", "https://proxy.corp/llm/v1")]
+    [InlineData("http://192.168.1.50:1234/v1/models", "http://192.168.1.50:1234/v1")]
+    [InlineData("http://192.168.1.50:8000", "http://192.168.1.50:8000")]
+    public async Task ResolveAsync_OpenAiCompatible_StripsOperationSuffixesWithoutBlindlyAppendingV1(
+        string configuredEndpoint,
+        string expectedEndpoint)
+    {
+        var taskRepoMock = new Mock<ITaskRepository>();
+        taskRepoMock
+            .Setup(r => r.GetConversationsAsync(12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new Conversation { Id = 1, StageId = StandardStageIds.Implementation, ModelName = "gpt-4o", AttemptIndex = 1 }]);
+
+        var secretStoreMock = new Mock<IApiKeySecretStore>();
+        secretStoreMock.Setup(s => s.ResolveEffectiveOpenAiApiKey(expectedEndpoint)).Returns("sk-test");
+
+        var resolver = CreateResolver(
+            new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = configuredEndpoint }
+            },
+            secretStoreMock: secretStoreMock,
+            taskRepoMock: taskRepoMock);
+
+        var res = await resolver.ResolveAsync(new DiffGuardEndpointResolutionRequest(
+            new SecurityGuardrailOptions { EnableLlmJudge = true, ExplicitJudgeModelId = "gpt-4o-mini" },
+            TaskId: 12,
+            UseWsl: false,
+            WslDistribution: null));
+
+        Assert.True(res.UseLlmJudge);
+        Assert.Equal("openai", res.LlmProvider);
+        Assert.Equal(expectedEndpoint, res.LlmEndpoint);
+        Assert.Equal("sk-test", res.ApiKey);
+    }
 }

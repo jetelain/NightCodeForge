@@ -110,6 +110,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
 
         var candidates = GetCandidateUris(baseUri).ToList();
         var anyValidEmptyModelsResponse = false;
+        string? firstEmptyModelsBaseUrl = null;
         var notFoundOrUnimplementedCount = 0;
         var probedCount = 0;
         string? lastError = null;
@@ -137,15 +138,22 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
 
                     if (models.Count > 0)
                     {
+                        var resolvedBaseUrl = InstallerEndpointNormalizer.TryNormalizeEndpoint(uri.AbsoluteUri, out var resolved)
+                            ? resolved
+                            : normalizedEndpoint;
                         return new OpenAiModelDiscoveryResult(
                             IsSuccess: true,
                             IsDiscoveryImplemented: true,
                             Models: models,
-                            Message: $"Connected to {normalizedEndpoint}: discovered {models.Count} model(s).",
-                            ErrorMessage: null);
+                            Message: $"Connected to {resolvedBaseUrl}: discovered {models.Count} model(s).",
+                            ErrorMessage: null,
+                            ResolvedBaseUrl: resolvedBaseUrl);
                     }
 
                     anyValidEmptyModelsResponse = true;
+                    firstEmptyModelsBaseUrl ??= InstallerEndpointNormalizer.TryNormalizeEndpoint(uri.AbsoluteUri, out var emptyResolved)
+                        ? emptyResolved
+                        : normalizedEndpoint;
                     continue;
                 }
 
@@ -198,7 +206,8 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
                 IsDiscoveryImplemented: true,
                 Models: [],
                 Message: "Endpoint reachable (HTTP 200), but 0 models were returned. Enter the model ID manually.",
-                ErrorMessage: null);
+                ErrorMessage: null,
+                ResolvedBaseUrl: firstEmptyModelsBaseUrl ?? normalizedEndpoint);
         }
 
         if (probedCount > 0 && notFoundOrUnimplementedCount == probedCount)
@@ -208,7 +217,8 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
                 IsDiscoveryImplemented: false,
                 Models: [],
                 Message: "Endpoint reachable, but /models discovery is not implemented (HTTP 404/501). Enter the model ID manually.",
-                ErrorMessage: null);
+                ErrorMessage: null,
+                ResolvedBaseUrl: normalizedEndpoint);
         }
 
         return new OpenAiModelDiscoveryResult(

@@ -60,7 +60,7 @@ public class PreloadRoutingOverrideTests
             opsMock.Object,
             new Mock<IAgentActivityStreamer>().Object,
             new Mock<IOperationsTelemetryService>().Object,
-            Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" }),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" }),
             new FixedOverrideProvider(overridePolicy),
             NullLogger<OllamaRouterModelPreloadService>.Instance);
 

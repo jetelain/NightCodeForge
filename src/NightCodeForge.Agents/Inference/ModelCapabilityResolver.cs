@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Compaction;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Agents.Inference;
@@ -142,7 +143,7 @@ public static class ModelCapabilityResolver
         string? modelId,
         string? requestedEffort = null)
     {
-        var resolver = new OllamaCapabilityResolver(Options.Create(options ?? new LlmProviderOptions()), EmptyLlmContextWindowCache.Instance);
+        var resolver = new OllamaCapabilityResolver(new StaticOptionsMonitor<LlmProviderOptions>(options ?? new LlmProviderOptions()), EmptyLlmContextWindowCache.Instance);
         return resolver.ResolveReasoningEffort(modelId, requestedEffort);
     }
 
@@ -155,7 +156,7 @@ public static class ModelCapabilityResolver
         string? modelId,
         string? requestedEffort = null)
     {
-        var resolver = new OllamaCapabilityResolver(Options.Create(options ?? new LlmProviderOptions()), EmptyLlmContextWindowCache.Instance);
+        var resolver = new OllamaCapabilityResolver(new StaticOptionsMonitor<LlmProviderOptions>(options ?? new LlmProviderOptions()), EmptyLlmContextWindowCache.Instance);
         return resolver.BuildReasoningProperties(modelId, requestedEffort);
     }
 }

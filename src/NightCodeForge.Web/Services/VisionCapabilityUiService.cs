@@ -45,20 +45,20 @@ public interface IVisionCapabilityUiService
 public sealed class VisionCapabilityUiService : IVisionCapabilityUiService
 {
     private readonly IWorkspaceRepository _workspaceRepository;
-    private readonly LlmProviderOptions _llmOptions;
+    private readonly IOptionsMonitor<LlmProviderOptions> _llmOptions;
     private readonly ILlmGatewayService _gatewayService;
     private readonly ILlmCapabilityResolver _capabilityResolver;
     private readonly ILogger<VisionCapabilityUiService> _logger;
 
     public VisionCapabilityUiService(
         IWorkspaceRepository workspaceRepository,
-        IOptions<LlmProviderOptions> llmOptions,
+        IOptionsMonitor<LlmProviderOptions> llmOptions,
         ILlmGatewayService gatewayService,
         ILlmCapabilityResolver capabilityResolver,
         ILogger<VisionCapabilityUiService> logger)
     {
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
-        _llmOptions = (llmOptions ?? throw new ArgumentNullException(nameof(llmOptions))).Value;
+        _llmOptions = llmOptions ?? throw new ArgumentNullException(nameof(llmOptions));
         _gatewayService = gatewayService ?? throw new ArgumentNullException(nameof(gatewayService));
         _capabilityResolver = capabilityResolver ?? throw new ArgumentNullException(nameof(capabilityResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -69,9 +69,10 @@ public sealed class VisionCapabilityUiService : IVisionCapabilityUiService
         bool isAcpHarness = false,
         CancellationToken cancellationToken = default)
     {
+        var llmOptions = _llmOptions.CurrentValue;
         var trimmedModel = !string.IsNullOrWhiteSpace(modelName)
             ? modelName.Trim()
-            : _llmOptions.ModelId?.Trim();
+            : llmOptions.ModelId?.Trim();
 
         if (isAcpHarness)
         {
@@ -184,15 +185,16 @@ public sealed class VisionCapabilityUiService : IVisionCapabilityUiService
 
     private bool? ResolveStaticVisionOverride(string modelName)
     {
-        var staticProfile = ModelCapabilityResolver.FindProfile(_llmOptions, modelName);
+        var llmOptions = _llmOptions.CurrentValue;
+        var staticProfile = ModelCapabilityResolver.FindProfile(llmOptions, modelName);
         if (staticProfile?.SupportsVision is { } profileOverride)
         {
             return profileOverride;
         }
 
-        if (_llmOptions.ProviderType == LlmProviderType.OpenAiCompatible)
+        if (llmOptions.ProviderType == LlmProviderType.OpenAiCompatible)
         {
-            var allowedOverride = _llmOptions.OpenAiCompatible?.AllowedModels?
+            var allowedOverride = llmOptions.OpenAiCompatible?.AllowedModels?
                 .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), modelName, StringComparison.OrdinalIgnoreCase))?
                 .SupportsVision;
             if (allowedOverride.HasValue)

@@ -46,7 +46,7 @@ public class OllamaModelPreloadServicePauseTests
             return new HttpResponseMessage(HttpStatusCode.OK);
         }));
 
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -77,7 +77,7 @@ public class OllamaModelPreloadServicePauseTests
             return new HttpResponseMessage(HttpStatusCode.OK);
         }));
 
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -117,7 +117,7 @@ public class OllamaModelPreloadServicePauseTests
             return new HttpResponseMessage(HttpStatusCode.OK);
         }));
 
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -175,7 +175,7 @@ public class OllamaModelPreloadServicePauseTests
         var telemetryMock = new Mock<IOperationsTelemetryService>();
 
         var httpClient = new HttpClient(new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -208,7 +208,7 @@ public class OllamaModelPreloadServicePauseTests
         {
             Content = new StringContent(ollamaErrorBody, Encoding.UTF8, "application/json")
         }));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -247,7 +247,7 @@ public class OllamaModelPreloadServicePauseTests
         {
             Content = new StringContent(longRawBody, Encoding.UTF8, "text/plain")
         }));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -481,7 +481,7 @@ public class OllamaModelPreloadServicePauseTests
         cts.Cancel();
 
         var httpClient = new HttpClient(new FakeHttpMessageHandler(_ => throw new OperationCanceledException(cts.Token)));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -506,7 +506,7 @@ public class OllamaModelPreloadServicePauseTests
         var telemetryMock = new Mock<IOperationsTelemetryService>();
 
         var httpClient = new HttpClient(new FakeHttpMessageHandler(_ => throw new TaskCanceledException("HttpClient.Timeout elapsed")));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -534,7 +534,7 @@ public class OllamaModelPreloadServicePauseTests
         var telemetryMock = new Mock<IOperationsTelemetryService>();
 
         var httpClient = new HttpClient(new FakeHttpMessageHandler(_ => throw new TimeoutException("The request timed out after 600 seconds (1 attempt(s) exhausted).")));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         var service = new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,
@@ -563,7 +563,7 @@ public class OllamaModelPreloadServicePauseTests
         telemetryMock ??= new Mock<IOperationsTelemetryService>();
 
         var httpClient = new HttpClient(new FakeHttpMessageHandler(handler));
-        var options = Options.Create(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions { Endpoint = "http://localhost:11434" });
         return new OllamaModelPreloadService(
             httpClient,
             opsMock.Object,

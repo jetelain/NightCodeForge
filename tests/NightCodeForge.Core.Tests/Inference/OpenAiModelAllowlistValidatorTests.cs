@@ -203,5 +203,35 @@ public class OpenAiModelAllowlistValidatorTests
         Assert.Throws<ModelNotAllowedException>(() =>
             OpenAiModelAllowlistValidator.ValidateModelAllowed(options, mockCache.Object, "not-cached"));
     }
+
+    [Fact]
+    public void IsModelAllowed_RespectsManualAllowedModelsAndAdditionalDiscoveredModels()
+    {
+        var manualOptions = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions
+            {
+                AllowedModels = [new OpenAiAllowedModel { ModelId = "manual-only" }]
+            }
+        };
+        var cacheMock = new Mock<IOpenAiModelAllowlistCache>();
+        cacheMock.Setup(c => c.IsModelAllowed("discovered-model")).Returns(true);
+
+        Assert.True(OpenAiModelAllowlistValidator.IsModelAllowed(
+            manualOptions, cacheMock.Object, "MANUAL-ONLY", [new AvailableModelInfo("discovered-model", "Discovered")]));
+        Assert.False(OpenAiModelAllowlistValidator.IsModelAllowed(
+            manualOptions, cacheMock.Object, "discovered-model", [new AvailableModelInfo("extra-discovered", "Extra")]));
+
+        var discoveryOptions = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions()
+        };
+        Assert.True(OpenAiModelAllowlistValidator.IsModelAllowed(
+            discoveryOptions, cacheMock.Object, "extra-discovered", [new AvailableModelInfo("extra-discovered", "Extra")]));
+        Assert.False(OpenAiModelAllowlistValidator.IsModelAllowed(
+            discoveryOptions, cacheMock.Object, "missing-model", [new AvailableModelInfo("extra-discovered", "Extra")]));
+    }
 }
 

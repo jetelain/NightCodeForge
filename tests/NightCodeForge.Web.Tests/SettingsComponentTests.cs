@@ -126,7 +126,9 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddMemoryCache();
         Services.AddSingleton<ILlmContextWindowCache, NightCodeForge.Infrastructure.Inference.LlmContextWindowCache>();
         Services.AddSingleton<ILlmConfigurationWriter>(_configWriter);
+        Services.AddSingleton<IAgentProfileProviderReconciliationService, NightCodeForge.Infrastructure.Services.AgentProfileProviderReconciliationService>();
         Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(_llmOptions));
+        Services.AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(_llmOptions));
         Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Security.SecurityOptions()));
         var securityMonitorMock = new Mock<Microsoft.Extensions.Options.IOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>>();
         securityMonitorMock.SetupGet(m => m.CurrentValue).Returns(new NightCodeForge.Core.Security.SecurityOptions());
@@ -1819,6 +1821,160 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.True(banner.ClassList.Contains("alert"));
         Assert.True(banner.ClassList.Contains("alert-warning"));
         Assert.False(banner.ClassList.Contains("forge-alert-amber"));
+    }
+
+    [Fact]
+    public void OllamaRouterGatewayCard_ProviderSwitch_ClearsIncompatibleDraftModels_AndTestUpdatesCanonicalBaseUrl()
+    {
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _llmOptions.Endpoint = "http://localhost:11434";
+        _llmOptions.DefaultModelId = "qwen3.8:27b";
+        _llmOptions.CoderModelId = "qwen3-coder:30b";
+        _llmOptions.ArchitectModelId = "deepseek-r1:32b";
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        // Switch provider from OllamaRouter -> OpenAiCompatible
+        cut.FindAll("input[name=providerOption]")[2].Change(new ChangeEventArgs { Value = "OpenAiCompatible" });
+
+        // Incompatible Ollama draft models are cleared before saving
+        cut.Find("#openai-endpoint-input").Change("http://localhost:1234/models");
+        _openAiProbeService.VerificationResult = new EndpointVerificationResult(
+            true,
+            true,
+            1,
+            [new AvailableModelInfo("local-model", "Local Model", 32768, ProviderType: LlmProviderType.OpenAiCompatible)],
+            ResolvedBaseUrl: "http://localhost:1234/v1");
+
+        cut.Find("#btn-test-connection").Click();
+        Assert.Equal("http://localhost:1234/v1", cut.Find("#openai-endpoint-input").GetAttribute("value"));
+
+        cut.Find("#btn-save-settings").Click();
+        Assert.Null(_configWriter.LastSavedOptions.DefaultModelId);
+        Assert.Null(_configWriter.LastSavedOptions.CoderModelId);
+        Assert.Null(_configWriter.LastSavedOptions.ArchitectModelId);
+        Assert.Equal("http://localhost:1234/v1", _configWriter.LastSavedOptions.OpenAiCompatible.Endpoint);
+    }
+
+    [Fact]
+    public async Task OllamaRouterGatewayCard_SaveAndSyncRecommendedModels_ReconcileGlobalAgentProfilesAndShowConfirmationToast()
+    {
+        await using (var seedDb = new AppDbContext(_dbOptions))
+        {
+            var existing = await seedDb.AgentProfiles.Where(p => p.WorkspaceId == null).ToListAsync();
+            seedDb.AgentProfiles.RemoveRange(existing);
+            await seedDb.SaveChangesAsync();
+
+            await seedDb.EnsureDefaultGlobalAgentProfilesAsync(new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OllamaRouter,
+                DefaultModelId = "qwen3.8:27b",
+                CoderModelId = "qwen3-coder:30b",
+                ArchitectModelId = "deepseek-r1:32b"
+            });
+        }
+
+        _llmOptions.ProviderType = LlmProviderType.OllamaRouter;
+        _llmOptions.Endpoint = "http://localhost:11434";
+        _llmOptions.DefaultModelId = "qwen3.8:27b";
+        _llmOptions.CoderModelId = "qwen3-coder:30b";
+        _llmOptions.ArchitectModelId = "deepseek-r1:32b";
+        _gatewayService.ProviderType = LlmProviderType.OllamaRouter;
+        _gatewayService.Recommendations = new RouterRecommendationsDto(
+            GeneratedAt: DateTimeOffset.UtcNow,
+            Roles: new Dictionary<string, RouterRoleRecommendationDto>
+            {
+                [OllamaRouterRoleNames.AgenticChat] = new(OllamaRouterRoleNames.AgenticChat, "qwen3.8:35b", 131072, "Chat", []),
+                [OllamaRouterRoleNames.SeniorDeveloper] = new(OllamaRouterRoleNames.SeniorDeveloper, "qwen3-coder:48b", 131072, "Coder", []),
+                [OllamaRouterRoleNames.SoftwareArchitect] = new(OllamaRouterRoleNames.SoftwareArchitect, "deepseek-r1:70b", 131072, "Architect", [])
+            });
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        cut.Find("#btn-sync-recommended-models").Click();
+
+        await using (var verifyDb = new AppDbContext(_dbOptions))
+        {
+            var dev = await verifyDb.AgentProfiles.SingleAsync(p => p.WorkspaceId == null && p.Id == StandardStageIds.Implementation);
+            var triage = await verifyDb.AgentProfiles.SingleAsync(p => p.WorkspaceId == null && p.Id == StandardStageIds.Triage);
+            Assert.Equal("qwen3-coder:48b", dev.ModelName);
+            Assert.Equal("deepseek-r1:70b", triage.ModelName);
+        }
+
+        Assert.Contains(_toastService.Toasts, t => t.Message.Contains("agent profile", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task OllamaRouterGatewayCard_OpenAiEndpointSwitchAndSave_ClearsOldCache_PopulatesNewCache_AndReconcilesProfiles()
+    {
+        await using (var seedDb = new AppDbContext(_dbOptions))
+        {
+            var existing = await seedDb.AgentProfiles.Where(p => p.WorkspaceId == null).ToListAsync();
+            seedDb.AgentProfiles.RemoveRange(existing);
+            await seedDb.SaveChangesAsync();
+
+            await seedDb.EnsureDefaultGlobalAgentProfilesAsync(new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                DefaultModelId = "old/gpt-4o"
+            });
+        }
+
+        _llmOptions.ProviderType = LlmProviderType.OpenAiCompatible;
+        _llmOptions.OpenAiCompatible.Endpoint = "https://openrouter.ai/api/v1";
+        _llmOptions.DefaultModelId = "old/gpt-4o";
+        _llmOptions.CoderModelId = null;
+        _llmOptions.ArchitectModelId = null;
+        _gatewayService.ProviderType = LlmProviderType.OpenAiCompatible;
+
+        _allowlistCache.SetDiscoveredModels([
+            new AvailableModelInfo("old/gpt-4o", "Old GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible)
+        ]);
+
+        _openAiProbeService.Handler = (req, _) =>
+        {
+            if (req.Endpoint?.Contains("192.168.1.50", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return Task.FromResult(new EndpointVerificationResult(
+                    IsSuccess: true,
+                    IsDiscoveryImplemented: true,
+                    DiscoveredCount: 1,
+                    VerifiedModels:
+                    [
+                        new AvailableModelInfo("local/qwen3-coder", "Local Qwen3 Coder", 65536, ProviderType: LlmProviderType.OpenAiCompatible)
+                    ],
+                    ResolvedBaseUrl: "http://192.168.1.50:1234/v1"));
+            }
+
+            return Task.FromResult(new EndpointVerificationResult(
+                IsSuccess: true,
+                IsDiscoveryImplemented: true,
+                DiscoveredCount: 1,
+                VerifiedModels:
+                [
+                    new AvailableModelInfo("old/gpt-4o", "Old GPT-4o", 128000, ProviderType: LlmProviderType.OpenAiCompatible)
+                ],
+                ResolvedBaseUrl: "https://openrouter.ai/api/v1"));
+        };
+
+        var cut = Render<OllamaRouterGatewayCard>();
+
+        // Switch OpenAI endpoint, probe, update default model, and save
+        cut.Find("#openai-endpoint-input").Input("http://192.168.1.50:1234/v1");
+        cut.Find("#btn-test-connection").Click();
+        cut.Find("#select-default-model").Change("local/qwen3-coder");
+        cut.Find("#btn-save-settings").Click();
+
+        // Stale old-endpoint model cleared from allowlist cache; new endpoint model populated
+        Assert.False(_allowlistCache.IsModelAllowed("old/gpt-4o"));
+        Assert.True(_allowlistCache.IsModelAllowed("local/qwen3-coder"));
+
+        await using var verifyDb = new AppDbContext(_dbOptions);
+        var dev = await verifyDb.AgentProfiles.SingleAsync(p => p.WorkspaceId == null && p.Id == StandardStageIds.Implementation);
+        var triage = await verifyDb.AgentProfiles.SingleAsync(p => p.WorkspaceId == null && p.Id == StandardStageIds.Triage);
+        Assert.Equal("local/qwen3-coder", dev.ModelName);
+        Assert.Equal("local/qwen3-coder", triage.ModelName);
     }
 
     #endregion

@@ -251,7 +251,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
             GatewayService = mockGateway.Object,
-            LlmOptions = Options.Create(new LlmProviderOptions { ContextWindowTokens = 65536 }),
+            LlmOptions = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ContextWindowTokens = 65536 }),
             HarnessAgentLogger = logger,
             TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "docs", "transcripts"), SecretRedactor.CreatePatternOnly())
         }.Build();
@@ -298,7 +298,7 @@ public class CrucibleAndIdeationCharacterizationTests : IDisposable
             BaseChatClient = client,
             PathResolver = TestPathResolver.Create(),
             GatewayService = mockGateway.Object,
-            LlmOptions = Options.Create(new LlmProviderOptions { ContextWindowTokens = 65536 }),
+            LlmOptions = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ContextWindowTokens = 65536 }),
             HarnessAgentLogger = logger,
             TranscriptService = new SessionTranscriptService(Path.Combine(_tempDir, "ideation-transcripts"), SecretRedactor.CreatePatternOnly())
         };

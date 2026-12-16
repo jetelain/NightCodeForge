@@ -80,7 +80,7 @@ public class OllamaApiClientTests
     [Fact]
     public void OllamaRouterChatClientFactory_CachesClients_AndResolvesProfileModel()
     {
-        var options = Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             Endpoint = "http://localhost:11434",
             ModelId = "default-coder:7b"
@@ -118,7 +118,7 @@ public class OllamaApiClientTests
     [Fact]
     public void OllamaRouterChatClientFactory_CreateClient_WithRoutingTarget_CachesAndResolves()
     {
-        var options = Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions
+        var options = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions
         {
             Endpoint = "http://localhost:11434",
             ModelId = "default-coder:7b"

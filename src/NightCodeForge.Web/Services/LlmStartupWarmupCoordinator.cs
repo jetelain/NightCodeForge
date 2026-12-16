@@ -15,10 +15,10 @@ public static class LlmStartupWarmupCoordinator
 
     /// <summary>
     /// Warms <see cref="IOpenAiModelAllowlistCache"/> on startup whenever <see cref="LlmProviderType.OpenAiCompatible"/>
-    /// is active (even if <see cref="LlmProviderOptions.DefaultModelId"/> is already configured) and resolves
-    /// <see cref="LlmProviderOptions.DefaultModelId"/> from the catalog when unset.
+    /// is active (even if <see cref="LlmProviderOptions.DefaultModelId"/> is already configured), resolves
+    /// <see cref="LlmProviderOptions.DefaultModelId"/> from the catalog when unset, and returns any discovered models.
     /// </summary>
-    public static async Task WarmupCatalogAndResolveDefaultsAsync(
+    public static async Task<IReadOnlyList<AvailableModelInfo>> WarmupCatalogAndResolveDefaultsAsync(
         IServiceProvider serviceProvider,
         LlmProviderOptions llmOptions,
         ILogger logger,
@@ -28,6 +28,7 @@ public static class LlmStartupWarmupCoordinator
         ArgumentNullException.ThrowIfNull(llmOptions);
         ArgumentNullException.ThrowIfNull(logger);
 
+        IReadOnlyList<AvailableModelInfo> discoveredModels = Array.Empty<AvailableModelInfo>();
         var isOpenAi = llmOptions.ProviderType == LlmProviderType.OpenAiCompatible;
         var needsDefaultModel = string.IsNullOrWhiteSpace(llmOptions.DefaultModelId);
 
@@ -41,24 +42,37 @@ public static class LlmStartupWarmupCoordinator
 
                 try
                 {
-                    if (needsDefaultModel)
+                    var models = await catalogService.GetAvailableModelsAsync(timeoutCts.Token).ConfigureAwait(false);
+                    if (models is { Count: > 0 })
                     {
-                        var detectedModel = await catalogService.GetDefaultModelAsync(timeoutCts.Token).ConfigureAwait(false);
-                        if (detectedModel != null && !string.IsNullOrWhiteSpace(detectedModel.ModelId))
-                        {
-                            llmOptions.DefaultModelId = detectedModel.ModelId;
-                        }
-                    }
-                    else
-                    {
-                        var models = await catalogService.GetAvailableModelsAsync(timeoutCts.Token).ConfigureAwait(false);
-                        if (isOpenAi && models is { Count: > 0 })
+                        discoveredModels = models;
+                        if (isOpenAi)
                         {
                             var allowlistCache = serviceProvider.GetService<IOpenAiModelAllowlistCache>();
                             if (allowlistCache != null && allowlistCache.GetDiscoveredModels().Count == 0)
                             {
                                 allowlistCache.SetDiscoveredModels(models);
                             }
+                        }
+
+                        if (needsDefaultModel)
+                        {
+                            var selector = serviceProvider.GetService<IDefaultModelSelector>();
+                            var detectedModel = selector != null
+                                ? selector.SelectDefaultModel(models, llmOptions.DefaultModelId)
+                                : await catalogService.GetDefaultModelAsync(timeoutCts.Token).ConfigureAwait(false);
+                            if (detectedModel != null && !string.IsNullOrWhiteSpace(detectedModel.ModelId))
+                            {
+                                llmOptions.DefaultModelId = detectedModel.ModelId;
+                            }
+                        }
+                    }
+                    else if (needsDefaultModel)
+                    {
+                        var detectedModel = await catalogService.GetDefaultModelAsync(timeoutCts.Token).ConfigureAwait(false);
+                        if (detectedModel != null && !string.IsNullOrWhiteSpace(detectedModel.ModelId))
+                        {
+                            llmOptions.DefaultModelId = detectedModel.ModelId;
                         }
                     }
                 }
@@ -83,5 +97,7 @@ public static class LlmStartupWarmupCoordinator
                 llmOptions.DefaultModelId = fallback.ModelId.Trim();
             }
         }
+
+        return discoveredModels;
     }
 }

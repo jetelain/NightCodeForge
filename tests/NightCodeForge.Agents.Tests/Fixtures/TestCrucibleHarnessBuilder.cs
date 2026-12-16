@@ -17,6 +17,7 @@ using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
@@ -54,7 +55,7 @@ public class TestCrucibleHarnessBuilder
     public IBacklogPlanningContext BacklogContext { get; set; } = TestBacklogContext.CreateDefault();
     public ILlmGatewayService GatewayService { get; set; } = CreateDefaultGatewayService();
     public ILlmCapabilityResolver? CapabilityResolver { get; set; }
-    public IOptions<LlmProviderOptions> LlmOptions { get; set; } = Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions());
+    public IOptionsMonitor<LlmProviderOptions> LlmOptions { get; set; } = new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions());
     public IOptions<NightCodeForge.Core.Resilience.LlmRetryPolicyOptions> RetryOptions { get; set; } = Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Resilience.LlmRetryPolicyOptions
     {
         MaxRetries = 3,

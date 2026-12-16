@@ -364,7 +364,8 @@ public sealed record OpenAiModelDiscoveryResult(
     bool IsDiscoveryImplemented,
     IReadOnlyList<OpenAiDiscoveredModel> Models,
     string? Message,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    string? ResolvedBaseUrl = null);
 
 public sealed record OpenAiProviderSaveRequest(
     string? InstallDirectory,

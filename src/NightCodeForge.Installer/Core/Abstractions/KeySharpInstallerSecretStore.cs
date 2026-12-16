@@ -125,6 +125,11 @@ internal sealed class KeySharpInstallerKeyringBackend : IInstallerKeyringBackend
 /// </summary>
 internal static class InstallerEndpointNormalizer
 {
+    private const string ChatCompletionsSuffix = "/chat/completions";
+    private const string ModelsSuffix = "/models";
+    private const string ApiV1Suffix = "/api/v1";
+    private const string V1Suffix = "/v1";
+
     public static bool TryNormalizeEndpoint(string? endpoint, [NotNullWhen(true)] out string? normalizedEndpoint)
     {
         normalizedEndpoint = null;
@@ -153,10 +158,75 @@ internal static class InstallerEndpointNormalizer
         var scheme = uri.Scheme.ToLowerInvariant();
         var host = uri.Host.ToLowerInvariant();
         var portPart = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
-        var path = uri.AbsolutePath.TrimEnd('/');
+        var path = StripTrailingResourceSegments(uri.AbsolutePath);
 
         normalizedEndpoint = $"{scheme}://{host}{portPart}{path}";
         return true;
+    }
+
+    public static IReadOnlyList<string> GetLegacyFallbackEndpoints(string? normalizedEndpoint)
+    {
+        if (!TryNormalizeEndpoint(normalizedEndpoint, out var canonical) ||
+            !Uri.TryCreate(canonical, UriKind.Absolute, out var uri))
+        {
+            return Array.Empty<string>();
+        }
+
+        var authority = $"{uri.Scheme.ToLowerInvariant()}://{uri.Host.ToLowerInvariant()}{(uri.IsDefaultPort ? string.Empty : $":{uri.Port}")}";
+        var path = uri.AbsolutePath.TrimEnd('/');
+        if (string.IsNullOrEmpty(path))
+        {
+            return Array.Empty<string>();
+        }
+
+        var fallbacks = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { canonical };
+
+        void AddFallbackPath(string fallbackPath)
+        {
+            var candidate = string.IsNullOrEmpty(fallbackPath)
+                ? authority
+                : $"{authority}{fallbackPath}";
+            if (seen.Add(candidate))
+            {
+                fallbacks.Add(candidate);
+            }
+        }
+
+        if (path.EndsWith(ApiV1Suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            AddFallbackPath(path[..^ApiV1Suffix.Length]);
+            AddFallbackPath(path[..^V1Suffix.Length]);
+        }
+        else if (path.EndsWith(V1Suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            AddFallbackPath(path[..^V1Suffix.Length]);
+        }
+
+        return fallbacks;
+    }
+
+    private static string StripTrailingResourceSegments(string? absolutePath)
+    {
+        var path = (absolutePath ?? string.Empty).TrimEnd('/');
+        while (path.Length > 0)
+        {
+            if (path.EndsWith(ChatCompletionsSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^ChatCompletionsSuffix.Length].TrimEnd('/');
+                continue;
+            }
+
+            if (path.EndsWith(ModelsSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path[..^ModelsSuffix.Length].TrimEnd('/');
+                continue;
+            }
+
+            break;
+        }
+
+        return path;
     }
 
     public static string NormalizeEndpoint(string? endpoint)
@@ -225,26 +295,64 @@ public sealed class KeySharpInstallerSecretStore : IInstallerSecretStore
                 return null;
             }
 
-            var result = _backend.GetPassword(
-                InstallerConstants.KeyringPackageName,
-                InstallerConstants.KeyringOpenAiCompatibleServiceName,
-                normalizedEndpoint);
-
-            switch (result.ErrorType)
+            if (!TryReadOpenAiCoordinateLocked(normalizedEndpoint, out var value))
             {
-                case InstallerKeyringErrorType.NoError:
-                    var normalizedValue = string.IsNullOrWhiteSpace(result.Value) ? null : result.Value.Trim();
-                    _openAiCache[normalizedEndpoint] = normalizedValue;
-                    return normalizedValue;
-                case InstallerKeyringErrorType.NotFound:
-                    _openAiCache[normalizedEndpoint] = null;
-                    return null;
-                case InstallerKeyringErrorType.Unavailable:
-                    _isAvailable = false;
-                    return null;
-                default:
-                    throw CreateKeyringException("read", "from", result.ErrorType, result.ErrorMessage, result.Exception);
+                return null;
             }
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                foreach (var fallbackEndpoint in InstallerEndpointNormalizer.GetLegacyFallbackEndpoints(normalizedEndpoint))
+                {
+                    if (_openAiCache.TryGetValue(fallbackEndpoint, out var cachedFallback))
+                    {
+                        if (!string.IsNullOrWhiteSpace(cachedFallback))
+                        {
+                            value = cachedFallback;
+                            break;
+                        }
+                        continue;
+                    }
+
+                    if (!TryReadOpenAiCoordinateLocked(fallbackEndpoint, out var fallbackValue))
+                    {
+                        return null;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(fallbackValue))
+                    {
+                        value = fallbackValue;
+                        break;
+                    }
+                }
+            }
+
+            _openAiCache[normalizedEndpoint] = value;
+            return value;
+        }
+    }
+
+    private bool TryReadOpenAiCoordinateLocked(string keyCoordinate, out string? value)
+    {
+        var result = _backend.GetPassword(
+            InstallerConstants.KeyringPackageName,
+            InstallerConstants.KeyringOpenAiCompatibleServiceName,
+            keyCoordinate);
+
+        switch (result.ErrorType)
+        {
+            case InstallerKeyringErrorType.NoError:
+                value = string.IsNullOrWhiteSpace(result.Value) ? null : result.Value.Trim();
+                return true;
+            case InstallerKeyringErrorType.NotFound:
+                value = null;
+                return true;
+            case InstallerKeyringErrorType.Unavailable:
+                _isAvailable = false;
+                value = null;
+                return false;
+            default:
+                throw CreateKeyringException("read", "from", result.ErrorType, result.ErrorMessage, result.Exception);
         }
     }
 
@@ -292,33 +400,77 @@ public sealed class KeySharpInstallerSecretStore : IInstallerSecretStore
 
             _isAvailable = true;
             _openAiCache[normalizedEndpoint] = trimmedKey;
+            InvalidateDependentOpenAiCacheEntriesLocked(normalizedEndpoint);
         }
     }
 
     public void DeleteOpenAiApiKey(string endpoint)
     {
         var normalizedEndpoint = InstallerEndpointNormalizer.NormalizeEndpoint(endpoint);
+        var fallbackEndpoints = InstallerEndpointNormalizer.GetLegacyFallbackEndpoints(normalizedEndpoint);
 
         lock (_lock)
         {
             EnsureAvailableForMutationLocked("delete OpenAI-compatible API key");
-            var result = _backend.DeletePassword(
-                InstallerConstants.KeyringPackageName,
-                InstallerConstants.KeyringOpenAiCompatibleServiceName,
-                normalizedEndpoint);
-
-            if (result.ErrorType is not (InstallerKeyringErrorType.NoError or InstallerKeyringErrorType.NotFound))
+            DeleteOpenAiCoordinateLocked(normalizedEndpoint);
+            foreach (var fallback in fallbackEndpoints)
             {
-                if (result.ErrorType == InstallerKeyringErrorType.Unavailable)
-                {
-                    _isAvailable = false;
-                }
-
-                throw CreateKeyringException("delete", "in", result.ErrorType, result.ErrorMessage, result.Exception);
+                DeleteOpenAiCoordinateLocked(fallback);
             }
 
             _isAvailable = true;
+            InvalidateDependentOpenAiCacheEntriesLocked(normalizedEndpoint);
+            foreach (var fallback in fallbackEndpoints)
+            {
+                InvalidateDependentOpenAiCacheEntriesLocked(fallback);
+                _openAiCache[fallback] = null;
+            }
             _openAiCache[normalizedEndpoint] = null;
+        }
+    }
+
+    private void InvalidateDependentOpenAiCacheEntriesLocked(string mutatedEndpoint)
+    {
+        List<string>? keysToRemove = null;
+        foreach (var cachedEndpoint in _openAiCache.Keys)
+        {
+            if (string.Equals(cachedEndpoint, mutatedEndpoint, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (InstallerEndpointNormalizer.GetLegacyFallbackEndpoints(cachedEndpoint)
+                .Contains(mutatedEndpoint, StringComparer.OrdinalIgnoreCase))
+            {
+                keysToRemove ??= [];
+                keysToRemove.Add(cachedEndpoint);
+            }
+        }
+
+        if (keysToRemove != null)
+        {
+            foreach (var key in keysToRemove)
+            {
+                _openAiCache.Remove(key);
+            }
+        }
+    }
+
+    private void DeleteOpenAiCoordinateLocked(string keyCoordinate)
+    {
+        var result = _backend.DeletePassword(
+            InstallerConstants.KeyringPackageName,
+            InstallerConstants.KeyringOpenAiCompatibleServiceName,
+            keyCoordinate);
+
+        if (result.ErrorType is not (InstallerKeyringErrorType.NoError or InstallerKeyringErrorType.NotFound))
+        {
+            if (result.ErrorType == InstallerKeyringErrorType.Unavailable)
+            {
+                _isAvailable = false;
+            }
+
+            throw CreateKeyringException("delete", "in", result.ErrorType, result.ErrorMessage, result.Exception);
         }
     }
 

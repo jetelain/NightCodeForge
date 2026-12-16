@@ -3,7 +3,7 @@
 > **Bug Fix & LLM Provider Reliability Step (Provider Switching Reconciliation, Canonical Endpoint Persistence, Hot-Reload Alignment & LAN OpenAI-Compatible Readiness)**  
 > *Parent Plan:* [Bug Fixes & Resiliency Roadmap](README.md)  
 > *Target Release:* `v0.1.0` (Must Fix)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Planned  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`src/NightCodeForge.Installer`](../../src/NightCodeForge.Installer), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Infrastructure.Tests`](../../tests/NightCodeForge.Infrastructure.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -63,9 +63,9 @@ Switching providers or updating gateway endpoints/models in NightCodeForge curre
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Core.Tests`, `NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Web.Tests`):**
-   - [ ] Verify switching `OllamaRouter` ↔ `OpenAiCompatible` (via Gateway, Installer/config, or startup) or running **Sync Recommended Models** reconciles global and workspace Crucible `AgentProfiles` (including difficulty overrides, skipping `acp` profiles) so inference does not fail with stale-provider `ModelNotAllowedException`.
-   - [ ] Verify `OpenAiEndpointProbeService` (and Installer discovery) strips accidental `/models`/`/chat/completions` suffixes, returns the normalized canonical base URL (e.g. `http://localhost:1234/v1`, `https://openrouter.ai/api/v1`), preserves OS keyring lookup continuity across normalization, and routes `OpenAiCompatibleChatClientFactory` / `DiffGuardEndpointResolver` / Gateway / Step 4 cleanly.
-   - [ ] Verify `IOptionsMonitor<LlmProviderOptions>` and `IOptionsMonitor<LlmEndpointOptions>` updates invalidate caches and take effect coherently across factories, catalogs, allowlist validation, capability resolution, Web UI services, and DiffGuard, and `LlmConfigurationWriter` preserves explicit `null` clears without resurrection.
-   - [ ] Verify unauthenticated private/LAN OpenAI-compatible endpoints report Online when reachable without an API key while public cloud endpoints (e.g., OpenRouter without a key) still report API Key Missing / Offline, and `OpenAiCompatibleGatewayService.GetGatewayStatusAsync` / `DetectProviderAsync` / `GatewayReadinessUiService` / `AgentProfilesTab` reflect true bounded probe reachability (including `AirGappedMode`).
+   - [x] Verify switching `OllamaRouter` ↔ `OpenAiCompatible` (via Gateway, Installer/config, or startup) or running **Sync Recommended Models** reconciles global and workspace Crucible `AgentProfiles` (including difficulty overrides, skipping `acp` profiles) so inference does not fail with stale-provider `ModelNotAllowedException`.
+   - [x] Verify `OpenAiEndpointProbeService` (and Installer discovery) strips accidental `/models`/`/chat/completions` suffixes, returns the normalized canonical base URL (e.g. `http://localhost:1234/v1`, `https://openrouter.ai/api/v1`), preserves OS keyring lookup continuity across normalization, and routes `OpenAiCompatibleChatClientFactory` / `DiffGuardEndpointResolver` / Gateway / Step 4 cleanly.
+   - [x] Verify `IOptionsMonitor<LlmProviderOptions>` and `IOptionsMonitor<LlmEndpointOptions>` updates invalidate caches and take effect coherently across factories, catalogs, allowlist validation, capability resolution, Web UI services, and DiffGuard, and `LlmConfigurationWriter` preserves explicit `null` clears without resurrection.
+   - [x] Verify unauthenticated private/LAN OpenAI-compatible endpoints report Online when reachable without an API key while public cloud endpoints (e.g., OpenRouter without a key) still report API Key Missing / Offline, and `OpenAiCompatibleGatewayService.GetGatewayStatusAsync` / `DetectProviderAsync` / `GatewayReadinessUiService` / `AgentProfilesTab` reflect true bounded probe reachability (including `AirGappedMode`).
 2. **Regression Gate:**
-   - [ ] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

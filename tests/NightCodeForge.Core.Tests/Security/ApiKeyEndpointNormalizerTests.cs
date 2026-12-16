@@ -47,4 +47,35 @@ public class ApiKeyEndpointNormalizerTests
 
         Assert.Throws<ArgumentException>(() => ApiKeyEndpointNormalizer.NormalizeEndpoint(invalidEndpoint));
     }
+
+    [Theory]
+    [InlineData("http://localhost:1234/v1/models", "http://localhost:1234/v1")]
+    [InlineData("http://localhost:1234/v1/chat/completions", "http://localhost:1234/v1")]
+    [InlineData("http://localhost:1234/models/", "http://localhost:1234")]
+    [InlineData("https://proxy.corp/llm/v1/chat/completions", "https://proxy.corp/llm/v1")]
+    [InlineData("https://proxy.corp/llm/v1/models", "https://proxy.corp/llm/v1")]
+    [InlineData("https://api.example.com/my-models", "https://api.example.com/my-models")]
+    [InlineData("https://api.example.com/my-models/", "https://api.example.com/my-models")]
+    public void TryNormalizeEndpoint_StripsEndpointOperationSuffixes_WithoutManglingCustomPaths(
+        string rawEndpoint,
+        string expectedNormalized)
+    {
+        var ok = ApiKeyEndpointNormalizer.TryNormalizeEndpoint(rawEndpoint, out var normalized);
+
+        Assert.True(ok);
+        Assert.Equal(expectedNormalized, normalized);
+    }
+
+    [Fact]
+    public void GetLegacyFallbackEndpoints_ProducesOrderedRootCandidatesForOpenRouterAndV1()
+    {
+        var openRouterFallbacks = ApiKeyEndpointNormalizer.GetLegacyFallbackEndpoints("https://openrouter.ai/api/v1");
+        Assert.Equal(["https://openrouter.ai", "https://openrouter.ai/api"], openRouterFallbacks);
+
+        var proxyFallbacks = ApiKeyEndpointNormalizer.GetLegacyFallbackEndpoints("https://proxy.corp/llm/v1");
+        Assert.Equal(["https://proxy.corp/llm"], proxyFallbacks);
+
+        var bareFallbacks = ApiKeyEndpointNormalizer.GetLegacyFallbackEndpoints("http://localhost:1234");
+        Assert.Empty(bareFallbacks);
+    }
 }

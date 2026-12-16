@@ -105,6 +105,8 @@ public static class ServiceCollectionExtensions
             services.RemoveAll<IOpenAiSessionUsageStore>();
             services.AddSingleton<IOpenAiSessionUsageStore, Inference.SqliteOpenAiSessionUsageStore>();
         }
+        services.TryAddSingleton<IOpenAiModelAllowlistCache, Inference.OpenAiModelAllowlistCache>();
+        services.TryAddSingleton<IAgentProfileProviderReconciliationService, Services.AgentProfileProviderReconciliationService>();
         services.TryAddScoped<IGitRepositoryBrowserService, GitRepositoryBrowserService>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Domain.LocalDiscoveryOptions>(
             NightCodeForge.Core.Domain.LocalDiscoveryOptions.SectionName);

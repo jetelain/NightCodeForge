@@ -42,7 +42,7 @@ public static class ShowcaseLiveGatewayProbe
             Timeout = TimeSpan.FromSeconds(ShowcaseCliConstants.DefaultGatewayProbeTimeoutSeconds)
         };
 
-        var endpointOptions = Options.Create(new LlmEndpointOptions
+        var endpointOptions = new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmEndpointOptions>(new LlmEndpointOptions
         {
             Endpoint = normalizedEndpoint
         });

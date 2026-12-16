@@ -57,7 +57,7 @@ public record WorkerStatusSnapshot(
 public class WorkerStateService : IWorkerStateService, IDisposable
 {
     private readonly IOperationsTelemetryService _telemetryService;
-    private readonly IOptions<LlmProviderOptions> _llmOptions;
+    private readonly IOptionsMonitor<LlmProviderOptions> _llmOptions;
     private readonly object _lock = new();
     private readonly Dictionary<int, string?> _lastTelemetryStageByTask = new();
     private WorkerStatusSnapshot _current;
@@ -81,7 +81,7 @@ public class WorkerStateService : IWorkerStateService, IDisposable
             }
 
             return Math.Clamp(
-                overrideCount ?? _llmOptions.Value?.MaxConcurrentInferenceTasks ?? LlmProviderOptions.MinConcurrentInferenceTasks,
+                overrideCount ?? _llmOptions.CurrentValue?.MaxConcurrentInferenceTasks ?? LlmProviderOptions.MinConcurrentInferenceTasks,
                 LlmProviderOptions.MinConcurrentInferenceTasks,
                 LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
         }
@@ -91,7 +91,7 @@ public class WorkerStateService : IWorkerStateService, IDisposable
 
     public WorkerStateService(
         IOperationsTelemetryService telemetryService,
-        IOptions<LlmProviderOptions> llmOptions)
+        IOptionsMonitor<LlmProviderOptions> llmOptions)
     {
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _llmOptions = llmOptions ?? throw new ArgumentNullException(nameof(llmOptions));

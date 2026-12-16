@@ -7,6 +7,7 @@ using Moq;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Configuration;
@@ -335,12 +336,18 @@ public class MultiWorkerTelemetryUiTests : BunitContext
             MaxConcurrentInferenceTasks = 1
         };
 
+        var reconciliationMock = new Mock<IAgentProfileProviderReconciliationService>();
+        reconciliationMock
+            .Setup(r => r.ReconcileAsync(It.IsAny<AgentProfileReconciliationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AgentProfileReconciliationResult(0, 0, []));
+
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(catalogMock.Object);
         Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
         Services.AddSingleton<IOpenAiModelAllowlistCache>(new OpenAiModelAllowlistCache());
         Services.AddSingleton(configWriterMock.Object);
-        Services.AddSingleton<IOptions<LlmProviderOptions>>(Options.Create(initialOptions));
+        Services.AddSingleton<IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(initialOptions));
+        Services.AddSingleton(reconciliationMock.Object);
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());
         Services.AddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
         Services.AddSingleton(Mock.Of<IHandoffHostRestartService>());

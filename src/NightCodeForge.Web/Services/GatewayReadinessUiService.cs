@@ -29,14 +29,14 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
     public static readonly TimeSpan StatusProbeTimeout = TimeSpan.FromSeconds(2.5);
 
     private readonly ILlmGatewayService _gatewayService;
-    private readonly IOptions<LlmProviderOptions> _llmOptions;
+    private readonly IOptionsMonitor<LlmProviderOptions> _llmOptions;
     private readonly IApiKeySettingsUiService _apiKeySettingsUi;
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly ILogger<GatewayReadinessUiService> _logger;
 
     public GatewayReadinessUiService(
         ILlmGatewayService gatewayService,
-        IOptions<LlmProviderOptions> llmOptions,
+        IOptionsMonitor<LlmProviderOptions> llmOptions,
         IApiKeySettingsUiService apiKeySettingsUi,
         IOpenAiModelAllowlistCache allowlistCache,
         ILogger<GatewayReadinessUiService> logger)
@@ -60,7 +60,7 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
 
     private async Task<GatewayReadinessWarning?> CheckOpenAiCompatibleReadinessAsync(CancellationToken cancellationToken)
     {
-        var options = _llmOptions.Value;
+        var options = _llmOptions.CurrentValue;
         var endpoint = options.OpenAiCompatible?.Endpoint?.Trim() ?? string.Empty;
 
         if (!ApiKeyEndpointNormalizer.TryNormalizeEndpoint(endpoint, out _) ||
@@ -73,7 +73,7 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
                 ActionHref: SettingsHref);
         }
 
-        if (!endpointUri.IsLoopback)
+        if (!PrivateNetworkEndpointClassifier.IsLoopbackOrPrivateNetworkUri(endpointUri))
         {
             bool hasApiKey;
             try
@@ -97,23 +97,27 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
             }
         }
 
-        var hasManualAllowedModels = options.OpenAiCompatible?.AllowedModels?
-            .Any(m => m != null && !string.IsNullOrWhiteSpace(m.ModelId)) == true;
-        var hasDiscoveredModels = _allowlistCache.GetDiscoveredModels().Count > 0;
-        if (!hasManualAllowedModels && !hasDiscoveredModels)
-        {
-            return new GatewayReadinessWarning(
-                Title: "OpenAI-Compatible Gateway Unverified",
-                Message: $"No discovered or manual models are available for '{endpoint}'. Test your connection or configure allowed models in Settings.",
-                ActionLabel: "⚙️ Configure in Settings",
-                ActionHref: SettingsHref);
-        }
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(StatusProbeTimeout);
 
         try
         {
-            var status = await _gatewayService.GetGatewayStatusAsync(cancellationToken).ConfigureAwait(false);
+            var status = await _gatewayService.GetGatewayStatusAsync(timeoutCts.Token).ConfigureAwait(false);
             if (!status.IsConnected)
             {
+                var hasManualAllowedModels = options.OpenAiCompatible?.AllowedModels?
+                    .Any(m => m != null && !string.IsNullOrWhiteSpace(m.ModelId)) == true;
+                var hasDiscoveredModels = _allowlistCache.GetDiscoveredModels().Count > 0;
+
+                if (!hasManualAllowedModels && !hasDiscoveredModels)
+                {
+                    return new GatewayReadinessWarning(
+                        Title: "OpenAI-Compatible Gateway Unverified",
+                        Message: $"No discovered or manual models are available for '{endpoint}'. Test your connection or configure allowed models in Settings.",
+                        ActionLabel: "⚙️ Configure in Settings",
+                        ActionHref: SettingsHref);
+                }
+
                 return new GatewayReadinessWarning(
                     Title: "OpenAI-Compatible Gateway Offline",
                     Message: $"OpenAI-compatible gateway at '{endpoint}' is not ready. Verify your endpoint and credentials in Settings.",
@@ -143,7 +147,7 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
         var providerLabel = _gatewayService.ProviderType == LlmProviderType.OllamaRouter
             ? "OllamaRouter"
             : "Standalone Ollama";
-        var configuredEndpoint = _llmOptions.Value.EffectiveEndpoint;
+        var configuredEndpoint = _llmOptions.CurrentValue.EffectiveEndpoint;
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(StatusProbeTimeout);

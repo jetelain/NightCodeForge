@@ -10,6 +10,7 @@ using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Resilience;
@@ -47,7 +48,7 @@ public class RoutingTargetOverrideTests
 
         public InspectableRouterFactory(IMachineRoutingOverrideProvider routingOverrideProvider)
             : base(
-                Options.Create(new LlmProviderOptions { Endpoint = "http://localhost:11434", ModelId = "qwen3:8b" }),
+                new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { Endpoint = "http://localhost:11434", ModelId = "qwen3:8b" }),
                 NullLoggerFactory.Instance,
                 new Mock<IOperationsTelemetryService>().Object,
                 new Mock<IOperationsControlService>().Object,

@@ -14,13 +14,18 @@ namespace NightCodeForge.Infrastructure.Configuration;
 /// </summary>
 public class LlmConfigurationWriter : ILlmConfigurationWriter
 {
+    private static readonly JsonSerializerOptions CaseInsensitiveReadOptions = new(UserConfigJsonFile.JsonOptions)
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     private readonly IHostEnvironment _hostEnvironment;
-    private readonly IOptions<LlmProviderOptions> _options;
+    private readonly IOptionsMonitor<LlmProviderOptions> _options;
     private readonly ILogger<LlmConfigurationWriter> _logger;
 
     public LlmConfigurationWriter(
         IHostEnvironment hostEnvironment,
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         ILogger<LlmConfigurationWriter> logger)
     {
         _hostEnvironment = hostEnvironment ?? throw new ArgumentNullException(nameof(hostEnvironment));
@@ -53,6 +58,7 @@ public class LlmConfigurationWriter : ILlmConfigurationWriter
                 {
                     var openAiNode = UserConfigJsonFile.FindAndNormalizeSection(llmNode, nameof(LlmProviderOptions.OpenAiCompatible));
                     StripLegacyApiKeyProperties(openAiNode);
+                    WriteExplicitNullClearableFields(llmNode, openAiNode, updatedOptions);
                     root[LlmProviderOptions.SectionName] = llmNode;
                 }
             },
@@ -155,14 +161,14 @@ public class LlmConfigurationWriter : ILlmConfigurationWriter
                 MergeJsonNodes(baseNode, existingLlmNode);
 
                 // Preserve legacy ModelId if DefaultModelId was not explicitly set in config.json
-                if (existingLlmNode.TryGetPropertyValue("ModelId", out var legacyModelId) &&
-                    !existingLlmNode.ContainsKey("DefaultModelId") &&
+                if (TryGetPropertyValueIgnoreCase(existingLlmNode, "ModelId", out var legacyModelId) &&
+                    !TryGetPropertyValueIgnoreCase(existingLlmNode, nameof(LlmProviderOptions.DefaultModelId), out _) &&
                     legacyModelId != null)
                 {
-                    baseNode["DefaultModelId"] = legacyModelId.DeepClone();
+                    baseNode[nameof(LlmProviderOptions.DefaultModelId)] = legacyModelId.DeepClone();
                 }
 
-                return baseNode.Deserialize<LlmProviderOptions>(UserConfigJsonFile.JsonOptions) ?? baseOptions;
+                return baseNode.Deserialize<LlmProviderOptions>(CaseInsensitiveReadOptions) ?? baseOptions;
             }
             catch (JsonException ex)
             {
@@ -213,24 +219,82 @@ public class LlmConfigurationWriter : ILlmConfigurationWriter
         return result;
     }
 
+    private static void WriteExplicitNullClearableFields(
+        JsonObject llmNode,
+        JsonObject? openAiNode,
+        LlmProviderOptions updatedOptions)
+    {
+        if (updatedOptions.DefaultModelId is null)
+        {
+            llmNode[nameof(LlmProviderOptions.DefaultModelId)] = null;
+        }
+
+        if (updatedOptions.CoderModelId is null)
+        {
+            llmNode[nameof(LlmProviderOptions.CoderModelId)] = null;
+        }
+
+        if (updatedOptions.ArchitectModelId is null)
+        {
+            llmNode[nameof(LlmProviderOptions.ArchitectModelId)] = null;
+        }
+
+        if (openAiNode != null && updatedOptions.OpenAiCompatible?.OrganizationId is null)
+        {
+            openAiNode[nameof(OpenAiCompatibleOptions.OrganizationId)] = null;
+        }
+    }
+
+    private static bool TryGetPropertyValueIgnoreCase(JsonObject obj, string targetKey, out JsonNode? value)
+    {
+        foreach (var (key, node) in obj)
+        {
+            if (string.Equals(key, targetKey, StringComparison.OrdinalIgnoreCase))
+            {
+                value = node;
+                return true;
+            }
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static string? FindMatchingKeyIgnoreCase(JsonObject obj, string targetKey)
+    {
+        foreach (var key in obj.Select(kvp => kvp.Key))
+        {
+            if (string.Equals(key, targetKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return key;
+            }
+        }
+
+        return null;
+    }
+
     private static void MergeJsonNodes(JsonObject target, JsonObject source)
     {
         foreach (var (key, value) in source)
         {
-            if (value is JsonObject sourceSubObj && target[key] is JsonObject targetSubObj)
+            var existingKey = FindMatchingKeyIgnoreCase(target, key);
+            if (value is JsonObject sourceSubObj &&
+                existingKey != null &&
+                target[existingKey] is JsonObject targetSubObj)
             {
                 MergeJsonNodes(targetSubObj, sourceSubObj);
             }
             else
             {
-                target[key] = value?.DeepClone();
+                var targetKey = existingKey ?? key;
+                target[targetKey] = value?.DeepClone();
             }
         }
     }
 
     private LlmProviderOptions CloneCurrentOptions()
     {
-        var current = _options.Value;
+        var current = _options.CurrentValue;
         var json = JsonSerializer.Serialize(current, UserConfigJsonFile.JsonOptions);
         return JsonSerializer.Deserialize<LlmProviderOptions>(json, UserConfigJsonFile.JsonOptions) ?? new LlmProviderOptions();
     }

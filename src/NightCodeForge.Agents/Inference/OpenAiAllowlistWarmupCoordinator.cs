@@ -26,7 +26,7 @@ public sealed class OpenAiAllowlistWarmupCoordinator : IOpenAiAllowlistWarmupCoo
 {
     public static readonly TimeSpan WarmupTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly IOptions<LlmProviderOptions> _options;
+    private readonly IOptionsMonitor<LlmProviderOptions> _options;
     private readonly IOpenAiModelAllowlistCache _allowlistCache;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<OpenAiAllowlistWarmupCoordinator> _logger;
@@ -34,7 +34,7 @@ public sealed class OpenAiAllowlistWarmupCoordinator : IOpenAiAllowlistWarmupCoo
     private Task? _inFlightWarmup;
 
     public OpenAiAllowlistWarmupCoordinator(
-        IOptions<LlmProviderOptions> options,
+        IOptionsMonitor<LlmProviderOptions> options,
         IOpenAiModelAllowlistCache allowlistCache,
         IServiceScopeFactory scopeFactory,
         ILogger<OpenAiAllowlistWarmupCoordinator> logger)
@@ -75,7 +75,7 @@ public sealed class OpenAiAllowlistWarmupCoordinator : IOpenAiAllowlistWarmupCoo
 
     private bool NeedsWarmup()
     {
-        var allowedModels = _options.Value.OpenAiCompatible?.AllowedModels;
+        var allowedModels = _options.CurrentValue.OpenAiCompatible?.AllowedModels;
         if (allowedModels != null && allowedModels.Any(m => m != null && !string.IsNullOrWhiteSpace(m.ModelId)))
         {
             return false;
@@ -109,7 +109,7 @@ public sealed class OpenAiAllowlistWarmupCoordinator : IOpenAiAllowlistWarmupCoo
             _logger.LogWarning(
                 ex,
                 "Lazy OpenAI-compatible model catalog warmup failed for endpoint {Endpoint}.",
-                _options.Value.EffectiveEndpoint);
+                _options.CurrentValue.EffectiveEndpoint);
         }
         finally
         {

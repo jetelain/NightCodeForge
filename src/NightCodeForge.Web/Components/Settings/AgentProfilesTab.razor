@@ -15,7 +15,7 @@
 @inject ILlmGatewayService GatewayService
 @inject ILlmContextWindowCache ContextWindowCache
 @inject IServiceProvider ServiceProvider
-@inject IOptions<LlmProviderOptions> LlmOptions
+@inject IOptionsMonitor<LlmProviderOptions> LlmOptions
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JSRuntime
 @inject ToastService ToastService
@@ -301,7 +301,7 @@
                     {
                         <span class="status-dot blocked"></span>
                         <span class="agent-provider-status-text">
-                            @($"Endpoint unreachable ({(string.IsNullOrWhiteSpace(LlmOptions.Value.EffectiveEndpoint) ? "configured endpoint" : LlmOptions.Value.EffectiveEndpoint)})")
+                            @($"Endpoint unreachable ({(string.IsNullOrWhiteSpace(LlmOptions.CurrentValue.EffectiveEndpoint) ? "configured endpoint" : LlmOptions.CurrentValue.EffectiveEndpoint)})")
                         </span>
                     }
                 </div>
@@ -1035,7 +1035,7 @@
         var fallbackCrucibleModel = AgentProfileModelCatalogHelper.ResolveFallbackCrucibleModel(
             GetModelCatalogViewState(),
             _availableModels,
-            LlmOptions.Value.DefaultModelId);
+            LlmOptions.CurrentValue.DefaultModelId);
 
         AgentProfileSettingsPresentationHelper.ApplyTierHarnessChange(
             profile,
@@ -1233,31 +1233,45 @@
         _isLoadingModels = true;
         try
         {
-            var models = await ModelCatalogService.GetAvailableModelsAsync();
-            _availableModels = models.ToList();
-            _isOllamaOnline = _availableModels.Count > 0;
-            _modelFilterState.NormalizeCategory(_availableModels, _providerType);
-            foreach (var m in _availableModels)
+            bool isGatewayConnected = false;
+            try
             {
-                if (m.ContextWindowTokens.HasValue)
-                {
-                    _discoveredContextWindows[m.ModelId] = m.ContextWindowTokens.Value;
-                    ContextWindowCache.SetContextWindow(m.ModelId, m.ContextWindowTokens.Value);
-                }
-
-                if (m.ThinkingCapability != null)
-                {
-                    ContextWindowCache.SetThinkingCapability(m.ModelId, m.ThinkingCapability);
-                }
-
-                ContextWindowCache.SetVisionCapability(m.ModelId, m.SupportsVision);
-                _discoveredVisionCapabilities[m.ModelId] = m.SupportsVision;
+                var status = await GatewayService.GetGatewayStatusAsync();
+                isGatewayConnected = status?.IsConnected == true;
             }
-        }
-        catch (Exception ex)
-        {
-            Logger.LogDebug(ex, "Non-fatal probe failure refreshing model catalog.");
-            _isOllamaOnline = false;
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "Non-fatal probe failure checking gateway status.");
+            }
+
+            try
+            {
+                var models = await ModelCatalogService.GetAvailableModelsAsync();
+                _availableModels = models.ToList();
+                _modelFilterState.NormalizeCategory(_availableModels, _providerType);
+                foreach (var m in _availableModels)
+                {
+                    if (m.ContextWindowTokens.HasValue)
+                    {
+                        _discoveredContextWindows[m.ModelId] = m.ContextWindowTokens.Value;
+                        ContextWindowCache.SetContextWindow(m.ModelId, m.ContextWindowTokens.Value);
+                    }
+
+                    if (m.ThinkingCapability != null)
+                    {
+                        ContextWindowCache.SetThinkingCapability(m.ModelId, m.ThinkingCapability);
+                    }
+
+                    ContextWindowCache.SetVisionCapability(m.ModelId, m.SupportsVision);
+                    _discoveredVisionCapabilities[m.ModelId] = m.SupportsVision;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "Non-fatal probe failure refreshing model catalog.");
+            }
+
+            _isOllamaOnline = isGatewayConnected;
         }
         finally
         {
@@ -1338,7 +1352,7 @@
             var globalProfiles = await db.AgentProfiles.Where(p => p.WorkspaceId == null).ToListAsync();
             if (globalProfiles.Count == 0)
             {
-                globalProfiles = AgentProfile.CreateStandardGlobalProfiles(LlmOptions.Value).ToList();
+                globalProfiles = AgentProfile.CreateStandardGlobalProfiles(LlmOptions.CurrentValue).ToList();
             }
 
             foreach (var g in globalProfiles)

@@ -494,7 +494,7 @@ public class CrucibleTransientRetryTests : IDisposable
         AgentActivityEvent? capturedEvent = null;
         var streamer = new CallbackStreamer(evt => capturedEvent = evt);
         using var factory = new NightCodeForge.Agents.Inference.OllamaRouterChatClientFactory(
-            Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Agents.Inference.LlmProviderOptions()),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Agents.Inference.LlmProviderOptions>(new NightCodeForge.Agents.Inference.LlmProviderOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance,
             telemetryMock.Object,
             opsControlMock.Object,

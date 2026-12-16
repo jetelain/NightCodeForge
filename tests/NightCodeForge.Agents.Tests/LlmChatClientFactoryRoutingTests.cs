@@ -35,13 +35,13 @@ public class LlmChatClientFactoryRoutingTests
     private interface ILoggerFactoryShim { }
 
     private static OllamaRouterChatClientFactory RouterFactory() => new(
-        Microsoft.Extensions.Options.Options.Create(Options), NullLoggerFactory.Instance,
+        new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
         new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance);
 
     private static StandaloneOllamaChatClientFactory StandaloneFactory() => new(
-        Microsoft.Extensions.Options.Options.Create(Options), NullLoggerFactory.Instance,
+        new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
         new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance);

@@ -479,11 +479,11 @@ public class OpenAiCompatibleModelCatalogServiceTests
             new MutableOptionsMonitor<SecurityOptions>(new SecurityOptions()),
             NullLogger<OpenAiCompatibleModelCatalogService>.Instance);
 
-        // Multiple 404 candidates probed (v1/models, api/v1/models, models) -> key resolved strictly ONCE with BaseAddress
+        // Multiple 404 candidates probed (v1/models, api/v1/models, models) -> key resolved strictly ONCE with canonical BaseAddress
         var verify = await catalog.VerifyEndpointAsync();
         Assert.True(verify.IsSuccess);
         Assert.Equal(3, stub.CapturedRequests.Count);
-        secretStoreMock.Verify(s => s.ResolveEffectiveOpenAiApiKey("http://localhost:1234/"), Times.Once);
+        secretStoreMock.Verify(s => s.ResolveEffectiveOpenAiApiKey("http://localhost:1234"), Times.Once);
 
         // Simulate hot-reload switching ProviderType before restart while OpenAiCompatible.Endpoint is configured
         options.CurrentValue = new LlmProviderOptions

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Infrastructure.Inference;
 using Xunit;
@@ -12,7 +13,7 @@ namespace NightCodeForge.Agents.Tests.Inference;
 public class OllamaCapabilityResolverTests
 {
     private static OllamaCapabilityResolver CreateResolver(LlmProviderOptions? options = null, ILlmContextWindowCache? cache = null) =>
-        new(Options.Create(options ?? new LlmProviderOptions()), cache ?? EmptyLlmContextWindowCache.Instance);
+        new(new StaticOptionsMonitor<LlmProviderOptions>(options ?? new LlmProviderOptions()), cache ?? EmptyLlmContextWindowCache.Instance);
 
     [Fact]
     public void Constructor_WhenOptionsNull_ThrowsArgumentNullException()
@@ -23,7 +24,7 @@ public class OllamaCapabilityResolverTests
     [Fact]
     public void Constructor_WhenCacheNull_ThrowsArgumentNullException()
     {
-        Assert.Throws<ArgumentNullException>(() => new OllamaCapabilityResolver(Options.Create(new LlmProviderOptions()), null!));
+        Assert.Throws<ArgumentNullException>(() => new OllamaCapabilityResolver(new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions()), null!));
     }
 
     [Theory]

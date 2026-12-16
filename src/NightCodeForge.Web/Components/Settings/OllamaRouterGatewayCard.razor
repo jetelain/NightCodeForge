@@ -8,12 +8,14 @@
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Infrastructure.Configuration
 @using NightCodeForge.Web.Services
+@using NightCodeForge.Core.Security
 @inject ILlmGatewayService GatewayService
 @inject ILlmModelCatalogService ModelCatalogService
 @inject IOpenAiEndpointProbeService OpenAiEndpointProbeService
 @inject IOpenAiModelAllowlistCache OpenAiModelAllowlistCache
 @inject ILlmConfigurationWriter ConfigurationWriter
-@inject IOptions<LlmProviderOptions> LlmOptions
+@inject IAgentProfileProviderReconciliationService AgentProfileReconciliationService
+@inject IOptionsMonitor<LlmProviderOptions> LlmOptions
 @inject IApiKeySettingsUiService ApiKeySettingsUi
 @inject IHandoffHostRestartService HostRestartService
 @inject ToastService ToastService
@@ -667,7 +669,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var opts = LlmOptions.Value;
+        var opts = LlmOptions.CurrentValue;
         _selectedProvider = opts.ProviderType;
         _maxConcurrentTasks = Math.Clamp(opts.MaxConcurrentInferenceTasks, LlmProviderOptions.MinConcurrentInferenceTasks, LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
         _contextWindowTokens = opts.ContextWindowTokens;
@@ -771,7 +773,19 @@
     {
         _refreshVersion++;
         CancelPendingProbe();
+        var previousProvider = _selectedProvider;
         _selectedProvider = provider;
+
+        var resolvedDraft = OllamaRouterGatewayUiHelper.ResolveDraftModelsOnProviderChange(
+            previousProvider,
+            provider,
+            new GatewayDraftModelSelections(_defaultModelId, _coderModelId, _architectModelId, _differentiateRoles),
+            _savedSnapshot ?? _startupSnapshot);
+        _defaultModelId = resolvedDraft.DefaultModelId;
+        _coderModelId = resolvedDraft.CoderModelId;
+        _architectModelId = resolvedDraft.ArchitectModelId;
+        _differentiateRoles = resolvedDraft.DifferentiateRoles;
+
         if (_selectedProvider == LlmProviderType.OpenAiCompatible)
         {
             _isLoading = false;
@@ -891,7 +905,7 @@
                 ? null
                 : OllamaRouterRecommendationMapper.NormalizeEndpoint(_ollamaEndpoint);
 
-            if (OllamaRouterGatewayUiHelper.RequiresEndpointRestart(endpointOverride, LlmOptions.Value.Endpoint))
+            if (OllamaRouterGatewayUiHelper.RequiresEndpointRestart(endpointOverride, LlmOptions.CurrentValue.Endpoint))
             {
                 ToastService.Show(
                     "Restart Required",
@@ -920,8 +934,20 @@
                 return;
             }
 
-            await ConfigurationWriter.SaveProviderConfigurationAsync(
-                opts => OllamaRouterRecommendationMapper.ApplyToOptions(opts, mapped, endpointOverride));
+            var previousOptions = OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(LlmOptions.CurrentValue);
+            LlmProviderOptions? savedOptions = null;
+            await ConfigurationWriter.SaveProviderConfigurationAsync(opts =>
+            {
+                OllamaRouterRecommendationMapper.ApplyToOptions(opts, mapped, endpointOverride);
+                savedOptions = OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(opts);
+            });
+
+            var reconcileResult = await AgentProfileReconciliationService.ReconcileAsync(
+                new AgentProfileReconciliationRequest(
+                    TargetOptions: savedOptions ?? OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(LlmOptions.CurrentValue),
+                    Mode: AgentProfileReconciliationMode.SyncRecommendedModels,
+                    PreviousOptions: previousOptions,
+                    KnownAvailableModels: _availableModels));
 
             _defaultModelId = mapped.DefaultModelId ?? string.Empty;
             _architectModelId = mapped.ArchitectModelId ?? string.Empty;
@@ -936,7 +962,7 @@
             _savedSnapshot = (_savedSnapshot ?? _startupSnapshot)?.WithSyncedRouterRecommendations(mapped, endpointOverride);
             var requiresRestart = OllamaRouterGatewayUiHelper.HasRuntimeRestartChanges(_startupSnapshot, _savedSnapshot);
             _restartRequiredAfterSave = requiresRestart;
-            var summary = OllamaRouterGatewayUiHelper.FormatSyncedModelsSummary(mapped);
+            var summary = OllamaRouterGatewayUiHelper.FormatSyncedModelsSummary(mapped, reconcileResult.ProfilesUpdatedCount);
             if (requiresRestart)
             {
                 ToastService.Show(
@@ -1084,7 +1110,7 @@
                 ApiKeyOverride: string.IsNullOrWhiteSpace(_openAiApiKeyInput) ? null : _openAiApiKeyInput,
                 OrganizationId: string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId,
                 AllowedModels: probedAllowedModels,
-                DefaultDiscoveredContextTokens: LlmOptions.Value.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
+                DefaultDiscoveredContextTokens: LlmOptions.CurrentValue.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
 
             var result = await OpenAiEndpointProbeService.ProbeEndpointAsync(probeRequest, probeCts.Token);
             if (_disposed || probeVersion != _probeVersion || _selectedProvider != LlmProviderType.OpenAiCompatible)
@@ -1097,7 +1123,19 @@
                 ? verifiedModels.ToList()
                 : [];
             _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
-            TrySyncAllowlistCacheForActiveEndpoint(_verificationResult, probedEndpoint, probedAllowedModels, isAfterSave: false);
+
+            var effectiveEndpoint = probedEndpoint;
+            if (_verificationResult.IsSuccess && !string.IsNullOrWhiteSpace(_verificationResult.ResolvedBaseUrl))
+            {
+                effectiveEndpoint = _verificationResult.ResolvedBaseUrl;
+                if (!string.Equals(_openAiEndpoint.Trim(), effectiveEndpoint, StringComparison.OrdinalIgnoreCase))
+                {
+                    _openAiEndpoint = effectiveEndpoint;
+                    RefreshOpenAiCredentialStatus();
+                }
+            }
+
+            TrySyncAllowlistCacheForActiveEndpoint(_verificationResult, effectiveEndpoint, probedAllowedModels, isAfterSave: false);
 
             if (_verificationResult.IsSuccess)
             {
@@ -1172,9 +1210,14 @@
             _maxConcurrentTasks = Math.Clamp(_maxConcurrentTasks, LlmProviderOptions.MinConcurrentInferenceTasks, LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
 
             string? normalizedOllamaEndpoint = null;
+            string? canonicalOpenAiEndpoint = null;
             if (_selectedProvider == LlmProviderType.OpenAiCompatible)
             {
-                var keyOutcome = ApiKeySettingsUi.ApplyOpenAiApiKeyInput(_openAiEndpoint, _openAiApiKeyInput);
+                canonicalOpenAiEndpoint = ApiKeyEndpointNormalizer.TryNormalizeEndpoint(_openAiEndpoint, out var normalizedOpenAi)
+                    ? normalizedOpenAi
+                    : _openAiEndpoint.Trim();
+                var keyOutcome = ApiKeySettingsUi.ApplyOpenAiApiKeyInput(canonicalOpenAiEndpoint, _openAiApiKeyInput);
+                _openAiEndpoint = canonicalOpenAiEndpoint;
                 _openAiApiKeyInput = string.Empty;
                 _showApiKey = false;
                 _openAiCredentialStatus = keyOutcome.UpdatedStatus;
@@ -1184,6 +1227,9 @@
                 normalizedOllamaEndpoint = OllamaRouterRecommendationMapper.NormalizeEndpoint(_ollamaEndpoint);
             }
 
+            var previousOptions = OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(LlmOptions.CurrentValue);
+            LlmProviderOptions? savedOptions = null;
+
             await ConfigurationWriter.SaveProviderConfigurationAsync(opts =>
             {
                 opts.ProviderType = _selectedProvider;
@@ -1191,7 +1237,7 @@
                 if (_selectedProvider == LlmProviderType.OpenAiCompatible)
                 {
                     opts.OpenAiCompatible ??= new();
-                    opts.OpenAiCompatible.Endpoint = _openAiEndpoint.Trim();
+                    opts.OpenAiCompatible.Endpoint = canonicalOpenAiEndpoint ?? _openAiEndpoint.Trim();
                     opts.OpenAiCompatible.OrganizationId = string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId.Trim();
                     opts.OpenAiCompatible.AllowedModels = _allowedModels;
                 }
@@ -1211,6 +1257,8 @@
                     opts.CoderModelId = null;
                     opts.ArchitectModelId = null;
                 }
+
+                savedOptions = OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(opts);
             });
 
             if (normalizedOllamaEndpoint is not null)
@@ -1218,16 +1266,27 @@
                 _ollamaEndpoint = normalizedOllamaEndpoint;
             }
 
-            if (_selectedProvider == LlmProviderType.OpenAiCompatible)
+            if (_selectedProvider == LlmProviderType.OpenAiCompatible &&
+                GatewayService.ProviderType == LlmProviderType.OpenAiCompatible)
             {
-                if (OllamaRouterGatewayUiHelper.MatchesActiveOpenAiEndpoint(
-                        GatewayService.ProviderType,
-                        LlmOptions.Value.EffectiveEndpoint,
-                        _openAiEndpoint))
+                var savedEndpoint = savedOptions?.EffectiveEndpoint ?? _openAiEndpoint;
+                var previousNormalized = OllamaRouterGatewayUiHelper.NormalizeOpenAiEndpointOrRaw(previousOptions.EffectiveEndpoint);
+                var savedNormalized = OllamaRouterGatewayUiHelper.NormalizeOpenAiEndpointOrRaw(savedEndpoint);
+                if (!string.Equals(previousNormalized, savedNormalized, StringComparison.OrdinalIgnoreCase))
                 {
-                    await RefreshAllowlistCacheAfterSaveAsync();
+                    OpenAiModelAllowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
                 }
+
+                await RefreshAllowlistCacheAfterSaveAsync(savedEndpoint);
             }
+
+            var reconcileResult = await AgentProfileReconciliationService.ReconcileAsync(
+                new AgentProfileReconciliationRequest(
+                    TargetOptions: savedOptions ?? OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(LlmOptions.CurrentValue),
+                    Mode: AgentProfileReconciliationMode.GatewaySave,
+                    PreviousOptions: previousOptions,
+                    KnownAvailableModels: _availableModels));
+            var reconciledSuffix = OllamaRouterGatewayUiHelper.FormatReconciledProfilesSuffix(reconcileResult.ProfilesUpdatedCount);
 
             var currentDraft = BuildCurrentDraftSnapshot();
             _savedSnapshot = (_savedSnapshot ?? _startupSnapshot)?.WithSavedFormSettings(currentDraft) ?? currentDraft;
@@ -1236,15 +1295,15 @@
 
             if (_selectedProvider != GatewayService.ProviderType)
             {
-                ToastService.Show("Settings Saved — Restart Required", "LLM settings saved to config/config.json. Restart NightCodeForge to activate the new provider.", ToastLevel.Warning);
+                ToastService.Show("Settings Saved — Restart Required", $"LLM settings saved to config/config.json.{reconciledSuffix} Restart NightCodeForge to activate the new provider.", ToastLevel.Warning);
             }
             else if (requiresRestart)
             {
-                ToastService.Show("Settings Saved — Restart Required", "LLM settings saved to config/config.json. Restart NightCodeForge to apply the updated gateway configuration.", ToastLevel.Warning);
+                ToastService.Show("Settings Saved — Restart Required", $"LLM settings saved to config/config.json.{reconciledSuffix} Restart NightCodeForge to apply the updated gateway configuration.", ToastLevel.Warning);
             }
             else
             {
-                ToastService.Show("Settings Saved", "LLM provider settings successfully saved to config/config.json.", ToastLevel.Success);
+                ToastService.Show("Settings Saved", $"LLM provider settings successfully saved to config/config.json.{reconciledSuffix}", ToastLevel.Success);
             }
         }
         catch (Exception ex)
@@ -1290,7 +1349,8 @@
         EndpointVerificationResult? result,
         string probedEndpoint,
         IReadOnlyList<OpenAiAllowedModel>? draftAllowedModels,
-        bool isAfterSave)
+        bool isAfterSave,
+        string? activeEndpointOverride = null)
     {
         if (result is not { IsSuccess: true, VerifiedModels.Count: > 0 })
         {
@@ -1300,13 +1360,13 @@
         var canSync = isAfterSave
             ? OllamaRouterGatewayUiHelper.MatchesActiveOpenAiEndpoint(
                 GatewayService.ProviderType,
-                LlmOptions.Value.EffectiveEndpoint,
+                activeEndpointOverride ?? LlmOptions.CurrentValue.EffectiveEndpoint,
                 probedEndpoint)
             : OllamaRouterGatewayUiHelper.CanSyncAllowlistCacheOnProbe(
                 GatewayService.ProviderType,
-                LlmOptions.Value.EffectiveEndpoint,
+                LlmOptions.CurrentValue.EffectiveEndpoint,
                 probedEndpoint,
-                LlmOptions.Value.OpenAiCompatible?.AllowedModels,
+                LlmOptions.CurrentValue.OpenAiCompatible?.AllowedModels,
                 draftAllowedModels);
 
         if (canSync)
@@ -1315,11 +1375,10 @@
         }
     }
 
-    private async Task RefreshAllowlistCacheAfterSaveAsync()
+    private async Task RefreshAllowlistCacheAfterSaveAsync(string savedEndpoint)
     {
         CancelPendingProbe();
         var probeVersion = _probeVersion;
-        var savedEndpoint = _openAiEndpoint;
         var savedAllowedModels = _allowedModels.ToList();
         var probeCts = new CancellationTokenSource();
         _probeCts = probeCts;
@@ -1330,7 +1389,7 @@
                 ApiKeyOverride: null,
                 OrganizationId: string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId.Trim(),
                 AllowedModels: savedAllowedModels,
-                DefaultDiscoveredContextTokens: LlmOptions.Value.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
+                DefaultDiscoveredContextTokens: LlmOptions.CurrentValue.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
 
             var result = await OpenAiEndpointProbeService.ProbeEndpointAsync(probeRequest, probeCts.Token);
             if (_disposed || probeVersion != _probeVersion || _selectedProvider != LlmProviderType.OpenAiCompatible)
@@ -1343,7 +1402,12 @@
                 _verificationResult = result;
                 _availableModels = result.VerifiedModels.ToList();
                 _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
-                TrySyncAllowlistCacheForActiveEndpoint(result, savedEndpoint, savedAllowedModels, isAfterSave: true);
+                TrySyncAllowlistCacheForActiveEndpoint(
+                    result,
+                    result.ResolvedBaseUrl ?? savedEndpoint,
+                    savedAllowedModels,
+                    isAfterSave: true,
+                    activeEndpointOverride: result.ResolvedBaseUrl ?? savedEndpoint);
             }
         }
         catch (OperationCanceledException) when (probeCts.IsCancellationRequested || probeVersion != _probeVersion)

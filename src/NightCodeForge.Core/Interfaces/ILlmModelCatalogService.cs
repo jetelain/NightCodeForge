@@ -66,7 +66,8 @@ public record EndpointVerificationResult(
     int DiscoveredCount = 0,
     IReadOnlyList<AvailableModelInfo>? VerifiedModels = null,
     string? WarningMessage = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    string? ResolvedBaseUrl = null);
 
 public interface ILlmModelCatalogService
 {

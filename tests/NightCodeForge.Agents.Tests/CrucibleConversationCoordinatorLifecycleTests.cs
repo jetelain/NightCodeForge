@@ -663,11 +663,12 @@ public class CrucibleConversationCoordinatorLifecycleTests
 
             var openAiGateway = new OpenAiCompatibleGatewayService(
                 new HttpClient(),
-                Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible }),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ProviderType = LlmProviderType.OpenAiCompatible }),
                 allowlistCache.Object,
                 new OpenAiDefaultModelSelector(),
                 sessionStore,
                 Mock.Of<IApiKeySecretStore>(),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()),
                 NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
             var openAiCoordinator = new CrucibleConversationCoordinator(

@@ -14,20 +14,19 @@ public abstract class LlmModelCatalogServiceBase : ILlmModelCatalogService
 {
     protected static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
     private readonly IDefaultModelSelector _defaultModelSelector;
-    private readonly string? _endpointDefaultModelId;
+    private readonly IOptionsMonitor<LlmEndpointOptions>? _endpointOptionsMonitor;
     private readonly IOptionsMonitor<LlmProviderOptions>? _providerOptionsMonitor;
 
     protected LlmModelCatalogServiceBase(
         HttpClient httpClient,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         IDefaultModelSelector defaultModelSelector,
         ILogger logger)
     {
         HttpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         Logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _defaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
-        ArgumentNullException.ThrowIfNull(options);
-        _endpointDefaultModelId = options.Value.DefaultModelId;
+        _endpointOptionsMonitor = options ?? throw new ArgumentNullException(nameof(options));
         LlmEndpointHttpClient.Configure(httpClient, options);
     }
 
@@ -54,7 +53,29 @@ public abstract class LlmModelCatalogServiceBase : ILlmModelCatalogService
 
     protected ILogger Logger { get; }
 
-    protected virtual string? DefaultModelId => _providerOptionsMonitor?.CurrentValue.DefaultModelId ?? _endpointDefaultModelId;
+    protected virtual string? DefaultModelId => _providerOptionsMonitor?.CurrentValue.DefaultModelId ?? _endpointOptionsMonitor?.CurrentValue.DefaultModelId;
+
+    protected string CurrentEndpointDisplay =>
+        _endpointOptionsMonitor != null
+            ? LlmEndpointHttpClient.GetCurrentEndpoint(_endpointOptionsMonitor, HttpClient)
+            : (_providerOptionsMonitor?.CurrentValue.EffectiveEndpoint ?? HttpClient.BaseAddress?.ToString() ?? string.Empty);
+
+    protected Uri BuildEndpointRequestUri(string relativePath)
+    {
+        if (_endpointOptionsMonitor != null)
+        {
+            return LlmEndpointHttpClient.BuildRequestUri(_endpointOptionsMonitor, HttpClient, relativePath);
+        }
+
+        var endpoint = _providerOptionsMonitor?.CurrentValue.EffectiveEndpoint;
+        if (!string.IsNullOrWhiteSpace(endpoint) &&
+            Uri.TryCreate(endpoint.TrimEnd('/') + "/", UriKind.Absolute, out var baseUri))
+        {
+            return new Uri(baseUri, relativePath.TrimStart('/'));
+        }
+
+        return new Uri(relativePath.TrimStart('/'), UriKind.Relative);
+    }
 
     protected abstract LlmProviderType ProviderType { get; }
 
@@ -85,11 +106,11 @@ public abstract class LlmModelCatalogServiceBase : ILlmModelCatalogService
                 IsDiscoveryImplemented: true,
                 DiscoveredCount: 0,
                 VerifiedModels: [],
-                ErrorMessage: $"Failed to discover models from {HttpClient.BaseAddress}");
+                ErrorMessage: $"Failed to discover models from {CurrentEndpointDisplay}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            Logger.LogWarning(ex, "Endpoint verification failed for {BaseAddress}", HttpClient.BaseAddress);
+            Logger.LogWarning(ex, "Endpoint verification failed for {BaseAddress}", CurrentEndpointDisplay);
             return new EndpointVerificationResult(
                 IsSuccess: false,
                 IsDiscoveryImplemented: false,

@@ -6,6 +6,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Showcase;
 using NightCodeForge.Infrastructure.Handoff;
 using NightCodeForge.Web.Tailscale;
@@ -301,7 +302,7 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
         var llmOptions = _context.LlmOptionsMonitor.CurrentValue;
         if (llmOptions.ProviderType == LlmProviderType.OpenAiCompatible &&
             Uri.TryCreate(llmOptions.EffectiveEndpoint, UriKind.Absolute, out var llmUri) &&
-            !llmUri.IsLoopback &&
+            !PrivateNetworkEndpointClassifier.IsLoopbackOrPrivateNetworkUri(llmUri) &&
             string.IsNullOrWhiteSpace(_context.ApiKeySecretStore.ResolveEffectiveOpenAiApiKey(llmOptions.EffectiveEndpoint)))
         {
             warnings.Add($"Remote OpenAI-compatible endpoint '{llmOptions.EffectiveEndpoint}' has no API key configured in Pmad.KeySharp or OPENAI_API_KEY.");

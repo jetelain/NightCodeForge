@@ -205,6 +205,10 @@ public static class TestServices
         services.TryAddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         services.TryAddSingleton<IHandoffHostRestartService>(_ => Mock.Of<IHandoffHostRestartService>());
         services.TryAddSingleton<IGatewayReadinessUiService>(_ => CreateGatewayReadinessUiService());
+        services.TryAddSingleton<IAgentProfileProviderReconciliationService>(_ => Mock.Of<IAgentProfileProviderReconciliationService>());
+        services.TryAddSingleton<IOptionsMonitor<NightCodeForge.Agents.Inference.LlmProviderOptions>>(sp =>
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Agents.Inference.LlmProviderOptions>(
+                sp.GetService<IOptions<NightCodeForge.Agents.Inference.LlmProviderOptions>>()?.Value ?? new NightCodeForge.Agents.Inference.LlmProviderOptions()));
         services.TryAddSingleton<IHandoffWebService>(_ => new Mock<IHandoffWebService>().Object);
         services.TryAddSingleton<IHandoffReadinessChecklistService>(_ => new Mock<IHandoffReadinessChecklistService>().Object);
         services.TryAddSingleton<ITaskCreationUiService>(sp => new TaskCreationUiService(

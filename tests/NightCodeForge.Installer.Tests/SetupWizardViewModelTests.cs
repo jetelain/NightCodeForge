@@ -1292,4 +1292,47 @@ public sealed class SetupWizardViewModelTests
         Assert.Contains("http://192.168.1.77:11434", mainVm.Wizard.Step5.AiModelsSummary, StringComparison.Ordinal);
         Assert.DoesNotContain("gpt-4.1", mainVm.Wizard.Step5.AiModelsSummary, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task WizardStep4_TestAndDiscoverOpenAiModels_AppliesResolvedBaseUrlWithoutClearingDiscoveredModels()
+    {
+        var discovery = new InstallationDiscoveryResult(
+            new InstalledComponentInfo(false, @"C:\NCF", null, false, false, false, false, null),
+            new InstalledComponentInfo(false, string.Empty, null, false, false, false, false, null),
+            InstallSourceMode.Online,
+            null,
+            []);
+
+        var openAiMock = new Mock<IOpenAiProviderConfigurationService>();
+        openAiMock
+            .Setup(o => o.DiscoverModelsAsync("http://localhost:1234/models", It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OpenAiModelDiscoveryResult(
+                IsSuccess: true,
+                IsDiscoveryImplemented: true,
+                Models:
+                [
+                    new OpenAiDiscoveredModel("qwen2.5-coder", "Qwen 2.5 Coder", 65536, null, null),
+                    new OpenAiDiscoveredModel("deepseek-r1", "DeepSeek R1", 65536, null, null)
+                ],
+                Message: "Connected (2 models discovered).",
+                ErrorMessage: null,
+                ResolvedBaseUrl: "http://localhost:1234/v1"));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            openAiProvider: openAiMock.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var step4 = mainVm.Wizard.Step4;
+        step4.IsOpenAiCompatibleMode = true;
+        step4.OpenAiEndpointUrl = "http://localhost:1234/models";
+
+        await step4.TestAndDiscoverOpenAiModelsCommand.ExecuteAsync(null);
+
+        Assert.True(step4.IsOpenAiDiscoverySuccess);
+        Assert.Equal("http://localhost:1234/v1", step4.OpenAiEndpointUrl);
+        Assert.True(step4.HasDiscoveredOpenAiModels);
+        Assert.Equal(2, step4.FilteredDiscoveredModels.Count);
+    }
 }

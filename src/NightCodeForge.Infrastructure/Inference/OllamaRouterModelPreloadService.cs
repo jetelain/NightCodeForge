@@ -20,6 +20,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
     private readonly IOperationsControlService _operationsControlService;
     private readonly IAgentActivityStreamer _streamer;
     private readonly IOperationsTelemetryService _telemetryService;
+    private readonly IOptionsMonitor<LlmEndpointOptions> _options;
     private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
     private readonly ILogger<OllamaRouterModelPreloadService> _logger;
 
@@ -28,7 +29,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         IOperationsControlService operationsControlService,
         IAgentActivityStreamer streamer,
         IOperationsTelemetryService telemetryService,
-        IOptions<LlmEndpointOptions> options,
+        IOptionsMonitor<LlmEndpointOptions> options,
         IMachineRoutingOverrideProvider routingOverrideProvider,
         ILogger<OllamaRouterModelPreloadService> logger)
     {
@@ -36,6 +37,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
         _operationsControlService = operationsControlService ?? throw new ArgumentNullException(nameof(operationsControlService));
         _streamer = streamer ?? throw new ArgumentNullException(nameof(streamer));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
         _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         LlmEndpointHttpClient.Configure(httpClient, options);
@@ -78,12 +80,13 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
             Target = effectiveTarget
         };
 
+        var requestUri = LlmEndpointHttpClient.BuildRequestUri(_options, _httpClient, path);
         var sw = Stopwatch.StartNew();
         HttpResponseMessage? response = null;
         int? effectiveContextIntent = options?.ContextIntentTokens;
         try
         {
-            response = await _httpClient.PostAsJsonAsync(path, requestBody, cancellationToken);
+            response = await _httpClient.PostAsJsonAsync(requestUri, requestBody, cancellationToken);
 
             // Step 12.29 §3.2: If explicit ContextIntentTokens returned 503 Service Unavailable,
             // retry once with contextIntentTokens = null (soft intent) before reporting qualification failure.
@@ -102,7 +105,7 @@ public class OllamaRouterModelPreloadService : ILlmModelPreloadService
                 };
 
                 response.Dispose();
-                response = await _httpClient.PostAsJsonAsync(path, softBody, cancellationToken);
+                response = await _httpClient.PostAsJsonAsync(requestUri, softBody, cancellationToken);
             }
 
             RouterModelPreloadResponse? preloadData = null;

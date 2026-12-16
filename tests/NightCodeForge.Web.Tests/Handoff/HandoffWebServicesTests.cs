@@ -295,13 +295,82 @@ public sealed class HandoffWebServicesTests : IDisposable
         Assert.All(passReport!.Checks, c => Assert.Equal(ReadinessCheckSeverity.Pass, c.Severity));
     }
 
+    [Fact]
+    public async Task ReadinessChecklist_OpenAiCredentials_AllowsUnauthenticatedLanEndpoint_WarnsOnPublicCloudWithoutKey()
+    {
+        HandoffStartupCoordinator.WritePostImportBanner(_tempDir, new HandoffPostImportBannerState
+        {
+            BundleId = Guid.NewGuid(),
+            SourceMachineName = "DESKTOP",
+            ImportedAtUtc = DateTimeOffset.UtcNow,
+            WorkspaceCount = 0,
+            KeptPaused = true
+        });
+
+        var showcaseFalse = new ShowcaseOverlayProvider(isShowcaseEnabled: false, showcaseDirectory: null, overlayPath: null, currentOverlay: null);
+
+        var lanOptions = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "http://192.168.1.50:1234/v1" }
+        };
+        var lanSvc = CreateReadinessService(
+            showcaseFalse,
+            new InMemoryWorkspaceRepository(),
+            out var lanLlmMock,
+            out _,
+            out var lanSecretsMock,
+            out var lanTailscaleMock,
+            lanOptions);
+        lanLlmMock.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(true, LlmProviderType.OpenAiCompatible, "http://192.168.1.50:1234/v1", "v1", []));
+        lanSecretsMock.Setup(s => s.ResolveEffectiveOpenAiApiKey(It.IsAny<string?>())).Returns((string?)null);
+        lanSecretsMock.Setup(s => s.ResolveEffectiveOllamaWebSearchApiKey()).Returns("ollama-key");
+        lanTailscaleMock.Setup(t => t.GetCurrentOptions()).Returns(new TailscaleOptions { AutoServe = false });
+        lanTailscaleMock.Setup(t => t.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(TailscaleDaemonState.DaemonOfflineOrUnauthenticated, null, null, null, null, null, null, null));
+
+        var lanReport = await lanSvc.EvaluateChecklistAsync();
+        Assert.NotNull(lanReport);
+        var lanCredCheck = Assert.Single(lanReport!.Checks, c => c.Title.Contains("Credentials", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(ReadinessCheckSeverity.Pass, lanCredCheck.Severity);
+
+        var publicOptions = new LlmProviderOptions
+        {
+            ProviderType = LlmProviderType.OpenAiCompatible,
+            OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = "https://openrouter.ai/api/v1" }
+        };
+        var publicSvc = CreateReadinessService(
+            showcaseFalse,
+            new InMemoryWorkspaceRepository(),
+            out var publicLlmMock,
+            out _,
+            out var publicSecretsMock,
+            out var publicTailscaleMock,
+            publicOptions);
+        publicLlmMock.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(false, LlmProviderType.OpenAiCompatible, "https://openrouter.ai/api/v1", "v1", []));
+        publicSecretsMock.Setup(s => s.ResolveEffectiveOpenAiApiKey(It.IsAny<string?>())).Returns((string?)null);
+        publicSecretsMock.Setup(s => s.ResolveEffectiveOllamaWebSearchApiKey()).Returns("ollama-key");
+        publicTailscaleMock.Setup(t => t.GetCurrentOptions()).Returns(new TailscaleOptions { AutoServe = false });
+        publicTailscaleMock.Setup(t => t.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(TailscaleDaemonState.DaemonOfflineOrUnauthenticated, null, null, null, null, null, null, null));
+
+        var publicReport = await publicSvc.EvaluateChecklistAsync();
+        Assert.NotNull(publicReport);
+        var publicCredCheck = Assert.Single(publicReport!.Checks, c => c.Title.Contains("Credentials", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(ReadinessCheckSeverity.Warning, publicCredCheck.Severity);
+        Assert.Contains("openrouter.ai", publicCredCheck.Detail);
+    }
+
     private HandoffReadinessChecklistService CreateReadinessService(
         IShowcaseOverlayProvider showcaseOverlay,
         IWorkspaceRepository workspaceRepo,
         out Mock<ILlmGatewayService> llmMock,
         out Mock<IProcessRunner> runnerMock,
         out Mock<IApiKeySecretStore> secretsMock,
-        out Mock<ITailscaleServeService> tailscaleMock)
+        out Mock<ITailscaleServeService> tailscaleMock,
+        LlmProviderOptions? overrideLlmOptions = null)
     {
         llmMock = new Mock<ILlmGatewayService>();
         runnerMock = new Mock<IProcessRunner>();
@@ -310,7 +379,7 @@ public sealed class HandoffWebServicesTests : IDisposable
 
         var wslVerifier = new Mock<IHandoffWslPreflightVerifier>();
         var llmMonitor = new Mock<IOptionsMonitor<LlmProviderOptions>>();
-        llmMonitor.SetupGet(m => m.CurrentValue).Returns(new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, Endpoint = "http://localhost:11434" });
+        llmMonitor.SetupGet(m => m.CurrentValue).Returns(overrideLlmOptions ?? new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, Endpoint = "http://localhost:11434" });
 
         var searchSettings = new Mock<IWebSearchSettingsService>();
         searchSettings.Setup(s => s.GetSettings()).Returns(new WebSearchSettings { Provider = WebSearchSettings.DefaultProvider });

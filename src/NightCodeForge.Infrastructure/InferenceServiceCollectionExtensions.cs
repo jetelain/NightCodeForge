@@ -78,7 +78,7 @@ public static class InferenceServiceCollectionExtensions
 
     private static void ConfigureModelPreloadHttpClient(IServiceProvider serviceProvider, HttpClient client)
     {
-        var options = serviceProvider.GetRequiredService<IOptions<LlmEndpointOptions>>().Value;
+        var options = serviceProvider.GetRequiredService<IOptionsMonitor<LlmEndpointOptions>>().CurrentValue;
         client.Timeout = ResolveModelPreloadHttpTimeout(options);
     }
 

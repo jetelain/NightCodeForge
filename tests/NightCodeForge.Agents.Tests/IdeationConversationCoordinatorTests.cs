@@ -1210,9 +1210,9 @@ public class IdeationConversationCoordinatorTests
         var realAgentFactory = new HarnessAgentFactory(
             chatFactoryMock.Object,
             Mock.Of<ILlmGatewayService>(g => g.ResolveContextWindowAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()) == Task.FromResult(131072)),
-            new OllamaCapabilityResolver(Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions()), EmptyLlmContextWindowCache.Instance),
+            new OllamaCapabilityResolver(new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions()), EmptyLlmContextWindowCache.Instance),
             new Mock<IGlobalOptimizationSettingsService>().Object,
-            Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions()),
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions()),
             NullLogger<HarnessAgentFactory>.Instance);
 
         var agentFactoryMock = new Mock<IHarnessAgentFactory>();
@@ -3183,11 +3183,12 @@ public class IdeationConversationCoordinatorTests
         {
             gatewayService = new NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService(
                 new HttpClient(),
-                Microsoft.Extensions.Options.Options.Create(new LlmProviderOptions { ProviderType = providerType }),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ProviderType = providerType }),
                 allowlistCache.Object,
                 new OpenAiDefaultModelSelector(),
                 sessionStore,
                 Mock.Of<IApiKeySecretStore>(),
+                new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()),
                 NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
         }
         else

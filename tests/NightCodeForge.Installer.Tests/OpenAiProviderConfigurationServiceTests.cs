@@ -624,4 +624,35 @@ public sealed class OpenAiProviderConfigurationServiceTests : IDisposable
         Assert.NotNull(existing);
         Assert.Equal(128000, existing.ContextWindowTokens);
     }
+
+    [Theory]
+    [InlineData("http://localhost:1234/models", "http://localhost:1234/v1/models", "http://localhost:1234/v1")]
+    [InlineData("http://localhost:1234/v1/chat/completions", "http://localhost:1234/v1/models", "http://localhost:1234/v1")]
+    [InlineData("https://proxy.corp/llm/v1/chat/completions", "https://proxy.corp/llm/v1/models", "https://proxy.corp/llm/v1")]
+    public async Task DiscoverModelsAsync_StripsOperationSuffixes_AndSurfacesCanonicalResolvedBaseUrl(
+        string rawEndpoint,
+        string respondingModelsUrl,
+        string expectedResolvedBaseUrl)
+    {
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((req, _) =>
+        {
+            if (string.Equals(req.RequestUri?.AbsoluteUri, respondingModelsUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""{"data":[{"id":"discovered-1"}]}"""));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }));
+
+        var sut = new OpenAiProviderConfigurationService(
+            httpClient,
+            Mock.Of<IInstallationDetector>(),
+            Mock.Of<IInstallerSecretStore>());
+
+        var result = await sut.DiscoverModelsAsync(rawEndpoint, apiKeyOverride: null, organizationId: null);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(expectedResolvedBaseUrl, result.ResolvedBaseUrl);
+        Assert.Single(result.Models);
+    }
 }

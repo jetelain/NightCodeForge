@@ -1471,7 +1471,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         if (string.IsNullOrWhiteSpace(modelName))
         {
             await using var optScope = _scopeFactory.CreateAsyncScope();
-            var llmOptions = optScope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value;
+            var llmOptions = optScope.ServiceProvider.GetService<IOptionsMonitor<LlmProviderOptions>>()?.CurrentValue
+                ?? optScope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value;
             modelName = llmOptions?.DefaultModelId;
         }
 
@@ -1706,7 +1707,9 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         {
             var effectiveModelId = !string.IsNullOrWhiteSpace(effectiveProfile.ModelName)
                 ? effectiveProfile.ModelName
-                : (scope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value?.ModelId ?? string.Empty);
+                : (scope.ServiceProvider.GetService<IOptionsMonitor<LlmProviderOptions>>()?.CurrentValue?.ModelId
+                    ?? scope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value?.ModelId
+                    ?? string.Empty);
             throw new ModelVisionNotSupportedException(effectiveModelId, imageAttachments[0].Title);
         }
 
