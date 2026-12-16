@@ -81,9 +81,20 @@ public class ContainerExecutorOptions
     public const string RestoreSourcesEnvVarName = "RestoreSources";
     public const string RestoreIgnoreFailedSourcesEnvVarName = "RestoreIgnoreFailedSources";
     public const string RestoreIgnoreFailedSourcesTrueValue = "true";
+    public const string BaseImageBuildArgName = "BASE_IMAGE";
+    public const string DefaultBaseOsImage = "mcr.microsoft.com/mirror/docker/library/ubuntu:24.04";
+    public const string FallbackEcrBaseOsImage = "public.ecr.aws/ubuntu/ubuntu:24.04";
+    public const string FallbackDockerHubBaseOsImage = "ubuntu:24.04";
+    public static readonly IReadOnlyList<string> BaseOsImageCandidates =
+    [
+        DefaultBaseOsImage,
+        FallbackEcrBaseOsImage,
+        FallbackDockerHubBaseOsImage
+    ];
 
     public const string DefaultAgentBaseDockerfile = """
-FROM ubuntu:24.04
+ARG BASE_IMAGE=mcr.microsoft.com/mirror/docker/library/ubuntu:24.04
+FROM ${BASE_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN for attempt in 1 2 3; do \
         apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 update \

@@ -99,6 +99,18 @@ public class ContainerMountAndDriftBuilder
         ContainerExecutorOptions.AndroidHomeEnvVarName,
         ContainerExecutorOptions.AndroidSdkRootEnvVarName
     ];
+    private static readonly string[] BaseImageRegistryFailureMarkers =
+    [
+        "load metadata for",
+        "failed to resolve source metadata",
+        "failed to authorize",
+        "failed to fetch oauth token",
+        "toomanyrequests",
+        "pull access denied",
+        "manifest unknown",
+        "error pulling image configuration",
+        "too many failed login attempts"
+    ];
 
     private sealed record SdkMountCandidate(
         string ResolvedHostSdk,
@@ -2909,6 +2921,17 @@ public class ContainerMountAndDriftBuilder
         }
     }
 
+    internal static bool IsBaseImageRegistryFailure(string? buildOutput)
+    {
+        if (string.IsNullOrWhiteSpace(buildOutput))
+        {
+            return false;
+        }
+
+        return BaseImageRegistryFailureMarkers.Any(marker =>
+            buildOutput.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static void BuildLocalAgentBaseImage(
         IProcessRunner processRunner,
         string imageName,
@@ -2932,25 +2955,45 @@ public class ContainerMountAndDriftBuilder
                 ? Git.WslPathConverter.ToWslPath(tempDir)
                 : tempDir;
 
-            var buildSpec = BuildDockerProcessSpec(
-                options,
-                ["build", "-t", imageName, buildContext],
-                timeoutSeconds: DockerBuildTimeoutSeconds);
-
             logger.LogInformation("Building local base container image {Image} with git, ripgrep, python3, and nodejs...", imageName);
-            var buildResult = processRunner.Run(buildSpec);
 
-            if (buildResult == null)
+            var candidates = ContainerExecutorOptions.BaseOsImageCandidates;
+            for (var i = 0; i < candidates.Count; i++)
             {
-                throw new ContainerImageBuildException(
-                    imageName,
-                    -1,
-                    "Docker build process runner returned null.",
-                    $"Failed to build local base container image '{imageName}': process runner returned null.");
-            }
+                var baseOsImage = candidates[i];
+                IEnumerable<string> dockerArgs = i == 0
+                    ? ["build", "-t", imageName, buildContext]
+                    : [
+                        "build",
+                        "--build-arg",
+                        $"{ContainerExecutorOptions.BaseImageBuildArgName}={baseOsImage}",
+                        "-t",
+                        imageName,
+                        buildContext
+                    ];
 
-            if (buildResult.ExitCode != 0)
-            {
+                var buildSpec = BuildDockerProcessSpec(
+                    options,
+                    dockerArgs,
+                    timeoutSeconds: DockerBuildTimeoutSeconds);
+
+                var buildResult = processRunner.Run(buildSpec);
+
+                if (buildResult == null)
+                {
+                    throw new ContainerImageBuildException(
+                        imageName,
+                        -1,
+                        "Docker build process runner returned null.",
+                        $"Failed to build local base container image '{imageName}': process runner returned null.");
+                }
+
+                if (buildResult.ExitCode == 0)
+                {
+                    logger.LogInformation("Successfully built local base image {Image}.", imageName);
+                    return;
+                }
+
                 if (TryDiagnoseDockerAvailabilityFailure(
                         buildResult.ExitCode,
                         buildResult.StandardOutput,
@@ -2973,6 +3016,19 @@ public class ContainerMountAndDriftBuilder
                     ({ Length: > 0 }, _) => trimmedError,
                     _ => trimmedOutput
                 };
+
+                if (i + 1 < candidates.Count && IsBaseImageRegistryFailure(details))
+                {
+                    logger.LogWarning(
+                        "Building local base image {Image} from base OS image '{BaseOsImage}' failed with a registry pull error (exit code {ExitCode}); falling back to '{NextBaseOsImage}'. Details: {Details}",
+                        imageName,
+                        baseOsImage,
+                        buildResult.ExitCode,
+                        candidates[i + 1],
+                        details);
+                    continue;
+                }
+
                 logger.LogError(
                     "Failed to build local base image {Image} (exit code {ExitCode}): {Error}",
                     imageName,
@@ -2984,8 +3040,6 @@ public class ContainerMountAndDriftBuilder
                     details,
                     $"Failed to build local base container image '{imageName}' (exit code {buildResult.ExitCode}): {details}");
             }
-
-            logger.LogInformation("Successfully built local base image {Image}.", imageName);
         }
         catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
         {

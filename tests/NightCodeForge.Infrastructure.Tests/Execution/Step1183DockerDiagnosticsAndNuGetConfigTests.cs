@@ -1177,6 +1177,20 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
     public async Task DefaultAgentBaseDockerfile_RetriesAptGetUpdate_AndEnsureImageReadySerializesConcurrentBuilds()
     {
         var dockerfile = ContainerExecutorOptions.DefaultAgentBaseDockerfile;
+        Assert.Contains(
+            $"ARG {ContainerExecutorOptions.BaseImageBuildArgName}={ContainerExecutorOptions.DefaultBaseOsImage}",
+            dockerfile);
+        Assert.Contains(
+            $"FROM ${{{ContainerExecutorOptions.BaseImageBuildArgName}}}",
+            dockerfile);
+        Assert.Equal(
+            [
+                ContainerExecutorOptions.DefaultBaseOsImage,
+                ContainerExecutorOptions.FallbackEcrBaseOsImage,
+                ContainerExecutorOptions.FallbackDockerHubBaseOsImage
+            ],
+            ContainerExecutorOptions.BaseOsImageCandidates);
+
         var loopStart = dockerfile.IndexOf("for attempt in 1 2 3; do", StringComparison.Ordinal);
         var updateIndex = dockerfile.IndexOf("update", loopStart >= 0 ? loopStart : 0, StringComparison.Ordinal);
         var installIndex = dockerfile.IndexOf("apt-get install", loopStart >= 0 ? loopStart : 0, StringComparison.Ordinal);
@@ -1773,6 +1787,96 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         Assert.Contains("Step 2/5 : RUN apt-get install...", ex.DiagnosticOutput);
         Assert.Contains("Process timed out after 600s.", ex.Message);
         Assert.Contains("Step 2/5 : RUN apt-get install...", ex.Message);
+    }
+
+    [Fact]
+    public void BuildLocalAgentBaseImage_WhenRegistryPullFails_FallsBackAcrossBaseOsImageCandidates()
+    {
+        var capturedBuildArgs = new List<string[]>();
+        var logger = new CapturingLogger<NightCodeForgeContainerExecutor>();
+
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(spec =>
+            {
+                var args = (spec.ArgumentList ?? Array.Empty<string>()).ToArray();
+                capturedBuildArgs.Add(args);
+
+                return capturedBuildArgs.Count switch
+                {
+                    1 => new ProcessExecutionResult(
+                        1,
+                        string.Empty,
+                        "#3 [internal] load metadata for mcr.microsoft.com/mirror/docker/library/ubuntu:24.04\n#3 ERROR: failed to resolve source metadata"),
+                    2 => new ProcessExecutionResult(
+                        1,
+                        string.Empty,
+                        "#3 ERROR: failed to authorize: failed to fetch oauth token: unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests: too many failed login attempts for username or IP address"),
+                    _ => new ProcessExecutionResult(0, string.Empty, string.Empty)
+                };
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false
+        };
+
+        ContainerMountAndDriftBuilder.BuildLocalAgentBaseImage(
+            runnerMock.Object,
+            ContainerExecutorOptions.DefaultAgentBaseImage,
+            options,
+            logger);
+
+        Assert.Equal(3, capturedBuildArgs.Count);
+        Assert.DoesNotContain("--build-arg", capturedBuildArgs[0]);
+        Assert.Contains("--build-arg", capturedBuildArgs[1]);
+        Assert.Contains($"{ContainerExecutorOptions.BaseImageBuildArgName}={ContainerExecutorOptions.FallbackEcrBaseOsImage}", capturedBuildArgs[1]);
+        Assert.Contains("--build-arg", capturedBuildArgs[2]);
+        Assert.Contains($"{ContainerExecutorOptions.BaseImageBuildArgName}={ContainerExecutorOptions.FallbackDockerHubBaseOsImage}", capturedBuildArgs[2]);
+
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains(ContainerExecutorOptions.DefaultBaseOsImage, StringComparison.Ordinal) &&
+            e.Message.Contains(ContainerExecutorOptions.FallbackEcrBaseOsImage, StringComparison.Ordinal));
+        Assert.Contains(logger.Entries, e =>
+            e.Level == LogLevel.Warning &&
+            e.Message.Contains(ContainerExecutorOptions.FallbackEcrBaseOsImage, StringComparison.Ordinal) &&
+            e.Message.Contains(ContainerExecutorOptions.FallbackDockerHubBaseOsImage, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BuildLocalAgentBaseImage_WhenNonRegistryBuildErrorOccurs_DoesNotRetryFallbackBaseImages()
+    {
+        var buildCalls = 0;
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns<ProcessStartSpec>(_ =>
+            {
+                buildCalls++;
+                return new ProcessExecutionResult(
+                    100,
+                    string.Empty,
+                    "apt-get failed: Temporary failure resolving 'archive.ubuntu.com'");
+            });
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false
+        };
+
+        var ex = Assert.Throws<ContainerImageBuildException>(() =>
+            ContainerMountAndDriftBuilder.BuildLocalAgentBaseImage(
+                runnerMock.Object,
+                ContainerExecutorOptions.DefaultAgentBaseImage,
+                options,
+                NullLogger.Instance));
+
+        Assert.Equal(100, ex.ExitCode);
+        Assert.Equal(1, buildCalls);
     }
 
     private static Task RunLongRunning(Action action) =>
