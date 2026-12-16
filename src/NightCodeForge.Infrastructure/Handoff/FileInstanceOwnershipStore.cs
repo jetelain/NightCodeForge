@@ -191,36 +191,8 @@ public sealed class FileInstanceOwnershipStore : IInstanceOwnershipStore
         }
     }
 
-    private void WriteRecordAtomically(InstanceOwnershipRecord record)
-    {
-        var directory = Path.GetDirectoryName(FilePath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var json = JsonSerializer.Serialize(record, JsonOptions);
-        var tempPath = $"{FilePath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(tempPath, json, Utf8NoBom);
-            File.Move(tempPath, FilePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch (IOException ex)
-                {
-                    _logger.LogDebug(ex, "Failed to remove temporary ownership file '{TempPath}'.", tempPath);
-                }
-            }
-        }
-    }
+    private void WriteRecordAtomically(InstanceOwnershipRecord record) =>
+        AtomicJsonFileWriter.WriteAtomically(FilePath, record, JsonOptions, Utf8NoBom, _logger, "ownership");
 
     private void UpdateDiskStamp()
     {

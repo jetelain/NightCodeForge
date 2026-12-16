@@ -13,8 +13,12 @@ public static class InstallerConstants
     public const string NightCodeForgeRepository = "jetelain/NightCodeForge";
     public const string OllamaRouterRepository = "jetelain/OllamaRouter";
     public const string GitHubLatestReleaseUrlFormat = "https://api.github.com/repos/{0}/releases/latest";
+    // codecondenser:ignore-string
     public const string GitHubApiAcceptHeader = "application/vnd.github+json";
     public const string HttpUserAgent = "NightCodeForge-Installer/1.0";
+    // codecondenser:ignore-string
+    public const string InvalidApiKeyFormatErrorMessage =
+        "Invalid API key format. API keys must not contain line breaks, whitespace, or unsupported HTTP header characters.";
 
     public const string ComponentNightCodeForgeWeb = "NightCodeForge-Web";
     public const string ComponentOllamaRouter = "OllamaRouter";
@@ -434,6 +438,7 @@ public static class OpenAiProviderPresetCatalog
     public static readonly OpenAiProviderPreset OpenRouter = new(
         "openrouter",
         "OpenRouter",
+        // codecondenser:ignore-string
         "https://openrouter.ai/api/v1",
         RequiresApiKey: true,
         SupportsOrganizationId: false,

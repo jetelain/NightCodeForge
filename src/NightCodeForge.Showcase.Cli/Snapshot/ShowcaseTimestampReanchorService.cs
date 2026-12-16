@@ -75,22 +75,15 @@ public static class ShowcaseTimestampReanchorService
 
         var referenceNow = EnsureUtc(referenceNowUtc);
 
+        var core = await LoadCoreEntitiesAsync(db, cancellationToken).ConfigureAwait(false);
         var workspaces = await db.Workspaces.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var tasks = await db.Tasks.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var stages = await db.StageExecutionRecords.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var checkpoints = await db.StageCheckpoints.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var conversations = await db.Conversations.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var turns = await db.ConversationTurns.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var histories = await db.TaskHistories.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var questions = await db.Questions.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var logs = await db.ExecutionLogs.ToListAsync(cancellationToken).ConfigureAwait(false);
         var attachments = await db.TaskAttachments.ToListAsync(cancellationToken).ConfigureAwait(false);
         var workflows = await db.WorkflowDefinitions.ToListAsync(cancellationToken).ConfigureAwait(false);
         var stageDefinitions = await db.StageDefinitions.ToListAsync(cancellationToken).ConfigureAwait(false);
         var settings = await db.SystemSettings.ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var maxTimestamp = FindMaxTimestamp(
-            tasks, stages, checkpoints, conversations, turns, histories, questions, logs, attachments);
+            core.Tasks, core.Stages, core.Checkpoints, core.Conversations, core.Turns, core.Histories, core.Questions, core.Logs, attachments);
 
         if (maxTimestamp.HasValue)
         {
@@ -98,9 +91,30 @@ public static class ShowcaseTimestampReanchorService
             ShiftAllEntities(
                 delta,
                 referenceNow,
-                workspaces, tasks, stages, checkpoints, conversations, turns, histories, questions, logs, attachments, workflows, stageDefinitions, settings);
+                workspaces, core.Tasks, core.Stages, core.Checkpoints, core.Conversations, core.Turns, core.Histories, core.Questions, core.Logs, attachments, workflows, stageDefinitions, settings);
         }
     }
+
+    private readonly record struct ShowcaseCoreEntities(
+        List<ForgeTask> Tasks,
+        List<StageExecutionRecord> Stages,
+        List<StageCheckpoint> Checkpoints,
+        List<Conversation> Conversations,
+        List<ConversationTurn> Turns,
+        List<ForgeTaskHistory> Histories,
+        List<Question> Questions,
+        List<ExecutionLog> Logs);
+
+    private static async Task<ShowcaseCoreEntities> LoadCoreEntitiesAsync(AppDbContext db, CancellationToken cancellationToken) =>
+        new(
+            await db.Tasks.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.StageExecutionRecords.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.StageCheckpoints.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.Conversations.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.ConversationTurns.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.TaskHistories.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.Questions.ToListAsync(cancellationToken).ConfigureAwait(false),
+            await db.ExecutionLogs.ToListAsync(cancellationToken).ConfigureAwait(false));
 
     /// <summary>
     /// Enforces the 7-day Backlog retention window on <c>Closed</c> tasks and keeps <c>Running</c>,
@@ -117,14 +131,8 @@ public static class ShowcaseTimestampReanchorService
 
         var referenceNow = EnsureUtc(referenceNowUtc);
 
-        var tasks = await db.Tasks.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var stages = await db.StageExecutionRecords.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var checkpoints = await db.StageCheckpoints.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var conversations = await db.Conversations.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var turns = await db.ConversationTurns.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var histories = await db.TaskHistories.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var questions = await db.Questions.ToListAsync(cancellationToken).ConfigureAwait(false);
-        var logs = await db.ExecutionLogs.ToListAsync(cancellationToken).ConfigureAwait(false);
+        var (tasks, stages, checkpoints, conversations, turns, histories, questions, logs) =
+            await LoadCoreEntitiesAsync(db, cancellationToken).ConfigureAwait(false);
 
         // Enforce 7-day Backlog retention window on curated Closed tasks
         var cutoffLimit = referenceNow.AddDays(-RetentionWindowDays).AddHours(1);

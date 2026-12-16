@@ -12,6 +12,9 @@ namespace NightCodeForge.Infrastructure.Configuration;
 /// </summary>
 public static class LegacyPlaintextSecretDetector
 {
+    private const string LegacyPlaintextApiKeyWarningTemplate =
+        "SECURITY WARNING: Legacy plaintext API key detected at configuration path '{ConfigPath}'. Plaintext API keys in configuration files are ignored and no longer loaded. Re-save the key in Settings (stored in the OS keyring via Pmad.KeySharp) or supply '{EnvVar}' and remove '{ConfigPath}' from disk.";
+
     public static bool DetectAndWarnConfigurationSecrets(IConfiguration configuration, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -23,7 +26,7 @@ public static class LegacyPlaintextSecretDetector
         {
             detected = true;
             logger.LogWarning(
-                "SECURITY WARNING: Legacy plaintext API key detected at configuration path '{ConfigPath}'. Plaintext API keys in configuration files are ignored and no longer loaded. Re-save the key in Settings (stored in the OS keyring via Pmad.KeySharp) or supply '{EnvVar}' and remove '{ConfigPath}' from disk.",
+                LegacyPlaintextApiKeyWarningTemplate,
                 ApiKeySecretConstants.LegacyOpenAiApiKeyConfigPath,
                 ApiKeySecretConstants.OpenAiApiKeyEnvironmentVariable,
                 ApiKeySecretConstants.LegacyOpenAiApiKeyConfigPath);
@@ -33,7 +36,7 @@ public static class LegacyPlaintextSecretDetector
         {
             detected = true;
             logger.LogWarning(
-                "SECURITY WARNING: Legacy plaintext API key detected at configuration path '{ConfigPath}'. Plaintext API keys in configuration files are ignored and no longer loaded. Re-save the key in Settings (stored in the OS keyring via Pmad.KeySharp) or supply '{EnvVar}' and remove '{ConfigPath}' from disk.",
+                LegacyPlaintextApiKeyWarningTemplate,
                 ApiKeySecretConstants.LegacyWebSearchOllamaApiKeyConfigPath,
                 ApiKeySecretConstants.OllamaApiKeyEnvironmentVariable,
                 ApiKeySecretConstants.LegacyWebSearchOllamaApiKeyConfigPath);

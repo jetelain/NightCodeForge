@@ -1405,7 +1405,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 }
 
                 if (line.StartsWith("index ", StringComparison.Ordinal) ||
-                    line.StartsWith("\\ No newline at end of file", StringComparison.Ordinal) ||
+                    line.StartsWith(UnifiedDiffParser.NoNewlineMarker, StringComparison.Ordinal) ||
                     line.StartsWith("similarity index ", StringComparison.Ordinal) ||
                     line.StartsWith("dissimilarity index ", StringComparison.Ordinal) ||
                     string.IsNullOrEmpty(line))

@@ -1,6 +1,7 @@
 namespace NightCodeForge.Installer.ViewModels.Wizard;
 
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -71,6 +72,7 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
 
     partial void OnCreateDesktopShortcutChanged(bool value) => _state.CreateDesktopShortcut = value;
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "Independent wizard step view model resetting its own distinct observable properties.")]
     public void ResetState()
     {
         IsRunning = false;

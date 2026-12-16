@@ -120,7 +120,7 @@ public static class DefaultShowcaseShotCatalog
                     Capture = new ShowcaseCaptureSpec
                     {
                         Mode = ShowcaseCaptureMode.Viewport,
-                        WaitForSelector = "#signalr-connection-badge"
+                        WaitForSelector = PlaywrightCaptureRunner.SignalRBadgeSelector
                     }
                 },
                 new ShowcaseShotDefinition

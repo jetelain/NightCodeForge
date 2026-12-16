@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Workflow;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -452,7 +453,7 @@ public partial class TranscriptAnalysisService : ITranscriptAnalysisService
                 var cmd = bashCmd;
                 if (!string.IsNullOrWhiteSpace(cmd))
                 {
-                    if (cmd.Contains("dotnet test --no-build", StringComparison.OrdinalIgnoreCase) &&
+                    if (cmd.Contains(DeterministicStageConstants.DefaultTestCommand, StringComparison.OrdinalIgnoreCase) &&
                         lastActionWasEditOrWrite &&
                         !cmd.Contains("dotnet build", StringComparison.OrdinalIgnoreCase))
                     {
@@ -2039,7 +2040,7 @@ public partial class TranscriptAnalysisService : ITranscriptAnalysisService
                 Category: FrictionCategory.PromptOrStage,
                 Title: "Require 'dotnet build' before 'dotnet test --no-build'",
                 ActionableDetail: "Update stage execution prompt directives to forbid running 'dotnet test --no-build' after source file edits without an intervening 'dotnet build'.",
-                Subject: "dotnet test --no-build"));
+                Subject: DeterministicStageConstants.DefaultTestCommand));
         }
 
         if (bashErrors > 0)

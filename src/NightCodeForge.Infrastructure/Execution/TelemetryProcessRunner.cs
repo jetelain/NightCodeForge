@@ -16,6 +16,7 @@ public class TelemetryProcessRunner : IProcessRunner
 {
     private const int MaxRawPreviewBytes = 4096;
     private const int MaxTelemetryPreviewLength = 2_000;
+    private const int MaxBufferedOutputChars = 10_000;
 
     private static readonly HashSet<string> SecretEnvironmentKeyNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -53,105 +54,37 @@ public class TelemetryProcessRunner : IProcessRunner
 
     public ProcessExecutionResult Run(ProcessStartSpec spec)
     {
-        ArgumentNullException.ThrowIfNull(spec);
-
-        var commandId = Guid.NewGuid().ToString("N");
-        var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
-        var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
-        var workingDir = ResolveWorkingDirectory(spec);
-        var startTime = DateTime.UtcNow;
-
-        var runningRecord = new ShellCommandRecord(
-            CommandId: commandId,
-            CommandLine: cmdLine,
-            WorkingDirectory: workingDir,
-            StartTime: startTime,
-            DurationMs: 0,
-            ExitCode: null,
-            Status: ShellCommandStatus.Running,
-            OutputPreview: null,
-            ErrorPreview: null);
-
-        _telemetryService.RecordShellCommandStarted(runningRecord);
-        var sw = Stopwatch.StartNew();
-
-        var originalStdOut = spec.OnStandardOutput;
-        var originalStdErr = spec.OnStandardError;
-
-        var outBuilder = new StringBuilder();
-        var errBuilder = new StringBuilder();
-
-        spec.OnStandardOutput = line =>
-        {
-            var redactedLine = RedactTelemetryOutput(line, envSecrets);
-            if (outBuilder.Length < 10_000)
-            {
-                outBuilder.AppendLine(redactedLine);
-            }
-            _telemetryService.UpdateShellCommandOutput(commandId, redactedLine + "\n", false);
-            originalStdOut?.Invoke(line);
-        };
-
-        spec.OnStandardError = line =>
-        {
-            var redactedLine = RedactTelemetryOutput(line, envSecrets);
-            if (errBuilder.Length < 10_000)
-            {
-                errBuilder.AppendLine(redactedLine);
-            }
-            _telemetryService.UpdateShellCommandOutput(commandId, redactedLine + "\n", true);
-            originalStdErr?.Invoke(line);
-        };
-
+        using var scope = BeginTelemetryScope(spec);
         try
         {
             var result = _innerRunner.Run(spec);
-            sw.Stop();
-
-            var outPreview = !string.IsNullOrEmpty(result.StandardOutput)
-                ? Truncate(RedactTelemetryOutput(result.StandardOutput, envSecrets), 2_000)
-                : Truncate(outBuilder.ToString(), 2_000);
-
-            var errPreview = !string.IsNullOrEmpty(result.StandardError)
-                ? Truncate(RedactTelemetryOutput(result.StandardError, envSecrets), 2_000)
-                : Truncate(errBuilder.ToString(), 2_000);
-
-            var completedRecord = runningRecord with
-            {
-                DurationMs = sw.Elapsed.TotalMilliseconds,
-                ExitCode = result.ExitCode,
-                OutputPreview = outPreview,
-                ErrorPreview = errPreview,
-                Status = result.ExitCode == 0 ? ShellCommandStatus.Completed : ShellCommandStatus.Failed
-            };
-
-            _telemetryService.RecordShellCommandCompleted(completedRecord);
+            scope.RecordCompleted(result);
             return result;
         }
         catch (Exception ex)
         {
-            sw.Stop();
-            var redactedError = RedactTelemetryOutput(ex.Message, envSecrets);
-            var failedRecord = runningRecord with
-            {
-                DurationMs = sw.Elapsed.TotalMilliseconds,
-                ExitCode = -1,
-                ErrorPreview = redactedError,
-                Status = ShellCommandStatus.Failed
-            };
-
-            _telemetryService.RecordShellCommandCompleted(failedRecord);
-            _logger.LogDebug("Intercepted failure running shell command {CommandId}: {Cmd} ({Error})", commandId, cmdLine, redactedError);
+            scope.RecordFailed(ex, isAsync: false);
             throw;
-        }
-        finally
-        {
-            spec.OnStandardOutput = originalStdOut;
-            spec.OnStandardError = originalStdErr;
         }
     }
 
     public async Task<ProcessExecutionResult> RunAsync(ProcessStartSpec spec, CancellationToken cancellationToken = default)
+    {
+        using var scope = BeginTelemetryScope(spec);
+        try
+        {
+            var result = await _innerRunner.RunAsync(spec, cancellationToken).ConfigureAwait(false);
+            scope.RecordCompleted(result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            scope.RecordFailed(ex, isAsync: true);
+            throw;
+        }
+    }
+
+    private TelemetryRunScope BeginTelemetryScope(ProcessStartSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
 
@@ -173,81 +106,123 @@ public class TelemetryProcessRunner : IProcessRunner
             ErrorPreview: null);
 
         _telemetryService.RecordShellCommandStarted(runningRecord);
-        var sw = Stopwatch.StartNew();
+        return new TelemetryRunScope(this, spec, runningRecord, commandId, cmdLine, envSecrets);
+    }
 
-        var originalStdOut = spec.OnStandardOutput;
-        var originalStdErr = spec.OnStandardError;
+    private sealed class TelemetryRunScope : IDisposable
+    {
+        private readonly TelemetryProcessRunner _owner;
+        private readonly ProcessStartSpec _spec;
+        private readonly ShellCommandRecord _runningRecord;
+        private readonly string _commandId;
+        private readonly string _cmdLine;
+        private readonly IReadOnlyList<string> _envSecrets;
+        private readonly Stopwatch _stopwatch;
+        private readonly Action<string>? _originalStdOut;
+        private readonly Action<string>? _originalStdErr;
+        private readonly StringBuilder _outBuilder = new();
+        private readonly StringBuilder _errBuilder = new();
 
-        var outBuilder = new StringBuilder();
-        var errBuilder = new StringBuilder();
-
-        spec.OnStandardOutput = line =>
+        public TelemetryRunScope(
+            TelemetryProcessRunner owner,
+            ProcessStartSpec spec,
+            ShellCommandRecord runningRecord,
+            string commandId,
+            string cmdLine,
+            IReadOnlyList<string> envSecrets)
         {
-            var redactedLine = RedactTelemetryOutput(line, envSecrets);
-            if (outBuilder.Length < 10_000)
+            _owner = owner;
+            _spec = spec;
+            _runningRecord = runningRecord;
+            _commandId = commandId;
+            _cmdLine = cmdLine;
+            _envSecrets = envSecrets;
+            _stopwatch = Stopwatch.StartNew();
+            _originalStdOut = spec.OnStandardOutput;
+            _originalStdErr = spec.OnStandardError;
+
+            spec.OnStandardOutput = line =>
             {
-                outBuilder.AppendLine(redactedLine);
-            }
-            _telemetryService.UpdateShellCommandOutput(commandId, redactedLine + "\n", false);
-            originalStdOut?.Invoke(line);
-        };
+                var redactedLine = RedactTelemetryOutput(line, _envSecrets);
+                if (_outBuilder.Length < MaxBufferedOutputChars)
+                {
+                    _outBuilder.AppendLine(redactedLine);
+                }
+                _owner._telemetryService.UpdateShellCommandOutput(_commandId, redactedLine + "\n", false);
+                _originalStdOut?.Invoke(line);
+            };
 
-        spec.OnStandardError = line =>
-        {
-            var redactedLine = RedactTelemetryOutput(line, envSecrets);
-            if (errBuilder.Length < 10_000)
+            spec.OnStandardError = line =>
             {
-                errBuilder.AppendLine(redactedLine);
-            }
-            _telemetryService.UpdateShellCommandOutput(commandId, redactedLine + "\n", true);
-            originalStdErr?.Invoke(line);
-        };
+                var redactedLine = RedactTelemetryOutput(line, _envSecrets);
+                if (_errBuilder.Length < MaxBufferedOutputChars)
+                {
+                    _errBuilder.AppendLine(redactedLine);
+                }
+                _owner._telemetryService.UpdateShellCommandOutput(_commandId, redactedLine + "\n", true);
+                _originalStdErr?.Invoke(line);
+            };
+        }
 
-        try
+        public void RecordCompleted(ProcessExecutionResult result)
         {
-            var result = await _innerRunner.RunAsync(spec, cancellationToken).ConfigureAwait(false);
-            sw.Stop();
+            _stopwatch.Stop();
 
             var outPreview = !string.IsNullOrEmpty(result.StandardOutput)
-                ? Truncate(RedactTelemetryOutput(result.StandardOutput, envSecrets), 2_000)
-                : Truncate(outBuilder.ToString(), 2_000);
+                ? Truncate(RedactTelemetryOutput(result.StandardOutput, _envSecrets), MaxTelemetryPreviewLength)
+                : Truncate(_outBuilder.ToString(), MaxTelemetryPreviewLength);
 
             var errPreview = !string.IsNullOrEmpty(result.StandardError)
-                ? Truncate(RedactTelemetryOutput(result.StandardError, envSecrets), 2_000)
-                : Truncate(errBuilder.ToString(), 2_000);
+                ? Truncate(RedactTelemetryOutput(result.StandardError, _envSecrets), MaxTelemetryPreviewLength)
+                : Truncate(_errBuilder.ToString(), MaxTelemetryPreviewLength);
 
-            var completedRecord = runningRecord with
+            var completedRecord = _runningRecord with
             {
-                DurationMs = sw.Elapsed.TotalMilliseconds,
+                DurationMs = _stopwatch.Elapsed.TotalMilliseconds,
                 ExitCode = result.ExitCode,
                 OutputPreview = outPreview,
                 ErrorPreview = errPreview,
                 Status = result.ExitCode == 0 ? ShellCommandStatus.Completed : ShellCommandStatus.Failed
             };
 
-            _telemetryService.RecordShellCommandCompleted(completedRecord);
-            return result;
+            _owner._telemetryService.RecordShellCommandCompleted(completedRecord);
         }
-        catch (Exception ex)
+
+        public void RecordFailed(Exception ex, bool isAsync)
         {
-            sw.Stop();
-            var redactedError = RedactTelemetryOutput(ex.Message, envSecrets);
-            var failedRecord = runningRecord with
+            _stopwatch.Stop();
+            var redactedError = RedactTelemetryOutput(ex.Message, _envSecrets);
+            var failedRecord = _runningRecord with
             {
-                DurationMs = sw.Elapsed.TotalMilliseconds,
+                DurationMs = _stopwatch.Elapsed.TotalMilliseconds,
                 ExitCode = -1,
                 ErrorPreview = redactedError,
                 Status = ShellCommandStatus.Failed
             };
 
-            _telemetryService.RecordShellCommandCompleted(failedRecord);
-            _logger.LogDebug("Intercepted failure running async shell command {CommandId}: {Cmd} ({Error})", commandId, cmdLine, redactedError);
-            throw;
+            _owner._telemetryService.RecordShellCommandCompleted(failedRecord);
+            if (isAsync)
+            {
+                _owner._logger.LogDebug(
+                    "Intercepted failure running async shell command {CommandId}: {Cmd} ({Error})",
+                    _commandId,
+                    _cmdLine,
+                    redactedError);
+            }
+            else
+            {
+                _owner._logger.LogDebug(
+                    "Intercepted failure running shell command {CommandId}: {Cmd} ({Error})",
+                    _commandId,
+                    _cmdLine,
+                    redactedError);
+            }
         }
-        finally
+
+        public void Dispose()
         {
-            spec.OnStandardOutput = originalStdOut;
-            spec.OnStandardError = originalStdErr;
+            _spec.OnStandardOutput = _originalStdOut;
+            _spec.OnStandardError = _originalStdErr;
         }
     }
 

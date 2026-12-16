@@ -23,6 +23,8 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
     private const string HostDockerInternal = "host.docker.internal";
     private const string IpRouteGatewayCommand = "ip route show default | awk '$2==\"via\"{print $3}'";
     private const string ResolvConfNameserverCommand = "awk '/^nameserver/{print $2}' /etc/resolv.conf";
+    private const string AirGappedBlockedJudgeEndpointLogTemplate =
+        "Air-Gapped mode (Security:AirGappedMode) blocks DiffGuard LLM judge endpoint '{Endpoint}'; degrading cleanly to static analysis (--no-llm).";
 
     private readonly IOptionsMonitor<LlmProviderOptions> _llmProviderOptions;
     private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
@@ -79,7 +81,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
             !SecurityOptions.IsExplicitLoopbackHttpUrl(preCheckEndpoint))
         {
             _logger.LogWarning(
-                "Air-Gapped mode (Security:AirGappedMode) blocks DiffGuard LLM judge endpoint '{Endpoint}'; degrading cleanly to static analysis (--no-llm).",
+                AirGappedBlockedJudgeEndpointLogTemplate,
                 preCheckEndpoint);
             return CreateStaticOnlyResolution(llmOptions.ProviderType, request.ImplementationModelId, judgeModelUnavailable: true);
         }
@@ -95,7 +97,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
             !SecurityOptions.IsExplicitLoopbackHttpUrl(rawEndpoint))
         {
             _logger.LogWarning(
-                "Air-Gapped mode (Security:AirGappedMode) blocks DiffGuard LLM judge endpoint '{Endpoint}'; degrading cleanly to static analysis (--no-llm).",
+                AirGappedBlockedJudgeEndpointLogTemplate,
                 rawEndpoint);
             return CreateStaticOnlyResolution(llmOptions.ProviderType, request.ImplementationModelId, judgeModelUnavailable: true);
         }

@@ -144,21 +144,14 @@ public sealed class InMemoryGlobalOptimizationSettingsService : IGlobalOptimizat
         return Task.FromResult(GetFlags());
     }
 
-    public Task UpdateFlagsAsync(LocalOptimizationFlags flags, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(flags);
-
-        LocalOptimizationFlags snapshot;
-        lock (_lock)
-        {
-            _flags = flags.Clone();
-            snapshot = _flags.Clone();
-        }
-
-        OnFlagsChanged?.Invoke(snapshot);
-        return Task.CompletedTask;
-    }
+    public Task UpdateFlagsAsync(LocalOptimizationFlags flags, CancellationToken cancellationToken = default) =>
+        InMemorySettingsStubHelper.UpdateAsync(
+            _lock,
+            flags,
+            static f => f.Clone(),
+            stored => _flags = stored,
+            OnFlagsChanged,
+            cancellationToken);
 }
 
 /// <summary>
@@ -185,21 +178,14 @@ public sealed class InMemoryWebSearchSettingsService : IWebSearchSettingsService
         return Task.FromResult(GetSettings());
     }
 
-    public Task UpdateSettingsAsync(WebSearchSettings settings, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(settings);
-
-        WebSearchSettings snapshot;
-        lock (_lock)
-        {
-            _settings = settings.Clone();
-            snapshot = _settings.Clone();
-        }
-
-        OnSettingsChanged?.Invoke(snapshot);
-        return Task.CompletedTask;
-    }
+    public Task UpdateSettingsAsync(WebSearchSettings settings, CancellationToken cancellationToken = default) =>
+        InMemorySettingsStubHelper.UpdateAsync(
+            _lock,
+            settings,
+            static s => s.Clone(),
+            stored => _settings = stored,
+            OnSettingsChanged,
+            cancellationToken);
 }
 
 /// <summary>

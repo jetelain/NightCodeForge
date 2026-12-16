@@ -126,7 +126,7 @@ public class PromptPrefixStabilizer
             }
             else if (supportsVision == false)
             {
-                sb.AppendLine("- Visual Inspection: Vision is NOT supported by the active model. Do not call 'read' on image files.");
+                sb.AppendLine(VisionConstants.VisionNotSupportedEnvironmentHint);
             }
             sb.AppendLine("</environment>");
         }

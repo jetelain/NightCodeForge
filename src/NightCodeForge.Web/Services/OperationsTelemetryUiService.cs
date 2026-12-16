@@ -12,6 +12,8 @@ namespace NightCodeForge.Web.Services;
 /// </summary>
 public class OperationsTelemetryUiService : IDisposable
 {
+    private const int MaxRecentTelemetryItems = 50;
+
     private readonly OrchestratorHubClientConnection _hubConnection;
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly object _lock = new();
@@ -178,7 +180,7 @@ public class OperationsTelemetryUiService : IDisposable
             else
             {
                 _recentLlmCalls.Insert(0, call);
-                if (_recentLlmCalls.Count > 50) _recentLlmCalls.RemoveAt(_recentLlmCalls.Count - 1);
+                if (_recentLlmCalls.Count > MaxRecentTelemetryItems) _recentLlmCalls.RemoveAt(_recentLlmCalls.Count - 1);
             }
             RecentLlmCalls = _recentLlmCalls.ToArray();
         }
@@ -245,31 +247,19 @@ public class OperationsTelemetryUiService : IDisposable
     {
         lock (_lock)
         {
-            _activeLlmCalls.RemoveAll(c => c.CallId == call.CallId);
-            ActiveLlmCalls = _activeLlmCalls.OrderBy(c => c.StartTime).ToArray();
-
-            var idx = _recentLlmCalls.FindIndex(c => c.CallId == call.CallId);
-            if (idx >= 0)
-            {
-                _recentLlmCalls[idx] = call;
-            }
-            else
-            {
-                _recentLlmCalls.Insert(0, call);
-                if (_recentLlmCalls.Count > 50) _recentLlmCalls.RemoveAt(_recentLlmCalls.Count - 1);
-            }
-            RecentLlmCalls = _recentLlmCalls.ToArray();
-
-            if (ActiveLlmCall?.CallId == call.CallId)
-            {
-                ActiveLlmCall = _activeLlmCalls.OrderByDescending(c => c.StartTime).FirstOrDefault()
-                    ?? _recentLlmCalls.FirstOrDefault(c => c.CallId != call.CallId && c.Status == LlmCallStatus.Running);
-            }
-
-            if (SelectedLlmCall?.CallId == call.CallId)
-            {
-                SelectedLlmCall = call;
-            }
+            var (active, recent, nextActive, nextSelected) = ApplyCompletedTelemetryItem(
+                call,
+                _activeLlmCalls,
+                _recentLlmCalls,
+                ActiveLlmCall,
+                SelectedLlmCall,
+                static c => c.CallId,
+                static c => c.StartTime,
+                static c => c.Status == LlmCallStatus.Running);
+            ActiveLlmCalls = active;
+            RecentLlmCalls = recent;
+            ActiveLlmCall = nextActive;
+            SelectedLlmCall = nextSelected;
         }
         NotifyStateChanged();
     }
@@ -298,7 +288,7 @@ public class OperationsTelemetryUiService : IDisposable
             else
             {
                 _recentShellCommands.Insert(0, command);
-                if (_recentShellCommands.Count > 50) _recentShellCommands.RemoveAt(_recentShellCommands.Count - 1);
+                if (_recentShellCommands.Count > MaxRecentTelemetryItems) _recentShellCommands.RemoveAt(_recentShellCommands.Count - 1);
             }
             RecentShellCommands = _recentShellCommands.ToArray();
         }
@@ -379,33 +369,63 @@ public class OperationsTelemetryUiService : IDisposable
     {
         lock (_lock)
         {
-            _activeShellCommands.RemoveAll(c => c.CommandId == command.CommandId);
-            ActiveShellCommands = _activeShellCommands.OrderBy(c => c.StartTime).ToArray();
-
-            var idx = _recentShellCommands.FindIndex(c => c.CommandId == command.CommandId);
-            if (idx >= 0)
-            {
-                _recentShellCommands[idx] = command;
-            }
-            else
-            {
-                _recentShellCommands.Insert(0, command);
-                if (_recentShellCommands.Count > 50) _recentShellCommands.RemoveAt(_recentShellCommands.Count - 1);
-            }
-            RecentShellCommands = _recentShellCommands.ToArray();
-
-            if (ActiveShellCommand?.CommandId == command.CommandId)
-            {
-                ActiveShellCommand = _activeShellCommands.OrderByDescending(c => c.StartTime).FirstOrDefault()
-                    ?? _recentShellCommands.FirstOrDefault(c => c.CommandId != command.CommandId && c.Status == ShellCommandStatus.Running);
-            }
-
-            if (SelectedShellCommand?.CommandId == command.CommandId)
-            {
-                SelectedShellCommand = command;
-            }
+            var (active, recent, nextActive, nextSelected) = ApplyCompletedTelemetryItem(
+                command,
+                _activeShellCommands,
+                _recentShellCommands,
+                ActiveShellCommand,
+                SelectedShellCommand,
+                static c => c.CommandId,
+                static c => c.StartTime,
+                static c => c.Status == ShellCommandStatus.Running);
+            ActiveShellCommands = active;
+            RecentShellCommands = recent;
+            ActiveShellCommand = nextActive;
+            SelectedShellCommand = nextSelected;
         }
         NotifyStateChanged();
+    }
+
+    private static (T[] Active, T[] Recent, T? NextActive, T? NextSelected) ApplyCompletedTelemetryItem<T>(
+        T item,
+        List<T> activeList,
+        List<T> recentList,
+        T? currentActive,
+        T? currentSelected,
+        Func<T, string> getId,
+        Func<T, DateTime> getStartTime,
+        Func<T, bool> isRunning) where T : class
+    {
+        var itemId = getId(item);
+        activeList.RemoveAll(c => getId(c) == itemId);
+        var active = activeList.OrderBy(getStartTime).ToArray();
+
+        var idx = recentList.FindIndex(c => getId(c) == itemId);
+        if (idx >= 0)
+        {
+            recentList[idx] = item;
+        }
+        else
+        {
+            recentList.Insert(0, item);
+            if (recentList.Count > MaxRecentTelemetryItems)
+            {
+                recentList.RemoveAt(recentList.Count - 1);
+            }
+        }
+
+        var recent = recentList.ToArray();
+
+        var nextActive = currentActive != null && getId(currentActive) == itemId
+            ? activeList.OrderByDescending(getStartTime).FirstOrDefault()
+                ?? recentList.FirstOrDefault(c => getId(c) != itemId && isRunning(c))
+            : currentActive;
+
+        var nextSelected = currentSelected != null && getId(currentSelected) == itemId
+            ? item
+            : currentSelected;
+
+        return (active, recent, nextActive, nextSelected);
     }
 
     public static bool HasRetryAttempt(LlmCallRecord? call) =>

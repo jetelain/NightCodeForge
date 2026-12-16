@@ -34,6 +34,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
     private const int MinCodeFenceLength = 3;
     private const int WatcherInternalBufferSizeBytes = 32_768;
     private const string MarkdownFileExtension = ".md";
+    private const string DatabaseVersionNewerThanDiskLogTemplate =
+        "Task #{TaskId} database version ({DbVersion}) is more recent than disk version ({DiskVersion}). Retaining authoritative database state.";
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private volatile bool _disposed;
 
@@ -1217,7 +1219,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                             item.Frontmatter.Version.HasValue && dbTask.Version > item.Frontmatter.Version.Value)
                         {
                             _logger.LogInformation(
-                                "Task #{TaskId} database version ({DbVersion}) is more recent than disk version ({DiskVersion}). Retaining authoritative database state.",
+                                DatabaseVersionNewerThanDiskLogTemplate,
                                 taskId, dbTask.Version, item.Frontmatter.Version.Value);
                             untouchedOrStaleTaskIds.Add(taskId);
                             continue;
@@ -1262,7 +1264,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                             else
                             {
                                 _logger.LogInformation(
-                                    "Task #{TaskId} database version ({DbVersion}) is more recent than disk version ({DiskVersion}). Retaining authoritative database state.",
+                                    DatabaseVersionNewerThanDiskLogTemplate,
                                     taskId, dbTask.Version, item.Frontmatter.Version.Value);
                                 untouchedOrStaleTaskIds.Add(taskId);
                                 continue;
@@ -1936,17 +1938,18 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 var newPrNumber = item.Frontmatter.PullRequestNumber ?? task.PullRequestNumber;
                 var newPrUrl = !string.IsNullOrWhiteSpace(item.Frontmatter.PullRequestUrl) ? item.Frontmatter.PullRequestUrl.Trim() : task.PullRequestUrl;
 
-                bool titleChanged = !string.Equals(newTitle, task.Title, StringComparison.Ordinal);
-                bool descChanged = !string.Equals(newDesc, task.Description, StringComparison.Ordinal);
-                bool priorityChanged = newPriority != task.Priority;
-                bool mergeModeChanged = newMergeMode != task.MergeMode;
-                bool difficultyChanged = newDifficulty != task.Difficulty;
-                bool baseBranchChanged = !string.Equals(newBaseBranch, task.BaseBranch, StringComparison.Ordinal);
-                bool originChanged = newOrigin != task.Origin;
-                bool externalSourceChanged = !string.Equals(newExternalSource, task.ExternalSource, StringComparison.Ordinal);
-                bool externalRefChanged = !string.Equals(newExternalRefId, task.ExternalReferenceId, StringComparison.Ordinal);
-                bool prNumberChanged = newPrNumber != task.PullRequestNumber;
-                bool prUrlChanged = !string.Equals(newPrUrl, task.PullRequestUrl, StringComparison.Ordinal);
+                var resolvedFields = new ResolvedFrontmatterFields(
+                    newTitle,
+                    newDesc,
+                    newPriority,
+                    newMergeMode,
+                    newDifficulty,
+                    newBaseBranch,
+                    newOrigin,
+                    newExternalSource,
+                    newExternalRefId,
+                    newPrNumber,
+                    newPrUrl);
 
                 var currentDeps = task.Dependencies?.Select(d => d.DependsOnTaskId).OrderBy(x => x).ToList() ?? new List<int>();
                 bool depsChanged = finalDepIds != null && !finalDepIds.OrderBy(x => x).SequenceEqual(currentDeps);
@@ -1967,29 +1970,12 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     newDesc,
                     cancellationToken);
 
-                bool anyFieldChanged = titleChanged || descChanged || priorityChanged || depsChanged || mergeModeChanged || difficultyChanged || baseBranchChanged || originChanged ||
-                                       externalSourceChanged || externalRefChanged || prNumberChanged || prUrlChanged || attachmentUpdate.Changed;
+                bool anyFieldChanged = HasScalarMetadataChanges(task, in resolvedFields) ||
+                                       depsChanged ||
+                                       attachmentUpdate.Changed;
                 if (anyFieldChanged)
                 {
-                    task.Title = newTitle;
-                    task.Description = newDesc;
-                    task.Priority = newPriority;
-                    task.MergeMode = newMergeMode;
-                    task.Difficulty = newDifficulty;
-                    task.BaseBranch = newBaseBranch;
-                    task.ExternalSource = newExternalSource;
-                    task.ExternalReferenceId = newExternalRefId;
-                    task.PullRequestNumber = newPrNumber;
-                    task.PullRequestUrl = newPrUrl;
-                    if (originChanged)
-                    {
-                        task.Origin = newOrigin;
-                    }
-                    if (!string.IsNullOrWhiteSpace(item.Frontmatter.FeatureBranch))
-                    {
-                        task.FeatureBranch = item.Frontmatter.FeatureBranch;
-                    }
-                    task.UpdatedAt = DateTime.UtcNow;
+                    ApplyResolvedMetadataChanges(task, in resolvedFields, item.Frontmatter.FeatureBranch);
 
                     await taskRepo.UpdateWithHistoryAsync(
                         task,
@@ -2442,7 +2428,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     if (frontmatter.Version.HasValue && task.Version > frontmatter.Version.Value)
                     {
                         _logger.LogInformation(
-                            "Task #{TaskId} database version ({DbVersion}) is more recent than disk version ({DiskVersion}). Retaining authoritative database state.",
+                            DatabaseVersionNewerThanDiskLogTemplate,
                             task.Id, task.Version, frontmatter.Version.Value);
                         return;
                     }
@@ -2500,64 +2486,48 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         }
                     }
 
-                var effectiveMergeMode = ParseMergeMode(frontmatter.MergeMode);
-                var newMergeMode = effectiveMergeMode ?? task.MergeMode;
-                var newDifficulty = ParseDifficulty(frontmatter.Difficulty, filePath, task.Id) ?? task.Difficulty;
-                var newBaseBranch = !string.IsNullOrWhiteSpace(frontmatter.BaseBranch) ? frontmatter.BaseBranch.Trim() : task.BaseBranch;
-                var newOrigin = ParseOrigin(frontmatter.Origin);
-                var newExternalSource = !string.IsNullOrWhiteSpace(frontmatter.ExternalSource) ? frontmatter.ExternalSource.Trim() : task.ExternalSource;
-                var newExternalRefId = !string.IsNullOrWhiteSpace(frontmatter.ExternalReferenceId) ? frontmatter.ExternalReferenceId.Trim() : task.ExternalReferenceId;
-                var newPrNumber = frontmatter.PullRequestNumber ?? task.PullRequestNumber;
-                var newPrUrl = !string.IsNullOrWhiteSpace(frontmatter.PullRequestUrl) ? frontmatter.PullRequestUrl.Trim() : task.PullRequestUrl;
+                    var effectiveMergeMode = ParseMergeMode(frontmatter.MergeMode);
+                    var newMergeMode = effectiveMergeMode ?? task.MergeMode;
+                    var newDifficulty = ParseDifficulty(frontmatter.Difficulty, filePath, task.Id) ?? task.Difficulty;
+                    var newBaseBranch = !string.IsNullOrWhiteSpace(frontmatter.BaseBranch) ? frontmatter.BaseBranch.Trim() : task.BaseBranch;
+                    var newOrigin = ParseOrigin(frontmatter.Origin);
+                    var newExternalSource = !string.IsNullOrWhiteSpace(frontmatter.ExternalSource) ? frontmatter.ExternalSource.Trim() : task.ExternalSource;
+                    var newExternalRefId = !string.IsNullOrWhiteSpace(frontmatter.ExternalReferenceId) ? frontmatter.ExternalReferenceId.Trim() : task.ExternalReferenceId;
+                    var newPrNumber = frontmatter.PullRequestNumber ?? task.PullRequestNumber;
+                    var newPrUrl = !string.IsNullOrWhiteSpace(frontmatter.PullRequestUrl) ? frontmatter.PullRequestUrl.Trim() : task.PullRequestUrl;
 
-                var currentDeps = task.Dependencies.Select(d => d.DependsOnTaskId).OrderBy(x => x).ToList();
-                bool depsChanged = resolvedDeps != null && !resolvedDeps.OrderBy(x => x).SequenceEqual(currentDeps);
+                    var resolvedFields = new ResolvedFrontmatterFields(
+                        newTitle,
+                        newDesc,
+                        newPriority,
+                        newMergeMode,
+                        newDifficulty,
+                        newBaseBranch,
+                        newOrigin,
+                        newExternalSource,
+                        newExternalRefId,
+                        newPrNumber,
+                        newPrUrl);
 
-                bool titleChanged = !string.Equals(newTitle, task.Title, StringComparison.Ordinal);
-                bool descChanged = !string.Equals(newDesc, task.Description, StringComparison.Ordinal);
-                bool priorityChanged = newPriority != task.Priority;
-                bool mergeModeChanged = newMergeMode != task.MergeMode;
-                bool difficultyChanged = newDifficulty != task.Difficulty;
-                bool baseBranchChanged = !string.Equals(newBaseBranch, task.BaseBranch, StringComparison.Ordinal);
-                bool originChanged = newOrigin != task.Origin;
-                bool externalSourceChanged = !string.Equals(newExternalSource, task.ExternalSource, StringComparison.Ordinal);
-                bool externalRefChanged = !string.Equals(newExternalRefId, task.ExternalReferenceId, StringComparison.Ordinal);
-                bool prNumberChanged = newPrNumber != task.PullRequestNumber;
-                bool prUrlChanged = !string.Equals(newPrUrl, task.PullRequestUrl, StringComparison.Ordinal);
+                    var currentDeps = task.Dependencies.Select(d => d.DependsOnTaskId).OrderBy(x => x).ToList();
+                    bool depsChanged = resolvedDeps != null && !resolvedDeps.OrderBy(x => x).SequenceEqual(currentDeps);
 
-                var attachmentUpdate = await ResolveExistingTaskAttachmentUpdateAsync(
-                    scope.ServiceProvider,
-                    taskRepo,
-                    workspaceId,
-                    task,
-                    frontmatter.AttachmentIds,
-                    baselineAttachmentIds: null,
-                    newDesc,
-                    cancellationToken);
+                    var attachmentUpdate = await ResolveExistingTaskAttachmentUpdateAsync(
+                        scope.ServiceProvider,
+                        taskRepo,
+                        workspaceId,
+                        task,
+                        frontmatter.AttachmentIds,
+                        baselineAttachmentIds: null,
+                        newDesc,
+                        cancellationToken);
 
-                bool anyFieldChanged = titleChanged || descChanged || priorityChanged || depsChanged || mergeModeChanged || difficultyChanged || baseBranchChanged || originChanged ||
-                                       externalSourceChanged || externalRefChanged || prNumberChanged || prUrlChanged || attachmentUpdate.Changed;
-                if (anyFieldChanged)
-                {
-                    task.Title = newTitle;
-                    task.Description = newDesc;
-                    task.Priority = newPriority;
-                    task.MergeMode = newMergeMode;
-                    task.Difficulty = newDifficulty;
-                    task.BaseBranch = newBaseBranch;
-                    task.ExternalSource = newExternalSource;
-                    task.ExternalReferenceId = newExternalRefId;
-                    task.PullRequestNumber = newPrNumber;
-                    task.PullRequestUrl = newPrUrl;
-                    if (originChanged)
+                    bool anyFieldChanged = HasScalarMetadataChanges(task, in resolvedFields) ||
+                                           depsChanged ||
+                                           attachmentUpdate.Changed;
+                    if (anyFieldChanged)
                     {
-                        task.Origin = newOrigin;
-                    }
-                        if (!string.IsNullOrWhiteSpace(frontmatter.FeatureBranch))
-                        {
-                            task.FeatureBranch = frontmatter.FeatureBranch;
-                        }
-                        task.UpdatedAt = DateTime.UtcNow;
+                        ApplyResolvedMetadataChanges(task, in resolvedFields, frontmatter.FeatureBranch);
 
                         await taskRepo.UpdateWithHistoryAsync(
                             task,
@@ -3613,6 +3583,57 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             description,
             _logger,
             cancellationToken);
+    }
+
+    private readonly record struct ResolvedFrontmatterFields(
+        string Title,
+        string Description,
+        int Priority,
+        MergeMode MergeMode,
+        TaskDifficulty Difficulty,
+        string BaseBranch,
+        TaskOrigin Origin,
+        string? ExternalSource,
+        string? ExternalReferenceId,
+        int? PullRequestNumber,
+        string? PullRequestUrl);
+
+    private static bool HasScalarMetadataChanges(ForgeTask task, in ResolvedFrontmatterFields resolved)
+    {
+        return !string.Equals(resolved.Title, task.Title, StringComparison.Ordinal) ||
+               !string.Equals(resolved.Description, task.Description, StringComparison.Ordinal) ||
+               resolved.Priority != task.Priority ||
+               resolved.MergeMode != task.MergeMode ||
+               resolved.Difficulty != task.Difficulty ||
+               !string.Equals(resolved.BaseBranch, task.BaseBranch, StringComparison.Ordinal) ||
+               resolved.Origin != task.Origin ||
+               !string.Equals(resolved.ExternalSource, task.ExternalSource, StringComparison.Ordinal) ||
+               !string.Equals(resolved.ExternalReferenceId, task.ExternalReferenceId, StringComparison.Ordinal) ||
+               resolved.PullRequestNumber != task.PullRequestNumber ||
+               !string.Equals(resolved.PullRequestUrl, task.PullRequestUrl, StringComparison.Ordinal);
+    }
+
+    private static void ApplyResolvedMetadataChanges(
+        ForgeTask task,
+        in ResolvedFrontmatterFields resolved,
+        string? featureBranch)
+    {
+        task.Title = resolved.Title;
+        task.Description = resolved.Description;
+        task.Priority = resolved.Priority;
+        task.MergeMode = resolved.MergeMode;
+        task.Difficulty = resolved.Difficulty;
+        task.BaseBranch = resolved.BaseBranch;
+        task.Origin = resolved.Origin;
+        task.ExternalSource = resolved.ExternalSource;
+        task.ExternalReferenceId = resolved.ExternalReferenceId;
+        task.PullRequestNumber = resolved.PullRequestNumber;
+        task.PullRequestUrl = resolved.PullRequestUrl;
+        if (!string.IsNullOrWhiteSpace(featureBranch))
+        {
+            task.FeatureBranch = featureBranch;
+        }
+        task.UpdatedAt = DateTime.UtcNow;
     }
 
     private async Task<(bool Changed, IReadOnlyList<int> TargetAttachmentIds)> ResolveExistingTaskAttachmentUpdateAsync(

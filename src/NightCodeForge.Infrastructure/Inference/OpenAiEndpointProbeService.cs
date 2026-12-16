@@ -138,7 +138,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
             return new EndpointVerificationResult(
                 IsSuccess: false,
                 IsDiscoveryImplemented: false,
-                ErrorMessage: "Invalid API key format. API keys must not contain line breaks, whitespace, or unsupported HTTP header characters.");
+                ErrorMessage: ApiKeySecretConstants.InvalidApiKeyFormatErrorMessage);
         }
 
         var trimmedOrgId = string.IsNullOrWhiteSpace(request.OrganizationId) ? null : request.OrganizationId.Trim();

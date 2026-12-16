@@ -110,7 +110,7 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
         }
         else if (supportsVision == false)
         {
-            environmentSection.AppendLine("- Visual Inspection: Vision is NOT supported by the active model. Do not call 'read' on image files.");
+            environmentSection.AppendLine(VisionConstants.VisionNotSupportedEnvironmentHint);
         }
         environmentSection.AppendLine($"- When exploring the codebase, begin by inspecting the directory structure or key files in '{locations.AgentWorkingDir}'.");
         environmentSection.AppendLine("</environment>");

@@ -506,82 +506,18 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         }
     }
 
-    private async Task<string> ResolveEffectiveBaseBranchAsync(
+    private Task<string> ResolveEffectiveBaseBranchAsync(
         DiffGuardScanRequest request,
         string gitWorkingDirectory,
-        CancellationToken cancellationToken)
-    {
-        var candidate = !string.IsNullOrWhiteSpace(request.Task.BaseBranch)
-            ? request.Task.BaseBranch.Trim()
-            : (!string.IsNullOrWhiteSpace(request.Workspace.DefaultBaseBranch)
-                ? request.Workspace.DefaultBaseBranch.Trim()
-                : WorkflowDefaults.DefaultBaseBranch);
-
-        if (request.Workspace.Id > 0)
-        {
-            try
-            {
-                return await _gitWorkspaceManager
-                    .ResolveEffectiveBaseBranchAsync(request.Workspace, request.Task.Id, candidate, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (DirectoryNotFoundException ex)
-            {
-                _logger.LogDebug(
-                    ex,
-                    "Canonical clone path unavailable when resolving base branch for task #{TaskId}; checking working directory '{WorkDir}' directly.",
-                    request.Task.Id,
-                    gitWorkingDirectory);
-            }
-        }
-
-        if (await RefExistsAsync(gitWorkingDirectory, candidate, cancellationToken).ConfigureAwait(false))
-        {
-            return candidate;
-        }
-
-        var originCandidate = $"origin/{candidate}";
-        if (await RefExistsAsync(gitWorkingDirectory, originCandidate, cancellationToken).ConfigureAwait(false))
-        {
-            return originCandidate;
-        }
-
-        var fallback = !string.IsNullOrWhiteSpace(request.Workspace.DefaultBaseBranch)
-            ? request.Workspace.DefaultBaseBranch.Trim()
-            : WorkflowDefaults.DefaultBaseBranch;
-
-        if (!string.Equals(fallback, candidate, StringComparison.Ordinal))
-        {
-            if (await RefExistsAsync(gitWorkingDirectory, fallback, cancellationToken).ConfigureAwait(false))
-            {
-                return fallback;
-            }
-
-            var originFallback = $"origin/{fallback}";
-            if (await RefExistsAsync(gitWorkingDirectory, originFallback, cancellationToken).ConfigureAwait(false))
-            {
-                return originFallback;
-            }
-        }
-
-        return candidate;
-    }
-
-    private async Task<bool> RefExistsAsync(string workingDirectory, string branchName, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var result = await _gitCliRunner.ExecuteAsync(
-                workingDirectory,
-                ["rev-parse", "--verify", "--quiet", $"{branchName}^{{commit}}"],
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return result.ExitCode == 0;
-        }
-        catch (GitCommandException)
-        {
-            return false;
-        }
-    }
+        CancellationToken cancellationToken) =>
+        SecurityScannerExecutionHelper.ResolveEffectiveBaseBranchAsync(
+            request.Workspace,
+            request.Task,
+            gitWorkingDirectory,
+            _gitWorkspaceManager,
+            _gitCliRunner,
+            _logger,
+            cancellationToken);
 
     private async Task<(int ScannedFilesCount, int AddedLinesCount, int DeletedLinesCount, double CodebaseImpactPercent)> ResolveDiffTelemetryAsync(
         SarifDocument sarifDoc,
@@ -878,90 +814,11 @@ public class DiffGuardCliRunner : IDiffRiskScanner
         return workingDirectory;
     }
 
-    private string ResolveHostWorkingDirectory(string workingDirectory, bool useWsl, string? wslDistro)
-    {
-        if (useWsl && WslPathConverter.IsWslMountPath(workingDirectory))
-        {
-            return WslPathConverter.ToWindowsPath(workingDirectory);
-        }
+    private string ResolveHostWorkingDirectory(string workingDirectory, bool useWsl, string? wslDistro) =>
+        SecurityScannerExecutionHelper.ResolveHostWorkingDirectory(workingDirectory, useWsl, wslDistro, _pathResolver);
 
-        if (useWsl &&
-            (workingDirectory.StartsWith('/') || workingDirectory.StartsWith('~')) &&
-            !workingDirectory.StartsWith("//", StringComparison.Ordinal) &&
-            !string.IsNullOrWhiteSpace(wslDistro))
-        {
-            var user = _pathResolver.GetWslUserName(wslDistro);
-            if (!string.IsNullOrWhiteSpace(user))
-            {
-                return WslPathConverter.ToWslUncPath(workingDirectory, wslDistro, user);
-            }
-        }
-
-        if (!useWsl &&
-            (workingDirectory == "~" ||
-             workingDirectory.StartsWith("~/", StringComparison.Ordinal) ||
-             workingDirectory.StartsWith("~\\", StringComparison.Ordinal)))
-        {
-            var expanded = WindowsDotnetToolLauncher.ExpandTildePath(workingDirectory);
-            if (!string.IsNullOrWhiteSpace(expanded))
-            {
-                return expanded;
-            }
-        }
-
-        return _pathResolver.ToHostPath(workingDirectory, wslDistro);
-    }
-
-    private static IReadOnlyList<string> BuildWorkspaceRootPrefixes(string workingDirectory, string hostWorkingDirectory)
-    {
-        var prefixes = new List<string> { workingDirectory };
-
-        if (!string.IsNullOrWhiteSpace(hostWorkingDirectory))
-        {
-            prefixes.Add(hostWorkingDirectory);
-            if (Directory.Exists(hostWorkingDirectory))
-            {
-                try
-                {
-                    var resolvedTarget = new DirectoryInfo(hostWorkingDirectory).ResolveLinkTarget(returnFinalTarget: true);
-                    if (resolvedTarget != null && !string.IsNullOrWhiteSpace(resolvedTarget.FullName))
-                    {
-                        prefixes.Add(resolvedTarget.FullName);
-                        var resolvedWsl = WslPathConverter.ToWslPath(resolvedTarget.FullName);
-                        if (!string.IsNullOrWhiteSpace(resolvedWsl))
-                        {
-                            prefixes.Add(resolvedWsl);
-                        }
-                    }
-                }
-                catch (IOException)
-                {
-                    // Ignore symlink resolution errors on inaccessible targets
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // Ignore symlink resolution errors on inaccessible targets
-                }
-            }
-        }
-
-        var wslPath = WslPathConverter.ToWslPath(workingDirectory);
-        if (!string.IsNullOrWhiteSpace(wslPath))
-        {
-            prefixes.Add(wslPath);
-        }
-
-        var winPath = WslPathConverter.ToWindowsPath(workingDirectory);
-        if (!string.IsNullOrWhiteSpace(winPath))
-        {
-            prefixes.Add(winPath);
-        }
-
-        return prefixes
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+    private static IReadOnlyList<string> BuildWorkspaceRootPrefixes(string workingDirectory, string hostWorkingDirectory) =>
+        SecurityScannerExecutionHelper.BuildWorkspaceRootPrefixes(workingDirectory, hostWorkingDirectory);
 
     private static string BuildUnavailableMessage(bool useWsl, string? wslDistro, bool airGappedMode)
     {

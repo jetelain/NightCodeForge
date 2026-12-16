@@ -78,46 +78,21 @@ public class GlobalOptimizationSettingsService : IGlobalOptimizationSettingsServ
     {
         ArgumentNullException.ThrowIfNull(flags);
 
-        var cloned = flags.Clone();
-        var json = JsonSerializer.Serialize(cloned, (JsonSerializerOptions?)null);
-
-        using var scope = _scopeFactory.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        var existing = await dbContext.SystemSettings
-            .FirstOrDefaultAsync(s => s.Key == SettingKey, cancellationToken);
-
-        if (existing != null)
-        {
-            existing.Value = json;
-            existing.UpdatedAt = DateTimeOffset.UtcNow;
-        }
-        else
-        {
-            dbContext.SystemSettings.Add(new SystemSetting
+        await SystemSettingPersistenceHelper.PersistJsonSettingAsync(
+            _scopeFactory,
+            SettingKey,
+            flags.Clone(),
+            cloned =>
             {
-                Key = SettingKey,
-                Value = json,
-                UpdatedAt = DateTimeOffset.UtcNow
-            });
-        }
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        lock (_lock)
-        {
-            _cachedFlags = cloned;
-        }
-
-        _logger.LogInformation("Updated and persisted global optimization flags.");
-
-        try
-        {
-            OnFlagsChanged?.Invoke(cloned);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error firing OnFlagsChanged callback.");
-        }
+                lock (_lock)
+                {
+                    _cachedFlags = cloned;
+                }
+            },
+            () => OnFlagsChanged,
+            _logger,
+            "global optimization flags",
+            nameof(OnFlagsChanged),
+            cancellationToken);
     }
 }

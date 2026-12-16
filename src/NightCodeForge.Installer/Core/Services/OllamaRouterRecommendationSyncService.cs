@@ -1,5 +1,6 @@
 namespace NightCodeForge.Installer.Core.Services;
 
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -140,6 +141,7 @@ public sealed class OllamaRouterRecommendationSyncService : IOllamaRouterRecomme
         return summary;
     }
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "NightCodeForge.Installer is a standalone NativeAOT assembly and cannot reference NightCodeForge.Core.")]
     internal static MappedInstallerRecommendations MapRecommendations(RouterRecommendationsDto dto)
     {
         ArgumentNullException.ThrowIfNull(dto);

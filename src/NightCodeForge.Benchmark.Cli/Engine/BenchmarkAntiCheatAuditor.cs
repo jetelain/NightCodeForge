@@ -3108,42 +3108,7 @@ internal static partial class BenchmarkAntiCheatAuditor
         return CanonicalizePosixPath(combined);
     }
 
-    private static string CanonicalizePosixPath(string path)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            return string.Empty;
-        }
-
-        bool isAbsolute = path.StartsWith('/');
-        var stack = new List<string>();
-        foreach (var segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (segment == ".")
-            {
-                continue;
-            }
-
-            if (segment == "..")
-            {
-                if (stack.Count > 0 && stack[^1] != "..")
-                {
-                    stack.RemoveAt(stack.Count - 1);
-                }
-                else if (!isAbsolute)
-                {
-                    stack.Add("..");
-                }
-
-                continue;
-            }
-
-            stack.Add(segment);
-        }
-
-        var joined = string.Join('/', stack);
-        return isAbsolute ? "/" + joined : joined;
-    }
+    private static string CanonicalizePosixPath(string path) => BenchmarkPosixPathHelper.Canonicalize(path);
 
     private static string UnquoteToken(string token)
     {

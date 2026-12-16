@@ -447,7 +447,7 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
                     DurationMs = stopwatch.Elapsed.TotalMilliseconds,
                     ExitCode = _shellSession.WasDrainedOnLastCancel ? PersistentContainerShellSession.SigIntExitCode : -1,
                     OutputPreview = buffer.GetFormattedString(),
-                    ErrorPreview = "Command execution was canceled by caller.",
+                    ErrorPreview = WorkflowDefaults.CommandCancelledByCallerMessage,
                     Status = ShellCommandStatus.Failed
                 };
                 _telemetryService.RecordShellCommandCompleted(cancelledRecord);

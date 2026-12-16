@@ -63,6 +63,8 @@ public class ContainerMountAndDriftBuilder
     private const string ImageInspectFormat = "{{.Config.Image}}";
     private const string UserInspectFormat = "{{.Config.User}}";
     private const string RunningInspectFormat = "{{.State.Running}}";
+    // codecondenser:ignore-string
+    private const string NoSuchFileOrDirectoryMarker = "no such file or directory";
     private const int InspectTimeoutSeconds = 5;
     private const string NoSuchContainerMessage = "No such container";
     private const string NoSuchObjectMessage = "No such object";
@@ -2561,7 +2563,7 @@ public class ContainerMountAndDriftBuilder
             combined.Contains("dockerdesktoplinuxengine", StringComparison.OrdinalIgnoreCase) ||
             combined.Contains("daemon is not running", StringComparison.OrdinalIgnoreCase) ||
             (combined.Contains("docker.sock", StringComparison.OrdinalIgnoreCase) &&
-             (combined.Contains("no such file or directory", StringComparison.OrdinalIgnoreCase) ||
+             (combined.Contains(NoSuchFileOrDirectoryMarker, StringComparison.OrdinalIgnoreCase) ||
               combined.Contains("connection refused", StringComparison.OrdinalIgnoreCase) ||
               combined.Contains("cannot connect", StringComparison.OrdinalIgnoreCase)));
 

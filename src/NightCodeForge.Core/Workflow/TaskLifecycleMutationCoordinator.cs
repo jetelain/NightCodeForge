@@ -720,26 +720,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             task.LastHangfireJobId = null;
         }
 
-        task.Status = TaskOverallStatus.Rejected;
-        task.IsWaitingForHuman = false;
-        task.InterruptedStageId = null;
-        task.InterruptedAgentProfileId = null;
-        task.UpdatedAt = DateTime.UtcNow;
-
-        if (task.Questions != null)
-        {
-            foreach (var question in task.Questions.Where(q => q.Status == QuestionStatus.Pending))
-            {
-                question.Status = QuestionStatus.Skipped;
-            }
-        }
-
-        var bag = PipelineDataBag.FromJson(task.PipelineDataJson);
-        bag.Remove(PipelineDataBagKeys.HasResolvedConflict);
-        bag.Remove(PipelineDataBagKeys.ConflictResolutionAttempts);
-        bag.Remove(PipelineDataBagKeys.TotalConflictResolutionAttempts);
-        bag.Remove(PipelineDataBagKeys.LifetimeConflictDetections);
-        task.PipelineDataJson = bag.ToJson();
+        TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Rejected);
 
         var rejectionReason = string.IsNullOrWhiteSpace(reason)
             ? "Task manually rejected by maintainer."

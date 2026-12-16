@@ -1,3 +1,4 @@
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Showcase.Cli.Exceptions;
 
 namespace NightCodeForge.Showcase.Cli.Hosting;
@@ -18,7 +19,7 @@ public static class ShowcaseWebHostLocator
 {
     private const string WebProjectRelativePath = "src\\NightCodeForge.Web";
     private const string WebDllFileName = "NightCodeForge.Web.dll";
-    private const string WebCsprojFileName = "NightCodeForge.Web.csproj";
+    private const string WebCsprojFileName = NcfConstants.WebCsprojFileName;
     private const string SolutionFileName = "NightCodeForge.slnx";
     private const string StaticWebAssetsManifestFileName = "NightCodeForge.Web.staticwebassets.endpoints.json";
     private const string WwwrootDirectoryName = "wwwroot";

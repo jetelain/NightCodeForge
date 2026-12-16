@@ -17,8 +17,8 @@ public class GitHubDeviceAuthService : IGitHubDeviceAuthService
     private const string DeviceCodeEndpoint = "https://github.com/login/device/code";
     private const string AccessTokenEndpoint = "https://github.com/login/oauth/access_token";
     private const string UserEndpoint = "https://api.github.com/user";
-    private const string DefaultVerificationUri = "https://github.com/login/device";
-    private const string GitHubApiVersion = "2022-11-28";
+    private const string DefaultVerificationUri = GitHubApiConstants.DefaultVerificationUri;
+    private const string GitHubApiVersion = GitHubApiConstants.ApiVersion;
     private const string UserAgentName = "NightCodeForge";
     private const string UserAgentVersion = "1.0";
     private const string DeviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code";
@@ -418,8 +418,8 @@ public class GitHubDeviceAuthService : IGitHubDeviceAuthService
     private async Task<(GitHubUser? User, HttpStatusCode StatusCode)> FetchUserWithTokenAsync(string accessToken, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, UserEndpoint);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        request.Headers.Add("X-GitHub-Api-Version", GitHubApiVersion);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(GitHubApiConstants.AcceptHeader));
+        request.Headers.Add(GitHubApiConstants.ApiVersionHeader, GitHubApiVersion);
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue(UserAgentName, UserAgentVersion));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 

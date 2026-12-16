@@ -278,56 +278,40 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         }
     }
 
-    private async Task<bool> EnsureEditorConfigAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken)
+    private Task<bool> EnsureEditorConfigAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken) =>
+        EnsurePreparedFileAsync(repoPath, EditorConfigFileName, EditorConfigPreparer.Prepare, warnings, cancellationToken);
+
+    private Task<bool> EnsureGitIgnoreEntriesAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken) =>
+        EnsurePreparedFileAsync(repoPath, GitIgnoreFileName, GitignorePreparer.Prepare, warnings, cancellationToken);
+
+    private async Task<bool> EnsurePreparedFileAsync(
+        string repoPath,
+        string fileName,
+        Func<string?, string> prepareContent,
+        List<string> warnings,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var editorConfigPath = Path.Combine(repoPath, EditorConfigFileName);
-            var existingContent = File.Exists(editorConfigPath)
-                ? await File.ReadAllTextAsync(editorConfigPath, cancellationToken)
+            var filePath = Path.Combine(repoPath, fileName);
+            var existingContent = File.Exists(filePath)
+                ? await File.ReadAllTextAsync(filePath, cancellationToken)
                 : null;
 
-            var updatedContent = EditorConfigPreparer.Prepare(existingContent);
+            var updatedContent = prepareContent(existingContent);
             if (string.Equals(existingContent?.Replace("\r\n", "\n"), updatedContent.Replace("\r\n", "\n"), StringComparison.Ordinal))
             {
                 return false;
             }
 
-            await File.WriteAllTextAsync(editorConfigPath, updatedContent, cancellationToken);
-            _logger.LogInformation("Configured .editorconfig in '{RepoPath}'", repoPath);
+            await File.WriteAllTextAsync(filePath, updatedContent, cancellationToken);
+            _logger.LogInformation("Configured {FileName} in '{RepoPath}'", fileName, repoPath);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Failed to ensure .editorconfig entries in '{RepoPath}'", repoPath);
-            warnings.Add($"Failed to update {EditorConfigFileName}: {ex.Message}.");
-            return false;
-        }
-    }
-
-    private async Task<bool> EnsureGitIgnoreEntriesAsync(string repoPath, List<string> warnings, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var gitignorePath = Path.Combine(repoPath, GitIgnoreFileName);
-            var existingContent = File.Exists(gitignorePath)
-                ? await File.ReadAllTextAsync(gitignorePath, cancellationToken)
-                : null;
-
-            var updatedContent = GitignorePreparer.Prepare(existingContent);
-            if (string.Equals(existingContent?.Replace("\r\n", "\n"), updatedContent.Replace("\r\n", "\n"), StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            await File.WriteAllTextAsync(gitignorePath, updatedContent, cancellationToken);
-            _logger.LogInformation("Configured .gitignore in '{RepoPath}'", repoPath);
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Failed to ensure .gitignore entries in '{RepoPath}'", repoPath);
-            warnings.Add($"Failed to update {GitIgnoreFileName}: {ex.Message}.");
+            _logger.LogWarning(ex, "Failed to ensure {FileName} entries in '{RepoPath}'", fileName, repoPath);
+            warnings.Add($"Failed to update {fileName}: {ex.Message}.");
             return false;
         }
     }

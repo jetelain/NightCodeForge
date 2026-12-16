@@ -6,6 +6,29 @@ using NightCodeForge.Infrastructure.BackgroundJobs;
 
 namespace NightCodeForge.Web.Services;
 
+internal sealed record RawHangfireQueueSnapshot(
+    JobList<EnqueuedJobDto> Urgent,
+    JobList<EnqueuedJobDto> CodeReview,
+    JobList<EnqueuedJobDto> Implementation,
+    JobList<EnqueuedJobDto> TaskReview,
+    JobList<EnqueuedJobDto> Inference,
+    JobList<EnqueuedJobDto> Default,
+    JobList<ProcessingJobDto> Processing,
+    JobList<FailedJobDto> Failed);
+
+internal sealed record MappedEnqueuedAndFailedJobs(
+    List<QueuedJobItem> Urgent,
+    List<QueuedJobItem> CodeReview,
+    List<QueuedJobItem> Implementation,
+    List<QueuedJobItem> TaskReview,
+    List<QueuedJobItem> Inference,
+    List<QueuedJobItem> Utility,
+    List<QueuedJobItem> Failed)
+{
+    public static MappedEnqueuedAndFailedJobs CreateEmpty() =>
+        new([], [], [], [], [], [], []);
+}
+
 /// <summary>
 /// Shared pure Hangfire job-mapping helpers reused by <see cref="DevQueueService"/>
 /// and <see cref="Showcase.ShowcaseDevQueueService"/>.
@@ -126,4 +149,54 @@ internal static class DevQueueMappingHelper
                 priority);
         }
     }
+
+    public static RawHangfireQueueSnapshot ReadRawQueues(
+        IMonitoringApi monitoring,
+        int enqueuedLimit,
+        int processingLimit,
+        int failedLimit) =>
+        new(
+            monitoring.EnqueuedJobs(HangfireQueues.LlmUrgent, 0, enqueuedLimit),
+            monitoring.EnqueuedJobs(HangfireQueues.LlmCodeReview, 0, enqueuedLimit),
+            monitoring.EnqueuedJobs(HangfireQueues.LlmImplementation, 0, enqueuedLimit),
+            monitoring.EnqueuedJobs(HangfireQueues.LlmTaskReview, 0, enqueuedLimit),
+            monitoring.EnqueuedJobs(HangfireQueues.LlmInference, 0, enqueuedLimit),
+            monitoring.EnqueuedJobs(HangfireQueues.Default, 0, enqueuedLimit),
+            monitoring.ProcessingJobs(0, processingLimit),
+            monitoring.FailedJobs(0, failedLimit));
+
+    public static HashSet<int> CollectTaskIds(RawHangfireQueueSnapshot raw)
+    {
+        var taskIds = new HashSet<int>();
+        ExtractTaskIds(raw.Urgent, taskIds);
+        ExtractTaskIds(raw.CodeReview, taskIds);
+        ExtractTaskIds(raw.Implementation, taskIds);
+        ExtractTaskIds(raw.TaskReview, taskIds);
+        ExtractTaskIds(raw.Inference, taskIds);
+        ExtractTaskIds(raw.Default, taskIds);
+        ExtractTaskIdsFromProcessing(raw.Processing, taskIds);
+        ExtractTaskIdsFromFailed(raw.Failed, taskIds);
+        return taskIds;
+    }
+
+    public static HashSet<string> CollectEnqueuedJobIds(RawHangfireQueueSnapshot raw) =>
+        new(
+            raw.Urgent.Select(j => j.Key)
+                .Concat(raw.CodeReview.Select(j => j.Key))
+                .Concat(raw.Implementation.Select(j => j.Key))
+                .Concat(raw.TaskReview.Select(j => j.Key))
+                .Concat(raw.Inference.Select(j => j.Key))
+                .Concat(raw.Default.Select(j => j.Key)));
+
+    public static MappedEnqueuedAndFailedJobs MapEnqueuedAndFailedJobs(
+        RawHangfireQueueSnapshot raw,
+        IReadOnlyDictionary<int, ForgeTask> taskLookup) =>
+        new(
+            MapEnqueued(raw.Urgent, HangfireQueues.LlmUrgent, "Urgent", taskLookup).ToList(),
+            MapEnqueued(raw.CodeReview, HangfireQueues.LlmCodeReview, "Code Review", taskLookup).ToList(),
+            MapEnqueued(raw.Implementation, HangfireQueues.LlmImplementation, "Implementation", taskLookup).ToList(),
+            MapEnqueued(raw.TaskReview, HangfireQueues.LlmTaskReview, "Task Review", taskLookup).ToList(),
+            MapEnqueued(raw.Inference, HangfireQueues.LlmInference, "Queued", taskLookup).ToList(),
+            MapEnqueued(raw.Default, HangfireQueues.Default, "Queued", taskLookup).ToList(),
+            MapFailed(raw.Failed, taskLookup).ToList());
 }

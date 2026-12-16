@@ -18,7 +18,7 @@ public static partial class UnifiedDiffParser
     private const string OldFileHeaderPrefix = "--- ";
     private const string NewFileHeaderPrefix = "+++ ";
     private const string DevNullPath = "/dev/null";
-    private const string NoNewlineMarker = @"\ No newline at end of file";
+    public const string NoNewlineMarker = @"\ No newline at end of file";
 
     [GeneratedRegex(@"(?=^diff --git )", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex DiffSectionSplitRegex();

@@ -592,11 +592,13 @@ public static class ConversationHistorySerializer
         return JsonSerializer.Deserialize<List<SerializedMessageItem>>(json, JsonOptions) ?? new List<SerializedMessageItem>();
     }
 
+    public const string DefaultHumanAnswerFollowUpPrompt = "Please proceed with your plan based on the clarified answers.";
+
     /// <summary>
     /// Completes any pending unanswered tool call (such as 'ask') in the serialized session memory
     /// with the provided human answer as a tool result, followed by an instruction to proceed.
     /// </summary>
-    public static string CompletePendingAskToolCall(string? json, string answer, string proceedInstruction = "Please proceed with your plan based on the clarified answers.")
+    public static string CompletePendingAskToolCall(string? json, string answer, string proceedInstruction = DefaultHumanAnswerFollowUpPrompt)
     {
         if (string.IsNullOrWhiteSpace(json))
         {

@@ -1,6 +1,7 @@
 namespace NightCodeForge.Installer.ViewModels.Wizard;
 
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NightCodeForge.Installer.Core.Constants;
@@ -56,6 +57,7 @@ public sealed partial class WizardStep2ProvisioningViewModel : ObservableObject
     [ObservableProperty]
     public partial string StatusMessage { get; set; }
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "Independent wizard step view model resetting its own distinct observable properties.")]
     public void ResetState()
     {
         IsRunning = false;

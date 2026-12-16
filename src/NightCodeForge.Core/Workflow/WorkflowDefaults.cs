@@ -27,6 +27,7 @@ public static class WorkflowDefaults
     public const int MaxWebSearchResultInlineChars = 3000;
     public const int MaxWebSearchTotalInlineChars = MaxToolInlineChars;
     public const int MaxReadFileBytes = MaxToolInlineChars;
+    public const string CommandCancelledByCallerMessage = "Command execution was canceled by caller.";
 
     /// <summary>
     /// Tail-truncates stage output if it exceeds <see cref="MaxStageOutputChars"/> to prevent DataBag bloat.

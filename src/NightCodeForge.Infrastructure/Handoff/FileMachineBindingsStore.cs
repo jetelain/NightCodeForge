@@ -288,36 +288,8 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
         }
     }
 
-    private void WriteDocumentAtomically(MachineBindingsDocument document)
-    {
-        var directory = Path.GetDirectoryName(FilePath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var json = JsonSerializer.Serialize(document, JsonOptions);
-        var tempPath = $"{FilePath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(tempPath, json, Utf8NoBom);
-            File.Move(tempPath, FilePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                try
-                {
-                    File.Delete(tempPath);
-                }
-                catch (IOException ex)
-                {
-                    _logger.LogDebug(ex, "Failed to remove temporary bindings file '{TempPath}'.", tempPath);
-                }
-            }
-        }
-    }
+    private void WriteDocumentAtomically(MachineBindingsDocument document) =>
+        AtomicJsonFileWriter.WriteAtomically(FilePath, document, JsonOptions, Utf8NoBom, _logger, "bindings");
 
     private void UpdateDiskStamp()
     {

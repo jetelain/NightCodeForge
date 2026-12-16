@@ -237,24 +237,21 @@ public class EfCoreTaskRepository : ITaskRepository
             // A background execution state update must not regress them.
             if (authoritativeVersion > task.Version)
             {
-                existing.Version = authoritativeVersion;
-                existing.MergeMode = authoritativeMergeMode;
-                existing.Difficulty = authoritativeDifficulty;
-                existing.Priority = authoritativePriority;
-                existing.Title = authoritativeTitle;
-                existing.Description = authoritativeDescription;
-                existing.ExternalSource = authoritativeExternalSource;
-                existing.ExternalReferenceId = authoritativeExternalReferenceId;
+                void ApplyAuthoritativeFields(ForgeTask target)
+                {
+                    target.Version = authoritativeVersion;
+                    target.MergeMode = authoritativeMergeMode;
+                    target.Difficulty = authoritativeDifficulty;
+                    target.Priority = authoritativePriority;
+                    target.Title = authoritativeTitle;
+                    target.Description = authoritativeDescription;
+                    target.ExternalSource = authoritativeExternalSource;
+                    target.ExternalReferenceId = authoritativeExternalReferenceId;
+                }
 
+                ApplyAuthoritativeFields(existing);
                 // Sync latest maintainer values back to caller's in-memory instance
-                task.Version = authoritativeVersion;
-                task.MergeMode = authoritativeMergeMode;
-                task.Difficulty = authoritativeDifficulty;
-                task.Priority = authoritativePriority;
-                task.Title = authoritativeTitle;
-                task.Description = authoritativeDescription;
-                task.ExternalSource = authoritativeExternalSource;
-                task.ExternalReferenceId = authoritativeExternalReferenceId;
+                ApplyAuthoritativeFields(task);
             }
             else
             {

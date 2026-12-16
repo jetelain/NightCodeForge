@@ -1,5 +1,6 @@
 namespace NightCodeForge.Installer.Core.Services;
 
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -95,7 +96,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
                 IsDiscoveryImplemented: false,
                 Models: [],
                 Message: null,
-                ErrorMessage: "Invalid API key format. API keys must not contain line breaks, whitespace, or unsupported HTTP header characters.");
+                ErrorMessage: InstallerConstants.InvalidApiKeyFormatErrorMessage);
         }
 
         if (!string.IsNullOrWhiteSpace(organizationId) && organizationId.Any(char.IsControl))
@@ -862,6 +863,7 @@ public sealed class OpenAiProviderConfigurationService : IOpenAiProviderConfigur
             ? prop.GetString()
             : null;
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "NightCodeForge.Installer is a standalone NativeAOT assembly and cannot reference NightCodeForge.Infrastructure.")]
     private static bool? TryCheckTextModalityInArray(JsonElement parent, string propertyName)
     {
         if (!parent.TryGetProperty(propertyName, out var arr) || arr.ValueKind != JsonValueKind.Array)

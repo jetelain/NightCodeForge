@@ -72,60 +72,29 @@ public class DevQueueService : IDevQueueService
     {
         var activeLocks = _lockProvider.GetActiveLocks();
 
-        var urgentJobs = new List<QueuedJobItem>();
-        var codeReviewJobs = new List<QueuedJobItem>();
-        var implementationJobs = new List<QueuedJobItem>();
-        var taskReviewJobs = new List<QueuedJobItem>();
-        var inferenceJobs = new List<QueuedJobItem>();
-        var utilityJobs = new List<QueuedJobItem>();
+        var mapped = MappedEnqueuedAndFailedJobs.CreateEmpty();
         var processingJobs = new List<QueuedJobItem>();
-        var failedJobs = new List<QueuedJobItem>();
 
         try
         {
             var monitoring = _jobStorage.GetMonitoringApi();
 
-            var rawUrgent = monitoring.EnqueuedJobs(HangfireQueues.LlmUrgent, 0, EnqueuedJobsSnapshotLimit);
-            var rawCodeReview = monitoring.EnqueuedJobs(HangfireQueues.LlmCodeReview, 0, EnqueuedJobsSnapshotLimit);
-            var rawImplementation = monitoring.EnqueuedJobs(HangfireQueues.LlmImplementation, 0, EnqueuedJobsSnapshotLimit);
-            var rawTaskReview = monitoring.EnqueuedJobs(HangfireQueues.LlmTaskReview, 0, EnqueuedJobsSnapshotLimit);
-            var rawInference = monitoring.EnqueuedJobs(HangfireQueues.LlmInference, 0, EnqueuedJobsSnapshotLimit);
-            var rawDefault = monitoring.EnqueuedJobs(HangfireQueues.Default, 0, EnqueuedJobsSnapshotLimit);
-            var rawProcessing = monitoring.ProcessingJobs(0, ProcessingJobsSnapshotLimit);
-            var rawFailed = monitoring.FailedJobs(0, FailedJobsSnapshotLimit);
+            var raw = DevQueueMappingHelper.ReadRawQueues(
+                monitoring,
+                EnqueuedJobsSnapshotLimit,
+                ProcessingJobsSnapshotLimit,
+                FailedJobsSnapshotLimit);
             var activeServerIds = GetActiveServerIds(monitoring);
 
-            var taskIds = new HashSet<int>();
-            DevQueueMappingHelper.ExtractTaskIds(rawUrgent, taskIds);
-            DevQueueMappingHelper.ExtractTaskIds(rawCodeReview, taskIds);
-            DevQueueMappingHelper.ExtractTaskIds(rawImplementation, taskIds);
-            DevQueueMappingHelper.ExtractTaskIds(rawTaskReview, taskIds);
-            DevQueueMappingHelper.ExtractTaskIds(rawInference, taskIds);
-            DevQueueMappingHelper.ExtractTaskIds(rawDefault, taskIds);
-            DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawProcessing, taskIds);
-            DevQueueMappingHelper.ExtractTaskIdsFromFailed(rawFailed, taskIds);
+            var taskIds = DevQueueMappingHelper.CollectTaskIds(raw);
 
             var taskLookup = await LoadTasksAsync(taskIds, cancellationToken);
 
-            urgentJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawUrgent, HangfireQueues.LlmUrgent, "Urgent", taskLookup));
-            codeReviewJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawCodeReview, HangfireQueues.LlmCodeReview, "Code Review", taskLookup));
-            implementationJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawImplementation, HangfireQueues.LlmImplementation, "Implementation", taskLookup));
-            taskReviewJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawTaskReview, HangfireQueues.LlmTaskReview, "Task Review", taskLookup));
-            inferenceJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawInference, HangfireQueues.LlmInference, "Queued", taskLookup));
-            utilityJobs.AddRange(DevQueueMappingHelper.MapEnqueued(rawDefault, HangfireQueues.Default, "Queued", taskLookup));
-            processingJobs.AddRange(MapProcessing(rawProcessing, taskLookup, activeServerIds));
-            failedJobs.AddRange(DevQueueMappingHelper.MapFailed(rawFailed, taskLookup));
+            mapped = DevQueueMappingHelper.MapEnqueuedAndFailedJobs(raw, taskLookup);
+            processingJobs.AddRange(MapProcessing(raw.Processing, taskLookup, activeServerIds));
 
             // Clean up any skipped jobs that are no longer present in Hangfire queues
-            var currentEnqueuedJobIds = new HashSet<string>(
-                rawUrgent.Select(j => j.Key)
-                .Concat(rawCodeReview.Select(j => j.Key))
-                .Concat(rawImplementation.Select(j => j.Key))
-                .Concat(rawTaskReview.Select(j => j.Key))
-                .Concat(rawInference.Select(j => j.Key))
-                .Concat(rawDefault.Select(j => j.Key)));
-
-            _skippedJobRegistry.PruneActiveJobIds(currentEnqueuedJobIds);
+            _skippedJobRegistry.PruneActiveJobIds(DevQueueMappingHelper.CollectEnqueuedJobIds(raw));
         }
         catch (ObjectDisposedException ex)
         {
@@ -137,14 +106,14 @@ public class DevQueueService : IDevQueueService
         }
 
         return new DevQueueSnapshot(
-            urgentJobs,
-            codeReviewJobs,
-            implementationJobs,
-            taskReviewJobs,
-            inferenceJobs,
-            utilityJobs,
+            mapped.Urgent,
+            mapped.CodeReview,
+            mapped.Implementation,
+            mapped.TaskReview,
+            mapped.Inference,
+            mapped.Utility,
             processingJobs,
-            failedJobs,
+            mapped.Failed,
             activeLocks,
             _skippedJobRegistry.GetSkippedJobs());
     }

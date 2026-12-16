@@ -67,7 +67,7 @@ public class TelemetryChatClient : DelegatingChatClient
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _defaultModel = !string.IsNullOrWhiteSpace(settings.DefaultModel) ? settings.DefaultModel : "unknown";
         _defaultTarget = !string.IsNullOrWhiteSpace(settings.DefaultTarget) ? settings.DefaultTarget : "Auto";
-        _endpoint = !string.IsNullOrWhiteSpace(settings.Endpoint) ? settings.Endpoint : "http://localhost:11434";
+        _endpoint = !string.IsNullOrWhiteSpace(settings.Endpoint) ? settings.Endpoint : LlmProviderOptions.DefaultEndpoint;
         _sessionId = !string.IsNullOrWhiteSpace(settings.SessionId) ? settings.SessionId.Trim() : null;
         if (!string.IsNullOrWhiteSpace(_sessionId))
         {
@@ -84,10 +84,13 @@ public class TelemetryChatClient : DelegatingChatClient
         _openAiSessionUsageStore = settings.OpenAiSessionUsageStore;
     }
 
-    public override async Task<ChatResponse> GetResponseAsync(
-        IEnumerable<ChatMessage> chatMessages,
-        ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
+    private readonly record struct StartedLlmTelemetryCall(
+        LlmCallRecord RunningRecord,
+        List<ChatMessage> MessagesList,
+        HeuristicTokenEstimator Estimator,
+        long StartTimestamp);
+
+    private StartedLlmTelemetryCall BeginLlmCallTelemetry(IEnumerable<ChatMessage> chatMessages, ChatOptions? options)
     {
         var callId = Guid.NewGuid().ToString("N");
         var model = !string.IsNullOrWhiteSpace(options?.ModelId) ? options.ModelId : _defaultModel;
@@ -121,6 +124,15 @@ public class TelemetryChatClient : DelegatingChatClient
 
         _telemetryService.RecordLlmCallStarted(runningRecord);
         var startTimestamp = _timeProvider.GetTimestamp();
+        return new StartedLlmTelemetryCall(runningRecord, messagesList, estimator, startTimestamp);
+    }
+
+    public override async Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> chatMessages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (runningRecord, messagesList, estimator, startTimestamp) = BeginLlmCallTelemetry(chatMessages, options);
 
         try
         {
@@ -207,14 +219,14 @@ public class TelemetryChatClient : DelegatingChatClient
 
             var finalPromptTokens = effectiveInputCount is > 0
                 ? ClampToNonNegativeInt(effectiveInputCount.Value)
-                : promptTokens;
+                : runningRecord.PromptTokens;
             var billingOutputTokens = usageOutputTokens ?? completionTokens;
             var tokensPerSec = durationMs > 50 ? (completionTokens / (durationMs / 1000.0)) : 0.0;
             var cachedTokens = OpenAiUsageMetadataExtractor.ClampCachedInputTokens(
                 OpenAiUsageMetadataExtractor.ExtractCachedInputTokens(response),
                 finalPromptTokens);
             var providerCostUsd = OpenAiUsageMetadataExtractor.ExtractProviderReportedCostUsd(response);
-            var callCostUsd = ComputeOpenAiCallCost(model, finalPromptTokens, cachedTokens ?? 0L, billingOutputTokens, providerCostUsd);
+            var callCostUsd = ComputeOpenAiCallCost(runningRecord.Model, finalPromptTokens, cachedTokens ?? 0L, billingOutputTokens, providerCostUsd);
 
             var completedRecord = runningRecord with
             {
@@ -246,7 +258,7 @@ public class TelemetryChatClient : DelegatingChatClient
             };
 
             _telemetryService.RecordLlmCallCompleted(failedRecord);
-            _logger?.LogDebug(ex, "Intercepted LLM call failure for {CallId}: {ErrorMessage}", callId, detailedError);
+            _logger?.LogDebug(ex, "Intercepted LLM call failure for {CallId}: {ErrorMessage}", runningRecord.CallId, detailedError);
             throw;
         }
     }
@@ -256,38 +268,7 @@ public class TelemetryChatClient : DelegatingChatClient
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var callId = Guid.NewGuid().ToString("N");
-        var model = !string.IsNullOrWhiteSpace(options?.ModelId) ? options.ModelId : _defaultModel;
-        var target = ResolveTarget(options);
-        var thinkingEffort = ResolveThinkingEffort(options);
-        var messagesList = chatMessages?.ToList() ?? new List<ChatMessage>();
-        var promptPreview = ExtractPromptPreview(messagesList);
-        var estimator = ModelCalibratedTokenEstimator.Resolve(model);
-        var promptTokens = EstimateTotalContextTokens(messagesList, model);
-        var startTime = _timeProvider.GetUtcNow().UtcDateTime;
-
-        var runningRecord = new LlmCallRecord(
-            CallId: callId,
-            Model: model,
-            TargetBackend: target,
-            StartTime: startTime,
-            DurationMs: 0,
-            PromptTokens: promptTokens,
-            CompletionTokens: 0,
-            TokensPerSecond: 0,
-            PromptPreview: promptPreview,
-            CompletionPreview: null,
-            Status: LlmCallStatus.Running,
-            ErrorMessage: null,
-            ReasoningTokens: 0,
-            Endpoint: _endpoint,
-            ThinkingEffort: thinkingEffort,
-            SessionId: _sessionId,
-            TaskId: _taskId,
-            StageId: _stageId);
-
-        _telemetryService.RecordLlmCallStarted(runningRecord);
-        var startTimestamp = _timeProvider.GetTimestamp();
+        var (runningRecord, messagesList, estimator, startTimestamp) = BeginLlmCallTelemetry(chatMessages, options);
         var reasoningBuffer = new StringBuilder();
         var textBuffer = new StringBuilder();
         var openAiToolCallRawBuffer = new StringBuilder();
@@ -413,7 +394,7 @@ public class TelemetryChatClient : DelegatingChatClient
 
                     var finalPromptTokens = streamingInputTokens.HasValue && streamingInputTokens.Value > 0
                         ? streamingInputTokens.Value
-                        : promptTokens;
+                        : runningRecord.PromptTokens;
                     var detailedError = HttpErrorDetailHelper.FormatLlmInvocationError(ex);
                     var failedRecord = runningRecord with
                     {
@@ -428,7 +409,7 @@ public class TelemetryChatClient : DelegatingChatClient
                     };
                     completionRecorded = true;
                     _telemetryService.RecordLlmCallCompleted(failedRecord);
-                    _logger?.LogDebug(ex, "Intercepted streaming LLM call failure for {CallId}: {ErrorMessage}", callId, detailedError);
+                    _logger?.LogDebug(ex, "Intercepted streaming LLM call failure for {CallId}: {ErrorMessage}", runningRecord.CallId, detailedError);
                     throw;
                 }
 
@@ -634,7 +615,7 @@ public class TelemetryChatClient : DelegatingChatClient
                 var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
                 var elapsedSec = elapsed.TotalSeconds;
                 var tps = elapsedSec > 0.05 ? Math.Round(tokenCount / elapsedSec, 1) : 0.0;
-                _telemetryService.UpdateLlmCallProgress(callId, tokenCount, elapsed.TotalMilliseconds, tps, reasoningTokens);
+                _telemetryService.UpdateLlmCallProgress(runningRecord.CallId, tokenCount, elapsed.TotalMilliseconds, tps, reasoningTokens);
 
                 yield return update;
             }
@@ -664,11 +645,11 @@ public class TelemetryChatClient : DelegatingChatClient
 
                 var finalPromptTokens = streamingInputTokens.HasValue && streamingInputTokens.Value > 0
                     ? streamingInputTokens.Value
-                    : promptTokens;
+                    : runningRecord.PromptTokens;
                 var clampedCached = OpenAiUsageMetadataExtractor.ClampCachedInputTokens(streamingCachedInputTokens, finalPromptTokens);
                 var billingOutputTokens = streamingOutputTokens ?? tokenCount;
                 var callCostUsd = hasStreamUsageOrOutput
-                    ? ComputeOpenAiCallCost(model, finalPromptTokens, clampedCached ?? 0L, billingOutputTokens, streamingProviderReportedCostUsd)
+                    ? ComputeOpenAiCallCost(runningRecord.Model, finalPromptTokens, clampedCached ?? 0L, billingOutputTokens, streamingProviderReportedCostUsd)
                     : null;
 
                 var completedRecord = runningRecord with
@@ -865,7 +846,7 @@ public class TelemetryChatClient : DelegatingChatClient
             {
                 return targetVal.ToString()!;
             }
-            if (options.AdditionalProperties.TryGetValue("X-OllamaRouter-Target", out var headerVal) && headerVal != null)
+            if (options.AdditionalProperties.TryGetValue(OllamaRoutingHeaders.Target, out var headerVal) && headerVal != null)
             {
                 return headerVal.ToString()!;
             }

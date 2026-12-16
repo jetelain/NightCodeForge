@@ -20,4 +20,7 @@ public static class ApiKeySecretConstants
     public const string LegacyOpenAiApiKeyConfigPath = "LlmProvider:OpenAiCompatible:ApiKey";
     public const string LegacyWebSearchOllamaApiKeyConfigPath = "WebSearch:Ollama:ApiKey";
     public const string WebSearchOllamaEndpointConfigPath = "WebSearch:Ollama:Endpoint";
+
+    public const string InvalidApiKeyFormatErrorMessage =
+        "Invalid API key format. API keys must not contain line breaks, whitespace, or unsupported HTTP header characters.";
 }

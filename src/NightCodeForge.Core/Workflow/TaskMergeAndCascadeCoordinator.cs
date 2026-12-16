@@ -590,27 +590,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             task.LastHangfireJobId = null;
         }
 
-        task.Status = TaskOverallStatus.Closed;
-        task.CurrentStageId = string.Empty;
-        task.IsWaitingForHuman = false;
-        task.InterruptedStageId = null;
-        task.InterruptedAgentProfileId = null;
-        task.UpdatedAt = DateTime.UtcNow;
-
-        if (task.Questions != null)
-        {
-            foreach (var pending in task.Questions.Where(q => q.Status == QuestionStatus.Pending))
-            {
-                pending.Status = QuestionStatus.Skipped;
-            }
-        }
-
-        var closedBag = PipelineDataBag.FromJson(task.PipelineDataJson);
-        closedBag.Remove(PipelineDataBagKeys.HasResolvedConflict);
-        closedBag.Remove(PipelineDataBagKeys.ConflictResolutionAttempts);
-        closedBag.Remove(PipelineDataBagKeys.TotalConflictResolutionAttempts);
-        closedBag.Remove(PipelineDataBagKeys.LifetimeConflictDetections);
-        task.PipelineDataJson = closedBag.ToJson();
+        TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Closed, clearCurrentStageId: true);
 
         var reason = $"ForgeTask #{task.Id} closed after GitHub Pull Request #{task.PullRequestNumber} was merged.";
 

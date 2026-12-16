@@ -249,7 +249,13 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             ? new InstallSourceOptions(InstallSourceMode.AirGappedBundle, string.IsNullOrWhiteSpace(BundleDirectory) ? null : BundleDirectory.Trim())
             : new InstallSourceOptions(InstallSourceMode.Online, string.IsNullOrWhiteSpace(BundleDirectory) ? null : BundleDirectory.Trim());
 
-    partial void OnIsOnlineSourceChanged(bool value)
+    partial void OnIsOnlineSourceChanged(bool value) =>
+        SynchronizeSourceSelection(changedOnlineFlag: true, newValue: value);
+
+    partial void OnIsAirGappedSourceChanged(bool value) =>
+        SynchronizeSourceSelection(changedOnlineFlag: false, newValue: value);
+
+    private void SynchronizeSourceSelection(bool changedOnlineFlag, bool newValue)
     {
         if (_synchronizingSource)
         {
@@ -259,35 +265,18 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         _synchronizingSource = true;
         try
         {
-            if (value)
+            if (changedOnlineFlag)
             {
-                IsAirGappedSource = false;
+                if (newValue)
+                {
+                    IsAirGappedSource = false;
+                }
+                else if (!IsAirGappedSource)
+                {
+                    IsAirGappedSource = true;
+                }
             }
-            else if (!IsAirGappedSource)
-            {
-                IsAirGappedSource = true;
-            }
-        }
-        finally
-        {
-            _synchronizingSource = false;
-        }
-
-        ResetStaleUpdateAvailability();
-        UpdateSourceState();
-    }
-
-    partial void OnIsAirGappedSourceChanged(bool value)
-    {
-        if (_synchronizingSource)
-        {
-            return;
-        }
-
-        _synchronizingSource = true;
-        try
-        {
-            if (value)
+            else if (newValue)
             {
                 IsOnlineSource = false;
             }

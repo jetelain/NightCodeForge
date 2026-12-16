@@ -505,45 +505,21 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         return ids.ToList();
     }
 
-    private async Task EnsureCompanionToolsOnceAsync(
+    private Task EnsureCompanionToolsOnceAsync(
         string detectedStack,
         bool useWsl,
         string? targetDistro,
-        CancellationToken cancellationToken)
-    {
-        var key = (detectedStack.ToLowerInvariant(), useWsl, (targetDistro ?? string.Empty).ToLowerInvariant());
-        if (_verifiedCompanionToolStacks.ContainsKey(key))
-        {
-            return;
-        }
-
-        await _companionToolLock.WaitAsync(cancellationToken);
-        try
-        {
-            if (_verifiedCompanionToolStacks.ContainsKey(key))
-            {
-                return;
-            }
-
-            try
-            {
-                await _companionToolInstaller.EnsureToolsInstalledAsync(detectedStack, useWsl, targetDistro, cancellationToken);
-                _verifiedCompanionToolStacks[key] = true;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _containerLogger.LogWarning(ex, "Failed to auto-install companion tools for stack {Stack}", detectedStack);
-            }
-        }
-        finally
-        {
-            _companionToolLock.Release();
-        }
-    }
+        CancellationToken cancellationToken) =>
+        CompanionToolEnsureHelper.EnsureToolsOnceAsync(
+            _companionToolInstaller,
+            _verifiedCompanionToolStacks,
+            _companionToolLock,
+            _containerLogger,
+            detectedStack,
+            useWsl,
+            targetDistro,
+            "stack",
+            cancellationToken);
 
     private async Task<(bool HasAgyBinary, bool HasGeminiDir)> ProbeAcpHostPathsOnceAsync(
         bool useWsl,

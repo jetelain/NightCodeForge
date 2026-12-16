@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
@@ -658,6 +659,7 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         return ImplementationDiffEvaluator.HasProductionChanges(diffStat);
     }
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "Straightforward entity property copy.")]
     internal static void CopyTaskMetadata(ForgeTask target, ForgeTask source)
     {
         target.Title = source.Title;

@@ -130,6 +130,7 @@ internal static class InstallerEndpointNormalizer
     private const string ApiV1Suffix = "/api/v1";
     private const string V1Suffix = "/v1";
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "NightCodeForge.Installer is a standalone NativeAOT assembly and cannot reference NightCodeForge.Core.")]
     public static bool TryNormalizeEndpoint(string? endpoint, [NotNullWhen(true)] out string? normalizedEndpoint)
     {
         normalizedEndpoint = null;
@@ -164,6 +165,7 @@ internal static class InstallerEndpointNormalizer
         return true;
     }
 
+    [SuppressMessage("CodeCondenser", "Duplication", Justification = "NightCodeForge.Installer is a standalone NativeAOT assembly and cannot reference NightCodeForge.Core.")]
     public static IReadOnlyList<string> GetLegacyFallbackEndpoints(string? normalizedEndpoint)
     {
         if (!TryNormalizeEndpoint(normalizedEndpoint, out var canonical) ||

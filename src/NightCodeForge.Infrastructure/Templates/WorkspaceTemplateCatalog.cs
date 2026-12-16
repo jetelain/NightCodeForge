@@ -8,6 +8,10 @@ namespace NightCodeForge.Infrastructure.Templates;
 public static class WorkspaceTemplateCatalog
 {
     private const string DotNetExecutable = "dotnet";
+    private const string AddInfrastructureCoreReferenceArgs =
+        "add src/{ProjectName}.Infrastructure/{ProjectName}.Infrastructure.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj";
+    private const string AddCoreTestsCoreReferenceArgs =
+        "add tests/{ProjectName}.Core.Tests/{ProjectName}.Core.Tests.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj";
 
     public static IReadOnlyList<WorkspaceTemplateDefinition> BuiltInTemplates { get; } =
     [
@@ -25,9 +29,9 @@ public static class WorkspaceTemplateCatalog
                 DotNet("new classlib -n {ProjectName}.Core -o src/{ProjectName}.Core --no-restore"),
                 DotNet("new classlib -n {ProjectName}.Infrastructure -o src/{ProjectName}.Infrastructure --no-restore"),
                 DotNet("add src/{ProjectName}.Web/{ProjectName}.Web.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj src/{ProjectName}.Infrastructure/{ProjectName}.Infrastructure.csproj"),
-                DotNet("add src/{ProjectName}.Infrastructure/{ProjectName}.Infrastructure.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj"),
+                DotNet(AddInfrastructureCoreReferenceArgs),
                 DotNet("new xunit -n {ProjectName}.Core.Tests -o tests/{ProjectName}.Core.Tests --no-restore"),
-                DotNet("add tests/{ProjectName}.Core.Tests/{ProjectName}.Core.Tests.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj"),
+                DotNet(AddCoreTestsCoreReferenceArgs),
                 DotNet("new xunit -n {ProjectName}.Web.Tests -o tests/{ProjectName}.Web.Tests --no-restore"),
                 DotNet("add tests/{ProjectName}.Web.Tests/{ProjectName}.Web.Tests.csproj reference src/{ProjectName}.Web/{ProjectName}.Web.csproj"),
                 DotNet("sln {ProjectName}.sln add --include-references false src/{ProjectName}.Web src/{ProjectName}.Core src/{ProjectName}.Infrastructure tests/{ProjectName}.Core.Tests tests/{ProjectName}.Web.Tests")
@@ -55,9 +59,9 @@ public static class WorkspaceTemplateCatalog
                 DotNet("new classlib -n {ProjectName}.Core -o src/{ProjectName}.Core --no-restore"),
                 DotNet("new classlib -n {ProjectName}.Infrastructure -o src/{ProjectName}.Infrastructure --no-restore"),
                 DotNet("add src/{ProjectName}.Api/{ProjectName}.Api.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj src/{ProjectName}.Infrastructure/{ProjectName}.Infrastructure.csproj"),
-                DotNet("add src/{ProjectName}.Infrastructure/{ProjectName}.Infrastructure.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj"),
+                DotNet(AddInfrastructureCoreReferenceArgs),
                 DotNet("new xunit -n {ProjectName}.Core.Tests -o tests/{ProjectName}.Core.Tests --no-restore"),
-                DotNet("add tests/{ProjectName}.Core.Tests/{ProjectName}.Core.Tests.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj"),
+                DotNet(AddCoreTestsCoreReferenceArgs),
                 DotNet("new xunit -n {ProjectName}.Api.Tests -o tests/{ProjectName}.Api.Tests --no-restore"),
                 DotNet("add tests/{ProjectName}.Api.Tests/{ProjectName}.Api.Tests.csproj reference src/{ProjectName}.Api/{ProjectName}.Api.csproj"),
                 DotNet("sln {ProjectName}.sln add --include-references false src/{ProjectName}.Api src/{ProjectName}.Core src/{ProjectName}.Infrastructure tests/{ProjectName}.Core.Tests tests/{ProjectName}.Api.Tests")
@@ -85,7 +89,7 @@ public static class WorkspaceTemplateCatalog
                 DotNet("new classlib -n {ProjectName}.Core -o src/{ProjectName}.Core --no-restore"),
                 DotNet("add src/{ProjectName}.Cli/{ProjectName}.Cli.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj"),
                 DotNet("new xunit -n {ProjectName}.Core.Tests -o tests/{ProjectName}.Core.Tests --no-restore"),
-                DotNet("add tests/{ProjectName}.Core.Tests/{ProjectName}.Core.Tests.csproj reference src/{ProjectName}.Core/{ProjectName}.Core.csproj"),
+                DotNet(AddCoreTestsCoreReferenceArgs),
                 DotNet("new xunit -n {ProjectName}.Cli.Tests -o tests/{ProjectName}.Cli.Tests --no-restore"),
                 DotNet("add tests/{ProjectName}.Cli.Tests/{ProjectName}.Cli.Tests.csproj reference src/{ProjectName}.Cli/{ProjectName}.Cli.csproj"),
                 DotNet("sln {ProjectName}.sln add --include-references false src/{ProjectName}.Cli src/{ProjectName}.Core tests/{ProjectName}.Core.Tests tests/{ProjectName}.Cli.Tests")

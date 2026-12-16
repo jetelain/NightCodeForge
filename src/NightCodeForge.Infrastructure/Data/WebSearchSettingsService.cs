@@ -112,46 +112,21 @@ public class WebSearchSettingsService : IWebSearchSettingsService
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        var cloned = settings.Clone();
-        var json = JsonSerializer.Serialize(cloned, (JsonSerializerOptions?)null);
-
-        using var scope = _scopeFactory.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        var existing = await dbContext.SystemSettings
-            .FirstOrDefaultAsync(s => s.Key == SettingKey, cancellationToken);
-
-        if (existing != null)
-        {
-            existing.Value = json;
-            existing.UpdatedAt = DateTimeOffset.UtcNow;
-        }
-        else
-        {
-            dbContext.SystemSettings.Add(new SystemSetting
+        await SystemSettingPersistenceHelper.PersistJsonSettingAsync(
+            _scopeFactory,
+            SettingKey,
+            settings.Clone(),
+            cloned =>
             {
-                Key = SettingKey,
-                Value = json,
-                UpdatedAt = DateTimeOffset.UtcNow
-            });
-        }
-
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        lock (_lock)
-        {
-            _cachedSettings = cloned;
-        }
-
-        _logger.LogInformation("Updated and persisted web search settings.");
-
-        try
-        {
-            OnSettingsChanged?.Invoke(cloned);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error invoking OnSettingsChanged callback.");
-        }
+                lock (_lock)
+                {
+                    _cachedSettings = cloned;
+                }
+            },
+            () => OnSettingsChanged,
+            _logger,
+            "web search settings",
+            nameof(OnSettingsChanged),
+            cancellationToken);
     }
 }

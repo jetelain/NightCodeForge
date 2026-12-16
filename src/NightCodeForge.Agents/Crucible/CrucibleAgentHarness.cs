@@ -1624,7 +1624,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
         stopwatch.Stop();
         var concludingText = StageSummaryExtractor.GetConcludingText(chatHistory);
-        var extraction = StageSummaryExtractor.Extract(concludingText, fallbackSummary: "Stage completed successfully.", explicitTargetRouting: targetRouting);
+        var extraction = StageSummaryExtractor.Extract(concludingText, fallbackSummary: StageSummaryExtractor.DefaultCompletedSummary, explicitTargetRouting: targetRouting);
 
         var proposals = canonicalTools.PendingProposals.Count > 0
             ? (IReadOnlyList<TaskProposal>)canonicalTools.PendingProposals.ToList()

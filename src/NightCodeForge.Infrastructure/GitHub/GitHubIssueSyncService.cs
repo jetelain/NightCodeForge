@@ -30,6 +30,8 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
     private const string RecurringJobIdPrefix = "github-sync-workspace-";
     private const string DefaultTriagedActorDisplay = "NightCodeForge";
     private const string DefaultIssueDescriptionFallback = "No issue body provided on GitHub.";
+    private const string StoppingIssueSyncOnPauseLogTemplate =
+        "Stopping GitHub issue sync for workspace #{WorkspaceId}: global operations were paused while processing issue #{IssueNumber}.";
 
     private static readonly ConcurrentDictionary<int, SemaphoreSlim> WorkspaceLocks = new();
 
@@ -467,7 +469,7 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
             catch (OperationsPausedException)
             {
                 _logger.LogInformation(
-                    "Stopping GitHub issue sync for workspace #{WorkspaceId}: global operations were paused while processing issue #{IssueNumber}.",
+                    StoppingIssueSyncOnPauseLogTemplate,
                     workspace.Id,
                     issue.Number);
                 throw;
@@ -475,7 +477,7 @@ public sealed class GitHubIssueSyncService : IGitHubIssueSyncService
             catch (OperationCanceledException ex) when (IsOperationsPausedCancellation(ex, cancellationToken))
             {
                 _logger.LogInformation(
-                    "Stopping GitHub issue sync for workspace #{WorkspaceId}: global operations were paused while processing issue #{IssueNumber}.",
+                    StoppingIssueSyncOnPauseLogTemplate,
                     workspace.Id,
                     issue.Number);
                 throw;

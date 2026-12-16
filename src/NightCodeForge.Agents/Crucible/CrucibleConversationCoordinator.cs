@@ -237,7 +237,7 @@ public sealed class CrucibleConversationCoordinator : ICrucibleConversationCoord
 {
     public const string DefaultBootstrapPrompt = "Please inspect the requirements and begin execution.";
     public const string FixDirectivePrompt = "Please fix the compilation/test errors shown above.";
-    public const string HumanAnswerFollowUpPrompt = "Please proceed with your plan based on the clarified answers.";
+    public const string HumanAnswerFollowUpPrompt = ConversationHistorySerializer.DefaultHumanAnswerFollowUpPrompt;
     public const string CancelledSupersededSummary = "Cancelled superseded paused conversation";
     private const string SystemNoticeMarker = "[System Notice";
     private const string CallIdMetadataKey = "CallId";

@@ -15,6 +15,8 @@ public class CompanionToolInstaller : ICompanionToolInstaller
 {
     private const int ToolProbeTimeoutSeconds = 30;
     private const int ToolsDirectorySetupTimeoutSeconds = 20;
+    // codecondenser:ignore-string
+    private const string AlreadyInstalledMarker = "is already installed";
 
     private static readonly IReadOnlyList<CompanionToolSpec> DefaultKnownTools = new List<CompanionToolSpec>
     {
@@ -347,7 +349,7 @@ public class CompanionToolInstaller : ICompanionToolInstaller
             if (installResult.ExitCode != 0)
             {
                 var combinedOutput = $"{installResult.StandardOutput}\n{installResult.StandardError}";
-                if (!combinedOutput.Contains("is already installed", StringComparison.OrdinalIgnoreCase))
+                if (!combinedOutput.Contains(AlreadyInstalledMarker, StringComparison.OrdinalIgnoreCase))
                 {
                     _logger.LogWarning("Failed to install companion tool '{ToolCommand}': ExitCode={ExitCode}, Error={Error}",
                         tool.ToolCommand, installResult.ExitCode, installResult.StandardError);

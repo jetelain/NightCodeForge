@@ -22,7 +22,7 @@ namespace NightCodeForge.Agents.Diagnostics;
 public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticShellService
 {
     public const string SystemNightwatchWorkspaceName = "System Nightwatch";
-    private const string CancelledErrorMessage = "Command execution was canceled by caller.";
+    private const string CancelledErrorMessage = WorkflowDefaults.CommandCancelledByCallerMessage;
     private const string NightwatchLogsDirectoryName = "logs";
     private const string NightwatchSkillsRelativeDir = "skills";
     private const string NightwatchConfigRootDir = ".nightcodeforge";

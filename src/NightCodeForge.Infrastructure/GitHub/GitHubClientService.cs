@@ -17,7 +17,7 @@ public partial class GitHubClientService : IGitHubClientService
 {
     private const string GitHubApiBaseUrl = "https://api.github.com";
     private const string GitHubApiHost = "api.github.com";
-    private const string GitHubApiVersion = "2022-11-28";
+    private const string GitHubApiVersion = GitHubApiConstants.ApiVersion;
     private const string UserAgent = "NightCodeForge";
     private const int DefaultPerPage = 100;
     private const int MaxPaginationPages = 25;
@@ -556,9 +556,9 @@ public partial class GitHubClientService : IGitHubClientService
     private static void ApplyStandardHeaders(HttpRequestMessage request, string token)
     {
         request.Headers.Accept.Clear();
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        request.Headers.Remove("X-GitHub-Api-Version");
-        request.Headers.Add("X-GitHub-Api-Version", GitHubApiVersion);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(GitHubApiConstants.AcceptHeader));
+        request.Headers.Remove(GitHubApiConstants.ApiVersionHeader);
+        request.Headers.Add(GitHubApiConstants.ApiVersionHeader, GitHubApiVersion);
         request.Headers.UserAgent.Clear();
         request.Headers.UserAgent.Add(new ProductInfoHeaderValue(UserAgent, "1.0"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

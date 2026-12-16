@@ -32,7 +32,7 @@ public static class PlaywrightCaptureRunner
     private const string JpegExtension = ".jpeg";
     private const string ViewportPlaceholder = "{viewport}";
     private const string RootLayoutSelector = ".forge-layout";
-    private const string SignalRBadgeSelector = "#signalr-connection-badge";
+    internal const string SignalRBadgeSelector = "#signalr-connection-badge";
     private const string SignalRLiveText = "SignalR Live";
     private const string CdpCaptureMethod = "Page.captureScreenshot";
 

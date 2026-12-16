@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NightCodeForge.Agents;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
@@ -148,8 +149,8 @@ try
     builder.Services.AddScoped<IHandoffWebService, HandoffWebService>();
 
     // Register NightCodeForge domain and infrastructure services
-    var defaultConnStr = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=nightcodeforge.db;";
-    var hangfireConnStr = builder.Configuration.GetConnectionString("HangfireConnection") ?? "Data Source=nightcodeforge_hangfire.db;";
+    var defaultConnStr = builder.Configuration.GetConnectionString("DefaultConnection") ?? NcfConstants.DefaultDbConnectionString;
+    var hangfireConnStr = builder.Configuration.GetConnectionString("HangfireConnection") ?? NcfConstants.DefaultHangfireConnectionString;
 
     var baseDbDir = HasExplicitContentRootOverride(hostArgs)
         ? builder.Environment.ContentRootPath
@@ -514,7 +515,7 @@ static string? FindWebProjectDirectory(string baseDirectory)
     var current = new DirectoryInfo(baseDirectory);
     while (current != null)
     {
-        if (File.Exists(Path.Combine(current.FullName, "NightCodeForge.Web.csproj")))
+        if (File.Exists(Path.Combine(current.FullName, NcfConstants.WebCsprojFileName)))
         {
             return current.FullName;
         }

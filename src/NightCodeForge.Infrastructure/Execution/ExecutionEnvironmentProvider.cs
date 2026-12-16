@@ -505,45 +505,21 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         return CodeStack.DotNet;
     }
 
-    private async Task EnsureWslCompanionToolsOnceAsync(
+    private Task EnsureWslCompanionToolsOnceAsync(
         string detectedStack,
         bool useWsl,
         string? targetDistro,
-        CancellationToken cancellationToken)
-    {
-        var key = (detectedStack.ToLowerInvariant(), useWsl, (targetDistro ?? string.Empty).ToLowerInvariant());
-        if (_verifiedWslCompanionToolStacks.ContainsKey(key))
-        {
-            return;
-        }
-
-        await _wslCompanionToolLock.WaitAsync(cancellationToken);
-        try
-        {
-            if (_verifiedWslCompanionToolStacks.ContainsKey(key))
-            {
-                return;
-            }
-
-            try
-            {
-                await _companionToolInstaller.EnsureToolsInstalledAsync(detectedStack, useWsl, targetDistro, cancellationToken);
-                _verifiedWslCompanionToolStacks[key] = true;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to auto-install companion tools for WSL stack {Stack}", detectedStack);
-            }
-        }
-        finally
-        {
-            _wslCompanionToolLock.Release();
-        }
-    }
+        CancellationToken cancellationToken) =>
+        CompanionToolEnsureHelper.EnsureToolsOnceAsync(
+            _companionToolInstaller,
+            _verifiedWslCompanionToolStacks,
+            _wslCompanionToolLock,
+            _logger,
+            detectedStack,
+            useWsl,
+            targetDistro,
+            "WSL stack",
+            cancellationToken);
 
     private async Task<IExecutionEnvironment> CreateAndCacheScopeEnvironmentUnderLockAsync(
         SandboxScopeDescriptor scope,

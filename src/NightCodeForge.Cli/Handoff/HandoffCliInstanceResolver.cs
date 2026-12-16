@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Lifecycle;
 using NightCodeForge.Infrastructure.Configuration;
@@ -27,8 +28,8 @@ public static class HandoffCliInstanceResolver
     private const string WebExeUnix = "NightCodeForge.Web";
     private const string LogsDirectoryConfigKey = "Logging:LogsDirectory";
     private const string DefaultLogsDirectoryName = "logs";
-    private const string DefaultDbConnection = "Data Source=nightcodeforge.db;";
-    private const string DefaultHangfireConnection = "Data Source=nightcodeforge_hangfire.db;";
+    private const string DefaultDbConnection = NcfConstants.DefaultDbConnectionString;
+    private const string DefaultHangfireConnection = NcfConstants.DefaultHangfireConnectionString;
     private const string InMemorySqliteDataSource = ":memory:";
 
     public static HandoffResolvedInstance Resolve(

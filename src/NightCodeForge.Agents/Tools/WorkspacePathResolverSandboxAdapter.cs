@@ -244,7 +244,20 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
         }
     }
 
-    private bool TryExtractMemorySubPath(string? path, out string subPath)
+    private bool TryExtractMemorySubPath(string? path, out string subPath) =>
+        TryExtractVirtualSubPath(
+            path,
+            AgentMemoryConstants.VirtualLocalMemoryPath,
+            "workspace/memory",
+            AgentMemoryConstants.LocalMemoryDirectoryName,
+            out subPath);
+
+    private bool TryExtractVirtualSubPath(
+        string? path,
+        string virtualMountPath,
+        string relativeWorkspacePath,
+        string directoryName,
+        out string subPath)
     {
         subPath = string.Empty;
         if (string.IsNullOrWhiteSpace(path))
@@ -259,18 +272,18 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
         }
 
         string? remainder = null;
-        if (norm.Equals(AgentMemoryConstants.VirtualLocalMemoryPath, StringComparison.OrdinalIgnoreCase) ||
-            norm.Equals("workspace/memory", StringComparison.OrdinalIgnoreCase))
+        if (norm.Equals(virtualMountPath, StringComparison.OrdinalIgnoreCase) ||
+            norm.Equals(relativeWorkspacePath, StringComparison.OrdinalIgnoreCase))
         {
             remainder = string.Empty;
         }
-        else if (norm.StartsWith(AgentMemoryConstants.VirtualLocalMemoryPath + "/", StringComparison.OrdinalIgnoreCase))
+        else if (norm.StartsWith(virtualMountPath + "/", StringComparison.OrdinalIgnoreCase))
         {
-            remainder = norm[(AgentMemoryConstants.VirtualLocalMemoryPath.Length + 1)..];
+            remainder = norm[(virtualMountPath.Length + 1)..];
         }
-        else if (norm.StartsWith("workspace/memory/", StringComparison.OrdinalIgnoreCase))
+        else if (norm.StartsWith(relativeWorkspacePath + "/", StringComparison.OrdinalIgnoreCase))
         {
-            remainder = norm["workspace/memory/".Length..];
+            remainder = norm[(relativeWorkspacePath.Length + 1)..];
         }
         else if (norm.StartsWith("/workspace/", StringComparison.OrdinalIgnoreCase) ||
                  norm.StartsWith("workspace/", StringComparison.OrdinalIgnoreCase))
@@ -280,13 +293,13 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
                 : norm["workspace/".Length..];
             if (SandboxPathResolver.TryNormalizeRelativeSegments(afterWorkspace, out var collapsedWorkspaceRel))
             {
-                if (collapsedWorkspaceRel.Equals(AgentMemoryConstants.LocalMemoryDirectoryName, StringComparison.OrdinalIgnoreCase))
+                if (collapsedWorkspaceRel.Equals(directoryName, StringComparison.OrdinalIgnoreCase))
                 {
                     remainder = string.Empty;
                 }
-                else if (collapsedWorkspaceRel.StartsWith(AgentMemoryConstants.LocalMemoryDirectoryName + "/", StringComparison.OrdinalIgnoreCase))
+                else if (collapsedWorkspaceRel.StartsWith(directoryName + "/", StringComparison.OrdinalIgnoreCase))
                 {
-                    remainder = collapsedWorkspaceRel[(AgentMemoryConstants.LocalMemoryDirectoryName.Length + 1)..];
+                    remainder = collapsedWorkspaceRel[(directoryName.Length + 1)..];
                 }
             }
         }
@@ -303,13 +316,13 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
                         $"Access denied: Path '{path}' resolves outside the allowed workspace sandbox.");
                 }
 
-                if (collapsedAfter.Equals(AgentMemoryConstants.LocalMemoryDirectoryName, StringComparison.OrdinalIgnoreCase))
+                if (collapsedAfter.Equals(directoryName, StringComparison.OrdinalIgnoreCase))
                 {
                     remainder = string.Empty;
                 }
-                else if (collapsedAfter.StartsWith(AgentMemoryConstants.LocalMemoryDirectoryName + "/", StringComparison.OrdinalIgnoreCase))
+                else if (collapsedAfter.StartsWith(directoryName + "/", StringComparison.OrdinalIgnoreCase))
                 {
-                    remainder = collapsedAfter[(AgentMemoryConstants.LocalMemoryDirectoryName.Length + 1)..];
+                    remainder = collapsedAfter[(directoryName.Length + 1)..];
                 }
             }
         }
@@ -751,89 +764,13 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
             : Path.GetFullPath(Path.Combine(_workspaceRoot, AttachmentConstants.AttachmentsDirectoryName));
     }
 
-    private bool TryExtractAttachmentsSubPath(string? path, out string subPath)
-    {
-        subPath = string.Empty;
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        var norm = path.Trim().Replace('\\', '/');
-        while (norm.StartsWith("./", StringComparison.Ordinal))
-        {
-            norm = norm[2..].TrimStart('/');
-        }
-
-        string? remainder = null;
-        if (norm.Equals(AttachmentConstants.VirtualAttachmentsMountPath, StringComparison.OrdinalIgnoreCase) ||
-            norm.Equals("workspace/attachments", StringComparison.OrdinalIgnoreCase))
-        {
-            remainder = string.Empty;
-        }
-        else if (norm.StartsWith(AttachmentConstants.VirtualAttachmentsMountPath + "/", StringComparison.OrdinalIgnoreCase))
-        {
-            remainder = norm[(AttachmentConstants.VirtualAttachmentsMountPath.Length + 1)..];
-        }
-        else if (norm.StartsWith("workspace/attachments/", StringComparison.OrdinalIgnoreCase))
-        {
-            remainder = norm["workspace/attachments/".Length..];
-        }
-        else if (norm.StartsWith("/workspace/", StringComparison.OrdinalIgnoreCase) ||
-                 norm.StartsWith("workspace/", StringComparison.OrdinalIgnoreCase))
-        {
-            var afterWorkspace = norm.StartsWith("/workspace/", StringComparison.OrdinalIgnoreCase)
-                ? norm["/workspace/".Length..]
-                : norm["workspace/".Length..];
-            if (SandboxPathResolver.TryNormalizeRelativeSegments(afterWorkspace, out var collapsedWorkspaceRel))
-            {
-                if (collapsedWorkspaceRel.Equals(AttachmentConstants.AttachmentsDirectoryName, StringComparison.OrdinalIgnoreCase))
-                {
-                    remainder = string.Empty;
-                }
-                else if (collapsedWorkspaceRel.StartsWith(AttachmentConstants.AttachmentsDirectoryName + "/", StringComparison.OrdinalIgnoreCase))
-                {
-                    remainder = collapsedWorkspaceRel[(AttachmentConstants.AttachmentsDirectoryName.Length + 1)..];
-                }
-            }
-        }
-        else if (_workspaceId.HasValue)
-        {
-            var wksAttachMarker = $".nightcodeforge/wks/{_workspaceId.Value}/";
-            var idx = norm.IndexOf(wksAttachMarker, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                var after = norm[(idx + wksAttachMarker.Length)..];
-                if (!SandboxPathResolver.TryNormalizeRelativeSegments(after, out var collapsedAfter))
-                {
-                    throw new UnauthorizedAccessException(
-                        $"Access denied: Path '{path}' resolves outside the allowed workspace sandbox.");
-                }
-
-                if (collapsedAfter.Equals(AttachmentConstants.AttachmentsDirectoryName, StringComparison.OrdinalIgnoreCase))
-                {
-                    remainder = string.Empty;
-                }
-                else if (collapsedAfter.StartsWith(AttachmentConstants.AttachmentsDirectoryName + "/", StringComparison.OrdinalIgnoreCase))
-                {
-                    remainder = collapsedAfter[(AttachmentConstants.AttachmentsDirectoryName.Length + 1)..];
-                }
-            }
-        }
-
-        if (remainder == null)
-        {
-            return false;
-        }
-
-        if (!SandboxPathResolver.TryNormalizeRelativeSegments(remainder, out subPath))
-        {
-            throw new UnauthorizedAccessException(
-                $"Access denied: Path '{path}' resolves outside the allowed workspace sandbox.");
-        }
-
-        return true;
-    }
+    private bool TryExtractAttachmentsSubPath(string? path, out string subPath) =>
+        TryExtractVirtualSubPath(
+            path,
+            AttachmentConstants.VirtualAttachmentsMountPath,
+            "workspace/attachments",
+            AttachmentConstants.AttachmentsDirectoryName,
+            out subPath);
 
     private static string CombineHostAttachmentPath(string baseDir, string subPath)
     {

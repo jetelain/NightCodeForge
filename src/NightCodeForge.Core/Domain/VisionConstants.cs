@@ -43,6 +43,8 @@ public static class VisionConstants
     public const string LoadedImageToolResultPrefix = "Loaded image '";
     public const string EvictedImageMarkerPrefix = "[Earlier visual attachment '";
     public const string DefaultImageOnlyPrompt = "Please inspect the attached image(s).";
+    public const string VisionNotSupportedEnvironmentHint =
+        "- Visual Inspection: Vision is NOT supported by the active model. Do not call 'read' on image files.";
 
     public static string FormatEvictedImageMarker(string sourcePath) =>
         $"{EvictedImageMarkerPrefix}{sourcePath}' evicted from active image window to preserve context headroom; re-invoke read(\"{sourcePath}\") if needed]";

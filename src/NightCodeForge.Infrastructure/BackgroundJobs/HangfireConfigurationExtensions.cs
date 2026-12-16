@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
@@ -57,7 +58,7 @@ public static class HangfireConfigurationExtensions
     /// </summary>
     public static IServiceCollection AddNightCodeForgeHangfire(
         this IServiceCollection services,
-        string sqliteConnectionString = "Data Source=nightcodeforge_hangfire.db;",
+        string sqliteConnectionString = NcfConstants.DefaultHangfireConnectionString,
         SQLiteStorageOptions? storageOptions = null)
     {
         services.AddHangfire(config =>

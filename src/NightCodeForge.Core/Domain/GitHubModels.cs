@@ -25,7 +25,7 @@ public class GitHubDeviceCodeResponse
 {
     public string DeviceCode { get; set; } = string.Empty;
     public string UserCode { get; set; } = string.Empty;
-    public string VerificationUri { get; set; } = "https://github.com/login/device";
+    public string VerificationUri { get; set; } = GitHubApiConstants.DefaultVerificationUri;
     public int ExpiresIn { get; set; }
     public int Interval { get; set; } = 5;
 }

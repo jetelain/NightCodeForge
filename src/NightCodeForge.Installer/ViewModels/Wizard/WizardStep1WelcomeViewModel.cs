@@ -157,7 +157,13 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
             ? "No .zip, .tar.gz, or .nupkg bundle assets detected in selected folder."
             : $"{DetectedBundleAssets.Count} local bundle asset(s) detected.";
 
-    partial void OnIsOnlineSourceChanged(bool value)
+    partial void OnIsOnlineSourceChanged(bool value) =>
+        SynchronizeSourceMode(changedOnlineFlag: true, newValue: value);
+
+    partial void OnIsAirGappedSourceChanged(bool value) =>
+        SynchronizeSourceMode(changedOnlineFlag: false, newValue: value);
+
+    private void SynchronizeSourceMode(bool changedOnlineFlag, bool newValue)
     {
         if (_synchronizingSource)
         {
@@ -167,36 +173,20 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         _synchronizingSource = true;
         try
         {
-            if (value)
+            if (changedOnlineFlag)
             {
-                IsAirGappedSource = false;
-                _state.SourceMode = InstallSourceMode.Online;
+                if (newValue)
+                {
+                    IsAirGappedSource = false;
+                    _state.SourceMode = InstallSourceMode.Online;
+                }
+                else if (!IsAirGappedSource)
+                {
+                    IsAirGappedSource = true;
+                    _state.SourceMode = InstallSourceMode.AirGappedBundle;
+                }
             }
-            else if (!IsAirGappedSource)
-            {
-                IsAirGappedSource = true;
-                _state.SourceMode = InstallSourceMode.AirGappedBundle;
-            }
-        }
-        finally
-        {
-            _synchronizingSource = false;
-        }
-
-        NotifyConfigurationChanged();
-    }
-
-    partial void OnIsAirGappedSourceChanged(bool value)
-    {
-        if (_synchronizingSource)
-        {
-            return;
-        }
-
-        _synchronizingSource = true;
-        try
-        {
-            if (value)
+            else if (newValue)
             {
                 IsOnlineSource = false;
                 _state.SourceMode = InstallSourceMode.AirGappedBundle;

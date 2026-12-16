@@ -33,6 +33,8 @@ public sealed class HostLifecycleMonitor : IDisposable
     public const string TriggerGracefulShutdownApi = "Graceful shutdown requested via /api/handoff/shutdown";
     public const string TriggerHostAborted = "HostAbortedException (design-time tooling)";
     public const string TriggerProcessExit = "AppDomain.ProcessExit";
+    private const string ShutdownSignalReceivedLogTemplate =
+        "Shutdown signal received: {Signal} — {Reason} (PID: {ProcessId}, SessionId: {SessionId}, Uptime: {Uptime}).";
     public const string TriggerStartupOrHostExceptionPrefix = "Unhandled startup/host exception";
     public const string TriggerUnhandledExceptionPrefix = "AppDomain.UnhandledException";
     public const string UnknownTrigger = "Unknown";
@@ -396,7 +398,7 @@ public sealed class HostLifecycleMonitor : IDisposable
         if (signal == PosixSignal.SIGHUP)
         {
             _logger.LogWarning(
-                "Shutdown signal received: {Signal} — {Reason} (PID: {ProcessId}, SessionId: {SessionId}, Uptime: {Uptime}).",
+                ShutdownSignalReceivedLogTemplate,
                 signal,
                 reason,
                 _hostInfo.ProcessId,
@@ -406,7 +408,7 @@ public sealed class HostLifecycleMonitor : IDisposable
         else
         {
             _logger.LogInformation(
-                "Shutdown signal received: {Signal} — {Reason} (PID: {ProcessId}, SessionId: {SessionId}, Uptime: {Uptime}).",
+                ShutdownSignalReceivedLogTemplate,
                 signal,
                 reason,
                 _hostInfo.ProcessId,

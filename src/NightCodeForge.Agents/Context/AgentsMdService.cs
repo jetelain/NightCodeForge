@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using NightCodeForge.Agents.Memory;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Memory;
+using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Agents.Context;
 
@@ -337,7 +338,7 @@ public partial class AgentsMdService
         }
 
         var testCmd = string.IsNullOrWhiteSpace(projectConfig?.TestCommand)
-            ? "dotnet test --no-build"
+            ? DeterministicStageConstants.DefaultTestCommand
             : projectConfig!.TestCommand!.Trim();
         var buildTimeout = workspace?.BuildTimeoutSeconds ?? projectConfig?.BuildTimeoutSeconds ?? 120;
         var testTimeout = workspace?.TestTimeoutSeconds ?? projectConfig?.TestTimeoutSeconds ?? 120;

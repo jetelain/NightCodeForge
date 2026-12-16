@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Pmad.LocalApi.Security;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Dependencies;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
@@ -36,7 +37,7 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddNightCodeForgeCoreAndInfrastructure(
         this IServiceCollection services,
-        string dbConnectionString = "Data Source=nightcodeforge.db;")
+        string dbConnectionString = NcfConstants.DefaultDbConnectionString)
     {
         // 1. Database & SignalR Core
         services.AddSignalR();

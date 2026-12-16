@@ -504,46 +504,13 @@ public sealed partial class StreamingSecretRedactorBuffer
             return true;
         }
 
-        var afterSpace = suffix.AsSpan(i);
-        var eqIdx = afterSpace.IndexOf('=');
-        if (eqIdx < 0)
-        {
-            var trimmed = afterSpace.TrimEnd(" \t");
-            foreach (var param in ConnectionSecretParamNames)
-            {
-                if (afterSpace.Length < param.Length &&
-                    param.AsSpan().StartsWith(afterSpace, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                if (trimmed.Equals(param, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        var paramName = afterSpace[..eqIdx].Trim();
-        var matchesParam = false;
-        foreach (var param in ConnectionSecretParamNames)
-        {
-            if (paramName.Equals(param, StringComparison.OrdinalIgnoreCase))
-            {
-                matchesParam = true;
-                break;
-            }
-        }
-
-        if (!matchesParam)
+        var prefixStatus = TryParseConnectionSecretPrefix(suffix.AsSpan(i), out var val);
+        if (prefixStatus == ConnectionSecretPrefixStatus.NotMatch)
         {
             return false;
         }
 
-        var val = afterSpace[(eqIdx + 1)..].TrimStart(" \t");
-        if (val.Length == 0)
+        if (prefixStatus == ConnectionSecretPrefixStatus.Incomplete)
         {
             return true;
         }
@@ -567,6 +534,59 @@ public sealed partial class StreamingSecretRedactorBuffer
                !val.Contains("\\\"", StringComparison.Ordinal);
     }
 
+    private enum ConnectionSecretPrefixStatus
+    {
+        NotMatch,
+        Incomplete,
+        HasValue
+    }
+
+    private static ConnectionSecretPrefixStatus TryParseConnectionSecretPrefix(
+        ReadOnlySpan<char> afterSpace,
+        out ReadOnlySpan<char> value)
+    {
+        value = default;
+        var eqIdx = afterSpace.IndexOf('=');
+        if (eqIdx < 0)
+        {
+            var trimmed = afterSpace.TrimEnd(" \t");
+            foreach (var param in ConnectionSecretParamNames)
+            {
+                if (afterSpace.Length < param.Length &&
+                    param.AsSpan().StartsWith(afterSpace, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ConnectionSecretPrefixStatus.Incomplete;
+                }
+
+                if (trimmed.Equals(param, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ConnectionSecretPrefixStatus.Incomplete;
+                }
+            }
+
+            return ConnectionSecretPrefixStatus.NotMatch;
+        }
+
+        var paramName = afterSpace[..eqIdx].Trim();
+        var matchesParam = false;
+        foreach (var param in ConnectionSecretParamNames)
+        {
+            if (paramName.Equals(param, StringComparison.OrdinalIgnoreCase))
+            {
+                matchesParam = true;
+                break;
+            }
+        }
+
+        if (!matchesParam)
+        {
+            return ConnectionSecretPrefixStatus.NotMatch;
+        }
+
+        value = afterSpace[(eqIdx + 1)..].TrimStart(" \t");
+        return value.Length == 0 ? ConnectionSecretPrefixStatus.Incomplete : ConnectionSecretPrefixStatus.HasValue;
+    }
+
     private static bool IsIncompleteLeadingConnectionSecret(string suffix, bool atLineOrQuoteStart)
     {
         if (!atLineOrQuoteStart || suffix.Length == 0)
@@ -585,46 +605,13 @@ public sealed partial class StreamingSecretRedactorBuffer
             return false;
         }
 
-        var afterSpace = suffix.AsSpan(i);
-        var eqIdx = afterSpace.IndexOf('=');
-        if (eqIdx < 0)
-        {
-            var trimmed = afterSpace.TrimEnd(" \t");
-            foreach (var param in ConnectionSecretParamNames)
-            {
-                if (afterSpace.Length < param.Length &&
-                    param.AsSpan().StartsWith(afterSpace, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                if (trimmed.Equals(param, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        var paramName = afterSpace[..eqIdx].Trim();
-        var matchesParam = false;
-        foreach (var param in ConnectionSecretParamNames)
-        {
-            if (paramName.Equals(param, StringComparison.OrdinalIgnoreCase))
-            {
-                matchesParam = true;
-                break;
-            }
-        }
-
-        if (!matchesParam)
+        var prefixStatus = TryParseConnectionSecretPrefix(suffix.AsSpan(i), out var val);
+        if (prefixStatus == ConnectionSecretPrefixStatus.NotMatch)
         {
             return false;
         }
 
-        var val = afterSpace[(eqIdx + 1)..].TrimStart(" \t");
-        if (val.Length == 0)
+        if (prefixStatus == ConnectionSecretPrefixStatus.Incomplete)
         {
             return true;
         }

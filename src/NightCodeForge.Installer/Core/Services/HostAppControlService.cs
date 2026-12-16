@@ -13,6 +13,9 @@ using NightCodeForge.Installer.Core.Serialization;
 /// </summary>
 public sealed class HostAppControlService : IHostAppControlService
 {
+    private const string WebProcessExitedEarlyMessage =
+        "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors (such as missing Git or a port conflict).";
+
     private static readonly string[] LinuxTerminalCandidates =
     [
         "x-terminal-emulator",
@@ -155,7 +158,7 @@ public sealed class HostAppControlService : IHostAppControlService
                     return new WebServerReadinessResult(
                         WebServerReadinessStatus.ProcessExitedEarly,
                         normalizedBaseUrl,
-                        "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors (such as missing Git or a port conflict).");
+                        WebProcessExitedEarlyMessage);
                 }
 
                 return new WebServerReadinessResult(
@@ -228,7 +231,7 @@ public sealed class HostAppControlService : IHostAppControlService
                 return new WebServerReadinessResult(
                     WebServerReadinessStatus.ProcessExitedEarly,
                     normalizedBaseUrl,
-                    "NightCodeForge Web process exited before becoming ready. Inspect logs/ in your install directory for startup errors (such as missing Git or a port conflict).");
+                    WebProcessExitedEarlyMessage);
             }
 
             if (elapsed >= timeout)

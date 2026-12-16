@@ -31,6 +31,8 @@ public sealed record BashToolExecutionResult(
 public sealed class SandboxBashToolModule : IAgentToolModule
 {
     public const string MissingModuleInstanceMessage = IAgentToolModule.MissingBoundModuleInstanceMessage;
+    private const string BinaryOutputDetectedLogTemplate =
+        "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.";
 
     private readonly IExecutionEnvironment _executionEnv;
     private readonly ICliOutputFilterRegistry _cliFilterRegistry;
@@ -294,7 +296,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         if (effectiveBinaryInspection.IsBinary)
         {
             _logger.LogWarning(
-                "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.",
+                BinaryOutputDetectedLogTemplate,
                 _secretRedactor.Redact(command), res.ExitCode, rawOutput.Length, effectiveBinaryInspection.Reason);
 
             var binaryTmpPath = TrySaveRawOutputToTmp(rawOutput);
@@ -342,7 +344,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         if (postFilterBinaryDetected)
         {
             _logger.LogWarning(
-                "CanonicalTools.bash: Binary output detected for '{Command}' (exit code {ExitCode}, {RawChars} chars, signal: {Reason}). Omitted from inline context.",
+                BinaryOutputDetectedLogTemplate,
                 _secretRedactor.Redact(command), res.ExitCode, rawOutput.Length, formatted.BinaryReason);
         }
 
