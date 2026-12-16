@@ -15,6 +15,7 @@ namespace NightCodeForge.Core.Execution;
 /// </summary>
 public class SystemProcessRunner : IProcessRunner
 {
+    private const int TimeoutStreamDrainSeconds = 2;
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private readonly ILogger _logger;
 
@@ -60,7 +61,15 @@ public class SystemProcessRunner : IProcessRunner
                     _logger.LogWarning(ex, "Failed to kill timed out process '{FileName}'", spec.FileName);
                 }
 
-                return new ProcessExecutionResult(124, string.Empty, $"Process timed out after {spec.TimeoutSeconds}s.");
+                TryWaitForStreams(stdoutTask, stderrTask, TimeSpan.FromSeconds(TimeoutStreamDrainSeconds));
+                var partialStdout = stdoutTask.IsCompletedSuccessfully ? Sanitize(stdoutTask.Result) : string.Empty;
+                var partialStderr = stderrTask.IsCompletedSuccessfully ? Sanitize(stderrTask.Result) : string.Empty;
+                var timeoutMessage = $"Process timed out after {spec.TimeoutSeconds}s.";
+                var combinedStderr = string.IsNullOrWhiteSpace(partialStderr)
+                    ? timeoutMessage
+                    : $"{timeoutMessage}\n{partialStderr.Trim()}";
+
+                return new ProcessExecutionResult(WorkflowDefaults.ProcessTimeoutExitCode, partialStdout, combinedStderr);
             }
 
             Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(5));
@@ -211,6 +220,23 @@ public class SystemProcessRunner : IProcessRunner
         {
             _logger.LogWarning(ex, "Failed to execute raw async process '{FileName}'", spec.FileName);
             return new ProcessRawExecutionResult(-1, [], ex.Message);
+        }
+    }
+
+    private void TryWaitForStreams(Task stdoutTask, Task stderrTask, TimeSpan timeout)
+    {
+        try
+        {
+            Task.WaitAll([stdoutTask, stderrTask], timeout);
+        }
+        catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(
+            inner => inner is OperationCanceledException or IOException or ObjectDisposedException))
+        {
+            // Expected when a killed process closes its pipes mid-read.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Unexpected error while draining timed out process streams.");
         }
     }
 
@@ -389,7 +415,8 @@ public class SystemProcessRunner : IProcessRunner
     {
         private readonly Process _process;
         private readonly int _timeoutSeconds;
-        private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        private const int TimeoutStreamDrainSeconds = 2;
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private readonly ILogger _logger;
         private readonly Channel<ProcessStreamChunk> _channel;
         private readonly CancellationTokenSource _cts = new();

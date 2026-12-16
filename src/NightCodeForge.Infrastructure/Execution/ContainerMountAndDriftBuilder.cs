@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
@@ -60,6 +61,7 @@ public sealed class ContainerImageBuildException : InvalidOperationException
 public class ContainerMountAndDriftBuilder
 {
     private static readonly ConcurrentDictionary<string, object> ImageEnsureLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConditionalWeakTable<IProcessRunner, ConcurrentDictionary<string, object>> NonHostRunnerImageEnsureLocks = new();
     public const string ReadOnlyContainerSuffix = SandboxScopeDescriptor.ReadOnlyContainerSuffix;
     private const string MountInspectFormat = "{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}";
     private const string ImageInspectFormat = "{{.Config.Image}}";
@@ -2607,6 +2609,33 @@ public class ContainerMountAndDriftBuilder
         return $"{DockerTargetWslPrefix}|{wslExe}|{distro}|{shell}";
     }
 
+    private static IProcessRunner UnwrapProcessRunner(IProcessRunner processRunner)
+    {
+        var current = processRunner;
+        while (current is TelemetryProcessRunner telemetryRunner)
+        {
+            current = telemetryRunner.InnerRunner;
+        }
+
+        return current;
+    }
+
+    internal static object GetImageEnsureLock(IProcessRunner processRunner, ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(processRunner);
+        var lockKey = BuildImageEnsureLockKey(options);
+        var unwrapped = UnwrapProcessRunner(processRunner);
+        if (unwrapped is SystemProcessRunner)
+        {
+            return ImageEnsureLocks.GetOrAdd(lockKey, static _ => new object());
+        }
+
+        var runnerLocks = NonHostRunnerImageEnsureLocks.GetValue(
+            unwrapped,
+            static _ => new ConcurrentDictionary<string, object>(StringComparer.OrdinalIgnoreCase));
+        return runnerLocks.GetOrAdd(lockKey, static _ => new object());
+    }
+
     public static void EnsureImageReady(
         IProcessRunner processRunner,
         ContainerExecutorOptions options,
@@ -2621,8 +2650,7 @@ public class ContainerMountAndDriftBuilder
             return;
         }
 
-        var lockKey = BuildImageEnsureLockKey(options);
-        var imageLock = ImageEnsureLocks.GetOrAdd(lockKey, static _ => new object());
+        var imageLock = GetImageEnsureLock(processRunner, options);
         lock (imageLock)
         {
             try
@@ -2937,9 +2965,14 @@ public class ContainerMountAndDriftBuilder
                     throw new DockerUnavailableException(dockerDiagnostic);
                 }
 
-                var details = !string.IsNullOrWhiteSpace(buildResult.StandardError)
-                    ? buildResult.StandardError.Trim()
-                    : buildResult.StandardOutput.Trim();
+                var trimmedError = buildResult.StandardError.Trim();
+                var trimmedOutput = buildResult.StandardOutput.Trim();
+                var details = (trimmedError, trimmedOutput) switch
+                {
+                    ({ Length: > 0 }, { Length: > 0 }) => $"{trimmedError}\n{trimmedOutput}",
+                    ({ Length: > 0 }, _) => trimmedError,
+                    _ => trimmedOutput
+                };
                 logger.LogError(
                     "Failed to build local base image {Image} (exit code {ExitCode}): {Error}",
                     imageName,

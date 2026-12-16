@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Execution;
@@ -1189,19 +1190,29 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         Assert.True(doneIndex > breakIndex);
 
         var updateSegment = dockerfile[loopStart..installIndex];
-        Assert.Contains("Acquire::Retries=5", updateSegment);
+        Assert.Contains("Acquire::ForceIPv4=true", updateSegment);
+        Assert.Contains("Acquire::http::Timeout=30", updateSegment);
+        Assert.Contains("Acquire::https::Timeout=30", updateSegment);
+        Assert.Contains("Acquire::Retries=3", updateSegment);
         Assert.Contains("Acquire::http::No-Cache=true", updateSegment);
         Assert.Contains("Acquire::http::Pipeline-Depth=0", updateSegment);
 
         var installSegment = dockerfile[installIndex..breakIndex];
-        Assert.Contains("Acquire::Retries=5", installSegment);
-        Assert.Contains("Acquire::http::No-Cache=true", installSegment);
-        Assert.Contains("Acquire::http::Pipeline-Depth=0", installSegment);
+        Assert.Contains("Acquire::ForceIPv4=true", installSegment);
+        Assert.Contains("Acquire::http::Timeout=30", installSegment);
+        Assert.Contains("Acquire::https::Timeout=30", installSegment);
+        Assert.Contains("Acquire::Retries=3", installSegment);
+        Assert.DoesNotContain("Acquire::http::No-Cache=true", installSegment);
+        Assert.DoesNotContain("Acquire::http::Pipeline-Depth=0", installSegment);
 
         var retryCleanupSegment = dockerfile[breakIndex..doneIndex];
-        Assert.Contains("rm -rf /var/lib/apt/lists/*", retryCleanupSegment);
-        Assert.Contains("apt-get clean;", retryCleanupSegment);
+        Assert.Contains("rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/partial/*;", retryCleanupSegment);
         Assert.Contains("[ \"$attempt\" -eq 3 ] && exit 1;", retryCleanupSegment);
+        Assert.DoesNotContain("apt-get clean", retryCleanupSegment);
+
+        var postLoopSegment = dockerfile[doneIndex..];
+        Assert.Contains("apt-get clean", postLoopSegment);
+        Assert.Contains("rm -rf /var/lib/apt/lists/*", postLoopSegment);
 
         var imageReady = 0;
         var inBuild = 0;
@@ -1263,18 +1274,18 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         Task task2;
         try
         {
-            task1 = Task.Run(() =>
+            task1 = RunLongRunning(() =>
                 ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, options, NullLogger.Instance));
 
-            Assert.True(buildEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(buildEntered.Wait(TimeSpan.FromSeconds(15)));
 
-            task2 = Task.Run(() =>
+            task2 = RunLongRunning(() =>
             {
                 secondCallerStarted.Set();
                 ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, options, NullLogger.Instance);
             });
 
-            Assert.True(secondCallerStarted.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(secondCallerStarted.Wait(TimeSpan.FromSeconds(15)));
             var completed = await Task.WhenAny(task2, Task.Delay(100));
             Assert.NotSame(task2, completed);
             Assert.False(task2.IsCompleted);
@@ -1383,18 +1394,18 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         Task task2;
         try
         {
-            task1 = Task.Run(() =>
+            task1 = RunLongRunning(() =>
                 ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, primaryOptions, NullLogger.Instance));
 
-            Assert.True(buildEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(buildEntered.Wait(TimeSpan.FromSeconds(15)));
 
-            task2 = Task.Run(() =>
+            task2 = RunLongRunning(() =>
             {
                 secondCallerStarted.Set();
                 ContainerMountAndDriftBuilder.EnsureImageReady(runnerMock.Object, alternateOptions, NullLogger.Instance);
             });
 
-            Assert.True(secondCallerStarted.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(secondCallerStarted.Wait(TimeSpan.FromSeconds(15)));
             var completed = await Task.WhenAny(task2, Task.Delay(100));
             Assert.NotSame(task2, completed);
             Assert.False(task2.IsCompleted);
@@ -1502,18 +1513,18 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         Task hostTask2;
         try
         {
-            hostTask1 = Task.Run(() =>
+            hostTask1 = RunLongRunning(() =>
                 ContainerMountAndDriftBuilder.EnsureImageReady(hostRunnerMock.Object, hostOptionsNullDistro, NullLogger.Instance));
 
-            Assert.True(hostBuildEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(hostBuildEntered.Wait(TimeSpan.FromSeconds(15)));
 
-            hostTask2 = Task.Run(() =>
+            hostTask2 = RunLongRunning(() =>
             {
                 hostSecondCallerStarted.Set();
                 ContainerMountAndDriftBuilder.EnsureImageReady(hostRunnerMock.Object, hostOptionsWithDistro, NullLogger.Instance);
             });
 
-            Assert.True(hostSecondCallerStarted.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(hostSecondCallerStarted.Wait(TimeSpan.FromSeconds(15)));
             var hostCompleted = await Task.WhenAny(hostTask2, Task.Delay(100));
             Assert.NotSame(hostTask2, hostCompleted);
             Assert.False(hostTask2.IsCompleted);
@@ -1549,12 +1560,12 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
                 {
                     Interlocked.Increment(ref wslBuildCount);
                     bothEnteredBuild.Signal();
-                    if (bothEnteredBuild.Wait(TimeSpan.FromSeconds(5)))
+                    if (bothEnteredBuild.Wait(TimeSpan.FromSeconds(15)))
                     {
                         Volatile.Write(ref bothBuildsOverlapped, true);
                     }
 
-                    releaseWslBuilds.Wait(TimeSpan.FromSeconds(5));
+                    releaseWslBuilds.Wait(TimeSpan.FromSeconds(15));
                     return new ProcessExecutionResult(0, string.Empty, string.Empty);
                 }
 
@@ -1565,12 +1576,12 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         Task wslTask2;
         try
         {
-            wslTask1 = Task.Run(() =>
+            wslTask1 = RunLongRunning(() =>
                 ContainerMountAndDriftBuilder.EnsureImageReady(wslRunnerMock.Object, wslDistroA, NullLogger.Instance));
-            wslTask2 = Task.Run(() =>
+            wslTask2 = RunLongRunning(() =>
                 ContainerMountAndDriftBuilder.EnsureImageReady(wslRunnerMock.Object, wslDistroB, NullLogger.Instance));
 
-            Assert.True(bothEnteredBuild.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(bothEnteredBuild.Wait(TimeSpan.FromSeconds(15)));
         }
         finally
         {
@@ -1636,4 +1647,134 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             ["tag", ContainerExecutorOptions.DefaultAgentBaseImage, ContainerExecutorOptions.AlternateAgentBaseImage],
             capturedCommands[2]);
     }
+
+    [Fact]
+    public async Task EnsureImageReady_IsolatesNonHostMockRunnerLocksFromSystemProcessRunner_AndSharesLocksAcrossSystemRunners()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false
+        };
+
+        var systemRunner1 = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var systemRunner2 = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+        var wrappedSystemRunner = new TelemetryProcessRunner(
+            systemRunner2,
+            telemetryMock.Object,
+            NullLogger<TelemetryProcessRunner>.Instance);
+
+        var systemLock1 = ContainerMountAndDriftBuilder.GetImageEnsureLock(systemRunner1, options);
+        var systemLock2 = ContainerMountAndDriftBuilder.GetImageEnsureLock(systemRunner2, options);
+        var wrappedSystemLock = ContainerMountAndDriftBuilder.GetImageEnsureLock(wrappedSystemRunner, options);
+        Assert.Same(systemLock1, systemLock2);
+        Assert.Same(systemLock1, wrappedSystemLock);
+
+        var mockRunner1 = new Mock<IProcessRunner>();
+        var mockRunner2 = new Mock<IProcessRunner>();
+        var wrappedMockRunner1 = new TelemetryProcessRunner(
+            mockRunner1.Object,
+            telemetryMock.Object,
+            NullLogger<TelemetryProcessRunner>.Instance);
+
+        var mockLock1 = ContainerMountAndDriftBuilder.GetImageEnsureLock(mockRunner1.Object, options);
+        var mockLock2 = ContainerMountAndDriftBuilder.GetImageEnsureLock(mockRunner2.Object, options);
+        var wrappedMockLock1 = ContainerMountAndDriftBuilder.GetImageEnsureLock(wrappedMockRunner1, options);
+
+        Assert.NotSame(systemLock1, mockLock1);
+        Assert.NotSame(mockLock1, mockLock2);
+        Assert.Same(mockLock1, wrappedMockLock1);
+
+        var buildCount = 0;
+        var bothBuildsOverlapped = false;
+        using var bothEnteredBuild = new CountdownEvent(2);
+        using var releaseBuilds = new ManualResetEventSlim(false);
+
+        void ConfigureBuildMock(Mock<IProcessRunner> mock)
+        {
+            mock.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+                .Returns<ProcessStartSpec>(spec =>
+                {
+                    var args = spec.ArgumentList ?? Array.Empty<string>();
+                    if (args.Contains("image") && args.Contains("inspect"))
+                    {
+                        return new ProcessExecutionResult(1, string.Empty, "Error response from daemon: No such image");
+                    }
+
+                    if (args.Contains("build"))
+                    {
+                        Interlocked.Increment(ref buildCount);
+                        bothEnteredBuild.Signal();
+                        if (bothEnteredBuild.Wait(TimeSpan.FromSeconds(15)))
+                        {
+                            Volatile.Write(ref bothBuildsOverlapped, true);
+                        }
+
+                        releaseBuilds.Wait(TimeSpan.FromSeconds(15));
+                        return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                    }
+
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                });
+        }
+
+        ConfigureBuildMock(mockRunner1);
+        ConfigureBuildMock(mockRunner2);
+
+        Task task1;
+        Task task2;
+        try
+        {
+            task1 = RunLongRunning(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(mockRunner1.Object, options, NullLogger.Instance));
+            task2 = RunLongRunning(() =>
+                ContainerMountAndDriftBuilder.EnsureImageReady(mockRunner2.Object, options, NullLogger.Instance));
+
+            Assert.True(bothEnteredBuild.Wait(TimeSpan.FromSeconds(15)));
+        }
+        finally
+        {
+            releaseBuilds.Set();
+        }
+
+        await Task.WhenAll(task1, task2);
+        Assert.Equal(2, buildCount);
+        Assert.True(bothBuildsOverlapped);
+    }
+
+    [Fact]
+    public void BuildLocalAgentBaseImage_WhenTimedOutWithPartialOutput_IncludesBothStderrAndStdoutInException()
+    {
+        var runnerMock = new Mock<IProcessRunner>();
+        runnerMock
+            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+            .Returns(new ProcessExecutionResult(
+                124,
+                "Step 2/5 : RUN apt-get install...",
+                "Process timed out after 600s.\n#5 downloading foo.deb"));
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            UseWsl = false
+        };
+
+        var ex = Assert.Throws<ContainerImageBuildException>(() =>
+            ContainerMountAndDriftBuilder.BuildLocalAgentBaseImage(
+                runnerMock.Object,
+                ContainerExecutorOptions.DefaultAgentBaseImage,
+                options,
+                NullLogger.Instance));
+
+        Assert.Equal(124, ex.ExitCode);
+        Assert.Contains("Process timed out after 600s.", ex.DiagnosticOutput);
+        Assert.Contains("#5 downloading foo.deb", ex.DiagnosticOutput);
+        Assert.Contains("Step 2/5 : RUN apt-get install...", ex.DiagnosticOutput);
+        Assert.Contains("Process timed out after 600s.", ex.Message);
+        Assert.Contains("Step 2/5 : RUN apt-get install...", ex.Message);
+    }
+
+    private static Task RunLongRunning(Action action) =>
+        Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 }

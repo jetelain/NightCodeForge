@@ -42,6 +42,8 @@ public class TelemetryProcessRunner : IProcessRunner
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly ILogger<TelemetryProcessRunner> _logger;
 
+    internal IProcessRunner InnerRunner => _innerRunner;
+
     public TelemetryProcessRunner(
         IProcessRunner innerRunner,
         IOperationsTelemetryService telemetryService,

@@ -86,8 +86,8 @@ public class ContainerExecutorOptions
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN for attempt in 1 2 3; do \
-        apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 update \
-        && apt-get install -y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 \
+        apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 update \
+        && apt-get install -y --no-install-recommends -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 \
             git \
             ripgrep \
             curl \
@@ -112,12 +112,12 @@ RUN for attempt in 1 2 3; do \
             fonts-liberation \
             fonts-dejavu-core \
         && break; \
-        rm -rf /var/lib/apt/lists/*; \
-        apt-get clean; \
+        rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/partial/*; \
         [ "$attempt" -eq 3 ] && exit 1; \
         sleep $((attempt * 5)); \
     done \
     && locale-gen en_US.UTF-8 fr_FR.UTF-8 \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /cache/nuget /cache/nuget-fallback /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.nuget/NuGet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet /opt/ncf-dotnet-tools \

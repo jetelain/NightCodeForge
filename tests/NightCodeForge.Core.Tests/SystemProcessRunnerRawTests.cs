@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Workflow;
 using Xunit;
 
 namespace NightCodeForge.Core.Tests;
@@ -79,5 +80,31 @@ public class SystemProcessRunnerRawTests
 
         sw.Stop();
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"Expected quick cancellation cleanup, took {sw.Elapsed}.");
+    }
+
+    [Fact]
+    public void Run_WhenTimedOut_PreservesPartialStandardOutputAndStandardError()
+    {
+        var runner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var spec = OperatingSystem.IsWindows()
+            ? new ProcessStartSpec
+            {
+                FileName = "cmd.exe",
+                ArgumentList = ["/c", "echo partial-out& echo partial-err 1>&2& ping -n 30 127.0.0.1 >nul"],
+                TimeoutSeconds = 2
+            }
+            : new ProcessStartSpec
+            {
+                FileName = "sh",
+                ArgumentList = ["-c", "echo partial-out; echo partial-err >&2; sleep 30"],
+                TimeoutSeconds = 2
+            };
+
+        var result = runner.Run(spec);
+
+        Assert.Equal(WorkflowDefaults.ProcessTimeoutExitCode, result.ExitCode);
+        Assert.Contains("partial-out", result.StandardOutput);
+        Assert.Contains("Process timed out after 2s.", result.StandardError);
+        Assert.Contains("partial-err", result.StandardError);
     }
 }
