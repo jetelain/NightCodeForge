@@ -2,7 +2,7 @@
 
 > **Parent Plan:** [docs/fixes/README.md](README.md)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** Proposed (Blocked on upstream release of [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400))  
+> **Status:** Opportunistic (`v0.4+`, blocked on upstream release of [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400))  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Agents`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Core.Tests`  
 > **Dependencies:** Step 11.49 (Two-Phase Streaming Idle Watchdog), Upstream PR [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400)  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`

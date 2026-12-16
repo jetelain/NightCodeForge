@@ -6,7 +6,7 @@
 > *Related Steps:* [Step 12.45A: Cross-Platform Layered Container Images & Toolchain Volumes](STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) | [Step 12.21A: Envoy Egress Proxy Sidecar & Transparent `iptables` Redirection](STEP_12_21A_ENVOY_EGRESS_PROXY_SIDECAR_AND_IPTABLES_REDIRECTION.md) | [Step 11.54: KeySharp OS Keyring Storage for API Keys](../archive/phase-11/STEP_11_54_KEYSHARP_OS_KEYRING_STORAGE_FOR_API_KEYS.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md) | [docs/ARCHITECTURE.md](../ARCHITECTURE.md)  
 > *Project Target:* `src/NightCodeForge.Infrastructure`, `src/NightCodeForge.RemoteRunner`, `src/NightCodeForge.GuestAgent`, `tests/NightCodeForge.Infrastructure.Tests`  
-> *Status:* Proposed (`v0.3+`) | *Target Framework:* .NET 10 (C# 13)
+> *Status:* Deferred (`v0.4+`) | *Target Framework:* .NET 10 (C# 13)
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 

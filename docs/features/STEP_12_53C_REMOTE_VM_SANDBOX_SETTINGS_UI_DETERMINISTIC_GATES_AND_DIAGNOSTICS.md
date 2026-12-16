@@ -6,7 +6,7 @@
 > *Related Steps:* [Step 12.45B: Sandbox Toolchain Management UI, Environment Doctor & Multi-Distro/macOS Installer Alignment](STEP_12_45B_SANDBOX_TOOLCHAIN_UI_DIAGNOSTICS_AND_MULTI_DISTRO_INSTALLER.md) | [Step 12.22B: Diagnostic Bash Console Web UI](../archive/phase-12/STEP_12_22B_DIAGNOSTIC_BASH_CONSOLE_WEB_UI.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md) | [docs/ARCHITECTURE.md](../ARCHITECTURE.md)  
 > *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Web`, `src/NightCodeForge.Cli`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Web.Tests`, `tests/NightCodeForge.Acceptance.Tests`  
-> *Status:* Proposed (`v0.3+`) | *Target Framework:* .NET 10 (C# 13)
+> *Status:* Deferred (`v0.4+`) | *Target Framework:* .NET 10 (C# 13)
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 

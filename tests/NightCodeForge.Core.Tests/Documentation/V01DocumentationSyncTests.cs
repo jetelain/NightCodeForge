@@ -34,6 +34,9 @@ public sealed class V01DocumentationSyncTests
     [InlineData("README.md")]
     [InlineData("docs/PLAN.md")]
     [InlineData("docs/ARCHITECTURE.md")]
+    [InlineData("docs/fixes/README.md")]
+    [InlineData("docs/features/README.md")]
+    [InlineData("docs/archive/README.md")]
     public void CoreDocumentation_AllRelativeMarkdownLinksResolveToExistingTargets(string relativeDocPath)
     {
         var repoRoot = FindRepositoryRoot();
@@ -76,14 +79,17 @@ public sealed class V01DocumentationSyncTests
         Assert.Contains("/memory", readme, StringComparison.Ordinal);
         Assert.Contains("NightCodeForge.Installer", readme, StringComparison.Ordinal);
         Assert.Contains("DevSkim & DiffGuard Security Gates (Available Now)", readme, StringComparison.Ordinal);
-        Assert.Contains("Planned `v0.3+`", readme, StringComparison.Ordinal);
+        Assert.Contains("Planned `v0.3`", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("LOCAL_LLM_OPTIMIZATIONS.md", readme, StringComparison.Ordinal);
 
         // PLAN.md cleanup
         Assert.DoesNotContain("LOCAL_LLM_OPTIMIZATIONS.md", plan, StringComparison.Ordinal);
         Assert.DoesNotContain("REFERENCES.md", plan, StringComparison.Ordinal);
         Assert.Contains("Historical/archived", plan, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Completed `v0.1.0` Mainstream Readiness Fixes (`11.78`–`11.85`)", plan, StringComparison.Ordinal);
+        Assert.Contains("11.78", plan, StringComparison.Ordinal);
+        Assert.Contains("11.93", plan, StringComparison.Ordinal);
+        Assert.Contains("Container Infrastructure & Security", plan, StringComparison.Ordinal);
+        Assert.Contains("Night Watch, Epics & Task Kinds", plan, StringComparison.Ordinal);
 
         // ARCHITECTURE.md PiRpc diagram removal
         var arch = File.ReadAllText(Path.Combine(repoRoot, "docs", "ARCHITECTURE.md"));

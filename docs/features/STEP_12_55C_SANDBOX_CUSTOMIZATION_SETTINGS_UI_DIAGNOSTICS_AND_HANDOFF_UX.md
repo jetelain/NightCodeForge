@@ -6,7 +6,7 @@
 > *Related Steps:* [Step 12.22B: Diagnostic Bash Console Web UI](../archive/phase-12/STEP_12_22B_DIAGNOSTIC_BASH_CONSOLE_WEB_UI.md) | [Step 12.44: CSS Architecture Rationalization & Scoped Styles](../archive/phase-12/STEP_12_44_CSS_ARCHITECTURE_RATIONALIZATION_AND_SCOPED_STYLES.md) | [Step 12.52B: Handoff Web UI, CLI, Taildrop & Launcher Swap](../archive/phase-12/STEP_12_52B_HANDOFF_WEB_UI_CLI_TAILDROP_AND_LAUNCHER_SWAP.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md)  
 > *Project Target:* `src/NightCodeForge.Web`, `tests/NightCodeForge.Web.Tests`  
-> *Status:* Proposed (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
+> *Status:* Planned (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 

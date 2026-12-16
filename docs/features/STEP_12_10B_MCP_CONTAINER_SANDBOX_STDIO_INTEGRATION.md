@@ -3,7 +3,7 @@
 > **Feature Implementation Step (Part 2 of 2 — Containerized `StdioClientTransport` & Sandbox Dispatch)**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
 > *Prerequisite Step:* [Step 12.10A: Remote HTTP/SSE MCP Server Integration](STEP_12_10A_MCP_HTTP_SERVER_INTEGRATION.md)  
-> *Project Target:* `src/NightCodeForge.Agents/Mcp`, `src/NightCodeForge.Infrastructure/Execution`, `tests/NightCodeForge.Agents.Tests` | *Status:* Planned | *Target Framework:* .NET 10 (C# 13)  
+> *Project Target:* `src/NightCodeForge.Agents/Mcp`, `src/NightCodeForge.Infrastructure/Execution`, `tests/NightCodeForge.Agents.Tests` | *Status:* Deferred (`v0.4+`) | *Target Framework:* .NET 10 (C# 13)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
 ---

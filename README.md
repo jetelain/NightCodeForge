@@ -43,7 +43,7 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 * **Ideation Chat — Project Manager / Architect:** Explore your codebase interactively, refine specs, and propose structured tasks with DAG dependencies.
 * **[NightCode Assay](https://github.com/jetelain/NightCodeAssay) — Test Scribe *(Companion App)*:** Exploratory testing companion that discovers your active LLM configuration and hands off structured test reports and bug tasks directly into NightCodeForge.
 * **Crucible & Antigravity — The Developers:** **Crucible** (native C# harness built on `Microsoft.Extensions.AI`) and **Antigravity** (`agy acp`) implement features, run builds/tests, and apply code review fixes.
-* **NightWatch — Retrospective & Reliability *(Planned `v0.3+`)*:** Autonomous monitoring, in-flight environment recovery, and idle-GPU deep transcript/workspace analysis to propose self-improvement tasks (`12.34A/B/C`, `12.35B`).
+* **NightWatch — Retrospective & Reliability *(Planned `v0.3`)*:** Autonomous monitoring, in-flight environment recovery, and idle-GPU deep transcript/workspace analysis to propose self-improvement tasks (`12.34A/B/C`, `12.35B`).
 
 ### 5. Security & Guardrails
 * **Container Isolation (Available Now):** Agents run in `ContainerSandbox` (Docker/Podman on ext4) with explicit, declarative mount tables—no unrestricted access to your host filesystem. Untrusted external issue triage runs under `RestrictedReadOnly` (`:ro` mount, `--network none`, `--read-only`, `--cap-drop=ALL`).
@@ -121,7 +121,7 @@ flowchart TD
         PM["👤 You (Product Manager)"]
         Ideation["💡 Ideation Chat (PM / Architect)"]
         Assay["🧪 NightCode Assay (Test Scribe)"]
-        NightWatch["🦉 NightWatch (v0.3+ Retrospective)"]
+        NightWatch["🦉 NightWatch (v0.3 Retrospective)"]
     end
 
     subgraph Core ["Orchestration Engine"]
@@ -184,7 +184,7 @@ flowchart TD
 * 🤝 **ACP Harness Specification:** [docs/ACP.md](docs/ACP.md)
 * 🗺️ **Implementation Roadmap:** [docs/PLAN.md](docs/PLAN.md)
 * 🛡️ **Fixes & Resiliency Roadmap:** [docs/fixes/README.md](docs/fixes/README.md)
-* 🚀 **Features & `v0.2` Backlog:** [docs/features/README.md](docs/features/README.md)
+* 🚀 **Features Roadmap (`v0.2` / `v0.3` / `v0.4+`):** [docs/features/README.md](docs/features/README.md)
 
 ---
 

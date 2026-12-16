@@ -3,10 +3,10 @@
 > **Feature Implementation Step — Sandbox Environment Variables, Keyring Secrets & Read-Only Reference Mounts (Foundation)**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
 > *Companion Steps:* [Step 12.55B: Sandbox Runtime Mounts, Secret-Safe Env Injection, Drift Detection & Agent Prompt Context](STEP_12_55B_SANDBOX_RUNTIME_MOUNTS_ENV_DRIFT_AND_AGENT_CONTEXT.md) | [Step 12.55C: Sandbox Customization Settings UI, Diagnostics & Handoff UX](STEP_12_55C_SANDBOX_CUSTOMIZATION_SETTINGS_UI_DIAGNOSTICS_AND_HANDOFF_UX.md)  
-> *Related Steps:* [Step 11.54: KeySharp OS Keyring Storage for API Keys](../archive/phase-11/STEP_11_54_KEYSHARP_OS_KEYRING_STORAGE_FOR_API_KEYS.md) | [Step 11.85: Transcript Secret Redaction & v0.1.0 Docs Sync](../fixes/STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) | [Step 12.36A: Declarative Sandbox Mount Table & Container Lifecycle Redesign](../archive/phase-12/STEP_12_36A_DECLARATIVE_SANDBOX_MOUNT_TABLE_AND_CONTAINER_LIFECYCLE_REDESIGN.md) | [Step 12.39: Two-Tier Agent Memory Management & UI Notifications](../archive/phase-12/STEP_12_39_TWO_TIER_AGENT_MEMORY_MANAGEMENT_AND_UI_NOTIFICATIONS.md) | [Step 12.52A: Handoff Core, Machine Bindings & Bundle Engine](../archive/phase-12/STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md)  
+> *Related Steps:* [Step 11.54: KeySharp OS Keyring Storage for API Keys](../archive/phase-11/STEP_11_54_KEYSHARP_OS_KEYRING_STORAGE_FOR_API_KEYS.md) | [Step 11.85: Transcript Secret Redaction & v0.1.0 Docs Sync](../archive/phase-11/STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) | [Step 12.36A: Declarative Sandbox Mount Table & Container Lifecycle Redesign](../archive/phase-12/STEP_12_36A_DECLARATIVE_SANDBOX_MOUNT_TABLE_AND_CONTAINER_LIFECYCLE_REDESIGN.md) | [Step 12.39: Two-Tier Agent Memory Management & UI Notifications](../archive/phase-12/STEP_12_39_TWO_TIER_AGENT_MEMORY_MANAGEMENT_AND_UI_NOTIFICATIONS.md) | [Step 12.52A: Handoff Core, Machine Bindings & Bundle Engine](../archive/phase-12/STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md)  
 > *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests`  
-> *Status:* Proposed (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
+> *Status:* Planned (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
 
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
@@ -74,7 +74,7 @@ flowchart TB
      - Workspace secret: `ws:{WorkspaceUid:N}:{Name}`
    - Never log raw secret values, never embed them in exception messages, and fail fast with [`SecretStoreException`](../../src/NightCodeForge.Core/Exceptions/SecretStoreException.cs) when the OS keyring is unavailable during write/delete mutations.
 2. **Redaction & Snapshot Integration:**
-   - Expose a `SecretChanged` event and an active-secret snapshot contract listing known active sandbox secret values currently cached/resolved in-process (matching the [`STEP_11_85`](../fixes/STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) pattern) so `ISecretRedactor` can scrub leaked sandbox secret values from transcripts, `ConversationTurns`, SignalR streams, and `.ncf-handoff` exports.
+   - Expose a `SecretChanged` event and an active-secret snapshot contract listing known active sandbox secret values currently cached/resolved in-process (matching the [`STEP_11_85`](../archive/phase-11/STEP_11_85_TRANSCRIPT_SECRET_REDACTION_AND_V01_DOCS_SYNC.md) pattern) so `ISecretRedactor` can scrub leaked sandbox secret values from transcripts, `ConversationTurns`, SignalR streams, and `.ncf-handoff` exports.
 3. **Showcase Isolation:**
    - Register a dedicated in-memory/no-op `ShowcaseSandboxSecretStore` inside [`ShowcaseServiceCollectionExtensions`](../../src/NightCodeForge.Infrastructure/Showcase/ShowcaseServiceCollectionExtensions.cs) so frozen showcase mode never reads from or mutates the host OS keyring.
 

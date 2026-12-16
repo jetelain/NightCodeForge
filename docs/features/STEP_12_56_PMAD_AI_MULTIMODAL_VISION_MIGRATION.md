@@ -1,0 +1,69 @@
+# 👁️ Step 12.56: Migrate Multimodal Vision Pipeline to `Pmad.AI.Vision` & `Pmad.AI.Vision.ImageSharp`
+
+> **Feature Implementation Step — Deduplicate Multimodal Vision Infrastructure onto Shared `Pmad.AI` Packages**  
+> *Parent Plan:* [Features & Integrations Roadmap](README.md)  
+> *Prerequisite / Related Steps:* [Step 12.2D: Multimodal Vision Support, In-Loop Image Inspection & Context Compaction](../archive/phase-12/STEP_12_2D_MULTIMODAL_VISION_AND_IN_LOOP_IMAGE_INSPECTION.md) | [Step 11.43B: `Pmad.AI` `LenientToolDispatcher` & Delegating Chat Client Migration](../archive/phase-11/STEP_11_43B_PMAD_AI_LENIENT_TOOL_DISPATCHER_AND_DELEGATING_CHAT_CLIENT_MIGRATION.md) | [Step 11.43C: `Pmad.AI` Opt-In SLM Delegating Chat Clients](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md)  
+> *External Prerequisite:* Publication of `Pmad.AI` (including `Pmad.AI.Vision` from `PmadAI` branch `feat/multimodal-vision`) and `Pmad.AI.Vision.ImageSharp` NuGet packages.  
+> *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests)  
+> *Status:* Opportunistic (`v0.4+` — blocked on `Pmad.AI.Vision` NuGet publication) | *Target Framework:* .NET 10 (C# 13)
+>
+> This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
+
+---
+
+## 1. Executive Objective & Motivation
+
+[Step 12.2D](../archive/phase-12/STEP_12_2D_MULTIMODAL_VISION_AND_IN_LOOP_IMAGE_INSPECTION.md) introduced NightCodeForge's zero-KV-loss multimodal vision architecture: magic-byte header validation, decompression-bomb protection, `SixLabors.ImageSharp` downscaling, paired `ChatRole.Tool` + `ChatRole.User(DataContent)` injection (`MultimodalToolInjectionChatClient` + `IMultimodalAttachmentQueue`), tile-based token budgeting, and sliding-window image eviction.
+
+That reusable core has now been extracted into **`Pmad.AI`** (`Pmad.AI.Vision` namespace — MIT, zero new external dependencies, Native AOT-safe) and **`Pmad.AI.Vision.ImageSharp`** (`ImageSharpVisionImageNormalizer`) so NightCodeForge and sibling applications (such as `ComicGenCLI`) share one battle-tested implementation instead of maintaining duplicate forks.
+
+This step retires NightCodeForge's duplicated local vision plumbing and switches NightCodeForge onto `Pmad.AI.Vision` and `Pmad.AI.Vision.ImageSharp` while preserving every NightCodeForge security, compaction, persistence, and UX invariant.
+
+---
+
+## 2. Required Behaviors & Migration Scope
+
+### 2.1 Package Upgrade & Dependency Hygiene
+1. **Upgrade `Pmad.AI` & Reference `Pmad.AI.Vision.ImageSharp`:**
+   - Upgrade `Pmad.AI` in [`NightCodeForge.Agents.csproj`](../../src/NightCodeForge.Agents/NightCodeForge.Agents.csproj) to the release containing `Pmad.AI.Vision`.
+   - Add the `Pmad.AI.Vision.ImageSharp` package reference to `NightCodeForge.Agents.csproj` (keeping `SixLabors.ImageSharp` version-aligned).
+2. **Keep `NightCodeForge.Core` Clean:**
+   - [`NightCodeForge.Core.csproj`](../../src/NightCodeForge.Core/NightCodeForge.Core.csproj) currently has no dependency on `Pmad.AI` or `Microsoft.Extensions.AI`.
+   - Avoid pulling unnecessary `Microsoft.Extensions.AI` coupling into `NightCodeForge.Core` unless explicitly warranted; at the same time, ensure there is **zero duplicated PNG/JPEG/WebP/GIF header-parsing code** across the solution (for instance, `AttachmentIntakeService` and Web UI helpers can consume a thin header-inspection abstraction or `Pmad.AI.Vision.ImageHeaderInspector` via the appropriate layer).
+
+### 2.2 Retire Duplicated Local Vision Infrastructure
+Following the clean-break policy in [AGENTS.md](../../AGENTS.md), remove NightCodeForge's superseded local implementations rather than maintaining parallel copies:
+1. **Attachment Queue & Tool-Injection Middleware:**
+   - Replace `NightCodeForge.Agents.Vision.StagedVisualContent`, `IMultimodalAttachmentQueue`, `MultimodalAttachmentQueue`, and `MultimodalToolInjectionChatClient` with their `Pmad.AI.Vision` counterparts (`UseMultimodalToolInjection` / `MultimodalToolInjectionChatClient`).
+   - Configure `MultimodalToolInjectionOptions` with NightCodeForge's canonical `read` re-invocation eviction hint (e.g., `re-invoke read("<path>") if needed`) so evicted-image markers remain identical to [Step 12.2D](../archive/phase-12/STEP_12_2D_MULTIMODAL_VISION_AND_IN_LOOP_IMAGE_INSPECTION.md).
+2. **Image Normalization & Thumbnails:**
+   - Replace `NightCodeForge.Agents.Vision.VisionImageNormalizer` with `Pmad.AI.Vision.ImageSharp.ImageSharpVisionImageNormalizer` (implementing `IVisionImageNormalizer`) and its `TryCreateThumbnailBytes` capability.
+3. **Domain Exception Mapping (Fail-Fast):**
+   - Map `Pmad.AI.Vision.VisionImageException` to `NightCodeForge.Core.Exceptions.AttachmentConversionException` at NightCodeForge's domain boundaries (`WorkspaceFileToolModule`, Ideation upfront attachment resolution, `AcpAgentHarness`, and `AttachmentIntakeService`) so callers and tests continue receiving NightCodeForge domain exceptions with zero silent fallbacks.
+4. **Constants, Formatters & Token Estimation:**
+   - Delegate shared limits, `vision.*` `AdditionalProperties` keys, message/transcript formatters, and tile-based vision token estimation in `VisionConstants` and `ModelCalibratedTokenEstimator` to `Pmad.AI.Vision.VisionDefaults` and `Pmad.AI.Vision.VisionTokenEstimator`.
+   - Retain only NightCodeForge-specific UI/domain constants (`VisionBadgeLabel`, `MaxClipboardSignalRMessageBytes`, `InLoopVisualInspectionLabel`, `DefaultImageOnlyPrompt`) in [`VisionConstants`](../../src/NightCodeForge.Core/Domain/VisionConstants.cs).
+
+### 2.3 Preserved NightCodeForge Invariants (Must Not Regress)
+1. **Minimalist Tool Policy (`AGENTS.md`):**
+   - Keep visual inspection folded into the existing canonical `read` tool ([`WorkspaceFileToolModule.ReadAsync`](../../src/NightCodeForge.Agents/Tools/WorkspaceFileToolModule.cs)).
+   - Do **not** register `Pmad.AI.Vision.VisionTool` as a separate tool in `CanonicalToolNames` or `DefaultAgentTools`.
+2. **Sandbox, Symlink & Triage Isolation:**
+   - Preserve `ISandboxPathResolver` containment, `/workspace/attachments` symlink and manifest/DB validation, `AttachmentTargetNotFoundException`, `ModelVisionNotSupportedException`, and Stage 0 Untrusted Intake Triage `SupportsVision = false` isolation.
+3. **Compaction & KV-Cache Parity:**
+   - Preserve `PiStyleCrucibleCompactionStrategy` `SentMessageCount` adjustment using `MultimodalToolInjectionChatClient.IsNewlyInjectedInMiddleware` / `CountNewlyInjectedMessages`, `EstimateUnmaterializedVisualTokens`, `PruneToIncludedMessages`, and `ModelCalibratedTokenEstimator` exact byte-count parity (`ComputeActualMessageBytes`).
+   - Preserve verbatim `[M_0 .. Assistant(tool_call)]` reference identity across turns so KV-cache prefixes stay intact.
+4. **Reference-Only SQLite Persistence, Ideation & ACP:**
+   - Preserve zero-Base64 `image_ref` serialization and disk rehydration in `ConversationHistorySerializer` and `CrucibleAgentHarness`.
+   - Preserve `[image: ...]` transcript formatting in `ThinkingAndActivityTracingChatClient`, upfront Ideation attachments, and `AcpAgentHarness` `session/prompt` image blocks.
+5. **Service Constructor Rules (`AGENTS.md`):**
+   - Keep all service constructors free of optional parameters and at or below **10 constructor parameters**.
+
+---
+
+## 3. Verification & Definition of Done
+
+- [ ] `NightCodeForge.Agents` builds against the released `Pmad.AI` (`Pmad.AI.Vision`) and `Pmad.AI.Vision.ImageSharp` packages with zero duplicated local copies of `MultimodalAttachmentQueue`, `MultimodalToolInjectionChatClient`, `VisionImageNormalizer`, or `ImageHeaderInspector`.
+- [ ] Canonical `read` tool schema, `ModelVisionNotSupportedException` / `AttachmentConversionException` / `AttachmentTargetNotFoundException` contracts, and Stage 0 Triage isolation remain unchanged.
+- [ ] Fast test suite passes (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`).
+- [ ] Full test suite including E2E tests passes upon completion with zero warnings/errors.
