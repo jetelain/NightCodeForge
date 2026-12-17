@@ -203,7 +203,7 @@ public class ExecutionEnvironmentTests
     public async Task ExecutionEnvironmentProvider_ContainerMode_InjectsResolvedWorkspaceAndCacheMounts()
     {
         var pathResolver = new FakePathResolver();
-        var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver }.Build();
+        var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver, IsWindowsOverride = true }.Build();
 
         var workspace = new Workspace
         {
@@ -241,7 +241,7 @@ public class ExecutionEnvironmentTests
     public async Task ExecutionEnvironmentProvider_ContainerMode_UpgradesLegacyManagedBaseImages(string configuredImage, string expectedImage)
     {
         var pathResolver = new FakePathResolver();
-        var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver }.Build();
+        var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver, IsWindowsOverride = true }.Build();
 
         var workspace = new Workspace
         {
@@ -260,7 +260,7 @@ public class ExecutionEnvironmentTests
     public async Task ExecutionEnvironmentProvider_RestrictedReadOnly_LeavesTmpUnboundForWritableTmpfs()
     {
         var pathResolver = new FakePathResolver();
-        var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver }.Build();
+        var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver, IsWindowsOverride = true }.Build();
 
         var workspace = new Workspace
         {

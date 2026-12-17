@@ -18,6 +18,7 @@ public sealed class Step1195RetryAfterAndClassifierTests
         private long _ticks = TimeSpan.FromMinutes(1).Ticks;
         private DateTimeOffset _utcNow = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
 
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _ticks;
         public override DateTimeOffset GetUtcNow() => _utcNow;
 

@@ -154,6 +154,9 @@ public class Step1197InfrastructureTests : IDisposable
         Assert.Equal(@"C:\", resolver.ResolveCruciblePath(1, "/mnt/c"));
         Assert.Equal(@"C:\repo\app.cs", resolver.ResolveCruciblePath(1, "/mnt/c/repo/app.cs"));
         Assert.Equal(@"C:\repo\app.cs", resolver.ResolveCruciblePath("/mnt/c/repo", "app.cs"));
+        Assert.Equal(@"C:\repo\app.cs", resolver.ResolveCruciblePath("/mnt/c/repo/sub", "../app.cs"));
+        Assert.Equal(@"C:\repo\app.cs", WorkspacePathResolver.NormalizeWindowsDrivePath("C:/repo/sub/../app.cs"));
+        Assert.Equal(@"C:\", WorkspacePathResolver.NormalizeWindowsDrivePath("C:/"));
         Assert.Equal(@"\\wsl.localhost\Ubuntu\home\dev\file.cs", resolver.ResolveCruciblePath(1, "//wsl.localhost/Ubuntu/home/dev/file.cs"));
         Assert.Equal(@"\\fileserver\share\repo\file.cs", resolver.ResolveCruciblePath(@"\\fileserver\share\repo", "//fileserver/share/repo/file.cs"));
 

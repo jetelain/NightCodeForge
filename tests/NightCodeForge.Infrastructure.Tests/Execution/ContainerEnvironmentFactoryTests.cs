@@ -43,7 +43,7 @@ public class ContainerEnvironmentFactoryTests
             .Returns("1000:1000");
     }
 
-    private ContainerEnvironmentFactory CreateSut(IOptions<SecurityOptions>? securityOptions = null) => new(
+    private ContainerEnvironmentFactory CreateSut(IOptions<SecurityOptions>? securityOptions = null, bool? isWindowsOverride = null) => new(
         _processRunnerMock.Object,
         _providerOptions,
         securityOptions ?? _securityOptions,
@@ -52,7 +52,10 @@ public class ContainerEnvironmentFactoryTests
         _identityResolverMock.Object,
         _telemetryMock.Object,
         _companionInstallerMock.Object,
-        _logger);
+        _logger)
+    {
+        IsWindowsOverride = isWindowsOverride
+    };
 
     [Fact]
     public void Constructor_WhenAnyDependencyIsNull_ThrowsArgumentNullException()
@@ -240,7 +243,7 @@ public class ContainerEnvironmentFactoryTests
                 return Task.FromResult(new ProcessExecutionResult(0, string.Empty, string.Empty));
             });
 
-        var sut = CreateSut();
+        var sut = CreateSut(isWindowsOverride: true);
         var workspace = new Workspace
         {
             Id = 77,
@@ -275,7 +278,7 @@ public class ContainerEnvironmentFactoryTests
             .Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
 
-        var sut = CreateSut();
+        var sut = CreateSut(isWindowsOverride: true);
         var ws = new Workspace
         {
             Id = 78,
@@ -295,7 +298,7 @@ public class ContainerEnvironmentFactoryTests
             m.ContainerPath == ContainerExecutorOptions.HostAgyContainerBinaryPath ||
             m.ContainerPath == ContainerExecutorOptions.ContainerGeminiConfigPath);
 
-        var airGappedSut = CreateSut(Options.Create(new SecurityOptions { AirGappedMode = true }));
+        var airGappedSut = CreateSut(Options.Create(new SecurityOptions { AirGappedMode = true }), isWindowsOverride: true);
         var airEnv = Assert.IsType<NightCodeForgeContainerExecutor>(
             await airGappedSut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: 2));
         Assert.DoesNotContain(airEnv.Options.AdditionalVolumeMounts, m =>
@@ -313,7 +316,10 @@ public class ContainerEnvironmentFactoryTests
             _identityResolverMock.Object,
             _telemetryMock.Object,
             _companionInstallerMock.Object,
-            _logger);
+            _logger)
+        {
+            IsWindowsOverride = true
+        };
         var absentEnv = Assert.IsType<NightCodeForgeContainerExecutor>(
             await absentSut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: 3));
         Assert.DoesNotContain(absentEnv.Options.AdditionalVolumeMounts, m =>

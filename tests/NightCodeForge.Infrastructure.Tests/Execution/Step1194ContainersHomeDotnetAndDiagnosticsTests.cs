@@ -111,7 +111,9 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
 
             var airGappedSecurity = new SecurityOptions { AirGappedMode = true };
             var scanWorkingDir = isWindows
-                ? NightCodeForge.Infrastructure.Git.WslPathConverter.ToWslPath(tempScanDir.FullName)
+                ? (OperatingSystem.IsWindows()
+                    ? NightCodeForge.Infrastructure.Git.WslPathConverter.ToWslPath(tempScanDir.FullName)
+                    : @"C:\repos\demo")
                 : tempScanDir.FullName;
             var devSkim = new DevSkimSastRunner(
                 runnerMock.Object,

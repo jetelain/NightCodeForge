@@ -373,7 +373,10 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             if (string.IsNullOrEmpty(subPath))
             {
                 if (isUnc) return baseDir.Replace('/', '\\');
-                return isUnix ? baseDir.Replace('\\', '/') : Path.GetFullPath(baseDir);
+                if (isUnix) return baseDir.Replace('\\', '/');
+                return OperatingSystem.IsWindows()
+                    ? Path.GetFullPath(baseDir)
+                    : NormalizeWindowsDrivePath(baseDir);
             }
 
             if (isUnc)
@@ -402,7 +405,9 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
                 return combined;
             }
 
-            return Path.GetFullPath(Path.Combine(baseDir, subPath));
+            return OperatingSystem.IsWindows()
+                ? Path.GetFullPath(Path.Combine(baseDir, subPath))
+                : NormalizeWindowsDrivePath($"{baseDir.TrimEnd('/', '\\')}\\{subPath.TrimStart('/', '\\')}");
         }
 
         var normParent = parentDir.Replace('\\', '/').TrimEnd('/');
@@ -448,13 +453,18 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
                 : FormatPath(siblingMemoryDir, siblingMemoryRel);
         }
 
-        if (Path.IsPathRooted(raw) &&
+        if ((Path.IsPathRooted(raw) || (IsWindows && WindowsDrivePrefixRegex().IsMatch(raw))) &&
             !normalized.StartsWith("/workspace", StringComparison.OrdinalIgnoreCase) &&
             !normalized.StartsWith("/clone", StringComparison.OrdinalIgnoreCase))
         {
-            return (isUnix && !(IsWindows && WindowsDrivePrefixRegex().IsMatch(raw)))
-                ? normalized
-                : Path.GetFullPath(raw);
+            if (isUnix && !(IsWindows && WindowsDrivePrefixRegex().IsMatch(raw)))
+            {
+                return normalized;
+            }
+
+            return OperatingSystem.IsWindows()
+                ? Path.GetFullPath(raw)
+                : NormalizeWindowsDrivePath(raw);
         }
 
         bool isClonePrefixed =
@@ -680,5 +690,44 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
 
         subPath = string.Join("/", stack);
         return true;
+    }
+
+    internal static string NormalizeWindowsDrivePath(string path)
+    {
+        var normalized = path.Replace('/', '\\');
+        if (normalized.Length >= 2 &&
+            char.IsAsciiLetter(normalized[0]) &&
+            normalized[1] == ':')
+        {
+            var drive = normalized[..2];
+            var remainder = normalized.Length > 2 ? normalized[2..] : string.Empty;
+            var segments = remainder.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            var stack = new List<string>(segments.Length);
+            foreach (var segment in segments)
+            {
+                if (segment == ".")
+                {
+                    continue;
+                }
+
+                if (segment == "..")
+                {
+                    if (stack.Count > 0)
+                    {
+                        stack.RemoveAt(stack.Count - 1);
+                    }
+
+                    continue;
+                }
+
+                stack.Add(segment);
+            }
+
+            return stack.Count == 0
+                ? $@"{drive}\"
+                : $@"{drive}\{string.Join('\\', stack)}";
+        }
+
+        return normalized;
     }
 }
