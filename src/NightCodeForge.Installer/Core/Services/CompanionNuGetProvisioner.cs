@@ -25,6 +25,11 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
     private const string FlagConfigFile = "--configfile";
     private const string FlagNoCache = "--no-cache";
     private const string FlagPrerelease = "--prerelease";
+    private const string WslDotNetBootstrapAndExecScript =
+        "if [ -f /etc/profile.d/dotnet.sh ]; then . /etc/profile.d/dotnet.sh >/dev/null 2>&1 || true; fi; " +
+        "if [ -x \"$HOME/.dotnet/dotnet\" ]; then export DOTNET_ROOT=\"$HOME/.dotnet\"; fi; " +
+        "export PATH=\"$HOME/.dotnet:$HOME/.dotnet/tools:$PATH\"; " +
+        "exec dotnet \"$@\"";
     private const int TableSeparatorMinLength = 3;
     private const double ProgressRangeMax = 100.0;
     private const double WslProgressStepOffset = 5.0;
@@ -582,11 +587,14 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
                 cancellationToken);
         }
 
-        var wslArgs = new List<string>(dotnetArguments.Count + 4)
+        var wslArgs = new List<string>(dotnetArguments.Count + 7)
         {
             "-d",
             wslDistro,
             "--",
+            InstallerConstants.BashExecutable,
+            "-lc",
+            WslDotNetBootstrapAndExecScript,
             InstallerConstants.DotNetExecutable
         };
         wslArgs.AddRange(dotnetArguments);
@@ -685,7 +693,9 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         combinedOutput.Contains(InstallerConstants.WslNoDistrosMarker, StringComparison.OrdinalIgnoreCase) ||
         combinedOutput.Contains(InstallerConstants.WslDistroNotFoundErrorCode, StringComparison.OrdinalIgnoreCase) ||
         combinedOutput.Contains(InstallerConstants.DotNetCommandNotFoundMarker, StringComparison.OrdinalIgnoreCase) ||
-        combinedOutput.Contains("execvpe dotnet failed", StringComparison.OrdinalIgnoreCase);
+        combinedOutput.Contains(InstallerConstants.DotNetNotFoundMarker, StringComparison.OrdinalIgnoreCase) ||
+        combinedOutput.Contains(InstallerConstants.CommandNotFoundMarker, StringComparison.OrdinalIgnoreCase) ||
+        combinedOutput.Contains(InstallerConstants.ExecvpeDotNetFailedMarker, StringComparison.OrdinalIgnoreCase);
 
     private static string FormatError(ProcessExecutionResult result)
     {

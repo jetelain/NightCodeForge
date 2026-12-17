@@ -38,7 +38,7 @@ public sealed partial class SetupWizardViewModel : ObservableObject
 
         BackCommand = new AsyncRelayCommand(() => GoToAsync(SelectedStep - 1), () => CanGoBack);
         NextCommand = new AsyncRelayCommand(() => GoToAsync(SelectedStep + 1), () => CanGoNext);
-        FinishCommand = new RelayCommand(() => Step5.FinishCommand.Execute(null), () => CanFinish);
+        FinishCommand = new AsyncRelayCommand(() => Step5.FinishCommand.ExecuteAsync(null), () => CanFinish);
 
         Step1.PropertyChanged += OnStepStatePropertyChanged;
         Step2.PropertyChanged += OnStepStatePropertyChanged;
@@ -217,12 +217,14 @@ public sealed partial class SetupWizardViewModel : ObservableObject
 
     private void ResetDownstreamSteps()
     {
+        _state.LatestProbe = null;
         _state.NightCodeForgeDeployment = null;
         _state.OllamaRouterDeployment = null;
         _state.CompanionOutcomes = [];
         _state.SyncedRecommendations = null;
         _state.ConfiguredOpenAiProvider = null;
         _state.AiFleetSkipped = false;
+        _state.PendingLlmProviderRestart = false;
         _state.AppliedStartMenuShortcut = false;
         _state.AppliedDesktopShortcut = false;
 

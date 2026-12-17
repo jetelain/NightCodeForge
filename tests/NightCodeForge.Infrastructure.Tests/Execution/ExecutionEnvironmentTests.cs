@@ -979,7 +979,7 @@ public class ExecutionEnvironmentTests
         {
             Assert.Equal("wsl.exe", capturedExe);
             Assert.Contains("-d Ubuntu-22.04", capturedArgs);
-            Assert.Contains($"bash -lc cd '/mnt/c/Work/Repo' && {WslDotnetShellBootstrap.BootstrapSnippet} && dotnet --version", capturedArgs);
+            Assert.Contains($"bash -lc cd '/mnt/c/Work/Repo' || exit $?\n{WslDotnetShellBootstrap.BootstrapSnippet}\ndotnet --version", capturedArgs);
         }
     }
 

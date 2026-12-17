@@ -23,6 +23,7 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
     private readonly IUiDispatcher _dispatcher;
     private bool _synchronizingSource;
     private bool _suppressConfigChanged;
+    private long _scanGeneration;
 
     public WizardStep1WelcomeViewModel(
         SetupWizardState state,
@@ -362,6 +363,7 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
             return;
         }
 
+        var scanGeneration = Interlocked.Increment(ref _scanGeneration);
         _dispatcher.Post(() =>
         {
             IsProbing = true;
@@ -375,6 +377,11 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
                 : _state.WslDistroName;
             var probe = await _environmentProvisioner.ProbeAsync(distroForProbe, _state.LifetimeToken)
                 .ConfigureAwait(false);
+            if (!IsCurrentScan(scanGeneration, distroForProbe))
+            {
+                return;
+            }
+
             var discovery = _installationDetector.Detect(
                 _state.BundleDirectory,
                 string.IsNullOrWhiteSpace(_state.InstallDirectory) ? null : _state.InstallDirectory);
@@ -383,12 +390,21 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
                 : null;
             var tools = await _nuGetProvisioner.ProbeToolsAsync(wslDistro, _state.LifetimeToken)
                 .ConfigureAwait(false);
+            if (!IsCurrentScan(scanGeneration, distroForProbe))
+            {
+                return;
+            }
 
             _state.LatestProbe = probe;
             _state.Discovery = discovery;
 
             _dispatcher.Post(() =>
             {
+                if (!IsCurrentScan(scanGeneration, distroForProbe))
+                {
+                    return;
+                }
+
                 IsWindowsHost = probe.Platform == HostPlatformType.Windows;
                 if (string.IsNullOrWhiteSpace(BundleDirectory) && !string.IsNullOrWhiteSpace(discovery.DetectedBundleDirectory))
                 {
@@ -415,21 +431,46 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dispatcher.Post(() =>
+            if (IsCurrentScan(scanGeneration, string.IsNullOrWhiteSpace(_state.WslDistroName) ? InstallerConstants.DefaultWslDistro : _state.WslDistroName))
             {
-                StatusMessage = $"Environment probe warning: {ex.Message}";
-            });
+                _dispatcher.Post(() =>
+                {
+                    StatusMessage = $"Environment probe warning: {ex.Message}";
+                });
+            }
         }
         finally
         {
-            _dispatcher.Post(() => IsProbing = false);
+            if (Volatile.Read(ref _scanGeneration) == scanGeneration)
+            {
+                _dispatcher.Post(() => IsProbing = false);
+            }
         }
+    }
+
+    private bool IsCurrentScan(long scanGeneration, string probedDistro)
+    {
+        if (Volatile.Read(ref _scanGeneration) != scanGeneration)
+        {
+            return false;
+        }
+
+        var currentDistro = string.IsNullOrWhiteSpace(_state.WslDistroName)
+            ? InstallerConstants.DefaultWslDistro
+            : _state.WslDistroName;
+        return string.Equals(probedDistro, currentDistro, StringComparison.Ordinal);
     }
 
     private void NotifyConfigurationChanged()
     {
         if (!_suppressConfigChanged)
         {
+            Interlocked.Increment(ref _scanGeneration);
+            if (IsProbing)
+            {
+                _dispatcher.Post(() => IsProbing = false);
+            }
+
             ConfigurationChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -471,10 +512,14 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
                 : ".NET 10+ SDK Missing";
 
         GitStatusText = probe.HostGitInstalled
-            ? "Installed"
-            : probe.Platform == HostPlatformType.Windows
-                ? "Missing (will provision via winget)"
-                : "Not detected on PATH";
+            ? (string.IsNullOrWhiteSpace(probe.HostGitVersion)
+                ? "Installed"
+                : $"Installed (v{probe.HostGitVersion})")
+            : !string.IsNullOrWhiteSpace(probe.HostGitVersion)
+                ? $"Unsupported (v{probe.HostGitVersion} < {InstallerConstants.MinimumRequiredGitVersion})"
+                : probe.Platform == HostPlatformType.Windows
+                    ? "Missing (will provision via winget)"
+                    : "Not detected on PATH";
         OllamaRouterStatusText = FormatOllamaRouterSummary(discovery.OllamaRouter);
         UpgradeBannerText = BuildUpgradeBannerText(discovery);
 

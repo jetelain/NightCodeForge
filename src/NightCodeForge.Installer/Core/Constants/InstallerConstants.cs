@@ -236,6 +236,8 @@ public static class InstallerConstants
     public const string DefaultWslDistributionKey = "DefaultWslDistribution";
     public const string DockerDesktopWslDistro = "docker-desktop";
     public const string DockerDesktopDataWslDistro = "docker-desktop-data";
+    public const string DockerDesktopWslShimPathPrefix = "/mnt/wsl/docker-desktop";
+    public static readonly Version MinimumRequiredGitVersion = new(2, 38, 0);
     public const int MinimumDotNetSdkMajorVersion = 10;
     public const string DotNet10PlusGrepPattern = "^[[:space:]]*[1-9][0-9]+\\.[0-9]+";
     public const string DotNet10Channel = "10.0";
@@ -330,6 +332,9 @@ public static class InstallerConstants
     public const string WslNoDistrosMarker = "no installed distributions";
     public const string WslDistroNotFoundErrorCode = "WSL_E_DISTRO_NOT_FOUND";
     public const string DotNetCommandNotFoundMarker = "dotnet: command not found";
+    public const string DotNetNotFoundMarker = "dotnet: not found";
+    public const string CommandNotFoundMarker = "command not found";
+    public const string ExecvpeDotNetFailedMarker = "execvpe dotnet failed";
 
     public static readonly IReadOnlyList<string> NightCodeForgeLauncherProcesses =
         ImmutableArray.Create("ncf-web", "nightcodeforge-web");

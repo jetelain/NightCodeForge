@@ -41,6 +41,7 @@ public class GitHubPullRequestDeliveryPlumbingTests : IDisposable
             _pathResolver,
             _wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            processRunner,
             NullLogger<GitMirrorSyncService>.Instance);
         _gitWorkspaceManager = new GitWorkspaceManager(
             _runner,

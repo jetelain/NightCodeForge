@@ -68,6 +68,8 @@ public sealed class SetupWizardState
     public string? ConfiguredOllamaRouterEndpoint { get; set; }
     public OpenAiProviderConfigurationSummary? ConfiguredOpenAiProvider { get; set; }
     public bool AiFleetSkipped { get; set; }
+    public bool WebServerStoppedForWizard { get; set; }
+    public bool PendingLlmProviderRestart { get; set; }
 
     public InstallSourceOptions ToInstallSourceOptions() =>
         new(SourceMode, SourceMode == InstallSourceMode.AirGappedBundle ? BundleDirectory : null);

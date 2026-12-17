@@ -292,6 +292,7 @@ public sealed class Step1190GitIsolationTests : IDisposable
             Mock.Of<IWorkspacePathResolver>(),
             Mock.Of<IWslMetadataService>(),
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance)
         {
             IsWindowsOverride = true

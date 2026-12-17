@@ -40,6 +40,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    internal bool? IsWindowsOverride { get; set; }
+
+    private bool IsWindows => IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
     /// <inheritdoc />
     public async Task EnsureRepositoryValidAsync(string repoPath, CancellationToken cancellationToken = default)
     {
@@ -1416,21 +1420,36 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 return workspace.Ext4MirrorPath;
             }
 
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            if (IsWindows)
             {
-                string checkPath;
-                if (WslPathConverter.IsWslUncPath(workspace.Ext4MirrorPath))
-                {
-                    checkPath = workspace.Ext4MirrorPath;
-                }
-                else
-                {
-                    checkPath = ToWslUncPathOrThrow(workspace.Ext4MirrorPath, workspace.WslDistribution);
-                }
+                var checkPath = WslPathConverter.IsWslUncPath(workspace.Ext4MirrorPath)
+                    ? workspace.Ext4MirrorPath
+                    : ToWslUncPathOrThrow(workspace.Ext4MirrorPath, workspace.WslDistribution);
 
                 if (Directory.Exists(checkPath))
                 {
                     return workspace.Ext4MirrorPath;
+                }
+
+                var uncRoot = Path.GetPathRoot(checkPath);
+                if (string.IsNullOrWhiteSpace(uncRoot) || !Directory.Exists(uncRoot))
+                {
+                    var effectiveDistro = workspace.WslDistribution;
+                    var linuxTarget = workspace.Ext4MirrorPath;
+                    if (WslPathConverter.TryExtractWslUnc(workspace.Ext4MirrorPath, out var uncDistro, out var uncLinuxPath))
+                    {
+                        if (!string.IsNullOrWhiteSpace(uncDistro))
+                        {
+                            effectiveDistro = uncDistro;
+                        }
+
+                        linuxTarget = uncLinuxPath;
+                    }
+
+                    if (TryCheckWslDirectoryViaTestD(linuxTarget, effectiveDistro))
+                    {
+                        return workspace.Ext4MirrorPath;
+                    }
                 }
             }
         }
@@ -1647,7 +1666,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             return false;
         }
 
-        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isWindows = IsWindows;
         if (!isWindows && (worktreePath == "~" || worktreePath.StartsWith("~/", StringComparison.Ordinal) || worktreePath.StartsWith("~\\", StringComparison.Ordinal)))
         {
             var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -1712,7 +1731,16 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             }
 
             var targetLinuxPath = worktreePath.Trim();
-            if (targetLinuxPath == "~" || targetLinuxPath.StartsWith("~/", StringComparison.Ordinal) || targetLinuxPath.StartsWith("~\\", StringComparison.Ordinal))
+            if (WslPathConverter.TryExtractWslUnc(targetLinuxPath, out var uncDistro, out var uncLinux))
+            {
+                if (!string.IsNullOrWhiteSpace(uncDistro))
+                {
+                    distro = uncDistro;
+                }
+
+                targetLinuxPath = uncLinux;
+            }
+            else if (targetLinuxPath == "~" || targetLinuxPath.StartsWith("~/", StringComparison.Ordinal) || targetLinuxPath.StartsWith("~\\", StringComparison.Ordinal))
             {
                 var user = !string.IsNullOrWhiteSpace(wslDistribution)
                     ? _wslMetadataService.GetDefaultUserName(distro)

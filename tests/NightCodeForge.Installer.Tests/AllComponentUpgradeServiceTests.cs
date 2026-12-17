@@ -82,7 +82,7 @@ public sealed class AllComponentUpgradeServiceTests
             .ReturnsAsync(ncfAsset);
         releaseManager.Setup(r => r.ResolveLatestOllamaRouterReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(routerAsset);
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), "Ubuntu-24.04"))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), "Ubuntu-24.04", true))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "0.2.0", @"C:\NCF", true, true, true, true));
         releaseManager.Setup(r => r.DeployOllamaRouterAsync(routerAsset, null, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ReleaseDeploymentResult("OllamaRouter", "0.2.0", @"C:\OR", true, false, false, false));
@@ -174,7 +174,7 @@ public sealed class AllComponentUpgradeServiceTests
         releaseManager.Setup(r => r.DeployOllamaRouterAsync(routerAsset, null, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
             .Callback(() => steps.Add("deploy-router"))
             .ReturnsAsync(new ReleaseDeploymentResult("OllamaRouter", "2.0.0", @"C:\OR", true, false, false, false));
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), true))
             .Callback(() => steps.Add("deploy-ncf"))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "2.0.0", @"C:\NCF", true, true, true, true));
 
@@ -217,7 +217,7 @@ public sealed class AllComponentUpgradeServiceTests
             .ReturnsAsync(ncfAsset);
         missingRouterRelease.Setup(r => r.ResolveLatestOllamaRouterReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BundleValidationException("No OllamaRouter archive"));
-        missingRouterRelease.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+        missingRouterRelease.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), true))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "2.0.0", @"C:\NCF", true, false, false, false));
 
         var sut2 = new AllComponentUpgradeService(
@@ -258,7 +258,7 @@ public sealed class AllComponentUpgradeServiceTests
             .ReturnsAsync(ncfAsset);
         releaseManager.Setup(r => r.ResolveLatestOllamaRouterReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(routerAsset);
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), true))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "1.0.0", @"C:\NCF", true, false, false, false));
         releaseManager.Setup(r => r.DeployOllamaRouterAsync(routerAsset, null, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ReleaseDeploymentResult("OllamaRouter", "2.0.0", @"C:\OR", false, false, false, false));
@@ -314,7 +314,7 @@ public sealed class AllComponentUpgradeServiceTests
             .ReturnsAsync(ncfAsset);
         releaseManager.Setup(r => r.ResolveLatestOllamaRouterReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BundleValidationException("OllamaRouter missing from bundle"));
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, @"C:\NCF", DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), true))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "2.0.0", @"C:\NCF", true, false, false, false));
 
         var sut = new AllComponentUpgradeService(
@@ -361,7 +361,7 @@ public sealed class AllComponentUpgradeServiceTests
         var releaseManager = new Mock<IReleaseManager>();
         releaseManager.Setup(r => r.ResolveLatestNightCodeForgeReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ncfAsset);
-        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, installDir, DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), "Debian"))
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(ncfAsset, installDir, DesktopShortcutPreference.PreserveExisting, It.IsAny<IProgress<InstallerProgressEvent>?>(), It.IsAny<CancellationToken>(), "Debian", true))
             .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "2.0.0", installDir, true, false, false, false));
 
         var envProvisioner = new Mock<IEnvironmentProvisioner>();
@@ -393,7 +393,8 @@ public sealed class AllComponentUpgradeServiceTests
             DesktopShortcutPreference.PreserveExisting,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
             It.IsAny<CancellationToken>(),
-            "Debian"), Times.Once);
+            "Debian",
+            true), Times.Once);
     }
 
     private sealed class TestSyncProgress<T>(Action<T> handler) : IProgress<T>

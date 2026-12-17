@@ -173,7 +173,7 @@ public class WslMetadataServiceTests
         Assert.Equal("gruearbre", user2);
         Assert.Equal(2, mockRunner.CallCount);
         Assert.Equal("wsl.exe", mockRunner.Invocations[1].FileName);
-        Assert.Equal(new[] { "-d", "Ubuntu", "--", "bash", "-c", "echo $USER" }, mockRunner.Invocations[1].ArgumentList);
+        Assert.Equal(new[] { "-d", "Ubuntu", "--", "id", "-un" }, mockRunner.Invocations[1].ArgumentList);
     }
 
     [Fact]

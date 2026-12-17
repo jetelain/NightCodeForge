@@ -62,7 +62,14 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
                     return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\nnightcodeforge.cli 0.9.0 ncf\n", string.Empty);
                 }
 
-                if (req.FileName == "wsl.exe" && joined == "-d Ubuntu -- dotnet tool list -g")
+                if (req.FileName == "wsl.exe" &&
+                    req.Arguments.Count >= 9 &&
+                    req.Arguments[0] == "-d" &&
+                    req.Arguments[1] == "Ubuntu" &&
+                    req.Arguments[3] == InstallerConstants.BashExecutable &&
+                    req.Arguments[^3] == "tool" &&
+                    req.Arguments[^2] == "list" &&
+                    req.Arguments[^1] == "-g")
                 {
                     return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty);
                 }
@@ -78,8 +85,11 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         Assert.Contains(commands, c => c.FileName == "dotnet" && c.Args == "tool update -g NightCodeForge.Cli");
         Assert.Contains(commands, c => c.FileName == "dotnet" && c.Args == "tool install -g NightCodeForge.Assay");
         Assert.DoesNotContain(commands, c => c.FileName == "wsl.exe" && c.Args.Contains("NightCodeForge.Assay", StringComparison.Ordinal));
-        Assert.Contains(commands, c => c.FileName == "wsl.exe" && c.Args == "-d Ubuntu -- dotnet tool install -g Pmad.CSharpNav");
-        Assert.DoesNotContain(commands, c => c.Args.Contains("/etc/profile.d/dotnet.sh", StringComparison.Ordinal));
+        Assert.Contains(commands, c =>
+            c.FileName == "wsl.exe" &&
+            c.Args.Contains("-d Ubuntu -- bash -lc", StringComparison.Ordinal) &&
+            c.Args.Contains("/etc/profile.d/dotnet.sh", StringComparison.Ordinal) &&
+            c.Args.Contains("exec dotnet \"$@\" dotnet tool install -g Pmad.CSharpNav", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -134,7 +144,8 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         Assert.Contains(commands, c => c.FileName == "wsl.exe" && c.Args.Contains("rm -rf \"$HOME/.nuget/packages/nightcodeforge.cli\"", StringComparison.Ordinal));
         Assert.Contains(commands, c =>
             c.FileName == "wsl.exe" &&
-            c.Args.Contains("-d Ubuntu -- dotnet tool update -g NightCodeForge.Cli --configfile ", StringComparison.Ordinal) &&
+            c.Args.Contains("-d Ubuntu -- bash -lc", StringComparison.Ordinal) &&
+            c.Args.Contains("exec dotnet \"$@\" dotnet tool update -g NightCodeForge.Cli --configfile ", StringComparison.Ordinal) &&
             c.Args.Contains("--no-cache --prerelease", StringComparison.Ordinal));
 
         var configXml = CompanionNuGetProvisioner.BuildIsolatedNuGetConfigXml(Path.GetFullPath(bundleDir));
@@ -285,7 +296,12 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
                 }
 
                 if (req.FileName == InstallerConstants.WslExecutable &&
-                    string.Join(' ', req.Arguments) == "-d Ubuntu -- dotnet tool list -g")
+                    req.Arguments.Count >= 9 &&
+                    req.Arguments[0] == "-d" &&
+                    req.Arguments[1] == "Ubuntu" &&
+                    req.Arguments[^3] == "tool" &&
+                    req.Arguments[^2] == "list" &&
+                    req.Arguments[^1] == "-g")
                 {
                     return new ProcessExecutionResult(
                         0,

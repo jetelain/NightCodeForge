@@ -406,6 +406,13 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             {
                 IsOpenAiCompatibleMode = false;
                 _state.SelectedAiSetupMode = AiSetupMode.OllamaRouter;
+                if (HasSavedOpenAiConfiguration ||
+                    _loadedExistingOpenAiConfig is not null ||
+                    _state.ConfiguredOpenAiProvider is not null)
+                {
+                    _ollamaRouterEndpointDirty = true;
+                    HasUnsavedOllamaRouterEndpointChanges = true;
+                }
                 ErrorMessage = string.Empty;
                 StatusMessage = "Delegate local Ollama, fleet benchmarking, and role assignment to OllamaRouter's Setup Wizard.";
             }
@@ -435,6 +442,11 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             {
                 IsOllamaRouterMode = false;
                 _state.SelectedAiSetupMode = AiSetupMode.OpenAiCompatible;
+                if ((HasSyncedRecommendations || !string.IsNullOrWhiteSpace(_state.ConfiguredOllamaRouterEndpoint)) &&
+                    !string.IsNullOrWhiteSpace(OpenAiDefaultModelId))
+                {
+                    HasUnsavedOpenAiChanges = true;
+                }
                 ErrorMessage = string.Empty;
                 StatusMessage = "Select an OpenAI-compatible provider, provide credentials if required, and choose your models.";
                 RefreshOpenAiCredentialStatus();
@@ -719,6 +731,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
                 if (result.Succeeded && result.SyncedRecommendations is not null)
                 {
                     ApplyRecommendations(result.SyncedRecommendations);
+                    _state.PendingLlmProviderRestart = true;
                     StatusMessage = "OllamaRouter Setup Wizard completed and NightCodeForge role recommendations synced.";
                 }
                 else
@@ -782,6 +795,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             _dispatcher.Post(() =>
             {
                 ApplyRecommendations(summary);
+                _state.PendingLlmProviderRestart = true;
                 PrimaryButtonLabel = "Re-run OllamaRouter Wizard";
                 StatusMessage = "Synced benchmark-calibrated role models into NightCodeForge config.json.";
             });
@@ -1044,6 +1058,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
                 _state.SyncedRecommendations = null;
                 _state.ConfiguredOllamaRouterEndpoint = null;
                 _state.AiFleetSkipped = false;
+                _state.PendingLlmProviderRestart = true;
                 HasSyncedRecommendations = false;
                 HasSavedOpenAiConfiguration = true;
                 HasUnsavedOpenAiChanges = false;
@@ -1162,6 +1177,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
                 _state.ConfiguredOpenAiProvider = null;
                 _state.SyncedRecommendations = null;
                 _state.ConfiguredOllamaRouterEndpoint = normalizedEndpoint;
+                _state.PendingLlmProviderRestart = true;
                 HasSavedOpenAiConfiguration = false;
                 HasUnsavedOpenAiChanges = false;
                 HasSyncedRecommendations = false;
@@ -1252,6 +1268,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 
     private void ApplyRecommendations(RouterRoleRecommendationsSummary summary)
     {
+        _loadedExistingOpenAiConfig = null;
         _state.SyncedRecommendations = summary;
         _state.ConfiguredOllamaRouterEndpoint = summary.Endpoint;
         _state.ConfiguredOpenAiProvider = null;

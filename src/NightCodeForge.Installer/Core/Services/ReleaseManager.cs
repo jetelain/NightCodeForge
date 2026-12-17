@@ -118,7 +118,8 @@ public sealed class ReleaseManager : IReleaseManager
         DesktopShortcutPreference desktopShortcutPreference,
         IProgress<InstallerProgressEvent>? progress = null,
         CancellationToken cancellationToken = default,
-        string? wslDistribution = null)
+        string? wslDistribution = null,
+        bool restartIfPreviouslyRunning = true)
     {
         ArgumentNullException.ThrowIfNull(asset);
 
@@ -177,7 +178,7 @@ public sealed class ReleaseManager : IReleaseManager
             }
 
             var restarted = false;
-            if (wasRunning)
+            if (wasRunning && restartIfPreviouslyRunning)
             {
                 restarted = await RestartNightCodeForgeAsync(installDir, cancellationToken).ConfigureAwait(false);
             }

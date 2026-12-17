@@ -18,12 +18,17 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     private const string EditorConfigFileName = ".editorconfig";
     private const string GitIgnoreFileName = ".gitignore";
     private const string HostHygieneCommitMessage = "chore: configure cross-platform Git hygiene for NightCodeForge";
+    private const string WslExecutable = "wsl.exe";
+    private const string WslRootUser = "root";
+    private const int WslDirectoryProbeTimeoutSeconds = 5;
+    private const int WslDirectoryDeleteTimeoutSeconds = 30;
 
     private readonly IGitCliRunner _gitCliRunner;
     private readonly IGitAlertNotifier _alertNotifier;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IWslMetadataService _wslMetadataService;
     private readonly GitMirrorOptions _options;
+    private readonly IProcessRunner _processRunner;
     private readonly ILogger<GitMirrorSyncService> _logger;
 
     public GitMirrorSyncService(
@@ -32,6 +37,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         IWorkspacePathResolver pathResolver,
         IWslMetadataService wslMetadataService,
         IOptions<GitMirrorOptions> options,
+        IProcessRunner processRunner,
         ILogger<GitMirrorSyncService> logger)
     {
         _gitCliRunner = gitCliRunner ?? throw new ArgumentNullException(nameof(gitCliRunner));
@@ -40,6 +46,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value ?? throw new ArgumentException("Options value cannot be null.", nameof(options));
+        _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -377,7 +384,8 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             ? WslPathConverter.ToWslUncPath(targetMirrorDir, resolvedWslDistro!, resolvedWslUser!)
             : targetMirrorDir;
 
-        if (Directory.Exists(checkPath))
+        var mirrorExists = await MirrorDirectoryExistsAsync(checkPath, isTargetWsl, targetMirrorDir, resolvedWslDistro, cancellationToken);
+        if (mirrorExists)
         {
             try
             {
@@ -393,14 +401,21 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     }
                 }
             }
-            catch (Exception)
+            catch (GitCommandException ex) when (IsUnrecoverableMirrorGitError(ex))
             {
+                _logger.LogWarning(ex, "Existing mirror directory '{MirrorDir}' is unrecoverable or invalid; re-initializing mirror.", targetMirrorDir);
                 isAlreadyInitialized = false;
             }
-
-            if (!isAlreadyInitialized)
+            catch (DirectoryNotFoundException ex)
             {
-                await DirectoryCleanupHelper.DeleteDirectoryWithReadOnlyClearAndRetryAsync(checkPath, _logger, cancellationToken);
+                _logger.LogDebug(ex, "Existing mirror directory '{MirrorDir}' disappeared during probe.", targetMirrorDir);
+                isAlreadyInitialized = false;
+                mirrorExists = false;
+            }
+
+            if (mirrorExists && !isAlreadyInitialized)
+            {
+                await DeleteMirrorDirectoryAsync(checkPath, isTargetWsl, targetMirrorDir, resolvedWslDistro, cancellationToken);
             }
         }
 
@@ -413,21 +428,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             {
                 var distro = resolvedWslDistro ?? _wslMetadataService.GetDefaultDistributionName();
                 var user = resolvedWslUser ?? _wslMetadataService.GetDefaultUserName(distro);
-                var uncMirror = WslPathConverter.ToWslUncPath(targetMirrorDir, distro, user);
-                var parentUnc = Path.GetDirectoryName(uncMirror);
-                if (!string.IsNullOrEmpty(parentUnc))
-                {
-                    if (!Directory.Exists(parentUnc))
-                    {
-                        Directory.CreateDirectory(parentUnc);
-                    }
-
-                    var tmpUnc = Path.Combine(parentUnc, "tmp");
-                    if (!Directory.Exists(tmpUnc))
-                    {
-                        Directory.CreateDirectory(tmpUnc);
-                    }
-                }
+                await EnsureWslMirrorParentDirectoriesAsync(targetMirrorDir, distro, user, cancellationToken);
 
                 await ExecuteGitAsync(
                     "/tmp",
@@ -561,44 +562,216 @@ public class GitMirrorSyncService : IGitMirrorSyncService
 
             if (mergeResult.ExitCode != 0)
             {
-                if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken))
-                {
-                    await ExecuteGitAsync(
-                        mirrorRepoPath,
-                        ["reset", "--hard", $"host-origin/{baseBranch}"],
-                        wslDistribution,
-                        cancellationToken: cancellationToken);
-                }
+                await TryResetMirrorBaseBranchAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Fast-forward merge failed in mirror '{MirrorRepoPath}'. Checking ancestor relationship before hard reset to host-origin/{BaseBranch}",
+            _logger.LogWarning(ex, "Fast-forward merge failed in mirror '{MirrorRepoPath}'. Checking branch state and ancestor relationship before hard reset to host-origin/{BaseBranch}",
                 mirrorRepoPath, baseBranch);
 
             try
             {
-                if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken))
-                {
-                    await ExecuteGitAsync(
-                        mirrorRepoPath,
-                        ["reset", "--hard", $"host-origin/{baseBranch}"],
-                        wslDistribution,
-                        cancellationToken: cancellationToken);
-                }
-                else
-                {
-                    _logger.LogInformation(
-                        "Skipping hard reset in mirror '{MirrorRepoPath}' because HEAD is already ahead of host-origin/{BaseBranch}.",
-                        mirrorRepoPath, baseBranch);
-                }
+                await TryResetMirrorBaseBranchAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken);
             }
-            catch (Exception rex)
+            catch (Exception rex) when (rex is not OperationCanceledException)
             {
                 _logger.LogWarning(rex, "Failed to hard-reset mirror '{MirrorRepoPath}' to host-origin/{BaseBranch}",
                     mirrorRepoPath, baseBranch);
             }
         }
+    }
+
+    private async Task TryResetMirrorBaseBranchAsync(
+        string mirrorRepoPath,
+        string baseBranch,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsHeadOnBranchAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken))
+        {
+            _logger.LogWarning(
+                "Skipping hard reset in mirror '{MirrorRepoPath}' because HEAD is not on '{BaseBranch}'.",
+                mirrorRepoPath, baseBranch);
+            return;
+        }
+
+        if (!await IsHostOriginAncestorOfHeadAsync(mirrorRepoPath, baseBranch, wslDistribution, cancellationToken))
+        {
+            await ExecuteGitAsync(
+                mirrorRepoPath,
+                ["reset", "--hard", $"host-origin/{baseBranch}"],
+                wslDistribution,
+                cancellationToken: cancellationToken);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "Skipping hard reset in mirror '{MirrorRepoPath}' because HEAD is already ahead of host-origin/{BaseBranch}.",
+                mirrorRepoPath, baseBranch);
+        }
+    }
+
+    private async Task<bool> IsHeadOnBranchAsync(
+        string mirrorRepoPath,
+        string baseBranch,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await ExecuteGitAsync(
+                mirrorRepoPath,
+                ["rev-parse", "--abbrev-ref", "HEAD"],
+                wslDistribution,
+                cancellationToken: cancellationToken);
+            return result.ExitCode == 0 &&
+                   string.Equals(result.StandardOutput.Trim(), baseBranch, StringComparison.Ordinal);
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Failed to verify current HEAD branch in mirror '{MirrorRepoPath}'", mirrorRepoPath);
+            return false;
+        }
+    }
+
+    private async Task<bool> MirrorDirectoryExistsAsync(
+        string checkPath,
+        bool isTargetWsl,
+        string targetMirrorDir,
+        string? resolvedWslDistro,
+        CancellationToken cancellationToken)
+    {
+        if (Directory.Exists(checkPath))
+        {
+            return true;
+        }
+
+        if (!isTargetWsl || string.IsNullOrWhiteSpace(resolvedWslDistro))
+        {
+            return false;
+        }
+
+        var uncRoot = Path.GetPathRoot(checkPath);
+        if (!string.IsNullOrWhiteSpace(uncRoot) && Directory.Exists(uncRoot))
+        {
+            return false;
+        }
+
+        var result = await _processRunner.RunAsync(
+            new ProcessStartSpec
+            {
+                FileName = WslExecutable,
+                ArgumentList = ["-d", resolvedWslDistro, "--", "test", "-d", targetMirrorDir],
+                TimeoutSeconds = WslDirectoryProbeTimeoutSeconds
+            },
+            cancellationToken).ConfigureAwait(false);
+        return result is { ExitCode: 0 };
+    }
+
+    private async Task EnsureWslMirrorParentDirectoriesAsync(
+        string targetMirrorDir,
+        string? distro,
+        string? user,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(distro) && !string.IsNullOrWhiteSpace(user))
+        {
+            var uncMirror = WslPathConverter.ToWslUncPath(targetMirrorDir, distro, user);
+            var uncRoot = Path.GetPathRoot(uncMirror);
+            if (!string.IsNullOrWhiteSpace(uncRoot) && Directory.Exists(uncRoot))
+            {
+                var parentUnc = Path.GetDirectoryName(uncMirror);
+                if (!string.IsNullOrEmpty(parentUnc))
+                {
+                    if (!Directory.Exists(parentUnc))
+                    {
+                        Directory.CreateDirectory(parentUnc);
+                    }
+
+                    var tmpUnc = Path.Combine(parentUnc, "tmp");
+                    if (!Directory.Exists(tmpUnc))
+                    {
+                        Directory.CreateDirectory(tmpUnc);
+                    }
+                }
+
+                return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(distro))
+        {
+            throw new InvalidOperationException($"Cannot create parent directories for WSL mirror '{targetMirrorDir}': No WSL distribution resolved.");
+        }
+
+        var trimmedTarget = targetMirrorDir.TrimEnd('/');
+        var lastSlash = trimmedTarget.LastIndexOf('/');
+        var parentLinux = lastSlash > 0 ? trimmedTarget[..lastSlash] : "/";
+        var tmpLinux = parentLinux == "/" ? "/tmp" : $"{parentLinux}/tmp";
+
+        var mkdirResult = await _processRunner.RunAsync(
+            new ProcessStartSpec
+            {
+                FileName = WslExecutable,
+                ArgumentList = ["-d", distro, "--", "mkdir", "-p", parentLinux, tmpLinux],
+                TimeoutSeconds = WslDirectoryProbeTimeoutSeconds
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (mkdirResult is { ExitCode: not 0 })
+        {
+            throw new InvalidOperationException(
+                $"Failed to create WSL mirror parent directories '{parentLinux}' in distro '{distro}' (exit code {mkdirResult.ExitCode}): {mkdirResult.StandardError}".Trim());
+        }
+    }
+
+    private async Task DeleteMirrorDirectoryAsync(
+        string checkPath,
+        bool isTargetWsl,
+        string targetMirrorDir,
+        string? resolvedWslDistro,
+        CancellationToken cancellationToken)
+    {
+        if (!isTargetWsl)
+        {
+            await DirectoryCleanupHelper.DeleteDirectoryWithReadOnlyClearAndRetryAsync(checkPath, _logger, cancellationToken);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(resolvedWslDistro))
+        {
+            throw new InvalidOperationException($"Cannot remove WSL mirror directory '{targetMirrorDir}': No WSL distribution resolved.");
+        }
+
+        if (GitWorkspaceManager.IsUnsafeWslDeletionTarget(targetMirrorDir))
+        {
+            throw new InvalidOperationException($"Refusing unsafe WSL mirror deletion target '{targetMirrorDir}'.");
+        }
+
+        var result = await _processRunner.RunAsync(
+            new ProcessStartSpec
+            {
+                FileName = WslExecutable,
+                ArgumentList = ["-d", resolvedWslDistro, "-u", WslRootUser, "--", "rm", "-rf", targetMirrorDir],
+                TimeoutSeconds = WslDirectoryDeleteTimeoutSeconds
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"Failed to delete stale WSL mirror directory '{targetMirrorDir}' in distro '{resolvedWslDistro}' (exit code {result.ExitCode}): {result.StandardError}".Trim());
+        }
+    }
+
+    private static bool IsUnrecoverableMirrorGitError(GitCommandException ex)
+    {
+        var err = ex.StandardError ?? string.Empty;
+        return err.Contains("not a git repository", StringComparison.OrdinalIgnoreCase) ||
+               err.Contains("No such remote", StringComparison.OrdinalIgnoreCase) ||
+               err.Contains("bad object", StringComparison.OrdinalIgnoreCase) ||
+               err.Contains("corrupt", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<bool> IsHostOriginAncestorOfHeadAsync(

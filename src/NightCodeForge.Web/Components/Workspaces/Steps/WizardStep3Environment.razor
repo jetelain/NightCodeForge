@@ -31,6 +31,12 @@
                         <p class="platform-desc">
                             Unix agent execution runs within WSL2 distribution <code>@_defaultWslDistro</code> for POSIX compliance and high-throughput Ext4 worktrees.
                         </p>
+                        @if (!string.IsNullOrWhiteSpace(_wslProbeResult.ErrorMessage))
+                        {
+                            <div class="mode-warning-note" id="wsl-probe-warning-note">
+                                ⚠️ @_wslProbeResult.ErrorMessage
+                            </div>
+                        }
                     </div>
                 </div>
             </div>

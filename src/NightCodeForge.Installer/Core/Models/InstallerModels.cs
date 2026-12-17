@@ -75,7 +75,8 @@ public sealed record EnvironmentProbeResult(
     bool WslDotNet10Installed,
     bool WslDockerInstalled,
     bool WslRipgrepInstalled,
-    IReadOnlyList<string> DiagnosticNotes);
+    IReadOnlyList<string> DiagnosticNotes,
+    string? HostGitVersion = null);
 
 public sealed record ProvisioningOptions(
     string WslDistroName,

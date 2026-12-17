@@ -74,7 +74,7 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
         }
 
         var normalizedCommand = command.Replace("\r\n", "\n").Replace("\r", "\n");
-        var unixCmd = $"cd {ShellQuoting.QuotePosix(targetDir)} && {normalizedCommand}";
+        var unixCmd = $"cd {ShellQuoting.QuotePosix(targetDir)} || exit $?\n{normalizedCommand}";
         return new ProcessStartSpec
         {
             FileName = "/bin/bash",

@@ -19,6 +19,14 @@ namespace NightCodeForge.Infrastructure.Git;
 public class GitCliRunner : IGitCliRunner
 {
     private const string SafeDirectoryConfig = "safe.directory=*";
+    private const string WslExecutable = "wsl.exe";
+    private const int WslDirectoryProbeTimeoutSeconds = 5;
+    private const string LcAllEnvVar = "LC_ALL";
+    private const string LcAllUtf8Value = "C.UTF-8";
+    private const string LcMessagesEnvVar = "LC_MESSAGES";
+    private const string LcMessagesValue = "C";
+    private const string LanguageEnvVar = "LANGUAGE";
+    private const string LanguageEnglishValue = "en";
 
     private readonly IProcessRunner _processRunner;
     private readonly IWorkspacePathResolver _pathResolver;
@@ -222,7 +230,10 @@ public class GitCliRunner : IGitCliRunner
         {
             ["PAGER"] = "cat",
             ["GIT_PAGER"] = "cat",
-            ["GIT_TERMINAL_PROMPT"] = "0"
+            ["GIT_TERMINAL_PROMPT"] = "0",
+            [LcAllEnvVar] = LcAllUtf8Value,
+            [LcMessagesEnvVar] = LcMessagesValue,
+            [LanguageEnvVar] = LanguageEnglishValue
         };
         if (environmentVariables != null)
         {
@@ -324,20 +335,82 @@ public class GitCliRunner : IGitCliRunner
     {
         if (WslPathConverter.IsWslUncPath(originalPath))
         {
-            if (!Directory.Exists(originalPath))
+            if (Directory.Exists(originalPath))
+            {
+                return;
+            }
+
+            var uncRoot = Path.GetPathRoot(originalPath);
+            if (!string.IsNullOrWhiteSpace(uncRoot) && Directory.Exists(uncRoot))
             {
                 throw new DirectoryNotFoundException($"Working directory '{originalPath}' does not exist.");
             }
-            return;
+
+            var probeDistro = distro;
+            var probeLinux = linuxDir;
+            if (WslPathConverter.TryExtractWslUnc(originalPath, out var extractedDistro, out var extractedLinux))
+            {
+                if (!string.IsNullOrWhiteSpace(extractedDistro))
+                {
+                    probeDistro = extractedDistro;
+                }
+
+                if (!string.IsNullOrWhiteSpace(extractedLinux))
+                {
+                    probeLinux = extractedLinux;
+                }
+            }
+
+            if (TryCheckWslDirectoryViaTestD(probeDistro, probeLinux))
+            {
+                return;
+            }
+
+            throw new DirectoryNotFoundException($"Working directory '{originalPath}' does not exist.");
         }
 
         var effectiveDistro = !string.IsNullOrWhiteSpace(distro) ? distro : _wslMetadataService.GetDefaultDistributionName();
         var user = _wslMetadataService.GetDefaultUserName(effectiveDistro);
         var checkPath = WslPathConverter.ToWslUncPath(linuxDir, effectiveDistro, user);
 
-        if (!Directory.Exists(checkPath))
+        if (Directory.Exists(checkPath))
+        {
+            return;
+        }
+
+        var posixUncRoot = Path.GetPathRoot(checkPath);
+        if ((!string.IsNullOrWhiteSpace(posixUncRoot) && Directory.Exists(posixUncRoot)) ||
+            !TryCheckWslDirectoryViaTestD(effectiveDistro, linuxDir))
         {
             throw new DirectoryNotFoundException($"Working directory '{originalPath}' does not exist (checked '{checkPath}').");
+        }
+    }
+
+    private bool TryCheckWslDirectoryViaTestD(string distro, string linuxDir)
+    {
+        var effectiveDistro = !string.IsNullOrWhiteSpace(distro)
+            ? distro.Trim()
+            : _wslMetadataService.GetDefaultDistributionName();
+        if (string.IsNullOrWhiteSpace(effectiveDistro) || string.IsNullOrWhiteSpace(linuxDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            var spec = new ProcessStartSpec
+            {
+                FileName = WslExecutable,
+                ArgumentList = ["-d", effectiveDistro, "--", "test", "-d", linuxDir],
+                TimeoutSeconds = WslDirectoryProbeTimeoutSeconds
+            };
+            var result = _processRunner.Run(spec);
+            return result is { ExitCode: 0 };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "WSL test -d fallback check failed for '{LinuxDir}' in distro '{Distro}'", linuxDir, effectiveDistro);
+            return false;
         }
     }
 

@@ -27,7 +27,8 @@ public interface IReleaseManager
         DesktopShortcutPreference desktopShortcutPreference,
         IProgress<InstallerProgressEvent>? progress = null,
         CancellationToken cancellationToken = default,
-        string? wslDistribution = null);
+        string? wslDistribution = null,
+        bool restartIfPreviouslyRunning = true);
 
     Task<ReleaseDeploymentResult> DeployOllamaRouterAsync(
         ComponentReleaseAsset asset,

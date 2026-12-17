@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 
@@ -27,13 +29,22 @@ public static class HttpClientBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(sectionName);
 
         services.AddOptions<TOptions>();
-        if (!services.Any(d => d.ServiceType == typeof(IConfigureOptions<TOptions>) &&
-                               (d.ImplementationType == typeof(ConfigurationSectionConfigureOptions<TOptions>) ||
-                                d.ImplementationFactory?.Method.ReturnType == typeof(ConfigurationSectionConfigureOptions<TOptions>))))
+        var alreadyBound = services.Any(d =>
+            d.ImplementationInstance is BoundConfigurationSectionMarker marker &&
+            marker.OptionsType == typeof(TOptions) &&
+            string.Equals(marker.SectionName, sectionName, StringComparison.OrdinalIgnoreCase));
+
+        if (!alreadyBound)
         {
-            Func<IServiceProvider, ConfigurationSectionConfigureOptions<TOptions>> factory =
+            services.AddSingleton(new BoundConfigurationSectionMarker(typeof(TOptions), sectionName));
+
+            Func<IServiceProvider, ConfigurationSectionConfigureOptions<TOptions>> configureFactory =
                 sp => new ConfigurationSectionConfigureOptions<TOptions>(sp.GetService<IConfiguration>(), sectionName);
-            services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<TOptions>, ConfigurationSectionConfigureOptions<TOptions>>(factory));
+            services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<TOptions>, ConfigurationSectionConfigureOptions<TOptions>>(configureFactory));
+
+            Func<IServiceProvider, ConfigurationSectionChangeTokenSource<TOptions>> changeTokenFactory =
+                sp => new ConfigurationSectionChangeTokenSource<TOptions>(sp.GetService<IConfiguration>(), sectionName);
+            services.AddSingleton<IOptionsChangeTokenSource<TOptions>>(changeTokenFactory);
         }
 
         return services;
@@ -87,6 +98,8 @@ public static class HttpClientBuilderExtensions
             : new TransientHttpErrorRetryHandler(logger, timeProvider, options);
     }
 
+    private sealed record BoundConfigurationSectionMarker(Type OptionsType, string SectionName);
+
     private sealed class ConfigurationSectionConfigureOptions<TOptions> : IConfigureOptions<TOptions>
         where TOptions : class
     {
@@ -103,5 +116,24 @@ public static class HttpClientBuilderExtensions
         {
             _configuration?.GetSection(_sectionName).Bind(options);
         }
+    }
+
+    private sealed class ConfigurationSectionChangeTokenSource<TOptions> : IOptionsChangeTokenSource<TOptions>
+        where TOptions : class
+    {
+        private readonly IConfiguration? _configuration;
+        private readonly string _sectionName;
+
+        public ConfigurationSectionChangeTokenSource(IConfiguration? configuration, string sectionName)
+        {
+            _configuration = configuration;
+            _sectionName = sectionName;
+            Name = Options.DefaultName;
+        }
+
+        public string Name { get; }
+
+        public IChangeToken GetChangeToken() =>
+            _configuration?.GetSection(_sectionName).GetReloadToken() ?? NullChangeToken.Singleton;
     }
 }

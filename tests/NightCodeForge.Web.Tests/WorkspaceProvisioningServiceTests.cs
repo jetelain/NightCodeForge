@@ -411,6 +411,7 @@ public class WorkspaceProvisioningServiceTests : IDisposable
     {
         var repoDir = Path.Combine(_tempDir, "custom-distro-app");
         Directory.CreateDirectory(repoDir);
+        _wslMetadataService.ProbeResult = new WslProbeResult(true, "Ubuntu", ["Ubuntu", "Debian-Dev"], null);
 
         var model = new WorkspaceCreationModel
         {

@@ -59,6 +59,7 @@ public sealed class GitCommitIdentityTests : IDisposable
             _pathResolver,
             _wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            _processRunner,
             NullLogger<GitMirrorSyncService>.Instance);
 
         _gitWorkspaceManager = new GitWorkspaceManager(
@@ -356,6 +357,7 @@ public sealed class GitCommitIdentityTests : IDisposable
             _pathResolver,
             _wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            ambientProcessRunner,
             NullLogger<GitMirrorSyncService>.Instance);
         var ambientWorkspaceManager = new GitWorkspaceManager(
             ambientIsolatedRunner,

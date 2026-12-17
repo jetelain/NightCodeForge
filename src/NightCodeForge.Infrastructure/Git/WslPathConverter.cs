@@ -11,7 +11,7 @@ public static partial class WslPathConverter
     [GeneratedRegex(@"^([a-zA-Z]):[\\/](.*)$")]
     private static partial Regex WindowsDriveRegex();
 
-    [GeneratedRegex(@"^/mnt/([a-zA-Z])/(.*)$")]
+    [GeneratedRegex(@"^/mnt/([a-zA-Z])(?:/(.*))?$")]
     private static partial Regex WslMountRegex();
 
     /// <summary>
@@ -115,7 +115,7 @@ public static partial class WslPathConverter
 
         if (string.IsNullOrWhiteSpace(path)) return false;
 
-        var normalized = path.Replace('/', '\\');
+        var normalized = path.Trim().Replace('/', '\\');
         string remainder;
 
         if (normalized.StartsWith(@"\\wsl.localhost\", StringComparison.OrdinalIgnoreCase))
@@ -126,7 +126,16 @@ public static partial class WslPathConverter
         {
             remainder = normalized.Substring(@"\\wsl$\".Length);
         }
+        else if (normalized.StartsWith(@"\\wsl\", StringComparison.OrdinalIgnoreCase))
+        {
+            remainder = normalized.Substring(@"\\wsl\".Length);
+        }
         else
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(remainder))
         {
             return false;
         }
@@ -152,7 +161,14 @@ public static partial class WslPathConverter
     public static string ToWslUncPath(string linuxPath, string distro, string userName)
     {
         if (string.IsNullOrWhiteSpace(linuxPath)) return linuxPath;
-        if (IsWslUncPath(linuxPath)) return linuxPath;
+        if (TryExtractWslUnc(linuxPath, out var existingDistro, out var existingLinuxPath))
+        {
+            var effectiveDistro = !string.IsNullOrWhiteSpace(existingDistro) ? existingDistro : distro;
+            ArgumentException.ThrowIfNullOrWhiteSpace(effectiveDistro);
+            var relativeUnc = existingLinuxPath.TrimStart('/').Replace('/', '\\');
+            return $@"\\wsl.localhost\{effectiveDistro}\{relativeUnc}";
+        }
+        if (IsWslUncPath(linuxPath)) return linuxPath.Trim().Replace('/', '\\');
         ArgumentException.ThrowIfNullOrWhiteSpace(distro);
         ArgumentException.ThrowIfNullOrWhiteSpace(userName);
 

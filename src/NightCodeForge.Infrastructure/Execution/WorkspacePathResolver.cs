@@ -211,10 +211,15 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
         var raw = (relativeOrContainerPath ?? string.Empty).Trim();
         var normalized = raw.Replace('\\', '/');
 
-        if (normalized.StartsWith("//wsl.localhost/", StringComparison.OrdinalIgnoreCase) ||
-            normalized.StartsWith("\\\\wsl.localhost\\", StringComparison.OrdinalIgnoreCase))
+        if ((IsWindows && normalized.StartsWith("//", StringComparison.Ordinal)) ||
+            WslPathConverter.IsWslUncPath(normalized))
         {
             return raw.Replace('/', '\\');
+        }
+
+        if (IsWindows && WslPathConverter.IsWslMountPath(normalized))
+        {
+            return WslPathConverter.ToWindowsPath(normalized);
         }
 
         int? effectiveTaskId = (taskId.HasValue && taskId.Value > 0) ? taskId.Value : null;
@@ -245,20 +250,44 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
 
         if (workspaceId > 0 && TryGetLocalMemoryRelativePath(raw, out var memoryRel))
         {
-            return IsWindows
-                ? JoinMemoryPath(
+            if (IsWindows &&
+                !string.IsNullOrWhiteSpace(effectiveDistro) &&
+                !string.IsNullOrWhiteSpace(effectiveUser))
+            {
+                return JoinMemoryPath(
                     $@"\\wsl.localhost\{effectiveDistro}\{uncHomeRel}\.nightcodeforge\wks\{workspaceId}\{AgentMemoryConstants.LocalMemoryDirectoryName}",
                     memoryRel,
-                    '\\')
-                : JoinMemoryPath(GetWorkspaceMemoryPath(workspaceId, wslDistribution), memoryRel, '/');
+                    '\\');
+            }
+
+            if (IsWindows)
+            {
+                var posixMemoryBase = !string.IsNullOrWhiteSpace(effectiveUser)
+                    ? $"{WslHomePathHelper.GetLinuxHomeDirectory(effectiveUser)}/.nightcodeforge/wks/{workspaceId}/{AgentMemoryConstants.LocalMemoryDirectoryName}"
+                    : $"~/.nightcodeforge/wks/{workspaceId}/{AgentMemoryConstants.LocalMemoryDirectoryName}";
+                return JoinMemoryPath(posixMemoryBase, memoryRel, '/');
+            }
+
+            return JoinMemoryPath(GetWorkspaceMemoryPath(workspaceId, wslDistribution), memoryRel, '/');
         }
 
         string baseWorkingRoot;
-        if (IsWindows)
+        if (IsWindows &&
+            !string.IsNullOrWhiteSpace(effectiveDistro) &&
+            !string.IsNullOrWhiteSpace(effectiveUser))
         {
             baseWorkingRoot = effectiveTaskId.HasValue
                 ? $@"\\wsl.localhost\{effectiveDistro}\{uncHomeRel}\.nightcodeforge\wks\{workspaceId}\task-{effectiveTaskId.Value}"
                 : $@"\\wsl.localhost\{effectiveDistro}\{uncHomeRel}\.nightcodeforge\wks\{workspaceId}\clone";
+        }
+        else if (IsWindows)
+        {
+            var posixBase = !string.IsNullOrWhiteSpace(effectiveUser)
+                ? $"{WslHomePathHelper.GetLinuxHomeDirectory(effectiveUser)}/.nightcodeforge/wks/{workspaceId}"
+                : $"~/.nightcodeforge/wks/{workspaceId}";
+            baseWorkingRoot = effectiveTaskId.HasValue
+                ? $"{posixBase}/task-{effectiveTaskId.Value}"
+                : $"{posixBase}/clone";
         }
         else
         {
@@ -277,15 +306,26 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
 
-        if (IsWindows && (workspaceRoot.StartsWith('/') || workspaceRoot.StartsWith('~')))
+        if (IsWindows)
         {
-            var distro = !string.IsNullOrWhiteSpace(wslDistribution)
-                ? wslDistribution.Trim()
-                : GetWslDistributionName();
-            var user = !string.IsNullOrWhiteSpace(wslDistribution)
-                ? GetWslUserName(distro)
-                : GetWslUserName();
-            workspaceRoot = WslPathConverter.ToWslUncPath(workspaceRoot, distro, user);
+            if (WslPathConverter.IsWslMountPath(workspaceRoot))
+            {
+                workspaceRoot = WslPathConverter.ToWindowsPath(workspaceRoot);
+            }
+            else if ((workspaceRoot.StartsWith('/') || workspaceRoot.StartsWith('~')) &&
+                     !workspaceRoot.StartsWith("//", StringComparison.Ordinal))
+            {
+                var distro = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? wslDistribution.Trim()
+                    : GetWslDistributionName();
+                var user = !string.IsNullOrWhiteSpace(wslDistribution)
+                    ? GetWslUserName(distro)
+                    : GetWslUserName();
+                if (!string.IsNullOrWhiteSpace(distro) && !string.IsNullOrWhiteSpace(user))
+                {
+                    workspaceRoot = WslPathConverter.ToWslUncPath(workspaceRoot, distro, user);
+                }
+            }
         }
 
         var raw = (relativeOrContainerPath ?? string.Empty).Trim();
@@ -297,10 +337,15 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             normalized = raw.Replace('\\', '/');
         }
 
-        if (normalized.StartsWith("//wsl.localhost/", StringComparison.OrdinalIgnoreCase) ||
-            normalized.StartsWith("\\\\wsl.localhost\\", StringComparison.OrdinalIgnoreCase))
+        if ((IsWindows && normalized.StartsWith("//", StringComparison.Ordinal)) ||
+            WslPathConverter.IsWslUncPath(normalized))
         {
             return raw.Replace('/', '\\');
+        }
+
+        if (IsWindows && WslPathConverter.IsWslMountPath(normalized))
+        {
+            return WslPathConverter.ToWindowsPath(normalized);
         }
 
         var normRoot = workspaceRoot.Replace('\\', '/').TrimEnd('/');
@@ -407,7 +452,9 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             !normalized.StartsWith("/workspace", StringComparison.OrdinalIgnoreCase) &&
             !normalized.StartsWith("/clone", StringComparison.OrdinalIgnoreCase))
         {
-            return isUnix ? normalized : Path.GetFullPath(raw);
+            return (isUnix && !(IsWindows && WindowsDrivePrefixRegex().IsMatch(raw)))
+                ? normalized
+                : Path.GetFullPath(raw);
         }
 
         bool isClonePrefixed =

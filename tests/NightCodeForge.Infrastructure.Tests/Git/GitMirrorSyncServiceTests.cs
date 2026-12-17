@@ -29,8 +29,9 @@ public class GitMirrorSyncServiceTests : IDisposable
         var wslMetadata = new Mock<IWslMetadataService>().Object;
         var envOptions = Options.Create(new ExecutionEnvironmentProviderOptions());
         var pathResolver = new WorkspacePathResolver(wslMetadata, envOptions);
+        var processRunner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
         _runner = new GitCliRunner(
-            new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance),
+            processRunner,
             pathResolver,
             wslMetadata,
             NullLogger<GitCliRunner>.Instance);
@@ -41,6 +42,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            processRunner,
             NullLogger<GitMirrorSyncService>.Instance);
 
         _workspace = new Workspace
@@ -211,6 +213,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
         var result = await sut.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
@@ -261,6 +264,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
         var result = await sut.ApplyHostGitHygieneAsync(_hostRepo.RepositoryPath);
@@ -315,6 +319,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             customOptions,
+            Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
         await sut.InitializeMirrorAsync(_workspace, _mirrorDir);

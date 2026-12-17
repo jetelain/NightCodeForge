@@ -297,15 +297,33 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         var requiresWsl = model.ExecutionMode == ExecutionMode.WslDirect ||
                           (isWindows && model.ExecutionMode == ExecutionMode.ContainerSandbox);
         string? wslDistro = null;
-        if (requiresWsl)
+        if (requiresWsl && isWindows)
         {
+            var wslProbe = _wslMetadataService.ProbeEnvironment();
             if (!string.IsNullOrWhiteSpace(model.WslDistribution))
             {
-                wslDistro = model.WslDistribution.Trim();
+                var requestedDistro = model.WslDistribution.Trim();
+                if (!wslProbe.IsAvailable)
+                {
+                    throw new InvalidOperationException(
+                        $"WSL2 is unavailable: {wslProbe.ErrorMessage ?? "No installed WSL2 Linux distributions were found."} Install a WSL2 distribution or switch to Bare Host execution mode.");
+                }
+
+                var matchedDistro = wslProbe.AvailableDistributions.FirstOrDefault(
+                    d => string.Equals(d, requestedDistro, StringComparison.OrdinalIgnoreCase));
+                if (matchedDistro is null)
+                {
+                    var installedSummary = wslProbe.AvailableDistributions.Count > 0
+                        ? string.Join(", ", wslProbe.AvailableDistributions)
+                        : "none";
+                    throw new InvalidOperationException(
+                        $"Requested WSL2 distribution '{requestedDistro}' is not installed. Installed distributions: {installedSummary}. Select an installed WSL2 distribution or switch to Bare Host execution mode.");
+                }
+
+                wslDistro = matchedDistro;
             }
-            else if (isWindows)
+            else
             {
-                var wslProbe = _wslMetadataService.ProbeEnvironment();
                 if (!wslProbe.IsAvailable || string.IsNullOrWhiteSpace(wslProbe.DefaultDistribution))
                 {
                     throw new InvalidOperationException(
@@ -314,6 +332,10 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 
                 wslDistro = wslProbe.DefaultDistribution.Trim();
             }
+        }
+        else if (requiresWsl && !string.IsNullOrWhiteSpace(model.WslDistribution))
+        {
+            wslDistro = model.WslDistribution.Trim();
         }
 
         // 1. Optional Host Git Hygiene (explicit opt-in only) before mirror clone
@@ -619,21 +641,29 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         return branches;
     }
 
-    private static string ResolveDefaultBaseBranch(IReadOnlyList<string> branches)
+    private static readonly string[] PreferredDefaultBranches = ["main", "master", "develop"];
+
+    internal static string ResolveDefaultBaseBranch(IReadOnlyList<string> branches)
     {
         if (branches.Count == 0)
         {
             return "main";
         }
 
-        if (branches.Contains("main", StringComparer.OrdinalIgnoreCase))
-            return "main";
+        foreach (var preferred in PreferredDefaultBranches)
+        {
+            var exact = branches.FirstOrDefault(b => string.Equals(b, preferred, StringComparison.Ordinal));
+            if (exact is not null)
+            {
+                return exact;
+            }
 
-        if (branches.Contains("master", StringComparer.OrdinalIgnoreCase))
-            return "master";
-
-        if (branches.Contains("develop", StringComparer.OrdinalIgnoreCase))
-            return "develop";
+            var caseInsensitive = branches.FirstOrDefault(b => string.Equals(b, preferred, StringComparison.OrdinalIgnoreCase));
+            if (caseInsensitive is not null)
+            {
+                return caseInsensitive;
+            }
+        }
 
         return branches[0];
     }

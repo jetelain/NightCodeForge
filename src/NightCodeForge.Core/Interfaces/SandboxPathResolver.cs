@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.RegularExpressions;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Memory;
 
 namespace NightCodeForge.Core.Interfaces;
@@ -53,8 +55,17 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
 
     private readonly ConcurrentDictionary<ExecutionTier, (Regex? Pattern, IReadOnlyList<(string VirtualPrefix, string TargetPrefix)> OrderedMappings)> _compiledTierPatterns = new();
 
+    private enum BashQuoteState
+    {
+        None,
+        Single,
+        Double
+    }
+
     public SandboxScopeDescriptor Scope { get; }
     public SandboxMountTable MountTable => Scope.MountTable;
+
+    internal bool? IsWindowsOverride { get; init; }
 
     public SandboxPathResolver(SandboxScopeDescriptor scope)
     {
@@ -272,13 +283,136 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
             return command;
         }
 
-        return regex.Replace(command, match =>
+        var matches = regex.Matches(command);
+        if (matches.Count == 0)
         {
-            var matchedText = match.Value;
-            var mapping = ordered.First(c => string.Equals(c.VirtualPrefix, matchedText, StringComparison.OrdinalIgnoreCase));
-            return mapping.TargetPrefix;
-        });
+            return command;
+        }
+
+        var isWindowsBareHost = targetTier == ExecutionTier.BareHost && (IsWindowsOverride ?? OperatingSystem.IsWindows());
+        var sb = new StringBuilder(command.Length + 32);
+        var cursor = 0;
+        var quoteState = BashQuoteState.None;
+
+        foreach (Match match in matches)
+        {
+            if (match.Index > cursor)
+            {
+                quoteState = AdvanceQuoteState(command, cursor, match.Index, quoteState, isWindowsBareHost);
+                sb.Append(command, cursor, match.Index - cursor);
+            }
+
+            var mapping = ordered.First(c => string.Equals(c.VirtualPrefix, match.Value, StringComparison.OrdinalIgnoreCase));
+            sb.Append(FormatTranslatedTarget(mapping.TargetPrefix, quoteState, isWindowsBareHost));
+            cursor = match.Index + match.Length;
+        }
+
+        if (cursor < command.Length)
+        {
+            sb.Append(command, cursor, command.Length - cursor);
+        }
+
+        return sb.ToString();
     }
+
+    private static BashQuoteState AdvanceQuoteState(
+        string command,
+        int startIndex,
+        int endIndex,
+        BashQuoteState initialState,
+        bool isWindowsBareHost)
+    {
+        var state = initialState;
+        for (var i = startIndex; i < endIndex; i++)
+        {
+            var ch = command[i];
+            switch (state)
+            {
+                case BashQuoteState.None:
+                    if (!isWindowsBareHost && ch == '\\' && i + 1 < endIndex)
+                    {
+                        i++;
+                    }
+                    else if (ch == '\'')
+                    {
+                        state = BashQuoteState.Single;
+                    }
+                    else if (ch == '"')
+                    {
+                        state = BashQuoteState.Double;
+                    }
+                    break;
+
+                case BashQuoteState.Single:
+                    if (ch == '\'')
+                    {
+                        state = BashQuoteState.None;
+                    }
+                    break;
+
+                case BashQuoteState.Double:
+                    if (ch == '\\' && i + 1 < endIndex && (!isWindowsBareHost || command[i + 1] == '"'))
+                    {
+                        i++;
+                    }
+                    else if (ch == '"')
+                    {
+                        state = BashQuoteState.None;
+                    }
+                    break;
+            }
+        }
+
+        return state;
+    }
+
+    private static string FormatTranslatedTarget(string targetPrefix, BashQuoteState quoteState, bool isWindowsBareHost)
+    {
+        if (!RequiresShellQuoting(targetPrefix))
+        {
+            return targetPrefix;
+        }
+
+        return quoteState switch
+        {
+            BashQuoteState.None => isWindowsBareHost
+                ? QuoteWindowsCmdArgument(targetPrefix)
+                : ShellQuoting.QuotePosix(targetPrefix),
+            BashQuoteState.Single => isWindowsBareHost
+                ? targetPrefix
+                : targetPrefix.Replace("'", "'\\''", StringComparison.Ordinal),
+            BashQuoteState.Double => isWindowsBareHost
+                ? targetPrefix.Replace("\"", "\\\"", StringComparison.Ordinal)
+                : EscapePosixDoubleQuoted(targetPrefix),
+            _ => targetPrefix
+        };
+    }
+
+    private static bool RequiresShellQuoting(string path)
+    {
+        foreach (var ch in path)
+        {
+            if (char.IsWhiteSpace(ch) ||
+                ch is '\'' or '"' or '\\' or '$' or '`' or '&' or '|' or ';' or
+                '(' or ')' or '<' or '>' or '*' or '?' or '[' or ']' or
+                '{' or '}' or '#' or '!' or '~' or '%' or '^' or '=')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string QuoteWindowsCmdArgument(string value) =>
+        "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    private static string EscapePosixDoubleQuoted(string value) =>
+        value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("$", "\\$", StringComparison.Ordinal)
+            .Replace("`", "\\`", StringComparison.Ordinal);
 
     private (Regex? Pattern, IReadOnlyList<(string VirtualPrefix, string TargetPrefix)> OrderedMappings) BuildTierTranslationPattern(ExecutionTier targetTier)
     {

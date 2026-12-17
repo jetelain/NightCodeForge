@@ -11,7 +11,7 @@ namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
 /// Discovers and caches WSL2 environment metadata (default distribution name and Linux username)
-/// by executing native WSL commands (wsl.exe --list --verbose and wsl.exe -d &lt;distro&gt; -- bash -c "echo $USER").
+/// by executing native WSL commands (wsl.exe --list --verbose and wsl.exe -d &lt;distro&gt; -- id -un).
 /// </summary>
 public partial class WslMetadataService : IWslMetadataService
 {
@@ -19,9 +19,14 @@ public partial class WslMetadataService : IWslMetadataService
     private static partial Regex WhitespaceRegex();
 
     private const int WslDiscoveryTimeoutSeconds = 30;
+    private const int MaxLinuxUserNameLength = 32;
     private const string DefaultWslExecutable = "wsl.exe";
     private const string DefaultFallbackDistribution = "Ubuntu";
     private const string DefaultFallbackUser = "user";
+    private const string RootUserName = "root";
+    private const string NobodyUserName = "nobody";
+    private const string IdExecutable = "id";
+    private const string IdUserNameFlag = "-un";
     private const string EnvWslDistribution = "NCF_WSL_DISTRIBUTION";
     private const string EnvWslUser = "NCF_WSL_USER";
     private const string EnvWslUtf8 = "WSL_UTF8";
@@ -82,20 +87,7 @@ public partial class WslMetadataService : IWslMetadataService
                     ErrorMessage: "WSL2 is only available on Windows hosts.");
             }
 
-            var envDistro = Environment.GetEnvironmentVariable(EnvWslDistribution);
-            if (!string.IsNullOrWhiteSpace(envDistro))
-            {
-                var trimmed = envDistro.Trim();
-                _cachedDistributionName = trimmed;
-                return new WslProbeResult(true, trimmed, [trimmed], null);
-            }
-
-            if (!string.IsNullOrWhiteSpace(_options.DefaultWslDistribution))
-            {
-                var configured = _options.DefaultWslDistribution.Trim();
-                _cachedDistributionName = configured;
-                return new WslProbeResult(true, configured, [configured], null);
-            }
+            var configuredDistro = ResolveConfiguredDistributionOverride();
 
             try
             {
@@ -125,11 +117,29 @@ public partial class WslMetadataService : IWslMetadataService
                 }
 
                 var (defaultDistro, availableDistros) = ParseDistributions(result.StandardOutput);
-                if (string.IsNullOrWhiteSpace(defaultDistro))
+                if (string.IsNullOrWhiteSpace(defaultDistro) || availableDistros.Count == 0)
                 {
                     const string noDistroMessage = "No installed WSL2 Linux distributions were found. Run 'wsl --install' to install a distribution.";
                     _logger.LogWarning(noDistroMessage);
                     return new WslProbeResult(false, null, Array.Empty<string>(), noDistroMessage);
+                }
+
+                if (!string.IsNullOrWhiteSpace(configuredDistro))
+                {
+                    var matchedConfigured = availableDistros.FirstOrDefault(
+                        d => string.Equals(d, configuredDistro, StringComparison.OrdinalIgnoreCase));
+                    if (matchedConfigured is not null)
+                    {
+                        _logger.LogInformation("Verified configured WSL distribution '{DistroName}' from wsl.exe --list --verbose", matchedConfigured);
+                        _cachedDistributionName = matchedConfigured;
+                        return new WslProbeResult(true, matchedConfigured, availableDistros, null);
+                    }
+
+                    var missingWarning =
+                        $"Configured WSL2 distribution '{configuredDistro}' is not installed. Falling back to default distribution '{defaultDistro}'.";
+                    _logger.LogWarning("{Warning}", missingWarning);
+                    _cachedDistributionName = defaultDistro;
+                    return new WslProbeResult(true, defaultDistro, availableDistros, missingWarning);
                 }
 
                 _logger.LogInformation("Discovered default WSL distribution '{DistroName}' from wsl.exe --list --verbose", defaultDistro);
@@ -235,7 +245,7 @@ public partial class WslMetadataService : IWslMetadataService
                 return cachedUser;
             }
 
-            // 2. Discover via wsl.exe -d <distro> -- bash -c "echo $USER" on Windows
+            // 2. Discover via wsl.exe -d <distro> -- id -un on Windows
             if (IsWindows)
             {
                 try
@@ -243,7 +253,7 @@ public partial class WslMetadataService : IWslMetadataService
                     var spec = new ProcessStartSpec
                     {
                         FileName = ResolveWslExecutable(),
-                        ArgumentList = ["-d", effectiveDistro, "--", "bash", "-c", "echo $USER"],
+                        ArgumentList = ["-d", effectiveDistro, "--", IdExecutable, IdUserNameFlag],
                         TimeoutSeconds = WslDiscoveryTimeoutSeconds,
                         EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal)
                         {
@@ -264,12 +274,12 @@ public partial class WslMetadataService : IWslMetadataService
                     }
                     else
                     {
-                        _logger.LogWarning("wsl.exe -d {DistroName} -- bash -c \"echo $USER\" exited with code {Code}: {Error}", effectiveDistro, result.ExitCode, result.StandardError);
+                        _logger.LogWarning("wsl.exe -d {DistroName} -- id -un exited with code {Code}: {Error}", effectiveDistro, result.ExitCode, result.StandardError);
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to query wsl.exe -d {DistroName} -- bash -c \"echo $USER\"", effectiveDistro);
+                    _logger.LogWarning(ex, "Failed to query wsl.exe -d {DistroName} -- id -un", effectiveDistro);
                 }
 
                 // Do not cache fallback when WSL discovery failed transiently (e.g., cold start timeout)
@@ -283,12 +293,54 @@ public partial class WslMetadataService : IWslMetadataService
         }
     }
 
-    private static string ResolveFallbackUserName()
+    internal static string ResolveFallbackUserName(string? rawName = null)
     {
-        var hostUser = Environment.UserName;
-        return !string.IsNullOrWhiteSpace(hostUser)
-            ? hostUser.Trim().ToLowerInvariant()
-            : DefaultFallbackUser;
+        var source = rawName ?? Environment.UserName;
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return DefaultFallbackUser;
+        }
+
+        var builder = new System.Text.StringBuilder(Math.Min(source.Length, MaxLinuxUserNameLength));
+        foreach (var ch in source.Trim().ToLowerInvariant())
+        {
+            if ((ch is >= 'a' and <= 'z') || (ch is >= '0' and <= '9') || ch is '_' or '-')
+            {
+                if (builder.Length == 0 && ch is not (>= 'a' and <= 'z'))
+                {
+                    continue;
+                }
+
+                builder.Append(ch);
+                if (builder.Length == MaxLinuxUserNameLength)
+                {
+                    break;
+                }
+            }
+        }
+
+        var sanitized = builder.ToString();
+        if (string.IsNullOrEmpty(sanitized) ||
+            string.Equals(sanitized, RootUserName, StringComparison.Ordinal) ||
+            string.Equals(sanitized, NobodyUserName, StringComparison.Ordinal))
+        {
+            return DefaultFallbackUser;
+        }
+
+        return sanitized;
+    }
+
+    private string? ResolveConfiguredDistributionOverride()
+    {
+        var envDistro = Environment.GetEnvironmentVariable(EnvWslDistribution);
+        if (!string.IsNullOrWhiteSpace(envDistro))
+        {
+            return envDistro.Trim();
+        }
+
+        return !string.IsNullOrWhiteSpace(_options.DefaultWslDistribution)
+            ? _options.DefaultWslDistribution.Trim()
+            : null;
     }
 
     public void ClearCache()

@@ -111,9 +111,12 @@ public sealed class ForgeDoctorService : IForgeDoctorService
     private ForgeDoctorCheckItem CheckHostToolchain(EnvironmentProbeResult probe)
     {
         var missing = new List<string>();
+        var hasUnsupportedGitVersion = !probe.HostGitInstalled && !string.IsNullOrWhiteSpace(probe.HostGitVersion);
         if (!probe.HostGitInstalled)
         {
-            missing.Add("Git");
+            missing.Add(hasUnsupportedGitVersion
+                ? $"Git {probe.HostGitVersion} (< {InstallerConstants.MinimumRequiredGitVersion})"
+                : "Git");
         }
 
         if (!probe.HostDotNet10Installed)
@@ -128,9 +131,12 @@ public sealed class ForgeDoctorService : IForgeDoctorService
 
         if (missing.Count == 0)
         {
+            var gitVersionSuffix = string.IsNullOrWhiteSpace(probe.HostGitVersion)
+                ? string.Empty
+                : $" ({probe.HostGitVersion})";
             var detail = _platform.Platform == HostPlatformType.Windows
-                ? "Git for Windows and .NET 10+ SDK detected on host."
-                : "Git, .NET 10+ SDK, and ripgrep (rg) detected on host.";
+                ? $"Git for Windows{gitVersionSuffix} and .NET 10+ SDK detected on host."
+                : $"Git{gitVersionSuffix}, .NET 10+ SDK, and ripgrep (rg) detected on host.";
             return new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckHostToolchain,
                 DoctorCheckStatus.Pass,
@@ -138,11 +144,15 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 detail);
         }
 
+        var failDetail = hasUnsupportedGitVersion
+            ? $"Detected Git {probe.HostGitVersion}; NightCodeForge requires Git >= {InstallerConstants.MinimumRequiredGitVersion}. Upgrade Git and run Setup Wizard Step 2 or re-run Forge Doctor."
+            : "Run Setup Wizard Step 2 or install the missing host tools on PATH.";
+
         return new ForgeDoctorCheckItem(
             InstallerConstants.DoctorCheckHostToolchain,
             DoctorCheckStatus.Fail,
             $"Missing host prerequisite(s): {string.Join(", ", missing)}.",
-            "Run Setup Wizard Step 2 or install the missing host tools on PATH.");
+            failDetail);
     }
 
     private ForgeDoctorCheckItem CheckWsl2(EnvironmentProbeResult probe, string requestedDistro)
@@ -217,7 +227,9 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 InstallerConstants.DoctorCheckDocker,
                 DoctorCheckStatus.Fail,
                 "Docker daemon not detected.",
-                "Ensure Docker Engine inside WSL2 or Docker Desktop/Colima is running.");
+                _platform.Platform == HostPlatformType.Windows
+                    ? "Install and enable native Docker Engine (docker.io) with systemd inside WSL2 (disable Docker Desktop WSL2 integration if a conflicting shim is present)."
+                    : "Ensure native Docker Engine (Linux) or Docker Desktop / Colima / OrbStack (macOS) is running.");
     }
 
     private Task<ForgeDoctorCheckItem> CheckLlmProviderAsync(

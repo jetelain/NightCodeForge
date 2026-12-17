@@ -78,12 +78,12 @@ public class WslExecutionEnvironment : IExecutionEnvironment
                 var quotedHomeTarget = string.IsNullOrEmpty(homeSub)
                     ? "\"$HOME\""
                     : $"\"$HOME\"/{NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(homeSub)}";
-                wslCmd = $"mkdir -p {quotedHomeTarget} && cd {quotedHomeTarget} && {WslDotnetShellBootstrap.BootstrapSnippet} && {normalizedCommand}";
+                wslCmd = $"mkdir -p {quotedHomeTarget} || exit $?\ncd {quotedHomeTarget} || exit $?\n{WslDotnetShellBootstrap.BootstrapSnippet}\n{normalizedCommand}";
             }
             else
             {
                 var quotedTargetDir = NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(wslTargetDir);
-                wslCmd = $"cd {quotedTargetDir} && {WslDotnetShellBootstrap.BootstrapSnippet} && {normalizedCommand}";
+                wslCmd = $"cd {quotedTargetDir} || exit $?\n{WslDotnetShellBootstrap.BootstrapSnippet}\n{normalizedCommand}";
             }
 
             var args = new List<string>();
@@ -126,7 +126,7 @@ public class WslExecutionEnvironment : IExecutionEnvironment
             }
         }
 
-        var unixCmd = $"cd {NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(targetDir)} && {WslDotnetShellBootstrap.BootstrapSnippet} && {normalizedCommand}";
+        var unixCmd = $"cd {NightCodeForge.Core.Execution.ShellQuoting.QuotePosix(targetDir)} || exit $?\n{WslDotnetShellBootstrap.BootstrapSnippet}\n{normalizedCommand}";
         return new ProcessStartSpec
         {
             FileName = "/bin/bash",

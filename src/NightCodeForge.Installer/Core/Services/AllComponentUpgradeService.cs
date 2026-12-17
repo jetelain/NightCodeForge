@@ -197,7 +197,8 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
                 desktopShortcutPreference,
                 CreateRangeProgress(progress, ProgressNightCodeForgeStart, ProgressNightCodeForgeEnd),
                 cancellationToken,
-                resolvedWslDistro).ConfigureAwait(false);
+                resolvedWslDistro,
+                restartIfPreviouslyRunning: true).ConfigureAwait(false);
 
             Report(progress, "All components upgraded successfully.", InstallerLogLevel.Info, 100);
             return new AllComponentUpgradeResult(

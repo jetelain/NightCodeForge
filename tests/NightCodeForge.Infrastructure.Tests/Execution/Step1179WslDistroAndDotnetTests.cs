@@ -189,6 +189,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             pathResolver,
             wslMock.Object,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
         var hostRepoDir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"ncf-1179-repo-{Guid.NewGuid():N}"));
@@ -595,7 +596,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             environmentVariables: null,
             isWindows: true);
         var envScript = envSpec.ArgumentList!.Last();
-        Assert.Contains($"cd '/missing/dir' && {WslDotnetShellBootstrap.BootstrapSnippet} && dotnet --info", envScript, StringComparison.Ordinal);
+        Assert.Contains($"cd '/missing/dir' || exit $?\n{WslDotnetShellBootstrap.BootstrapSnippet}\ndotnet --info", envScript, StringComparison.Ordinal);
 
         var diffGuardSpec = DiffGuardCliRunner.BuildProcessStartSpec(
             "~/repo",

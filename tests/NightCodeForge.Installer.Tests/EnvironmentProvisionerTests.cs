@@ -143,6 +143,11 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                     return new ProcessExecutionResult(0, "Installed .NET 10", string.Empty);
                 }
 
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
                 return new ProcessExecutionResult(0, string.Empty, string.Empty);
             });
 
@@ -202,6 +207,11 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                 if (req.FileName == "colima")
                 {
                     return new ProcessExecutionResult(0, "colima is running", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
                 }
 
                 return new ProcessExecutionResult(0, "ok", string.Empty);
@@ -392,6 +402,11 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                     return new ProcessExecutionResult(0, "ok", string.Empty);
                 }
 
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
                 return new ProcessExecutionResult(0, string.Empty, string.Empty);
             });
 
@@ -428,6 +443,11 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                 if (req.FileName == InstallerConstants.PowerShellExecutable)
                 {
                     return new ProcessExecutionResult(0, "ok", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
                 }
 
                 return new ProcessExecutionResult(0, string.Empty, string.Empty);
@@ -492,6 +512,11 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                 {
                     wslToolchainRan = true;
                     return new ProcessExecutionResult(0, "ok", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
                 }
 
                 return new ProcessExecutionResult(0, string.Empty, string.Empty);

@@ -164,9 +164,14 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
                 desktopShortcutPreference,
                 CreateBandProgress(progress, 5.0, 45.0, DeploymentComponentKeys.NightCodeForgeWeb),
                 cancellationToken,
-                wslDistro).ConfigureAwait(false);
+                wslDistro,
+                restartIfPreviouslyRunning: false).ConfigureAwait(false);
 
             _state.NightCodeForgeDeployment = ncfDeployment;
+            if (ncfDeployment.WasPreviouslyRunning && !ncfDeployment.RestartedAfterSwap)
+            {
+                _state.WebServerStoppedForWizard = true;
+            }
             _state.InstallDirectory = ncfDeployment.InstallDirectory;
             _state.AppliedStartMenuShortcut = _state.CreateStartMenuShortcut;
             _state.AppliedDesktopShortcut = CreateDesktopShortcut;

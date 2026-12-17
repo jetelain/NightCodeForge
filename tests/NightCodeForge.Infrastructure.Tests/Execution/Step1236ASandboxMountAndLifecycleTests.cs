@@ -341,7 +341,7 @@ public class Step1236ASandboxMountAndLifecycleTests
         if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
         {
             Assert.Contains(
-                $"mkdir -p \"$HOME\"/'.nightcodeforge/nightwatch-root' && cd \"$HOME\"/'.nightcodeforge/nightwatch-root' && {WslDotnetShellBootstrap.BootstrapSnippet}",
+                $"mkdir -p \"$HOME\"/'.nightcodeforge/nightwatch-root' || exit $?\ncd \"$HOME\"/'.nightcodeforge/nightwatch-root' || exit $?\n{WslDotnetShellBootstrap.BootstrapSnippet}",
                 joinedArgs);
         }
         else

@@ -27,11 +27,16 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         "echo \"DOCKER=$((command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1) && echo 1 || echo 0)\"; " +
         "echo \"RG=$(command -v rg >/dev/null 2>&1 && echo 1 || echo 0)\"";
     private const string WslDockerReadyMarker = "DOCKER_READY=1";
+    private const string DockerModeDockerDesktopMarker = "DOCKER_MODE=docker-desktop";
+    private const string DockerDesktopWslDistroMissingMarker = "could not be found in this WSL 2 distro";
+    private const string DockerDesktopBrandMarker = "Docker Desktop";
+    private const string DockerDesktopShimRemediationMessage =
+        "Conflicting Docker Desktop WSL2 shim detected inside WSL2. NightCodeForge requires native Docker Engine (docker.io) with systemd inside WSL2. Disable Docker Desktop WSL2 integration for this distribution (or remove the /mnt/wsl/docker-desktop shim) and install/enable native Docker Engine inside WSL2.";
     internal const string WslDockerVerifyCommand =
         "DOCKER_BIN=\"$(command -v docker 2>/dev/null || true)\"; " +
         "DOCKER_REAL=\"$(readlink -f \"$DOCKER_BIN\" 2>/dev/null || echo \"$DOCKER_BIN\")\"; " +
         "IS_DOCKER_DESKTOP=0; " +
-        "case \"$DOCKER_REAL\" in /mnt/wsl/docker-desktop*) IS_DOCKER_DESKTOP=1 ;; esac; " +
+        $"case \"$DOCKER_REAL\" in {InstallerConstants.DockerDesktopWslShimPathPrefix}*) IS_DOCKER_DESKTOP=1 ;; esac; " +
         "IS_NATIVE_DOCKER=0; " +
         "if [ \"$IS_DOCKER_DESKTOP\" -eq 0 ] && { command -v dockerd >/dev/null 2>&1 || [ -f /lib/systemd/system/docker.service ] || [ -f /usr/lib/systemd/system/docker.service ] || [ -f /etc/systemd/system/docker.service ]; }; then " +
         "IS_NATIVE_DOCKER=1; " +
@@ -105,7 +110,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         var notes = new List<string>();
 
         var hostDotNet10 = await ProbeSupportedDotNetSdkAsync(null, cancellationToken).ConfigureAwait(false);
-        var hostGit = await ProbeHostGitAsync(cancellationToken).ConfigureAwait(false);
+        var (hostGit, hostGitVersion) = await ProbeHostGitAsync(cancellationToken).ConfigureAwait(false);
         var hostRipgrep = await ProbeSimpleSuccessAsync(InstallerConstants.RipgrepExecutable, ["--version"], cancellationToken).ConfigureAwait(false);
 
         if (_platform.Platform == HostPlatformType.Windows)
@@ -133,7 +138,9 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
             if (!hostGit)
             {
-                notes.Add("Git for Windows is not installed.");
+                notes.Add(!string.IsNullOrWhiteSpace(hostGitVersion)
+                    ? $"Installed Git for Windows version {hostGitVersion} is older than required minimum {InstallerConstants.MinimumRequiredGitVersion}."
+                    : "Git for Windows is not installed.");
             }
 
             return new EnvironmentProbeResult(
@@ -149,7 +156,8 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                 WslDotNet10Installed: wslDotNet10,
                 WslDockerInstalled: wslDocker,
                 WslRipgrepInstalled: wslRipgrep,
-                DiagnosticNotes: notes);
+                DiagnosticNotes: notes,
+                HostGitVersion: hostGitVersion);
         }
 
         var hostDocker = await ProbeDockerRuntimeAsync(_platform.Platform, cancellationToken).ConfigureAwait(false);
@@ -170,7 +178,9 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         if (!hostGit)
         {
-            notes.Add("git is not installed.");
+            notes.Add(!string.IsNullOrWhiteSpace(hostGitVersion)
+                ? $"Installed Git version {hostGitVersion} is older than required minimum {InstallerConstants.MinimumRequiredGitVersion}."
+                : "git is not installed.");
         }
 
         return new EnvironmentProbeResult(
@@ -186,7 +196,8 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             WslDotNet10Installed: false,
             WslDockerInstalled: false,
             WslRipgrepInstalled: false,
-            DiagnosticNotes: notes);
+            DiagnosticNotes: notes,
+            HostGitVersion: hostGitVersion);
     }
 
     public async Task<ProvisioningReport> ProvisionAsync(
@@ -407,6 +418,25 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         if (!skipDocker)
         {
+            if (isWsl)
+            {
+                sb.Append("DOCKER_BIN=\"$(command -v docker 2>/dev/null || true)\"\n");
+                sb.Append("if [ -n \"$DOCKER_BIN\" ]; then\n");
+                sb.Append("    DOCKER_REAL=\"$(readlink -f \"$DOCKER_BIN\" 2>/dev/null || echo \"$DOCKER_BIN\")\"\n");
+                sb.Append("    IS_DOCKER_DESKTOP_SHIM=0\n");
+                sb.Append($"    case \"$DOCKER_REAL\" in {InstallerConstants.DockerDesktopWslShimPathPrefix}*) IS_DOCKER_DESKTOP_SHIM=1 ;; esac\n");
+                sb.Append("    if [ \"$IS_DOCKER_DESKTOP_SHIM\" -eq 0 ] && ! command -v dockerd >/dev/null 2>&1 && [ ! -f /lib/systemd/system/docker.service ] && [ ! -f /usr/lib/systemd/system/docker.service ] && [ ! -f /etc/systemd/system/docker.service ]; then\n");
+                sb.Append("        if [ -L \"$DOCKER_BIN\" ] || grep -qi 'docker-desktop\\|Docker Desktop' \"$DOCKER_REAL\" 2>/dev/null; then\n");
+                sb.Append("            IS_DOCKER_DESKTOP_SHIM=1\n");
+                sb.Append("        fi\n");
+                sb.Append("    fi\n");
+                sb.Append("    if [ \"$IS_DOCKER_DESKTOP_SHIM\" -eq 1 ]; then\n");
+                sb.Append("        echo \"Conflicting Docker Desktop WSL2 shim detected at '$DOCKER_BIN' ('$DOCKER_REAL'). Disable Docker Desktop WSL2 integration for this distribution and install/enable native Docker Engine (docker.io) inside WSL2.\" >&2\n");
+                sb.Append("        exit 1\n");
+                sb.Append("    fi\n");
+                sb.Append("fi\n\n");
+            }
+
             sb.Append("if command -v docker >/dev/null 2>&1; then\n");
             sb.Append("    echo \"--> Docker is already installed.\"\n");
             sb.Append("else\n");
@@ -991,16 +1021,29 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             cancellationToken).ConfigureAwait(false);
 
         _platform.RefreshProcessPath();
-        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        var pathGitVersion = await ProbeGitExecutableVersionAsync(InstallerConstants.GitExecutable, cancellationToken).ConfigureAwait(false);
+        if (IsGitVersionSupported(pathGitVersion))
         {
-            return new ProvisioningStepResult(StepGit, ProvisioningStatus.Completed, "Installed Git for Windows via winget.");
+            return new ProvisioningStepResult(StepGit, ProvisioningStatus.Completed, $"Installed Git {pathGitVersion} for Windows via winget.");
         }
 
-        var fallbackGitPath = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
-        if (fallbackGitPath is not null)
+        var fallbackGit = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
+        if (fallbackGit is not null)
         {
-            EnsureWindowsGitDirectoryOnUserPath(fallbackGitPath);
-            return new ProvisioningStepResult(StepGit, ProvisioningStatus.Completed, "Installed Git for Windows via winget.");
+            EnsureWindowsGitDirectoryOnUserPath(fallbackGit.Value.Path);
+            if (IsGitVersionSupported(fallbackGit.Value.Version))
+            {
+                return new ProvisioningStepResult(StepGit, ProvisioningStatus.Completed, $"Installed Git {fallbackGit.Value.Version} for Windows via winget.");
+            }
+        }
+
+        var detectedVersion = pathGitVersion ?? fallbackGit?.Version;
+        if (detectedVersion is not null)
+        {
+            return new ProvisioningStepResult(
+                StepGit,
+                ProvisioningStatus.Failed,
+                $"Installed Git for Windows version {detectedVersion} is older than required minimum {InstallerConstants.MinimumRequiredGitVersion}. Download and install Git >= {InstallerConstants.MinimumRequiredGitVersion} from {InstallerConstants.GitForWindowsDownloadUrl} and re-run setup.");
         }
 
         var errorDetails = string.IsNullOrWhiteSpace(wingetResult.StandardError)
@@ -1013,37 +1056,86 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             $"Git for Windows could not be installed automatically via winget (exit code {wingetResult.ExitCode}){detailSuffix}. Download and install Git for Windows from {InstallerConstants.GitForWindowsDownloadUrl} and re-run setup.");
     }
 
-    private async Task<bool> ProbeHostGitAsync(CancellationToken cancellationToken)
+    internal static Version? ParseGitVersion(string? output)
     {
-        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        if (string.IsNullOrWhiteSpace(output))
         {
-            return true;
+            return null;
         }
 
-        return await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false) is not null;
+        var match = GitVersionRegex().Match(output);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var major = int.Parse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
+        var minor = int.Parse(match.Groups[2].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
+        var build = match.Groups[3].Success
+            ? int.Parse(match.Groups[3].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture)
+            : 0;
+        return new Version(major, minor, build);
+    }
+
+    internal static bool IsGitVersionSupported(Version? version) =>
+        version is not null && version >= InstallerConstants.MinimumRequiredGitVersion;
+
+    private async Task<Version?> ProbeGitExecutableVersionAsync(string fileName, CancellationToken cancellationToken)
+    {
+        var result = await _processRunner.RunAsync(
+            new ProcessRunRequest
+            {
+                FileName = fileName,
+                Arguments = ["--version"]
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != InstallerConstants.ExitCodeSuccess)
+        {
+            return null;
+        }
+
+        return ParseGitVersion(StripNullCharacters(result.StandardOutput));
+    }
+
+    private async Task<(bool Supported, string? Version)> ProbeHostGitAsync(CancellationToken cancellationToken)
+    {
+        var pathVersion = await ProbeGitExecutableVersionAsync(InstallerConstants.GitExecutable, cancellationToken).ConfigureAwait(false);
+        if (pathVersion is not null)
+        {
+            return (IsGitVersionSupported(pathVersion), pathVersion.ToString());
+        }
+
+        var fallback = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
+        if (fallback is not null)
+        {
+            return (IsGitVersionSupported(fallback.Value.Version), fallback.Value.Version.ToString());
+        }
+
+        return (false, null);
     }
 
     private async Task EnsureWindowsGitOnPathIfFallbackAsync(CancellationToken cancellationToken)
     {
-        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        if (IsGitVersionSupported(await ProbeGitExecutableVersionAsync(InstallerConstants.GitExecutable, cancellationToken).ConfigureAwait(false)))
         {
             return;
         }
 
         _platform.RefreshProcessPath();
-        if (await ProbeSimpleSuccessAsync(InstallerConstants.GitExecutable, ["--version"], cancellationToken).ConfigureAwait(false))
+        if (IsGitVersionSupported(await ProbeGitExecutableVersionAsync(InstallerConstants.GitExecutable, cancellationToken).ConfigureAwait(false)))
         {
             return;
         }
 
-        var fallbackGitPath = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
-        if (fallbackGitPath is not null)
+        var fallbackGit = await TryFindWindowsGitFallbackAsync(cancellationToken).ConfigureAwait(false);
+        if (fallbackGit is not null)
         {
-            EnsureWindowsGitDirectoryOnUserPath(fallbackGitPath);
+            EnsureWindowsGitDirectoryOnUserPath(fallbackGit.Value.Path);
         }
     }
 
-    private async Task<string?> TryFindWindowsGitFallbackAsync(CancellationToken cancellationToken)
+    private async Task<(string Path, Version Version)?> TryFindWindowsGitFallbackAsync(CancellationToken cancellationToken)
     {
         if (_platform.Platform != HostPlatformType.Windows)
         {
@@ -1052,10 +1144,13 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         foreach (var candidate in GetWindowsGitExecutableCandidates())
         {
-            if (File.Exists(candidate) &&
-                await ProbeSimpleSuccessAsync(candidate, ["--version"], cancellationToken).ConfigureAwait(false))
+            if (File.Exists(candidate))
             {
-                return candidate;
+                var version = await ProbeGitExecutableVersionAsync(candidate, cancellationToken).ConfigureAwait(false);
+                if (version is not null)
+                {
+                    return (candidate, version);
+                }
             }
         }
 
@@ -1141,6 +1236,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             if (string.IsNullOrWhiteSpace(lastDiagnostic))
             {
                 lastDiagnostic = $"Docker verification command exited with code {result.ExitCode}.";
+            }
+
+            if (IsDockerDesktopShimFailure(cleanedOut, cleanedErr))
+            {
+                return (false, $"{DockerDesktopShimRemediationMessage} ({lastDiagnostic})");
             }
 
             var elapsed = _timeProvider.GetElapsedTime(startTimestamp);
@@ -1260,7 +1360,29 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
             if (toolchainNeeded)
             {
-                RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, ProgressComplete);
+                if (!probe.HostGitInstalled)
+                {
+                    var (postGitSupported, postGitVersion) = await ProbeHostGitAsync(cancellationToken).ConfigureAwait(false);
+                    if (!postGitSupported && !string.IsNullOrWhiteSpace(postGitVersion))
+                    {
+                        RecordStep(
+                            steps,
+                            progress,
+                            StepToolchain,
+                            ProvisioningStatus.Failed,
+                            $"Installed Git version {postGitVersion} is older than required minimum {InstallerConstants.MinimumRequiredGitVersion}. Upgrade Git to >= {InstallerConstants.MinimumRequiredGitVersion} and re-run setup.",
+                            InstallerLogLevel.Error,
+                            null);
+                    }
+                    else
+                    {
+                        RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, ProgressComplete);
+                    }
+                }
+                else
+                {
+                    RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, ProgressComplete);
+                }
             }
 
             if (dockerNeeded)
@@ -1401,6 +1523,25 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         if (brewResult.ExitCode != InstallerConstants.ExitCodeSuccess)
         {
             Report(progress, stepName, $"Warning: 'brew install {brewPackage}' exited with code {brewResult.ExitCode}: {brewResult.StandardError}".Trim(), InstallerLogLevel.Warning, null);
+        }
+
+        if (string.Equals(binaryName, InstallerConstants.GitExecutable, StringComparison.Ordinal))
+        {
+            var gitVersion = await ProbeGitExecutableVersionAsync(binaryName, cancellationToken).ConfigureAwait(false);
+            if (IsGitVersionSupported(gitVersion))
+            {
+                RecordStep(steps, progress, stepName, ProvisioningStatus.Completed, $"Installed {stepName} {gitVersion} via Homebrew.", InstallerLogLevel.Info, completedProgressPercent);
+            }
+            else if (gitVersion is not null)
+            {
+                RecordStep(steps, progress, stepName, ProvisioningStatus.Failed, $"Installed Git version {gitVersion} is older than required minimum {InstallerConstants.MinimumRequiredGitVersion}.", InstallerLogLevel.Error, null);
+            }
+            else
+            {
+                RecordStep(steps, progress, stepName, ProvisioningStatus.Failed, $"Missing macOS prerequisite: {stepName}.", InstallerLogLevel.Error, null);
+            }
+
+            return;
         }
 
         var installedNow = await ProbeSimpleSuccessAsync(binaryName, ["--version"], cancellationToken).ConfigureAwait(false);
@@ -1667,9 +1808,21 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         progress?.Report(new InstallerProgressEvent(step, message, level, percent));
     }
 
+    internal static bool IsDockerDesktopShimFailure(string stdout, string stderr)
+    {
+        var combined = stdout + "\n" + stderr;
+        return combined.Contains(DockerModeDockerDesktopMarker, StringComparison.OrdinalIgnoreCase) ||
+               combined.Contains(InstallerConstants.DockerDesktopWslShimPathPrefix, StringComparison.OrdinalIgnoreCase) ||
+               combined.Contains(DockerDesktopWslDistroMissingMarker, StringComparison.OrdinalIgnoreCase) ||
+               combined.Contains(DockerDesktopBrandMarker, StringComparison.OrdinalIgnoreCase);
+    }
+
     [GeneratedRegex(@"DOTNET=(\d+)")]
     private static partial Regex DotNetCountRegex();
 
     [GeneratedRegex(@"^\s*(\d+)\.\d+")]
     private static partial Regex DotNetSdkVersionLineRegex();
+
+    [GeneratedRegex(@"(\d+)\.(\d+)(?:\.(\d+))?")]
+    private static partial Regex GitVersionRegex();
 }
