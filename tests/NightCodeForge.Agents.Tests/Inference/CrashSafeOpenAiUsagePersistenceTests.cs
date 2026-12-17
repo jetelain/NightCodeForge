@@ -427,6 +427,7 @@ public sealed class CrashSafeOpenAiUsagePersistenceTests : IAsyncLifetime
             store,
             Mock.Of<IApiKeySecretStore>(),
             new NightCodeForge.Core.Inference.StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
     private CrucibleConversationCoordinator CreateCrucibleCoordinator(ITaskRepository repo, ILlmGatewayService gateway) =>

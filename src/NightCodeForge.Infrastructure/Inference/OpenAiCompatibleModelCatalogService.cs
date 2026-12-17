@@ -52,32 +52,12 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
                 return probeResult.VerifiedModels;
             }
 
-            if (!probeResult.IsDiscoveryImplemented)
-            {
-                // Discovery is not implemented (HTTP 404/501): return manual AllowedModels if present
-                var manualModels = OpenAiEndpointProbeService.GetManualAllowedModels(
-                    currentOptions.OpenAiCompatible?.AllowedModels,
-                    currentOptions.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
-                if (manualModels.Count > 0)
-                {
-                    _allowlistCache.SetDiscoveredModels(manualModels);
-                }
-                return manualModels;
-            }
-
             return Array.Empty<AvailableModelInfo>();
         }
         catch (Exception ex) when (ex is not AirGappedOperationException && (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
         {
             Logger.LogWarning(ex, "Failed to query model catalog from OpenAI-compatible endpoint {Endpoint}", currentOptions.EffectiveEndpoint);
-            var manual = OpenAiEndpointProbeService.GetManualAllowedModels(
-                currentOptions.OpenAiCompatible?.AllowedModels,
-                currentOptions.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
-            if (manual.Count > 0)
-            {
-                _allowlistCache.SetDiscoveredModels(manual);
-            }
-            return manual;
+            return Array.Empty<AvailableModelInfo>();
         }
     }
 
@@ -110,9 +90,20 @@ public sealed class OpenAiCompatibleModelCatalogService : LlmModelCatalogService
             _securityOptions.CurrentValue.AirGappedMode,
             cancellationToken);
 
-        if (result.IsSuccess && result.VerifiedModels is { Count: > 0 })
+        if (result.IsSuccess)
         {
-            _allowlistCache.SetDiscoveredModels(result.VerifiedModels);
+            var configuredEndpoint = !string.IsNullOrWhiteSpace(openAi?.Endpoint)
+                ? openAi.Endpoint
+                : HttpClient.BaseAddress?.AbsoluteUri;
+            if (!string.IsNullOrWhiteSpace(result.ResolvedBaseUrl) && !string.IsNullOrWhiteSpace(configuredEndpoint))
+            {
+                _allowlistCache.SetResolvedBaseUrl(configuredEndpoint, result.ResolvedBaseUrl);
+            }
+
+            if (result.VerifiedModels is { Count: > 0 })
+            {
+                _allowlistCache.SetDiscoveredModels(result.VerifiedModels);
+            }
         }
 
         return result;

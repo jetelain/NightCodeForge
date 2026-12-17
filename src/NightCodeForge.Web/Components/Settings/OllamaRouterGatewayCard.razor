@@ -1,5 +1,6 @@
 @namespace NightCodeForge.Web.Components.Settings
 @implements IDisposable
+@using Microsoft.Extensions.Caching.Memory
 @using Microsoft.Extensions.Options
 @using NightCodeForge.Agents.Inference
 @using NightCodeForge.Core.Domain
@@ -7,6 +8,7 @@
 @using NightCodeForge.Core.Inference
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Infrastructure.Configuration
+@using NightCodeForge.Infrastructure.Inference
 @using NightCodeForge.Web.Services
 @using NightCodeForge.Core.Security
 @inject ILlmGatewayService GatewayService
@@ -18,6 +20,7 @@
 @inject IOptionsMonitor<LlmProviderOptions> LlmOptions
 @inject IApiKeySettingsUiService ApiKeySettingsUi
 @inject IHandoffHostRestartService HostRestartService
+@inject IServiceProvider ServiceProvider
 @inject ToastService ToastService
 @inject ILogger<OllamaRouterGatewayCard> Logger
 
@@ -872,6 +875,7 @@
             _openAiCredentialStatus = ApiKeySettingsUi.ClearOpenAiApiKey(_openAiEndpoint);
             _openAiApiKeyInput = string.Empty;
             _showApiKey = false;
+            InvalidateGatewayReadinessCache();
             ToastService.Show("API Key Removed", "OpenAI-compatible API key deleted from OS keyring.", ToastLevel.Info);
         }
         catch (Exception ex)
@@ -1210,15 +1214,35 @@
         _isSaving = true;
         try
         {
+            CancelPendingProbe();
             _maxConcurrentTasks = Math.Clamp(_maxConcurrentTasks, LlmProviderOptions.MinConcurrentInferenceTasks, LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
 
             string? normalizedOllamaEndpoint = null;
             string? canonicalOpenAiEndpoint = null;
+            EndpointVerificationResult? preSaveBareProbeResult = null;
             if (_selectedProvider == LlmProviderType.OpenAiCompatible)
             {
                 canonicalOpenAiEndpoint = ApiKeyEndpointNormalizer.TryNormalizeEndpoint(_openAiEndpoint, out var normalizedOpenAi)
                     ? normalizedOpenAi
                     : _openAiEndpoint.Trim();
+
+                if (ApiKeyEndpointNormalizer.IsBareEndpoint(canonicalOpenAiEndpoint))
+                {
+                    preSaveBareProbeResult = await TryProbeBareEndpointBeforeSaveAsync(canonicalOpenAiEndpoint);
+                    if (preSaveBareProbeResult is { IsSuccess: true } && !string.IsNullOrWhiteSpace(preSaveBareProbeResult.ResolvedBaseUrl))
+                    {
+                        canonicalOpenAiEndpoint = ApiKeyEndpointNormalizer.TryNormalizeEndpoint(preSaveBareProbeResult.ResolvedBaseUrl, out var resolvedOpenAi)
+                            ? resolvedOpenAi
+                            : preSaveBareProbeResult.ResolvedBaseUrl.Trim();
+                        _verificationResult = preSaveBareProbeResult;
+                        if (preSaveBareProbeResult.VerifiedModels is { Count: > 0 } verifiedModels)
+                        {
+                            _availableModels = verifiedModels.ToList();
+                            _modelFilterState.NormalizeCategory(_availableModels, _selectedProvider);
+                        }
+                    }
+                }
+
                 var keyOutcome = ApiKeySettingsUi.ApplyOpenAiApiKeyInput(canonicalOpenAiEndpoint, _openAiApiKeyInput);
                 _openAiEndpoint = canonicalOpenAiEndpoint;
                 _openAiApiKeyInput = string.Empty;
@@ -1264,6 +1288,8 @@
                 savedOptions = OllamaRouterGatewayUiHelper.CloneOptionsSnapshot(opts);
             });
 
+            InvalidateGatewayReadinessCache();
+
             if (normalizedOllamaEndpoint is not null)
             {
                 _ollamaEndpoint = normalizedOllamaEndpoint;
@@ -1275,12 +1301,36 @@
                 var savedEndpoint = savedOptions?.EffectiveEndpoint ?? _openAiEndpoint;
                 var previousNormalized = OllamaRouterGatewayUiHelper.NormalizeOpenAiEndpointOrRaw(previousOptions.EffectiveEndpoint);
                 var savedNormalized = OllamaRouterGatewayUiHelper.NormalizeOpenAiEndpointOrRaw(savedEndpoint);
-                if (!string.Equals(previousNormalized, savedNormalized, StringComparison.OrdinalIgnoreCase))
+                var endpointChanged = !string.Equals(previousNormalized, savedNormalized, StringComparison.OrdinalIgnoreCase);
+                var allowedModelsChanged = !OpenAiModelAllowlistValidator.AreAllowedModelsEqual(
+                    previousOptions.OpenAiCompatible?.AllowedModels,
+                    savedOptions?.OpenAiCompatible?.AllowedModels);
+
+                if (endpointChanged)
+                {
+                    OpenAiModelAllowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
+                    OpenAiModelAllowlistCache.SetResolvedBaseUrl(null, null);
+                }
+                else if (allowedModelsChanged)
                 {
                     OpenAiModelAllowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
                 }
 
-                await RefreshAllowlistCacheAfterSaveAsync(savedEndpoint);
+                if (preSaveBareProbeResult is { IsSuccess: true })
+                {
+                    var effectiveBaseUrl = preSaveBareProbeResult.ResolvedBaseUrl ?? savedEndpoint;
+                    OpenAiModelAllowlistCache.SetResolvedBaseUrl(savedEndpoint, effectiveBaseUrl);
+                    TrySyncAllowlistCacheForActiveEndpoint(
+                        preSaveBareProbeResult,
+                        effectiveBaseUrl,
+                        _allowedModels.ToList(),
+                        isAfterSave: true,
+                        activeEndpointOverride: effectiveBaseUrl);
+                }
+                else
+                {
+                    await RefreshAllowlistCacheAfterSaveAsync(savedEndpoint);
+                }
             }
 
             var reconcileResult = await AgentProfileReconciliationService.ReconcileAsync(
@@ -1411,6 +1461,10 @@
                     savedAllowedModels,
                     isAfterSave: true,
                     activeEndpointOverride: result.ResolvedBaseUrl ?? savedEndpoint);
+                if (!string.IsNullOrWhiteSpace(result.ResolvedBaseUrl))
+                {
+                    OpenAiModelAllowlistCache.SetResolvedBaseUrl(savedEndpoint, result.ResolvedBaseUrl);
+                }
             }
         }
         catch (OperationCanceledException) when (probeCts.IsCancellationRequested || probeVersion != _probeVersion)
@@ -1429,6 +1483,35 @@
             }
 
             probeCts.Dispose();
+        }
+    }
+
+    private async Task<EndpointVerificationResult?> TryProbeBareEndpointBeforeSaveAsync(string bareEndpoint)
+    {
+        try
+        {
+            var probeRequest = new OpenAiEndpointProbeRequest(
+                Endpoint: bareEndpoint,
+                ApiKeyOverride: string.IsNullOrWhiteSpace(_openAiApiKeyInput) ? null : _openAiApiKeyInput,
+                OrganizationId: string.IsNullOrWhiteSpace(_openAiOrgId) ? null : _openAiOrgId,
+                AllowedModels: _allowedModels.ToList(),
+                DefaultDiscoveredContextTokens: LlmOptions.CurrentValue.OpenAiCompatible?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
+
+            return await OpenAiEndpointProbeService.ProbeEndpointAsync(probeRequest);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogDebug(ex, "Pre-save bare endpoint probe failed for {Endpoint}; persisting normalized endpoint as entered.", bareEndpoint);
+            return null;
+        }
+    }
+
+    private void InvalidateGatewayReadinessCache()
+    {
+        var memoryCache = ServiceProvider.GetService<IMemoryCache>();
+        if (memoryCache != null)
+        {
+            OpenAiCompatibleGatewayService.InvalidateReadinessCache(memoryCache);
         }
     }
 }

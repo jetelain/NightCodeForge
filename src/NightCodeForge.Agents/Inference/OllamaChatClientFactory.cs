@@ -54,6 +54,7 @@ public static class OllamaChatClientFactory
                 MaxRetries = retryOptions.MaxRetries,
                 BaseDelay = retryOptions.BaseDelay,
                 MaxDelay = retryOptions.MaxDelay,
+                MaxRetryAfterDelay = retryOptions.MaxRetryAfterDelay,
                 MaxRetryDuration = retryOptions.MaxRetryDuration,
                 MaxTimeoutRetries = retryOptions.MaxTimeoutRetries,
                 PerAttemptTimeout = TimeSpan.FromMinutes(timeoutMinutes),

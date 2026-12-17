@@ -44,6 +44,10 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
 
     protected ILogger Logger { get; }
 
+    protected ILlmContextWindowCache ContextWindowCache => _contextWindowCache;
+
+    protected LlmEndpointOptions EndpointOptions => _options.CurrentValue;
+
     protected string BaseUrl => LlmEndpointHttpClient.GetCurrentEndpoint(_options, Http);
 
     protected Uri BuildRequestUri(string relativePath) =>
@@ -110,7 +114,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
         }
 
         var normalizedModelName = modelName.Trim();
-        if (_contextWindowCache.TryGetContextWindow(normalizedModelName, out var cached))
+        if (TryResolveCachedContextWindow(normalizedModelName, out var cached))
         {
             return cached;
         }
@@ -127,9 +131,9 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
         {
             _contextWindowCache.SetThinkingCapability(normalizedModelName, showDetails.ThinkingCapability);
             _contextWindowCache.SetVisionCapability(normalizedModelName, showDetails.SupportsVision);
-            if (showDetails.ContextWindow is { } tokens && tokens > 0)
+            if (ResolveEffectiveShowContextWindow(showDetails.ContextWindow) is { } tokens && tokens > 0)
             {
-                _contextWindowCache.SetContextWindow(normalizedModelName, tokens);
+                CacheResolvedShowContextWindow(normalizedModelName, showDetails.ContextWindow);
                 return tokens;
             }
         }
@@ -192,17 +196,33 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
 
     private async Task CacheContextWindowIfMissingAsync(
         string normalizedModelName,
-        int? showContextWindow,
+        OllamaShowParser.OllamaShowContextWindow showContextWindow,
         CancellationToken cancellationToken)
     {
-        if (_contextWindowCache.TryGetContextWindow(normalizedModelName, out _))
+        if (TryResolveCachedContextWindow(normalizedModelName, out _))
         {
             return;
         }
 
         var providerTokens = await ProbeProviderContextWindowAsync(normalizedModelName, cancellationToken);
-        var effectiveTokens = providerTokens is > 0 ? providerTokens : showContextWindow;
-        if (effectiveTokens is { } tokens && tokens > 0)
+        if (providerTokens is { } provTokens && provTokens > 0)
+        {
+            _contextWindowCache.SetContextWindow(normalizedModelName, provTokens);
+            return;
+        }
+
+        CacheResolvedShowContextWindow(normalizedModelName, showContextWindow);
+    }
+
+    protected virtual bool TryResolveCachedContextWindow(string normalizedModelName, out int tokens) =>
+        _contextWindowCache.TryGetContextWindow(normalizedModelName, out tokens);
+
+    internal virtual int? ResolveEffectiveShowContextWindow(OllamaShowParser.OllamaShowContextWindow showContextWindow) =>
+        showContextWindow.EffectiveContextWindow;
+
+    internal virtual void CacheResolvedShowContextWindow(string normalizedModelName, OllamaShowParser.OllamaShowContextWindow showContextWindow)
+    {
+        if (ResolveEffectiveShowContextWindow(showContextWindow) is { } tokens && tokens > 0)
         {
             _contextWindowCache.SetContextWindow(normalizedModelName, tokens);
         }
@@ -241,7 +261,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
         !cancellationToken.IsCancellationRequested
         && ex is HttpRequestException or OperationCanceledException or JsonException or NotSupportedException;
 
-    private sealed record ShowModelDetails(int? ContextWindow, ModelThinkingCapability ThinkingCapability, bool SupportsVision);
+    private sealed record ShowModelDetails(OllamaShowParser.OllamaShowContextWindow ContextWindow, ModelThinkingCapability ThinkingCapability, bool SupportsVision);
 
     private async Task<ShowModelDetails?> ProbeShowModelDetailsAsync(string modelName, CancellationToken cancellationToken)
     {
@@ -258,7 +278,7 @@ public abstract class OllamaGatewayServiceBase : ILlmGatewayService
             }
 
             using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(showCts.Token), cancellationToken: showCts.Token);
-            var ctx = OllamaShowParser.ParseContextWindow(document.RootElement);
+            var ctx = OllamaShowParser.ParseContextWindowDetails(document.RootElement);
             var thinking = OllamaShowParser.ParseThinkingCapability(document.RootElement);
             var supportsVision = OllamaShowParser.SupportsVision(document.RootElement);
             return new ShowModelDetails(ctx, thinking, supportsVision);

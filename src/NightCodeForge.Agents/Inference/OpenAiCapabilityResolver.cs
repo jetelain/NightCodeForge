@@ -78,9 +78,9 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
 
         var allowedModel = currentOptions.OpenAiCompatible?.AllowedModels?
             .FirstOrDefault(m => string.Equals(m?.ModelId?.Trim(), effectiveModel, StringComparison.OrdinalIgnoreCase));
-        if (allowedModel?.SupportsReasoning == true)
+        if (allowedModel?.SupportsReasoning is { } allowedOverride)
         {
-            return true;
+            return allowedOverride;
         }
 
         if (_allowlistCache.TryGetModel(effectiveModel, out var discovered) && discovered?.SupportsReasoning == true)
@@ -91,7 +91,10 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
         return ReasoningModelClassifier.IsReasoningModelName(effectiveModel);
     }
 
-    public bool ShouldSuppressTemperature(string? modelId)
+    public bool ShouldSuppressTemperature(string? modelId) =>
+        ShouldSuppressTemperature(modelId, ThinkingEffort.None);
+
+    public bool ShouldSuppressTemperature(string? modelId, ThinkingEffort thinkingEffort)
     {
         var effectiveModel = ResolveEffectiveModel(null, modelId);
         if (string.IsNullOrWhiteSpace(effectiveModel))
@@ -105,17 +108,25 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
             return !supportsTemperature;
         }
 
-        return ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel);
+        if (ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel))
+        {
+            return true;
+        }
+
+        return thinkingEffort != ThinkingEffort.None
+            && ReasoningModelClassifier.IsAnthropicClaudeModelName(effectiveModel)
+            && SupportsReasoning(effectiveModel);
     }
 
     public ChatOptions CreateChatOptions(AgentProfile? profile, string? modelId = null)
     {
         var effectiveModel = ResolveEffectiveModel(profile, modelId);
+        var effectiveEffort = profile?.ThinkingEffort ?? ThinkingEffort.Medium;
 
         var chatOptions = new ChatOptions
         {
             ModelId = effectiveModel,
-            Temperature = ShouldSuppressTemperature(effectiveModel) ? null : (float?)profile?.Temperature
+            Temperature = ShouldSuppressTemperature(effectiveModel, effectiveEffort) ? null : (float?)profile?.Temperature
         };
 
         // Gate ChatOptions.Reasoning strictly on profile opt-in and model reasoning capability

@@ -13,6 +13,7 @@ public class RetryPolicyOptions
     public const double DefaultBaseDelaySeconds = 1.0;
     public const double DefaultMaxDelaySeconds = 15.0;
     public const double DefaultMaxRetryDurationSeconds = 30.0;
+    public const double DefaultMaxRetryAfterDelaySeconds = 60.0;
 
     /// <summary>
     /// Maximum number of retry attempts for transient errors before failing fast.
@@ -60,6 +61,28 @@ public class RetryPolicyOptions
     /// Maximum ceiling for the exponential delay before adding jitter.
     /// </summary>
     public TimeSpan MaxDelay { get; set; } = TimeSpan.FromSeconds(DefaultMaxDelaySeconds);
+
+    /// <summary>
+    /// Maximum per-attempt ceiling in seconds applied to server-supplied <c>Retry-After</c> headers.
+    /// Optional helper for JSON / config binding.
+    /// </summary>
+    public double? MaxRetryAfterDelaySeconds
+    {
+        get => MaxRetryAfterDelay.TotalSeconds;
+        set
+        {
+            if (value is >= 0 && double.IsFinite(value.Value))
+            {
+                MaxRetryAfterDelay = TimeSpan.FromSeconds(value.Value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Maximum per-attempt ceiling applied to server-supplied <c>Retry-After</c> headers
+    /// (also bounded by remaining <see cref="MaxRetryDuration"/>).
+    /// </summary>
+    public TimeSpan MaxRetryAfterDelay { get; set; } = TimeSpan.FromSeconds(DefaultMaxRetryAfterDelaySeconds);
 
     /// <summary>
     /// Maximum total duration in seconds spent retrying transient errors before exhausting the retry policy.

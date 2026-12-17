@@ -49,6 +49,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
     private readonly IWorkspaceRepository? _workspaceRepository;
     private readonly IGlobalOptimizationSettingsService? _globalOptimizationSettings;
     private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
+    private readonly ILlmPreloadContextIntentResolver? _contextIntentResolver;
 
     public string StageId { get; }
     public string DisplayName { get; }
@@ -126,6 +127,21 @@ public partial class DeterministicBuildStage : IWorkflowStage
         IWorkspaceRepository? workspaceRepository,
         IGlobalOptimizationSettingsService? globalOptimizationSettings,
         IMachineRoutingOverrideProvider routingOverrideProvider)
+        : this(envProvider, pathResolver, preloadService, backgroundTaskRunner, logger, options, workspaceRepository, globalOptimizationSettings, routingOverrideProvider, null)
+    {
+    }
+
+    public DeterministicBuildStage(
+        IExecutionEnvironmentProvider envProvider,
+        IWorkspacePathResolver pathResolver,
+        ILlmModelPreloadService? preloadService,
+        IBackgroundTaskRunner backgroundTaskRunner,
+        ILogger<DeterministicBuildStage> logger,
+        DeterministicBuildStageOptions options,
+        IWorkspaceRepository? workspaceRepository,
+        IGlobalOptimizationSettingsService? globalOptimizationSettings,
+        IMachineRoutingOverrideProvider routingOverrideProvider,
+        ILlmPreloadContextIntentResolver? contextIntentResolver)
     {
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
@@ -139,6 +155,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
         _workspaceRepository = workspaceRepository;
         _globalOptimizationSettings = globalOptimizationSettings;
         _routingOverrideProvider = routingOverrideProvider ?? throw new ArgumentNullException(nameof(routingOverrideProvider));
+        _contextIntentResolver = contextIntentResolver;
     }
 
     public async Task<StageExecutionResult> ExecuteAsync(PipelineContext context, CancellationToken cancellationToken = default)
@@ -238,7 +255,20 @@ public partial class DeterministicBuildStage : IWorkflowStage
                     StageId: StageId);
 
                 _backgroundTaskRunner.RunTracked(
-                    async ct => await _preloadService.PreloadModelAsync(modelToPreload, preloadOptions, ct).ConfigureAwait(false),
+                    async ct =>
+                    {
+                        var effectiveContextIntent = _contextIntentResolver != null
+                            ? await _contextIntentResolver.ResolveContextIntentTokensAsync(
+                                modelToPreload,
+                                contextIntent,
+                                defaultFallbackTokens: null,
+                                ct).ConfigureAwait(false)
+                            : contextIntent;
+                        var effectivePreloadOptions = effectiveContextIntent == preloadOptions.ContextIntentTokens
+                            ? preloadOptions
+                            : preloadOptions with { ContextIntentTokens = effectiveContextIntent };
+                        await _preloadService.PreloadModelAsync(modelToPreload, effectivePreloadOptions, ct).ConfigureAwait(false);
+                    },
                     $"PreloadModel.{modelToPreload}",
                     cancellationToken);
             }

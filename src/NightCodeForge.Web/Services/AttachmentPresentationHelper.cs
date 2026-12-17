@@ -549,14 +549,21 @@ public static class AttachmentPresentationHelper
         null => "Auto"
     };
 
-    public static string FormatAllowedModelVisionValue(bool? supportsVision) => supportsVision switch
+    public static string FormatAllowedModelReasoningBadge(bool? supportsReasoning, ThinkingEffort defaultEffort) => supportsReasoning switch
+    {
+        true => defaultEffort.ToString(),
+        false => "Disabled",
+        null => "Auto"
+    };
+
+    public static string FormatAllowedModelTriStateValue(bool? value) => value switch
     {
         true => "true",
         false => "false",
         null => string.Empty
     };
 
-    public static bool? ParseAllowedModelVisionValue(string? value)
+    public static bool? ParseAllowedModelTriStateValue(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -565,6 +572,12 @@ public static class AttachmentPresentationHelper
 
         return bool.TryParse(value.Trim(), out var parsed) ? parsed : null;
     }
+
+    public static string FormatAllowedModelVisionValue(bool? supportsVision) =>
+        FormatAllowedModelTriStateValue(supportsVision);
+
+    public static bool? ParseAllowedModelVisionValue(string? value) =>
+        ParseAllowedModelTriStateValue(value);
 
     public static bool TryDecodeClipboardImage(
         string? base64Data,

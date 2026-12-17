@@ -445,6 +445,12 @@ public class TransientHttpErrorRetryHandler : DelegatingHandler
 
         if (retryAfterDelay.HasValue && retryAfterDelay.Value > calculatedDelay)
         {
+            var maxRetryAfter = _options.MaxRetryAfterDelay;
+            if (maxRetryAfter > TimeSpan.Zero && retryAfterDelay.Value > maxRetryAfter)
+            {
+                return calculatedDelay > maxRetryAfter ? calculatedDelay : maxRetryAfter;
+            }
+
             return retryAfterDelay.Value;
         }
 

@@ -57,13 +57,13 @@
                             <td class="display-name-cell">@(string.IsNullOrWhiteSpace(model.DisplayName) ? model.ModelId : model.DisplayName)</td>
                             <td class="context-limit-cell">@model.ContextWindowTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) tokens</td>
                             <td class="amt-td">
-                                @if (model.SupportsReasoning)
+                                @if (model.SupportsReasoning == true)
                                 {
-                                    <span class="forge-badge badge-amber amt-cell-badge">@model.DefaultThinkingEffort</span>
+                                    <span class="forge-badge badge-amber amt-cell-badge">@AttachmentPresentationHelper.FormatAllowedModelReasoningBadge(model.SupportsReasoning, model.DefaultThinkingEffort)</span>
                                 }
                                 else
                                 {
-                                    <span class="amt-cell-muted">—</span>
+                                    <span class="amt-cell-muted">@AttachmentPresentationHelper.FormatAllowedModelReasoningBadge(model.SupportsReasoning, model.DefaultThinkingEffort)</span>
                                 }
                             </td>
                             <td class="vision-cell">
@@ -142,15 +142,17 @@
 
             <div class="amt-grid-options">
                 <div>
-                    <label class="forge-field-label">Supports Reasoning</label>
-                    <div class="amt-reasoning-wrap">
-                        <label class="amt-checkbox-label">
-                            <input type="checkbox" id="chk-supports-reasoning" @bind="_editingModel.SupportsReasoning" />
-                            <span>Chain-of-Thought (Reasoning)</span>
-                        </label>
-                    </div>
+                    <label class="forge-field-label" for="select-supports-reasoning">Reasoning Support</label>
+                    <select class="forge-input"
+                            id="select-supports-reasoning"
+                            value="@AttachmentPresentationHelper.FormatAllowedModelTriStateValue(_editingModel.SupportsReasoning)"
+                            @onchange="(e) => _editingModel.SupportsReasoning = AttachmentPresentationHelper.ParseAllowedModelTriStateValue(e.Value?.ToString())">
+                        <option value="">Auto (Detect)</option>
+                        <option value="true">Chain-of-Thought Enabled</option>
+                        <option value="false">Disabled (No Reasoning)</option>
+                    </select>
                 </div>
-                @if (_editingModel.SupportsReasoning)
+                @if (_editingModel.SupportsReasoning == true)
                 {
                     <div>
                         <label class="forge-field-label">Default Thinking Effort</label>

@@ -163,7 +163,6 @@ public class Step125BDifficultyUiTests : BunitContext
             StandardHarnessIds.Acp,
             "qwen3.5:35b",
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
 
         Assert.Equal(StandardHarnessIds.Acp, review.DifficultyOverrides![TaskDifficulty.Expert].HarnessId);
@@ -413,17 +412,14 @@ public class Step125BDifficultyUiTests : BunitContext
         AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             triage,
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
         AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             wsIdeation,
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
         AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             impl,
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
 
         Assert.Null(triage.DifficultyOverrides);
@@ -535,7 +531,6 @@ public class Step125BDifficultyUiTests : BunitContext
             StandardHarnessIds.Acp,
             "qwen3.5:35b",
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
         Assert.Null(impl.HarnessConfigurationJson);
         Assert.Null(impl.DifficultyOverrides![TaskDifficulty.Difficult].ContextWindowTokens);
@@ -874,7 +869,7 @@ public class Step125BDifficultyUiTests : BunitContext
         var savedImpl = await verifyDb.AgentProfiles.FindAsync(StandardStageIds.Implementation);
         Assert.NotNull(savedImpl?.DifficultyOverrides);
         Assert.Equal("probe-fast:70b", savedImpl!.DifficultyOverrides![TaskDifficulty.Difficult].ModelName);
-        Assert.Equal(131_072, savedImpl.DifficultyOverrides[TaskDifficulty.Difficult].ContextWindowTokens);
+        Assert.Null(savedImpl.DifficultyOverrides[TaskDifficulty.Difficult].ContextWindowTokens);
     }
 
     [Fact]
@@ -900,7 +895,6 @@ public class Step125BDifficultyUiTests : BunitContext
             StandardHarnessIds.Crucible,
             "qwen3.5:35b",
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
         acpBaseline.OptimizationFlags = new LocalOptimizationFlags { GuidedGrammarDecoding = false };
 
@@ -935,7 +929,6 @@ public class Step125BDifficultyUiTests : BunitContext
             restrictedProfile,
             TaskDifficulty.Expert,
             "  gemini-4-argon  ",
-            new Dictionary<string, int>(),
             acpStatus: null);
 
         Assert.Equal("gemini-4-argon", restrictedProfile.DifficultyOverrides![TaskDifficulty.Expert].ModelName);
@@ -951,7 +944,7 @@ public class Step125BDifficultyUiTests : BunitContext
         foreach (var pinned in new[] { triage, ideation })
         {
             AgentProfileSettingsPresentationHelper.ApplyTierModelChange(
-                pinned, TaskDifficulty.Difficult, "other-model:70b", new Dictionary<string, int>(), acpStatus: null);
+                pinned, TaskDifficulty.Difficult, "other-model:70b", acpStatus: null);
             AgentProfileSettingsPresentationHelper.ApplyTierThinkingEffortChange(
                 pinned, TaskDifficulty.Expert, ThinkingEffort.High, acpStatus: null);
             AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(
@@ -1023,7 +1016,6 @@ public class Step125BDifficultyUiTests : BunitContext
             StandardHarnessIds.Acp,
             "qwen3.5:35b",
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(),
             acpStatus: null);
         Assert.Equal(StandardHarnessIds.Crucible, loaded.DifficultyOverrides[TaskDifficulty.Difficult].HarnessId);
 
@@ -1090,12 +1082,11 @@ public class Step125BDifficultyUiTests : BunitContext
             existing,
             source,
             LlmProviderType.OllamaRouter,
-            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["qwen3.5:35b"] = 65_536 },
             acpStatus: null);
 
         Assert.Equal("qwen3.5:35b", source.ModelName);
         Assert.Equal("qwen3.5:35b", existing.ModelName);
-        Assert.Equal(65_536, existing.ContextWindowTokens);
+        Assert.Null(existing.ContextWindowTokens);
         Assert.NotNull(existing.OptimizationFlags);
         Assert.NotSame(source.OptimizationFlags, existing.OptimizationFlags);
         Assert.False(existing.OptimizationFlags!.JitModelPreload);

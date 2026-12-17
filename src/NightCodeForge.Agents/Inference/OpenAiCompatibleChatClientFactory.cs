@@ -66,6 +66,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     private readonly object _optionsStateGate = new();
     private string _lastObservedEndpoint;
     private LlmProviderType _lastObservedProviderType;
+    private IReadOnlyList<OpenAiAllowedModel> _lastObservedAllowedModels;
     private IDisposable? _securityOptionsSubscription;
     private IDisposable? _openAiOptionsSubscription;
 
@@ -92,6 +93,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         var initialOptions = options.CurrentValue;
         _lastObservedEndpoint = NormalizeEndpointOrRaw(initialOptions.EffectiveEndpoint);
         _lastObservedProviderType = initialOptions.ProviderType;
+        _lastObservedAllowedModels = OpenAiModelAllowlistValidator.SnapshotAllowedModels(initialOptions.OpenAiCompatible?.AllowedModels);
         _secretStore.SecretChanged += OnSecretChanged;
         _securityOptionsSubscription = _securityOptions.OnChange(OnSecurityOptionsChanged);
         _openAiOptionsSubscription = _options.OnChange(OnOpenAiOptionsChanged);
@@ -107,16 +109,25 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
     {
         var nextEndpoint = NormalizeEndpointOrRaw(updatedOptions.EffectiveEndpoint);
         var nextProviderType = updatedOptions.ProviderType;
-        bool shouldClearAllowlist;
+        var nextAllowedModels = OpenAiModelAllowlistValidator.SnapshotAllowedModels(updatedOptions.OpenAiCompatible?.AllowedModels);
+        bool endpointOrProviderChanged;
+        bool allowedModelsChanged;
         lock (_optionsStateGate)
         {
-            shouldClearAllowlist = !string.Equals(_lastObservedEndpoint, nextEndpoint, StringComparison.OrdinalIgnoreCase) ||
-                                   _lastObservedProviderType != nextProviderType;
+            endpointOrProviderChanged = !string.Equals(_lastObservedEndpoint, nextEndpoint, StringComparison.OrdinalIgnoreCase) ||
+                                        _lastObservedProviderType != nextProviderType;
+            allowedModelsChanged = !OpenAiModelAllowlistValidator.AreAllowedModelsEqual(_lastObservedAllowedModels, nextAllowedModels);
             _lastObservedEndpoint = nextEndpoint;
             _lastObservedProviderType = nextProviderType;
+            _lastObservedAllowedModels = nextAllowedModels;
         }
 
-        if (shouldClearAllowlist)
+        if (endpointOrProviderChanged)
+        {
+            _allowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
+            _allowlistCache.SetResolvedBaseUrl(null, null);
+        }
+        else if (allowedModelsChanged)
         {
             _allowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
         }
@@ -124,6 +135,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
 
     protected override IOpenAiCallCostCalculator? CallCostCalculator => _callCostCalculator;
     protected override IOpenAiSessionUsageStore? SessionUsageStore => _sessionUsageStore;
+    protected override string GetTelemetryEndpoint(LlmProviderOptions options) => ResolveEffectiveEndpoint(options);
 
     private void OnSecretChanged(object? sender, ApiKeySecretChangedEventArgs e)
     {
@@ -188,36 +200,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
             return options.DefaultModelId.Trim();
         }
 
-        var discovered = _allowlistCache.GetDiscoveredModels();
-        if (discovered.Count > 0)
-        {
-            var selected = _defaultModelSelector.SelectDefaultModel(discovered);
-            if (selected != null && !string.IsNullOrWhiteSpace(selected.ModelId))
-            {
-                return selected.ModelId;
-            }
-        }
-
-        if (options.OpenAiCompatible?.AllowedModels is { Count: > 0 } allowed)
-        {
-            var candidates = allowed
-                .Where(m => !string.IsNullOrWhiteSpace(m.ModelId))
-                .Select(m => new AvailableModelInfo(
-                    ModelId: m.ModelId.Trim(),
-                    DisplayName: m.DisplayName ?? m.ModelId.Trim(),
-                    PromptCostPerMillion: m.PromptCostPerMillion,
-                    CompletionCostPerMillion: m.CompletionCostPerMillion,
-                    CachedInputCostPerMillion: m.CachedInputCostPerMillion))
-                .ToList();
-
-            var selected = _defaultModelSelector.SelectDefaultModel(candidates);
-            if (selected != null && !string.IsNullOrWhiteSpace(selected.ModelId))
-            {
-                return selected.ModelId;
-            }
-        }
-
-        return null;
+        return OpenAiModelAllowlistValidator.SelectAutoDefaultModelId(options, _allowlistCache, _defaultModelSelector);
     }
 
     protected override IChatClient CreateRawChatClient(
@@ -239,7 +222,7 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         // 2. Resolve endpoint-scoped key from OS keyring (or OPENAI_API_KEY env fallback);
         //    ApiKeyCredential throws ArgumentException on null/empty strings, so unauthenticated
         //    local endpoints (LM Studio, local vLLM) fall back to KnownDefaultModels.LocalAuthBypassKey.
-        var normalizedEndpoint = NormalizeEndpointOrRaw(options.EffectiveEndpoint);
+        var normalizedEndpoint = ResolveEffectiveEndpoint(options);
         var resolvedKey = _secretStore.ResolveEffectiveOpenAiApiKey(normalizedEndpoint);
         var apiKey = !string.IsNullOrWhiteSpace(resolvedKey)
             ? resolvedKey
@@ -290,6 +273,15 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
 
     internal static bool ShouldAttachCorrelationHeaders(string? normalizedEndpoint) =>
         SecurityOptions.IsExplicitLoopbackHttpUrl(normalizedEndpoint);
+
+    private string ResolveEffectiveEndpoint(LlmProviderOptions options)
+    {
+        var configuredEndpoint = NormalizeEndpointOrRaw(options.EffectiveEndpoint);
+        var resolvedBaseUrl = _allowlistCache.GetResolvedBaseUrl(configuredEndpoint);
+        return !string.IsNullOrWhiteSpace(resolvedBaseUrl)
+            ? NormalizeEndpointOrRaw(resolvedBaseUrl)
+            : configuredEndpoint;
+    }
 
     private static string NormalizeEndpointOrRaw(string? endpoint)
     {

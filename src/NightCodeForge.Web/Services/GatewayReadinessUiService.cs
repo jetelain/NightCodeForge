@@ -27,6 +27,7 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
 {
     public const string SettingsHref = "/settings";
     public static readonly TimeSpan StatusProbeTimeout = TimeSpan.FromSeconds(2.5);
+    public static readonly TimeSpan OpenAiStatusProbeTimeout = TimeSpan.FromSeconds(15);
 
     private readonly ILlmGatewayService _gatewayService;
     private readonly IOptionsMonitor<LlmProviderOptions> _llmOptions;
@@ -98,7 +99,7 @@ public sealed class GatewayReadinessUiService : IGatewayReadinessUiService
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(StatusProbeTimeout);
+        timeoutCts.CancelAfter(OpenAiStatusProbeTimeout);
 
         try
         {

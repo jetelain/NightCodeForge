@@ -684,6 +684,33 @@
                                                     </div>
                                                 }
 
+                                                <!-- Context Window Override (Crucible only) -->
+                                                @if (!tier.IsAcp)
+                                                {
+                                                    <div>
+                                                        <div class="profile-model-label-row">
+                                                            <label class="forge-field-label profile-field-label-tight">Context Override</label>
+                                                            @if (tier.ContextWindowTokens.HasValue)
+                                                            {
+                                                                <button type="button"
+                                                                        class="forge-btn forge-btn-outline profile-custom-btn tier-context-reset-btn"
+                                                                        title="Reset context window override to Auto"
+                                                                        @onclick="() => OnTierContextWindowChanged(profile, tier.Difficulty, null)">
+                                                                    ↺ Auto
+                                                                </button>
+                                                            }
+                                                        </div>
+                                                        <input type="number"
+                                                               min="1024"
+                                                               max="2000000"
+                                                               step="1024"
+                                                               class="forge-input font-mono tier-context-input profile-control-full"
+                                                               value="@tier.ContextWindowTokens"
+                                                               @onchange="(e) => OnTierContextWindowChanged(profile, tier.Difficulty, e.Value?.ToString())"
+                                                               placeholder="@AgentProfileSettingsPresentationHelper.FormatContextOverridePlaceholder(_providerType)" />
+                                                    </div>
+                                                }
+
                                                 <!-- OllamaRouter Target -->
                                                 @if (!tier.IsAcp && _providerType == LlmProviderType.OllamaRouter)
                                                 {
@@ -836,6 +863,29 @@
                                                    placeholder="e.g. 8192" />
                                         </div>
                                     }
+
+                                    <div>
+                                        <div class="profile-model-label-row">
+                                            <label class="forge-field-label profile-field-label-tight">Context Override</label>
+                                            @if (profile.ContextWindowTokens.HasValue)
+                                            {
+                                                <button type="button"
+                                                        class="forge-btn forge-btn-outline profile-custom-btn tier-context-reset-btn"
+                                                        title="Reset context window override to Auto"
+                                                        @onclick="() => OnTierContextWindowChanged(profile, TaskDifficulty.Standard, null)">
+                                                    ↺ Auto
+                                                </button>
+                                            }
+                                        </div>
+                                        <input type="number"
+                                               min="1024"
+                                               max="2000000"
+                                               step="1024"
+                                               class="forge-input font-mono tier-context-input profile-control-full"
+                                               value="@profile.ContextWindowTokens"
+                                               @onchange="(e) => OnTierContextWindowChanged(profile, TaskDifficulty.Standard, e.Value?.ToString())"
+                                               placeholder="@AgentProfileSettingsPresentationHelper.FormatContextOverridePlaceholder(_providerType)" />
+                                    </div>
 
                                     @if (_providerType == LlmProviderType.OllamaRouter)
                                     {
@@ -1043,7 +1093,6 @@
             selectedHarnessId,
             fallbackCrucibleModel,
             _providerType,
-            _discoveredContextWindows,
             _acpStatus);
         _customTierModels.Remove((profile.Id, difficulty));
 
@@ -1052,16 +1101,7 @@
 
         if (!updatedTier.IsAcp && !string.IsNullOrWhiteSpace(updatedTier.ModelName))
         {
-            var modelToProbe = updatedTier.ModelName;
-            await ResolveModelContextWindowAsync(modelToProbe);
-            if (_profiles.Contains(profile))
-            {
-                AgentProfileSettingsPresentationHelper.ApplyDiscoveredContextWindowIfUnchanged(
-                    profile,
-                    difficulty,
-                    modelToProbe,
-                    _discoveredContextWindows);
-            }
+            await ResolveModelContextWindowAsync(updatedTier.ModelName);
         }
     }
 
@@ -1071,7 +1111,6 @@
             profile,
             difficulty,
             selectedModel,
-            _discoveredContextWindows,
             _acpStatus);
 
         var updatedTier = AgentProfileSettingsPresentationHelper.BuildTierViewStates(profile, _providerType)
@@ -1079,17 +1118,14 @@
 
         if (!updatedTier.IsAcp && !string.IsNullOrWhiteSpace(updatedTier.ModelName))
         {
-            var modelToProbe = updatedTier.ModelName;
-            await ResolveModelContextWindowAsync(modelToProbe);
-            if (_profiles.Contains(profile))
-            {
-                AgentProfileSettingsPresentationHelper.ApplyDiscoveredContextWindowIfUnchanged(
-                    profile,
-                    difficulty,
-                    modelToProbe,
-                    _discoveredContextWindows);
-            }
+            await ResolveModelContextWindowAsync(updatedTier.ModelName);
         }
+    }
+
+    private void OnTierContextWindowChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawTokens)
+    {
+        var parsed = AgentProfileSettingsPresentationHelper.ParseOptionalContextWindowTokens(rawTokens);
+        AgentProfileSettingsPresentationHelper.ApplyTierContextWindowChange(profile, difficulty, parsed);
     }
 
     private void OnTierThinkingEffortChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawEffort)
@@ -1134,7 +1170,6 @@
                     profile,
                     difficulty,
                     string.Empty,
-                    _discoveredContextWindows,
                     _acpStatus);
             }
         }
@@ -1176,11 +1211,14 @@
             return;
         }
 
-        if (ContextWindowCache.TryGetContextWindow(modelName, out var cached) && cached > 0)
+        var hasStaticCachedContext = ContextWindowCache.TryGetContextWindowDetails(modelName, out var cached, out var archTokens, out _)
+            && cached > 0
+            && (_providerType != LlmProviderType.Ollama || archTokens is not > 0);
+        if (hasStaticCachedContext)
         {
             _discoveredContextWindows[modelName] = cached;
         }
-        else if (!_discoveredContextWindows.ContainsKey(modelName))
+        else if (!_discoveredContextWindows.ContainsKey(modelName) || (_providerType == LlmProviderType.Ollama && archTokens is > 0))
         {
             try
             {
@@ -1233,17 +1271,7 @@
         _isLoadingModels = true;
         try
         {
-            bool isGatewayConnected = false;
-            try
-            {
-                var status = await GatewayService.GetGatewayStatusAsync();
-                isGatewayConnected = status?.IsConnected == true;
-            }
-            catch (Exception ex)
-            {
-                Logger.LogDebug(ex, "Non-fatal probe failure checking gateway status.");
-            }
-
+            _availableModels.Clear();
             try
             {
                 var models = await ModelCatalogService.GetAvailableModelsAsync();
@@ -1254,7 +1282,10 @@
                     if (m.ContextWindowTokens is > 0)
                     {
                         _discoveredContextWindows[m.ModelId] = m.ContextWindowTokens.Value;
-                        ContextWindowCache.SetContextWindow(m.ModelId, m.ContextWindowTokens.Value);
+                        if (!ContextWindowCache.TryGetContextWindowDetails(m.ModelId, out _, out var archTokens, out _) || archTokens is not > 0)
+                        {
+                            ContextWindowCache.SetContextWindow(m.ModelId, m.ContextWindowTokens.Value);
+                        }
                     }
 
                     if (m.ThinkingCapability != null)
@@ -1271,7 +1302,7 @@
                 Logger.LogDebug(ex, "Non-fatal probe failure refreshing model catalog.");
             }
 
-            _isOllamaOnline = isGatewayConnected;
+            _isOllamaOnline = _availableModels.Count > 0;
         }
         finally
         {
@@ -1312,7 +1343,9 @@
             var probeTasks = new List<Task>();
             foreach (var modelName in distinctModels)
             {
-                var hasCachedContext = ContextWindowCache.TryGetContextWindow(modelName, out var cached) && cached > 0;
+                var hasCachedContext = ContextWindowCache.TryGetContextWindowDetails(modelName, out var cached, out var archTokens, out _)
+                    && cached > 0
+                    && (_providerType != LlmProviderType.Ollama || archTokens is not > 0);
                 if (hasCachedContext)
                 {
                     _discoveredContextWindows[modelName] = cached;
@@ -1427,12 +1460,12 @@
                 var existing = await db.AgentProfiles.FindAsync(p.Id);
                 if (existing != null)
                 {
-                    AgentProfileAcpPresentationHelper.SynchronizeProfileForSave(existing, p, _providerType, _discoveredContextWindows, _acpStatus);
+                    AgentProfileAcpPresentationHelper.SynchronizeProfileForSave(existing, p, _providerType, _acpStatus);
                     db.Entry(existing).State = EntityState.Modified;
                 }
                 else
                 {
-                    AgentProfileAcpPresentationHelper.SynchronizeProfileForSave(p, p, _providerType, _discoveredContextWindows, _acpStatus);
+                    AgentProfileAcpPresentationHelper.SynchronizeProfileForSave(p, p, _providerType, _acpStatus);
                     db.AgentProfiles.Add(p);
                 }
             }

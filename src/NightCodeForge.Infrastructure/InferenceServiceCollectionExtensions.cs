@@ -66,6 +66,8 @@ public static class InferenceServiceCollectionExtensions
                 throw new ArgumentOutOfRangeException(nameof(providerType), providerType, "Unsupported LLM provider type.");
         }
 
+        services.TryAddTransient<ILlmPreloadContextIntentResolver, LlmPreloadContextIntentResolver>();
+
         return services;
     }
 
@@ -111,6 +113,7 @@ public static class InferenceServiceCollectionExtensions
             MaxRetries = baseOptions.MaxRetries,
             BaseDelay = baseOptions.BaseDelay,
             MaxDelay = baseOptions.MaxDelay,
+            MaxRetryAfterDelay = baseOptions.MaxRetryAfterDelay,
             MaxRetryDuration = baseOptions.MaxRetryDuration,
             MaxTimeoutRetries = baseOptions.MaxTimeoutRetries,
             PerAttemptTimeout = null,

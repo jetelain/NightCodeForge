@@ -114,11 +114,17 @@ public static class ServiceCollectionExtensions
         switch (providerType)
         {
             case LlmProviderType.Ollama:
+                services.TryAddSingleton<IDefaultModelSelector, OllamaDefaultModelSelector>();
                 services.TryAddSingleton<ILlmCapabilityResolver, Inference.OllamaCapabilityResolver>();
+                services.TryAddSingleton<Inference.IOllamaModelCatalogWarmupCoordinator, Inference.OllamaModelCatalogWarmupCoordinator>();
+                services.TryAddSingleton<Inference.OllamaChatClientDependencies>();
                 services.TryAddSingleton<Inference.ILlmChatClientFactory, Inference.StandaloneOllamaChatClientFactory>();
                 break;
             case LlmProviderType.OllamaRouter:
+                services.TryAddSingleton<IDefaultModelSelector, OllamaDefaultModelSelector>();
                 services.TryAddSingleton<ILlmCapabilityResolver, Inference.OllamaCapabilityResolver>();
+                services.TryAddSingleton<Inference.IOllamaModelCatalogWarmupCoordinator, Inference.OllamaModelCatalogWarmupCoordinator>();
+                services.TryAddSingleton<Inference.OllamaChatClientDependencies>();
                 services.TryAddSingleton<Inference.ILlmChatClientFactory, Inference.OllamaRouterChatClientFactory>();
                 break;
             case LlmProviderType.OpenAiCompatible:

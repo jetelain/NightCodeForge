@@ -283,6 +283,7 @@ public class TelemetryChatClient : DelegatingChatClient
         long? streamingCachedInputTokens = null;
         decimal? streamingProviderReportedCostUsd = null;
         var thinkTagParser = new ThinkTagStreamParser();
+        bool hasStructuredReasoning = false;
         bool completionRecorded = false;
         bool completedNaturally = false;
 
@@ -425,6 +426,12 @@ public class TelemetryChatClient : DelegatingChatClient
 
                 if (update.Contents != null)
                 {
+                    if (!hasStructuredReasoning && HasNonEmptyReasoningContent(update.Contents))
+                    {
+                        hasStructuredReasoning = true;
+                        FlushThinkTagParser(thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                    }
+
                     foreach (var content in update.Contents)
                     {
                         if (content is TextReasoningContent reasoning && !string.IsNullOrEmpty(reasoning.Text))
@@ -439,13 +446,13 @@ public class TelemetryChatClient : DelegatingChatClient
                         }
                         else if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         {
-                            ProcessTextChunk(text.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                            ProcessTextOrLiteral(text.Text, hasStructuredReasoning, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                         }
                     }
                 }
                 else if (!string.IsNullOrEmpty(update.Text))
                 {
-                    ProcessTextChunk(update.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                    ProcessTextOrLiteral(update.Text, hasStructuredReasoning, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                 }
 
                 if (update.RawRepresentation is StreamingChatCompletionUpdate openAiUpdate
@@ -955,6 +962,7 @@ public class TelemetryChatClient : DelegatingChatClient
         int reasoningTokens = 0;
         int tokenCount = 0;
         var thinkTagParser = new ThinkTagStreamParser();
+        bool hasStructuredReasoning = response.Messages?.Any(m => HasNonEmptyReasoningContent(m.Contents)) == true;
 
         if (response.Messages != null && response.Messages.Count > 0)
         {
@@ -973,7 +981,7 @@ public class TelemetryChatClient : DelegatingChatClient
                         }
                         else if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         {
-                            ProcessTextChunk(text.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                            ProcessTextOrLiteral(text.Text, hasStructuredReasoning, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                         }
                         else if (content is FunctionCallContent fcc)
                         {
@@ -983,13 +991,13 @@ public class TelemetryChatClient : DelegatingChatClient
                 }
                 else if (!string.IsNullOrEmpty(message.Text))
                 {
-                    ProcessTextChunk(message.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+                    ProcessTextOrLiteral(message.Text, hasStructuredReasoning, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
                 }
             }
         }
         else if (!string.IsNullOrEmpty(response.Text))
         {
-            ProcessTextChunk(response.Text, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+            ProcessTextOrLiteral(response.Text, hasStructuredReasoning, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
         }
 
         FlushThinkTagParser(thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
@@ -1142,6 +1150,43 @@ public class TelemetryChatClient : DelegatingChatClient
             // Justification: Fallback to ToString() when diagnostic preview argument contains a non-JSON-serializable value.
             return value.ToString() ?? string.Empty;
         }
+    }
+
+    private static bool HasNonEmptyReasoningContent(IList<AIContent>? contents)
+    {
+        if (contents == null || contents.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var content in contents)
+        {
+            if (content is TextReasoningContent trc && !string.IsNullOrEmpty(trc.Text))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void ProcessTextOrLiteral(
+        string chunk,
+        bool hasStructuredReasoning,
+        ThinkTagStreamParser thinkTagParser,
+        ref int reasoningTokens,
+        ref int tokenCount,
+        StringBuilder reasoningBuffer,
+        StringBuilder textBuffer,
+        HeuristicTokenEstimator estimator)
+    {
+        if (hasStructuredReasoning)
+        {
+            RecordParsedSegment(chunk, isReasoning: false, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
+            return;
+        }
+
+        ProcessTextChunk(chunk, thinkTagParser, ref reasoningTokens, ref tokenCount, reasoningBuffer, textBuffer, estimator);
     }
 
     private static void ProcessTextChunk(

@@ -53,6 +53,22 @@ public static class ApiKeyEndpointNormalizer
     }
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="endpoint"/> is a valid HTTP/HTTPS endpoint
+    /// whose path does not yet terminate with a versioned OpenAI API segment (<c>/v1</c> or <c>/api/v1</c>).
+    /// </summary>
+    public static bool IsBareEndpoint(string? endpoint)
+    {
+        if (!TryNormalizeEndpoint(endpoint, out var canonical) ||
+            !Uri.TryCreate(canonical, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        return !path.EndsWith(V1Suffix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Derives legacy un-normalized parent endpoint keys (e.g. root URL without <c>/v1</c> or <c>/api/v1</c>)
     /// for OS keyring fallback lookup when keys were stored prior to canonical base URL normalization.
     /// </summary>

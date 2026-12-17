@@ -424,11 +424,12 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
             .ReturnsAsync(new GatewayStatusReport(false, LlmProviderType.OpenAiCompatible, "http://192.168.1.50:1234/v1", "", []));
         _catalogService
             .Setup(c => c.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new AvailableModelInfo("manual-local-model", "manual-local-model", 65536, ProviderType: LlmProviderType.OpenAiCompatible)]);
+            .ReturnsAsync([]);
 
         var cut = Render<AgentProfilesTab>(p => p.Add(x => x.Scope, AgentProfilesTab.ProfileScope.Global));
 
         Assert.Contains("Endpoint unreachable", cut.Markup);
+        _gatewayService.Verify(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -455,13 +456,9 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         var savedProfiles = db.AgentProfiles.Where(p => p.WorkspaceId == null).ToList();
         Assert.All(savedProfiles, p => Assert.Null(p.ContextWindowTokens));
 
-        // Direct helper guard check: zero or negative discovered tokens never overwrite ContextWindowTokens
-        var profile = new AgentProfile { Id = "implementation", HarnessId = StandardHarnessIds.Crucible, ModelName = "qwen3:32b" };
-        AgentProfileSettingsPresentationHelper.ApplyDiscoveredContextWindowIfUnchanged(
-            profile,
-            TaskDifficulty.Standard,
-            "qwen3:32b",
-            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["qwen3:32b"] = 0 });
-        Assert.Null(profile.ContextWindowTokens);
+        // Direct helper guard check: zero or negative override tokens normalize to null (Auto)
+        Assert.Null(AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(0));
+        Assert.Null(AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(-1024));
+        Assert.Equal(65_536, AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(65_536));
     }
 }

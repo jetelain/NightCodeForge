@@ -154,7 +154,7 @@ public class AllowedModelsTableTests : BunitContext
 
         cut.Find("#btn-add-allowed-model").Click();
         cut.Find("#input-model-id").Change("deepseek-reasoner");
-        cut.Find("#chk-supports-reasoning").Change(true);
+        cut.Find("#select-supports-reasoning").Change("true");
 
         var effortSelect = cut.Find("#select-thinking-effort");
         Assert.NotNull(effortSelect);

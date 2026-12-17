@@ -1467,12 +1467,13 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             return;
         }
 
+        await using var optScope = _scopeFactory.CreateAsyncScope();
+        var llmOptions = optScope.ServiceProvider.GetService<IOptionsMonitor<LlmProviderOptions>>()?.CurrentValue
+            ?? optScope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value;
+
         string? modelName = effectiveProfile.ModelName;
         if (string.IsNullOrWhiteSpace(modelName))
         {
-            await using var optScope = _scopeFactory.CreateAsyncScope();
-            var llmOptions = optScope.ServiceProvider.GetService<IOptionsMonitor<LlmProviderOptions>>()?.CurrentValue
-                ?? optScope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value;
             modelName = llmOptions?.DefaultModelId;
         }
 
@@ -1481,15 +1482,18 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             return;
         }
 
+        var isStandaloneOllama = llmOptions?.ProviderType == LlmProviderType.Ollama;
         int contextIntentTokens = effectiveProfile.ContextWindowTokens is > 0
             ? effectiveProfile.ContextWindowTokens.Value
-            : IdeationDefaultContextIntentTokens;
+            : (isStandaloneOllama
+                ? (llmOptions!.ContextWindowTokens > 0 ? llmOptions.ContextWindowTokens : LlmProviderOptions.DefaultContextWindowTokens)
+                : IdeationDefaultContextIntentTokens);
         var effectiveRoutingTarget = MachineRoutingOverrideResolver.Apply(effectiveProfile.RoutingTarget, _routingOverrideProvider.CurrentOverride);
         string? target = effectiveRoutingTarget != OllamaRoutingTarget.Auto
             ? effectiveRoutingTarget.ToString()
             : null;
 
-        var preloadSignature = $"{modelName.Trim()}|{target ?? "Auto"}|{contextIntentTokens}";
+        var preloadSignature = $"{modelName.Trim()}|{target ?? "Auto"}|{(isStandaloneOllama ? "Ollama" : "Other")}|{contextIntentTokens}";
         lock (session.StateGate)
         {
             if (string.Equals(session.LastPreloadedSignature, preloadSignature, StringComparison.Ordinal))
@@ -1501,6 +1505,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
         var capturedModel = modelName.Trim();
         var capturedSignature = preloadSignature;
+        var capturedExplicitTokens = effectiveProfile.ContextWindowTokens;
         var preloadOptions = new ModelPreloadOptions(
             KeepAliveSeconds: null,
             ContextIntentTokens: contextIntentTokens,
@@ -1515,7 +1520,34 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 {
                     await using var scope = _scopeFactory.CreateAsyncScope();
                     var preloadService = scope.ServiceProvider.GetRequiredService<ILlmModelPreloadService>();
-                    await preloadService.PreloadModelAsync(capturedModel, preloadOptions, ct).ConfigureAwait(false);
+                    var effectiveOptions = preloadOptions;
+                    if (isStandaloneOllama && capturedExplicitTokens is not > 0)
+                    {
+                        var intentResolver = scope.ServiceProvider.GetService<ILlmPreloadContextIntentResolver>();
+                        int? resolvedIntent = intentResolver != null
+                            ? await intentResolver.ResolveContextIntentTokensAsync(
+                                capturedModel,
+                                capturedExplicitTokens,
+                                IdeationDefaultContextIntentTokens,
+                                ct).ConfigureAwait(false)
+                            : await PreloadContextIntentHelper.ResolveContextIntentTokensAsync(
+                                scope.ServiceProvider.GetService<ILlmGatewayService>(),
+                                scope.ServiceProvider.GetService<IOptionsMonitor<LlmProviderOptions>>()?.CurrentValue
+                                    ?? scope.ServiceProvider.GetService<IOptions<LlmProviderOptions>>()?.Value
+                                    ?? llmOptions,
+                                capturedModel,
+                                capturedExplicitTokens,
+                                IdeationDefaultContextIntentTokens,
+                                _logger,
+                                ct).ConfigureAwait(false);
+
+                        if (resolvedIntent is > 0 && resolvedIntent.Value != preloadOptions.ContextIntentTokens)
+                        {
+                            effectiveOptions = preloadOptions with { ContextIntentTokens = resolvedIntent.Value };
+                        }
+                    }
+
+                    await preloadService.PreloadModelAsync(capturedModel, effectiveOptions, ct).ConfigureAwait(false);
                 }
                 catch (OperationsPausedException ex)
                 {

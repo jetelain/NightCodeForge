@@ -1,6 +1,11 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
@@ -17,8 +22,11 @@ namespace NightCodeForge.Infrastructure.Inference;
 /// </summary>
 public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
 {
-    internal static readonly TimeSpan GatewayProbeTimeout = TimeSpan.FromSeconds(3);
+    internal static readonly TimeSpan GatewayProbeTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan ReadinessCacheTtl = TimeSpan.FromSeconds(30);
     private const string DefaultAuthorityLabel = "openai-compatible";
+    private const string ReadinessCacheKeyPrefix = "openai-gw-readiness:";
+    private const string ReadinessResetTokenKey = "openai-gw-readiness-reset";
 
     private readonly HttpClient _httpClient;
     private readonly IOptionsMonitor<LlmProviderOptions> _options;
@@ -27,6 +35,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
     private readonly IOpenAiSessionUsageStore _sessionUsageStore;
     private readonly IApiKeySecretStore _secretStore;
     private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
+    private readonly IMemoryCache _memoryCache;
     private readonly ILogger<OpenAiCompatibleGatewayService> _logger;
 
     public OpenAiCompatibleGatewayService(
@@ -37,6 +46,7 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         IOpenAiSessionUsageStore sessionUsageStore,
         IApiKeySecretStore secretStore,
         IOptionsMonitor<SecurityOptions> securityOptions,
+        IMemoryCache memoryCache,
         ILogger<OpenAiCompatibleGatewayService> logger)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
@@ -46,7 +56,27 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         _sessionUsageStore = sessionUsageStore ?? throw new ArgumentNullException(nameof(sessionUsageStore));
         _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
         _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
+        _memoryCache = memoryCache ?? throw new ArgumentNullException(nameof(memoryCache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public static void InvalidateReadinessCache(IMemoryCache memoryCache)
+    {
+        ArgumentNullException.ThrowIfNull(memoryCache);
+        if (memoryCache.TryGetValue(ReadinessResetTokenKey, out CancellationTokenSource? cts) && cts != null)
+        {
+            memoryCache.Remove(ReadinessResetTokenKey);
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed by concurrent invalidation.
+            }
+            // Do not dispose cts synchronously: concurrent TryProbeConfiguredEndpointAsync callers
+            // may still pass cts.Token to CancellationChangeToken / MemoryCacheEntryOptions.
+        }
     }
 
     public LlmProviderType ProviderType => LlmProviderType.OpenAiCompatible;
@@ -123,27 +153,10 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         }
         else
         {
-            var discovered = _allowlistCache.GetDiscoveredModels();
-            var selected = discovered.Count > 0 ? _defaultModelSelector.SelectDefaultModel(discovered) : null;
-            if (selected != null && !string.IsNullOrWhiteSpace(selected.ModelId))
-            {
-                effectiveModel = selected.ModelId;
-            }
-            else if (currentOptions.OpenAiCompatible?.AllowedModels is { Count: > 0 } allowed)
-            {
-                var candidates = allowed
-                    .Where(m => !string.IsNullOrWhiteSpace(m?.ModelId))
-                    .Select(m => new AvailableModelInfo(
-                        ModelId: m.ModelId.Trim(),
-                        DisplayName: m.DisplayName ?? m.ModelId.Trim(),
-                        ContextWindowTokens: m.ContextWindowTokens,
-                        PromptCostPerMillion: m.PromptCostPerMillion,
-                        CompletionCostPerMillion: m.CompletionCostPerMillion,
-                        CachedInputCostPerMillion: m.CachedInputCostPerMillion))
-                    .ToList();
-                selected = _defaultModelSelector.SelectDefaultModel(candidates);
-                effectiveModel = selected?.ModelId;
-            }
+            effectiveModel = OpenAiModelAllowlistValidator.SelectAutoDefaultModelId(
+                currentOptions,
+                _allowlistCache,
+                _defaultModelSelector);
         }
 
         if (!string.IsNullOrWhiteSpace(effectiveModel))
@@ -231,31 +244,35 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
         }
 
         var authority = uri.Authority;
-        var allowsUnauthenticated = PrivateNetworkEndpointClassifier.IsLoopbackOrPrivateNetworkUri(uri);
-        if (!allowsUnauthenticated)
+        string? resolvedApiKey = null;
+        try
         {
-            bool hasApiKey;
-            try
-            {
-                hasApiKey = !string.IsNullOrWhiteSpace(_secretStore.ResolveEffectiveOpenAiApiKey(normalizedEndpoint));
-            }
-            catch (SecretStoreException ex)
-            {
-                _logger.LogWarning(ex, "Failed to resolve OpenAI-compatible API key for {Endpoint} during gateway status check.", normalizedEndpoint);
-                hasApiKey = false;
-            }
+            resolvedApiKey = _secretStore.ResolveEffectiveOpenAiApiKey(normalizedEndpoint);
+        }
+        catch (SecretStoreException ex)
+        {
+            _logger.LogWarning(ex, "Failed to resolve OpenAI-compatible API key for {Endpoint} during gateway status check.", normalizedEndpoint);
+        }
 
-            if (!hasApiKey)
-            {
-                // Public cloud endpoints (e.g. OpenRouter) must not report Ready/Connected without an API key.
-                return new OpenAiGatewayProbeOutcome(normalizedEndpoint, authority, null);
-            }
+        var allowsUnauthenticated = PrivateNetworkEndpointClassifier.IsLoopbackOrPrivateNetworkUri(uri);
+        if (!allowsUnauthenticated && string.IsNullOrWhiteSpace(resolvedApiKey))
+        {
+            // Public cloud endpoints (e.g. OpenRouter) must not report Ready/Connected without an API key.
+            return new OpenAiGatewayProbeOutcome(normalizedEndpoint, authority, null);
         }
 
         var openAi = currentOptions.OpenAiCompatible;
+        var airGappedMode = _securityOptions.CurrentValue.AirGappedMode;
+        var cacheKey = BuildReadinessCacheKey(normalizedEndpoint, openAi, airGappedMode, resolvedApiKey);
+        if (_memoryCache.TryGetValue(cacheKey, out OpenAiGatewayProbeOutcome? cachedOutcome) && cachedOutcome?.ProbeResult != null)
+        {
+            ApplyProbeOutcomeToAllowlistCache(normalizedEndpoint, cachedOutcome.ProbeResult);
+            return cachedOutcome;
+        }
+
         var probeRequest = new OpenAiEndpointProbeRequest(
             Endpoint: normalizedEndpoint,
-            ApiKeyOverride: null,
+            ApiKeyOverride: resolvedApiKey,
             OrganizationId: openAi?.OrganizationId,
             AllowedModels: openAi?.AllowedModels,
             DefaultDiscoveredContextTokens: openAi?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens);
@@ -269,28 +286,100 @@ public sealed class OpenAiCompatibleGatewayService : ILlmGatewayService
                 probeRequest,
                 fallbackBaseAddress: null,
                 probeTimeout: GatewayProbeTimeout,
-                airGappedMode: _securityOptions.CurrentValue.AirGappedMode,
+                airGappedMode: airGappedMode,
                 cancellationToken).ConfigureAwait(false);
 
+            ApplyProbeOutcomeToAllowlistCache(normalizedEndpoint, probeResult);
+
+            var outcome = new OpenAiGatewayProbeOutcome(normalizedEndpoint, authority, probeResult);
             if (probeResult.IsSuccess)
             {
-                if (probeResult.VerifiedModels is { Count: > 0 })
+                var resetToken = GetOrCreateResetToken();
+                if (!resetToken.IsCancellationRequested)
                 {
-                    _allowlistCache.SetDiscoveredModels(probeResult.VerifiedModels);
-                }
-                else if (probeResult.IsDiscoveryImplemented)
-                {
-                    _allowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
+                    var entryOptions = new MemoryCacheEntryOptions
+                    {
+                        AbsoluteExpirationRelativeToNow = ReadinessCacheTtl
+                    };
+                    entryOptions.AddExpirationToken(new CancellationChangeToken(resetToken.Token));
+                    _memoryCache.Set(cacheKey, outcome, entryOptions);
                 }
             }
 
-            return new OpenAiGatewayProbeOutcome(normalizedEndpoint, authority, probeResult);
+            return outcome;
         }
         catch (AirGappedOperationException ex)
         {
             _logger.LogWarning(ex, "Gateway probe blocked by Security:AirGappedMode for {Endpoint}.", normalizedEndpoint);
             return new OpenAiGatewayProbeOutcome(normalizedEndpoint, authority, null);
         }
+    }
+
+    private void ApplyProbeOutcomeToAllowlistCache(string configuredEndpoint, EndpointVerificationResult probeResult)
+    {
+        if (!probeResult.IsSuccess)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(probeResult.ResolvedBaseUrl))
+        {
+            _allowlistCache.SetResolvedBaseUrl(configuredEndpoint, probeResult.ResolvedBaseUrl);
+        }
+
+        if (probeResult.VerifiedModels is { Count: > 0 })
+        {
+            _allowlistCache.SetDiscoveredModels(probeResult.VerifiedModels);
+        }
+        else if (probeResult.IsDiscoveryImplemented)
+        {
+            _allowlistCache.SetDiscoveredModels(Array.Empty<AvailableModelInfo>());
+        }
+    }
+
+    private CancellationTokenSource GetOrCreateResetToken() =>
+        _memoryCache.GetOrCreate(ReadinessResetTokenKey, entry =>
+        {
+            entry.Priority = CacheItemPriority.NeverRemove;
+            return new CancellationTokenSource();
+        })!;
+
+    private static string BuildReadinessCacheKey(
+        string normalizedEndpoint,
+        OpenAiCompatibleOptions? openAi,
+        bool airGappedMode,
+        string? resolvedApiKey)
+    {
+        var sb = new StringBuilder();
+        sb.Append(normalizedEndpoint).Append('|')
+          .Append(openAi?.OrganizationId?.Trim() ?? string.Empty).Append('|')
+          .Append(openAi?.DefaultDiscoveredContextTokens ?? LlmProviderOptions.DefaultContextWindowTokens).Append('|')
+          .Append(airGappedMode ? '1' : '0').Append('|');
+
+        var allowed = OpenAiModelAllowlistValidator.SnapshotAllowedModels(openAi?.AllowedModels);
+        foreach (var m in allowed)
+        {
+            sb.Append(m.ModelId).Append(',')
+              .Append(m.ContextWindowTokens).Append(',')
+              .Append(m.SupportsReasoning?.ToString() ?? "auto").Append(',')
+              .Append(m.SupportsVision?.ToString() ?? "auto").Append(',')
+              .Append(m.PromptCostPerMillion?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append(';');
+        }
+
+        sb.Append('|').Append(ComputeSecretFingerprint(resolvedApiKey));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return $"{ReadinessCacheKeyPrefix}{Convert.ToHexString(hash)}";
+    }
+
+    private static string ComputeSecretFingerprint(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return "none";
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(secret.Trim()));
+        return Convert.ToHexString(hash);
     }
 }
 

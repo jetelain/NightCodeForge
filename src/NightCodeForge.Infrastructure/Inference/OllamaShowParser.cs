@@ -25,25 +25,39 @@ internal static partial class OllamaShowParser
     [GeneratedRegex(@"(?:^|\n)\s*num_ctx\s+(\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex NumCtxRegex();
 
+    internal readonly record struct OllamaShowContextWindow(int? ExplicitNumCtx, int? ArchitecturalContextLength)
+    {
+        public int? EffectiveContextWindow => ExplicitNumCtx ?? ArchitecturalContextLength;
+    }
+
     /// <summary>
     /// Modelfile <c>num_ctx</c> when set, otherwise the architecture <c>*.context_length</c>.
     /// </summary>
-    public static int? ParseContextWindow(JsonElement root)
+    public static int? ParseContextWindow(JsonElement root) =>
+        ParseContextWindowDetails(root).EffectiveContextWindow;
+
+    /// <summary>
+    /// Parses both explicit Modelfile <c>num_ctx</c> and architectural <c>model_info["*.context_length"]</c>
+    /// separately so standalone Ollama can cap architectural limits without overriding explicit Modelfile settings.
+    /// </summary>
+    public static OllamaShowContextWindow ParseContextWindowDetails(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            return null;
+            return default;
         }
 
+        int? explicitNumCtx = null;
         if (root.TryGetProperty(ParametersProperty, out var parameters) && parameters.ValueKind == JsonValueKind.String)
         {
             var match = NumCtxRegex().Match(parameters.GetString() ?? string.Empty);
             if (match.Success && int.TryParse(match.Groups[1].Value, out var numCtx) && numCtx > 0)
             {
-                return numCtx;
+                explicitNumCtx = numCtx;
             }
         }
 
+        int? architecturalContextLength = null;
         if (root.TryGetProperty(ModelInfoProperty, out var modelInfo) && modelInfo.ValueKind == JsonValueKind.Object)
         {
             foreach (var property in modelInfo.EnumerateObject())
@@ -52,12 +66,13 @@ internal static partial class OllamaShowParser
                     && property.Value.TryGetInt32(out var contextLength)
                     && contextLength > 0)
                 {
-                    return contextLength;
+                    architecturalContextLength = contextLength;
+                    break;
                 }
             }
         }
 
-        return null;
+        return new OllamaShowContextWindow(explicitNumCtx, architecturalContextLength);
     }
 
     /// <summary>
@@ -77,14 +92,21 @@ internal static partial class OllamaShowParser
             {
                 var stringLevels = new List<string>();
                 var hasBooleanTrue = false;
+                var hasBooleanFalse = false;
 
                 foreach (var val in values.EnumerateArray())
                 {
                     if (val.ValueKind == JsonValueKind.String)
                     {
                         var s = val.GetString()?.Trim().ToLowerInvariant();
-                        if (string.IsNullOrEmpty(s) || s == "false")
+                        if (string.IsNullOrEmpty(s))
                         {
+                            continue;
+                        }
+
+                        if (s == "false")
+                        {
+                            hasBooleanFalse = true;
                             continue;
                         }
 
@@ -102,6 +124,10 @@ internal static partial class OllamaShowParser
                     else if (val.ValueKind == JsonValueKind.True)
                     {
                         hasBooleanTrue = true;
+                    }
+                    else if (val.ValueKind == JsonValueKind.False)
+                    {
+                        hasBooleanFalse = true;
                     }
                 }
 
@@ -121,7 +147,8 @@ internal static partial class OllamaShowParser
                         SupportsThinking: true,
                         StringLevels: stringLevels,
                         SupportsBooleanOnly: false,
-                        DefaultLevel: defaultLevel);
+                        DefaultLevel: defaultLevel,
+                        AllowsBooleanFalse: hasBooleanFalse);
                 }
 
                 if (hasBooleanTrue)
@@ -130,7 +157,8 @@ internal static partial class OllamaShowParser
                         SupportsThinking: true,
                         StringLevels: Array.Empty<string>(),
                         SupportsBooleanOnly: true,
-                        DefaultLevel: null);
+                        DefaultLevel: null,
+                        AllowsBooleanFalse: hasBooleanFalse);
                 }
 
                 return ModelThinkingCapability.None;

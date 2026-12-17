@@ -35,18 +35,24 @@ public class LlmChatClientFactoryRoutingTests
 
     private interface ILoggerFactoryShim { }
 
+    private static OllamaChatClientDependencies CreateOllamaDependencies() => new(
+        new OllamaDefaultModelSelector(),
+        new Mock<IOllamaModelCatalogWarmupCoordinator>().Object);
+
     private static OllamaRouterChatClientFactory RouterFactory() => new(
         new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
         new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance,
-        new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()));
+        new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions()),
+        CreateOllamaDependencies());
 
     private static StandaloneOllamaChatClientFactory StandaloneFactory() => new(
         new StaticOptionsMonitor<LlmProviderOptions>(Options), NullLoggerFactory.Instance,
         new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
         TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
-        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance);
+        new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance,
+        CreateOllamaDependencies());
 
     private static HttpRequestMessage Capture(Action<HttpClient> configure, OllamaRoutingTarget target, string? sessionId, bool router)
     {
@@ -151,7 +157,8 @@ public class LlmChatClientFactoryRoutingTests
             new Mock<IOperationsTelemetryService>().Object, new Mock<IOperationsControlService>().Object,
             TimeProvider.System, Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
             new InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()), NoOpMachineRoutingOverrideProvider.Instance,
-            securityMonitor);
+            securityMonitor,
+            CreateOllamaDependencies());
 
         // Warm cloud client while air-gap is off
         var cloudBefore = factory.CreateClient("m:1", OllamaRoutingTarget.Cloud);

@@ -221,7 +221,7 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
             GuidedGrammarHelper.ApplyGrammarConstraints(chatOptions, grammarFlags);
         }
 
-        if (_capabilityResolver.ShouldSuppressTemperature(effectiveModel))
+        if (_capabilityResolver.ShouldSuppressTemperature(effectiveModel, profile.ThinkingEffort))
         {
             chatOptions.Temperature = null;
         }

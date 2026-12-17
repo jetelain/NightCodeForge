@@ -152,40 +152,10 @@ public static class OllamaRouterGatewayUiHelper
                 return true;
             }
 
-            return !AreAllowedModelsEqual(startup.AllowedModels, current.AllowedModels);
+            return !OpenAiModelAllowlistValidator.AreAllowedModelsEqual(startup.AllowedModels, current.AllowedModels);
         }
 
         return !string.Equals(startup.OllamaEndpoint, current.OllamaEndpoint, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool AreAllowedModelsEqual(
-        IReadOnlyList<OpenAiAllowedModel> left,
-        IReadOnlyList<OpenAiAllowedModel> right)
-    {
-        if (left.Count != right.Count)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < left.Count; i++)
-        {
-            var a = left[i];
-            var b = right[i];
-            if (!string.Equals(a.ModelId, b.ModelId, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(a.DisplayName, b.DisplayName, StringComparison.Ordinal) ||
-                a.ContextWindowTokens != b.ContextWindowTokens ||
-                a.SupportsReasoning != b.SupportsReasoning ||
-                a.DefaultThinkingEffort != b.DefaultThinkingEffort ||
-                a.PromptCostPerMillion != b.PromptCostPerMillion ||
-                a.CompletionCostPerMillion != b.CompletionCostPerMillion ||
-                a.CachedInputCostPerMillion != b.CachedInputCostPerMillion ||
-                a.SupportsVision != b.SupportsVision)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     internal static string NormalizeOpenAiEndpointOrRaw(string? endpoint)
@@ -300,7 +270,7 @@ public sealed record GatewayRuntimeConfigSnapshot(
             CoderModelId: TrimOrNull(options.CoderModelId),
             ArchitectModelId: TrimOrNull(options.ArchitectModelId),
             ContextWindowTokens: options.ContextWindowTokens,
-            AllowedModels: SnapshotAllowedModels(options.OpenAiCompatible?.AllowedModels));
+            AllowedModels: OpenAiModelAllowlistValidator.SnapshotAllowedModels(options.OpenAiCompatible?.AllowedModels));
     }
 
     public static GatewayRuntimeConfigSnapshot FromDraft(
@@ -329,7 +299,7 @@ public sealed record GatewayRuntimeConfigSnapshot(
             CoderModelId: differentiateRoles ? TrimOrNull(coderModelId) : null,
             ArchitectModelId: differentiateRoles ? TrimOrNull(architectModelId) : null,
             ContextWindowTokens: contextWindowTokens,
-            AllowedModels: SnapshotAllowedModels(allowedModels));
+            AllowedModels: OpenAiModelAllowlistValidator.SnapshotAllowedModels(allowedModels));
     }
 
     public GatewayRuntimeConfigSnapshot WithSyncedRouterRecommendations(
@@ -371,46 +341,4 @@ public sealed record GatewayRuntimeConfigSnapshot(
 
     private static string? TrimOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    private static IReadOnlyList<OpenAiAllowedModel> SnapshotAllowedModels(IEnumerable<OpenAiAllowedModel?>? models)
-    {
-        if (models is null)
-        {
-            return [];
-        }
-
-        var result = new List<OpenAiAllowedModel>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var model in models)
-        {
-            if (model is null || string.IsNullOrWhiteSpace(model.ModelId))
-            {
-                continue;
-            }
-
-            var trimmedId = model.ModelId.Trim();
-            if (!seen.Add(trimmedId))
-            {
-                continue;
-            }
-
-            result.Add(new OpenAiAllowedModel
-            {
-                ModelId = trimmedId,
-                DisplayName = string.IsNullOrWhiteSpace(model.DisplayName) ? null : model.DisplayName.Trim(),
-                ContextWindowTokens = model.ContextWindowTokens > 0
-                    ? model.ContextWindowTokens
-                    : LlmProviderOptions.DefaultContextWindowTokens,
-                SupportsReasoning = model.SupportsReasoning,
-                DefaultThinkingEffort = model.DefaultThinkingEffort,
-                PromptCostPerMillion = model.PromptCostPerMillion,
-                CompletionCostPerMillion = model.CompletionCostPerMillion,
-                CachedInputCostPerMillion = model.CachedInputCostPerMillion,
-                SupportsVision = model.SupportsVision
-            });
-        }
-
-        return result;
-    }
 }

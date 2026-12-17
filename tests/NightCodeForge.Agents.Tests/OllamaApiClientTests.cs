@@ -98,7 +98,8 @@ public class OllamaApiClientTests
             retryOptions,
             new Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance,
-            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()));
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()),
+            new OllamaChatClientDependencies(new NightCodeForge.Core.Inference.OllamaDefaultModelSelector(), new Moq.Mock<IOllamaModelCatalogWarmupCoordinator>().Object));
 
         var profileCoder = new Core.Domain.AgentProfile { Name = "Coder", ModelName = "qwen2.5-coder:32b" };
         var client1 = factory.CreateClient(profileCoder);
@@ -137,7 +138,8 @@ public class OllamaApiClientTests
             retryOptions,
             new Core.Streaming.InMemoryAgentActivityStreamer(SecretRedactor.CreatePatternOnly()),
             NoOpMachineRoutingOverrideProvider.Instance,
-            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()));
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()),
+            new OllamaChatClientDependencies(new NightCodeForge.Core.Inference.OllamaDefaultModelSelector(), new Moq.Mock<IOllamaModelCatalogWarmupCoordinator>().Object));
 
         var clientCloud1 = factory.CreateClient("model-x", OllamaRoutingTarget.Cloud);
         var clientCloud2 = factory.CreateClient("model-x", OllamaRoutingTarget.Cloud);

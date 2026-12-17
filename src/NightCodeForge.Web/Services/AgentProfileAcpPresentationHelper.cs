@@ -275,20 +275,17 @@ public static class AgentProfileAcpPresentationHelper
     public static void SynchronizeProfileForSave(
         AgentProfile existing,
         AgentProfile source,
-        LlmProviderType providerType,
-        IReadOnlyDictionary<string, int> discoveredContextWindows)
-        => SynchronizeProfileForSave(existing, source, providerType, discoveredContextWindows, acpStatus: null);
+        LlmProviderType providerType)
+        => SynchronizeProfileForSave(existing, source, providerType, acpStatus: null);
 
     public static void SynchronizeProfileForSave(
         AgentProfile existing,
         AgentProfile source,
         LlmProviderType providerType,
-        IReadOnlyDictionary<string, int> discoveredContextWindows,
         AcpCatalogProviderStatus? acpStatus)
     {
         ArgumentNullException.ThrowIfNull(existing);
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(discoveredContextWindows);
 
         var isSelectable = IsStageHarnessSelectable(source.Id);
         var effectiveHarnessId = isSelectable
@@ -309,18 +306,15 @@ public static class AgentProfileAcpPresentationHelper
         AgentProfileSettingsPresentationHelper.NormalizeDifficultyOverridesForSave(
             source,
             providerType,
-            discoveredContextWindows,
             acpStatus);
 
         if (isAcp)
         {
             NormalizeAcpProfileSettings(source, acpStatus);
         }
-        else if (!string.IsNullOrWhiteSpace(source.ModelName) &&
-                 discoveredContextWindows.TryGetValue(source.ModelName, out var ctxTokens) &&
-                 ctxTokens > 0)
+        else
         {
-            source.ContextWindowTokens = ctxTokens;
+            source.ContextWindowTokens = AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(source.ContextWindowTokens);
         }
 
         var harnessSummary = AgentProfileSettingsPresentationHelper.GetTierHarnessSummary(source);

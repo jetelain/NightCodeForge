@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Showcase;
 
@@ -148,7 +149,7 @@ public sealed class ShowcaseLlmModelCatalogService : ILlmModelCatalogService
                     allowed.ModelId,
                     allowed.DisplayName,
                     allowed.ContextWindowTokens > 0 ? allowed.ContextWindowTokens : defaultCtx,
-                    supportsReasoning: allowed.SupportsReasoning,
+                    supportsReasoning: allowed.SupportsReasoning ?? ReasoningModelClassifier.IsReasoningModelName(allowed.ModelId),
                     promptCostPerMillion: allowed.PromptCostPerMillion,
                     completionCostPerMillion: allowed.CompletionCostPerMillion,
                     supportsVision: allowed.SupportsVision ?? false,

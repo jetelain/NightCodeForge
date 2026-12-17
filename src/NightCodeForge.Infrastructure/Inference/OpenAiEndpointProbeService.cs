@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
 
@@ -314,7 +315,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                 ContextWindowTokens: m.ContextWindowTokens > 0 ? m.ContextWindowTokens : effectiveDefaultTokens,
                 SizeBytes: null,
                 ProviderType: LlmProviderType.OpenAiCompatible,
-                SupportsReasoning: m.SupportsReasoning,
+                SupportsReasoning: m.SupportsReasoning ?? ReasoningModelClassifier.IsReasoningModelName(m.ModelId),
                 PromptCostPerMillion: m.PromptCostPerMillion,
                 CompletionCostPerMillion: m.CompletionCostPerMillion,
                 IsMoE: false,
@@ -491,7 +492,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                     ContextWindowTokens: m.ContextWindowTokens > 0 ? m.ContextWindowTokens : (matched.ContextWindowTokens ?? defaultTokens),
                     SizeBytes: matched.SizeBytes,
                     ProviderType: LlmProviderType.OpenAiCompatible,
-                    SupportsReasoning: m.SupportsReasoning || matched.SupportsReasoning,
+                    SupportsReasoning: m.SupportsReasoning ?? matched.SupportsReasoning,
                     PromptCostPerMillion: m.PromptCostPerMillion ?? matched.PromptCostPerMillion,
                     CompletionCostPerMillion: m.CompletionCostPerMillion ?? matched.CompletionCostPerMillion,
                     IsMoE: matched.IsMoE,
@@ -509,7 +510,7 @@ public sealed class OpenAiEndpointProbeService : IOpenAiEndpointProbeService
                     ContextWindowTokens: m.ContextWindowTokens > 0 ? m.ContextWindowTokens : defaultTokens,
                     SizeBytes: null,
                     ProviderType: LlmProviderType.OpenAiCompatible,
-                    SupportsReasoning: m.SupportsReasoning,
+                    SupportsReasoning: m.SupportsReasoning ?? ReasoningModelClassifier.IsReasoningModelName(trimmedId),
                     PromptCostPerMillion: m.PromptCostPerMillion,
                     CompletionCostPerMillion: m.CompletionCostPerMillion,
                     IsMoE: false,

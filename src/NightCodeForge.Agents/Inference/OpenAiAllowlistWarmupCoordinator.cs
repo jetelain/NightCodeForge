@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -75,7 +76,15 @@ public sealed class OpenAiAllowlistWarmupCoordinator : IOpenAiAllowlistWarmupCoo
 
     private bool NeedsWarmup()
     {
-        var allowedModels = _options.CurrentValue.OpenAiCompatible?.AllowedModels;
+        var current = _options.CurrentValue;
+        var endpoint = current.EffectiveEndpoint;
+        if (ApiKeyEndpointNormalizer.IsBareEndpoint(endpoint) &&
+            string.IsNullOrWhiteSpace(_allowlistCache.GetResolvedBaseUrl(endpoint)))
+        {
+            return true;
+        }
+
+        var allowedModels = current.OpenAiCompatible?.AllowedModels;
         if (allowedModels != null && allowedModels.Any(m => m != null && !string.IsNullOrWhiteSpace(m.ModelId)))
         {
             return false;

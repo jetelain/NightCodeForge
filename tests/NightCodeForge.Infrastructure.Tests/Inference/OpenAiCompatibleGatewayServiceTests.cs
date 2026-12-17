@@ -25,6 +25,9 @@ public class OpenAiCompatibleGatewayServiceTests
     private static IOptionsMonitor<LlmProviderOptions> WrapProvider(LlmProviderOptions options) =>
         new StaticOptionsMonitor<LlmProviderOptions>(options);
 
+    private static Microsoft.Extensions.Caching.Memory.IMemoryCache CreateMemoryCache() =>
+        new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+
     private static IOptionsMonitor<SecurityOptions> CreateSecurityOptions(bool airGappedMode = false) =>
         new StaticOptionsMonitor<SecurityOptions>(new SecurityOptions { AirGappedMode = airGappedMode });
 
@@ -50,6 +53,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.Equal(LlmProviderType.OpenAiCompatible, gateway.ProviderType);
@@ -74,6 +78,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore("sk-or-v1"),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -107,6 +112,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -133,6 +139,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore("sk-test"),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -162,6 +169,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -192,6 +200,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -214,6 +223,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var resident = await gateway.GetResidentModelsAsync();
@@ -256,6 +266,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         // Priority 1: Manual AllowedModel override
@@ -302,6 +313,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var ctx = await gateway.ResolveContextWindowAsync(null!);
@@ -322,6 +334,7 @@ public class OpenAiCompatibleGatewayServiceTests
             sessionStore,
             CreateSecretStore(),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         Assert.Null(await gateway.GetSessionUsageAsync("ncf-task1-stage-1"));
@@ -390,6 +403,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(resolvedKey: null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var connectedStatus = await reachableGateway.GetGatewayStatusAsync();
@@ -404,6 +418,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(resolvedKey: null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var offlineStatus = await downGateway.GetGatewayStatusAsync();
@@ -430,6 +445,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(resolvedKey: null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -456,6 +472,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore("sk-cloud"),
             CreateSecurityOptions(airGappedMode: true),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();
@@ -489,6 +506,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         await gateway.GetGatewayStatusAsync();
@@ -522,6 +540,7 @@ public class OpenAiCompatibleGatewayServiceTests
             new OpenAiSessionUsageStore(TimeProvider.System),
             CreateSecretStore(null),
             CreateSecurityOptions(),
+            CreateMemoryCache(),
             NullLogger<OpenAiCompatibleGatewayService>.Instance);
 
         var status = await gateway.GetGatewayStatusAsync();

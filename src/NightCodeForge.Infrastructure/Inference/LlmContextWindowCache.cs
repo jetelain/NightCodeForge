@@ -11,9 +11,12 @@ public class LlmContextWindowCache : ILlmContextWindowCache
     public static readonly TimeSpan DefaultEntryTtl = TimeSpan.FromMinutes(15);
 
     private const string KeyPrefix = "llm-ctx-window:";
+    private const string ArchitecturalKeyPrefix = "llm-arch-ctx:";
     private const string ThinkingKeyPrefix = "llm-thinking-cap:";
     private const string VisionKeyPrefix = "llm-vision-cap:";
     private readonly IMemoryCache _memoryCache;
+
+    private sealed record ArchitecturalContextEntry(int ArchitecturalTokens, int AppliedCeilingTokens);
 
     public LlmContextWindowCache(IMemoryCache memoryCache)
     {
@@ -48,6 +51,42 @@ public class LlmContextWindowCache : ILlmContextWindowCache
 
         var key = BuildKey(modelName);
         _memoryCache.Set(key, tokens, CreateEntryOptions());
+        _memoryCache.Remove(BuildArchitecturalKey(modelName));
+    }
+
+    public void SetArchitecturalContextWindow(string modelName, int effectiveTokens, int architecturalTokens, int appliedCeilingTokens)
+    {
+        if (string.IsNullOrWhiteSpace(modelName) || effectiveTokens <= 0)
+        {
+            return;
+        }
+
+        _memoryCache.Set(BuildKey(modelName), effectiveTokens, CreateEntryOptions());
+        if (architecturalTokens > 0 && appliedCeilingTokens > 0)
+        {
+            _memoryCache.Set(
+                BuildArchitecturalKey(modelName),
+                new ArchitecturalContextEntry(architecturalTokens, appliedCeilingTokens),
+                CreateEntryOptions());
+        }
+    }
+
+    public bool TryGetContextWindowDetails(string modelName, out int tokens, out int? architecturalTokens, out int? appliedCeilingTokens)
+    {
+        architecturalTokens = null;
+        appliedCeilingTokens = null;
+        if (!TryGetContextWindow(modelName, out tokens))
+        {
+            return false;
+        }
+
+        if (_memoryCache.TryGetValue(BuildArchitecturalKey(modelName), out ArchitecturalContextEntry? entry) && entry != null)
+        {
+            architecturalTokens = entry.ArchitecturalTokens;
+            appliedCeilingTokens = entry.AppliedCeilingTokens;
+        }
+
+        return true;
     }
 
     public bool TryGetThinkingCapability(string modelName, out ModelThinkingCapability capability)
@@ -116,6 +155,8 @@ public class LlmContextWindowCache : ILlmContextWindowCache
     };
 
     private static string BuildKey(string modelName) => $"{KeyPrefix}{modelName.Trim().ToLowerInvariant()}";
+
+    private static string BuildArchitecturalKey(string modelName) => $"{ArchitecturalKeyPrefix}{modelName.Trim().ToLowerInvariant()}";
 
     private static string BuildThinkingKey(string modelName) => $"{ThinkingKeyPrefix}{modelName.Trim().ToLowerInvariant()}";
 

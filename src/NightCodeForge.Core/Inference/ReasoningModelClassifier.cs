@@ -9,6 +9,9 @@ public static class ReasoningModelClassifier
     private static readonly string[] SubstringMarkers = ["reasoning", "thinking", "qwq"];
     private static readonly string[] TokenMarkers = ["r1", "o1", "o3", "o4", "gpt-5", "reasoner"];
     private static readonly string[] TemperatureRestrictedTokenMarkers = ["o1", "o3", "o4", "gpt-5"];
+    private static readonly string[] NonReasoningO1Tokens = ["o1-mini", "o1-preview"];
+    private const string Gpt5ChatPrefix = "gpt-5-chat";
+    private const string AnthropicClaudeToken = "claude";
 
     /// <summary>
     /// Determines whether <paramref name="modelId"/> (or an architecture instruction type string)
@@ -16,7 +19,7 @@ public static class ReasoningModelClassifier
     /// </summary>
     public static bool IsReasoningModelName(string? modelId)
     {
-        if (string.IsNullOrWhiteSpace(modelId))
+        if (string.IsNullOrWhiteSpace(modelId) || IsGpt5ChatModelName(modelId) || IsLegacyNonReasoningO1ModelName(modelId))
         {
             return false;
         }
@@ -42,16 +45,39 @@ public static class ReasoningModelClassifier
 
     /// <summary>
     /// Determines whether <paramref name="modelId"/> belongs to an OpenAI-style reasoning family
-    /// (<c>o1</c>, <c>o3</c>, <c>o4</c>, <c>gpt-5</c>) that rejects explicit <c>temperature</c> sampling parameters.
+    /// (<c>o1</c>, <c>o3</c>, <c>o4</c>, <c>gpt-5</c>, excluding <c>gpt-5-chat*</c>) that rejects explicit <c>temperature</c> sampling parameters.
     /// </summary>
     public static bool IsTemperatureRestrictedModelName(string? modelId)
     {
-        if (string.IsNullOrWhiteSpace(modelId))
+        if (string.IsNullOrWhiteSpace(modelId) || IsGpt5ChatModelName(modelId))
         {
             return false;
         }
 
         foreach (var token in TemperatureRestrictedTokenMarkers)
+        {
+            if (IsTokenMatch(modelId, token))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns true for Anthropic Claude model identifiers (e.g., <c>anthropic/claude-sonnet-4</c>, <c>claude-3-7-sonnet</c>)
+    /// that disallow <c>temperature</c> when extended thinking / reasoning is active.
+    /// </summary>
+    public static bool IsAnthropicClaudeModelName(string? modelId) =>
+        !string.IsNullOrWhiteSpace(modelId) && IsTokenMatch(modelId, AnthropicClaudeToken);
+
+    private static bool IsGpt5ChatModelName(string modelId) =>
+        modelId.Contains(Gpt5ChatPrefix, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLegacyNonReasoningO1ModelName(string modelId)
+    {
+        foreach (var token in NonReasoningO1Tokens)
         {
             if (IsTokenMatch(modelId, token))
             {

@@ -13,6 +13,7 @@ namespace NightCodeForge.Infrastructure.Inference;
 public sealed class OllamaModelCatalogService : LlmModelCatalogServiceBase
 {
     private const int MaxParallelShowCalls = 4;
+    private readonly IOptionsMonitor<LlmEndpointOptions> _options;
     private readonly ILlmContextWindowCache _contextWindowCache;
 
     public OllamaModelCatalogService(
@@ -23,6 +24,7 @@ public sealed class OllamaModelCatalogService : LlmModelCatalogServiceBase
         ILogger<OllamaModelCatalogService> logger)
         : base(httpClient, options, defaultModelSelector, logger)
     {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
         _contextWindowCache = contextWindowCache ?? throw new ArgumentNullException(nameof(contextWindowCache));
     }
 
@@ -85,13 +87,22 @@ public sealed class OllamaModelCatalogService : LlmModelCatalogServiceBase
             if (response.IsSuccessStatusCode)
             {
                 using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(showCts.Token), cancellationToken: showCts.Token);
-                context = OllamaShowParser.ParseContextWindow(doc.RootElement);
+                var showCtx = OllamaShowParser.ParseContextWindowDetails(doc.RootElement);
                 thinking = OllamaShowParser.ParseThinkingCapability(doc.RootElement);
                 supportsVision = OllamaShowParser.SupportsVision(doc.RootElement);
 
-                if (context is { } tokens && tokens > 0)
+                if (showCtx.ExplicitNumCtx is { } explicitNumCtx && explicitNumCtx > 0)
                 {
-                    _contextWindowCache.SetContextWindow(name, tokens);
+                    context = explicitNumCtx;
+                    _contextWindowCache.SetContextWindow(name, explicitNumCtx);
+                }
+                else if (showCtx.ArchitecturalContextLength is { } archTokens && archTokens > 0)
+                {
+                    var ceiling = _options.CurrentValue.ContextWindowTokens > 0
+                        ? _options.CurrentValue.ContextWindowTokens
+                        : LlmEndpointOptions.DefaultContextWindowTokens;
+                    context = Math.Min(archTokens, ceiling);
+                    _contextWindowCache.SetArchitecturalContextWindow(name, context.Value, archTokens, ceiling);
                 }
                 _contextWindowCache.SetThinkingCapability(name, thinking);
                 _contextWindowCache.SetVisionCapability(name, supportsVision);

@@ -71,8 +71,9 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var wsRepo = sp.GetService<IWorkspaceRepository>();
             var globalOpt = sp.GetService<IGlobalOptimizationSettingsService>();
             var routingOverride = sp.GetService<IMachineRoutingOverrideProvider>() ?? NoOpMachineRoutingOverrideProvider.Instance;
+            var contextIntentResolver = sp.GetService<ILlmPreloadContextIntentResolver>();
             var options = new DeterministicBuildStageOptions(DeterministicBuildStage.DefaultBuildCommand, def.StageId, def.DisplayName);
-            return new DeterministicBuildStage(env, pathResolver, preload, runner, logger, options, wsRepo, globalOpt, routingOverride);
+            return new DeterministicBuildStage(env, pathResolver, preload, runner, logger, options, wsRepo, globalOpt, routingOverride, contextIntentResolver);
         });
         RegisterHandler(StageImplementationTypes.DeterministicTest, (sp, def) =>
         {

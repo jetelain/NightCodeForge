@@ -46,5 +46,11 @@ public interface ILlmCapabilityResolver
     /// Determines whether temperature must be omitted for the target model (e.g. OpenAI reasoning models).
     /// </summary>
     bool ShouldSuppressTemperature(string? modelId) => false;
+
+    /// <summary>
+    /// Determines whether temperature must be omitted for the target model given the profile's thinking effort
+    /// (e.g. Anthropic extended-thinking models forbid temperature when reasoning is active).
+    /// </summary>
+    bool ShouldSuppressTemperature(string? modelId, ThinkingEffort thinkingEffort) => ShouldSuppressTemperature(modelId);
 }
 

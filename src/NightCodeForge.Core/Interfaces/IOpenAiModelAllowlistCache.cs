@@ -26,4 +26,17 @@ public interface IOpenAiModelAllowlistCache
     /// Returns a snapshot of all discovered models currently in the cache.
     /// </summary>
     IReadOnlyList<AvailableModelInfo> GetDiscoveredModels();
+
+    /// <summary>
+    /// Returns the runtime-discovered canonical base URL (e.g. with <c>/v1</c> or <c>/api/v1</c>)
+    /// associated with <paramref name="configuredEndpoint"/>, or <see langword="null"/> if not cached.
+    /// </summary>
+    string? GetResolvedBaseUrl(string? configuredEndpoint) => null;
+
+    /// <summary>
+    /// Stores or clears the runtime-discovered canonical base URL associated with <paramref name="configuredEndpoint"/>.
+    /// </summary>
+    void SetResolvedBaseUrl(string? configuredEndpoint, string? resolvedBaseUrl)
+    {
+    }
 }

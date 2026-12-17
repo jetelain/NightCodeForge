@@ -217,48 +217,54 @@ public static class AgentProfileSettingsPresentationHelper
         return $"{basePath}#{trimmedAnchor}";
     }
 
-    public static void ApplyDiscoveredContextWindowIfUnchanged(
+    public static int? NormalizeContextWindowTokens(int? tokens) =>
+        tokens is > 0 ? tokens : null;
+
+    public static int? ParseOptionalContextWindowTokens(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : null;
+    }
+
+    public static string FormatContextOverridePlaceholder(LlmProviderType providerType) =>
+        providerType == LlmProviderType.OllamaRouter
+            ? "Auto (dynamic)"
+            : "Auto";
+
+    public static void ApplyTierContextWindowChange(
         AgentProfile profile,
         TaskDifficulty difficulty,
-        string expectedModelName,
-        IReadOnlyDictionary<string, int> discoveredContextWindows)
+        int? contextWindowTokens)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ArgumentNullException.ThrowIfNull(discoveredContextWindows);
 
-        if (string.IsNullOrWhiteSpace(expectedModelName))
-        {
-            return;
-        }
-
-        var normalizedExpected = expectedModelName.Trim();
-        if (!discoveredContextWindows.TryGetValue(normalizedExpected, out var ctxTokens) || ctxTokens <= 0)
-        {
-            return;
-        }
-
+        var normalized = NormalizeContextWindowTokens(contextWindowTokens);
         if (difficulty == TaskDifficulty.Standard)
         {
-            if (!AgentProfileAcpPresentationHelper.IsAcpProfile(profile) &&
-                string.Equals(profile.ModelName?.Trim(), normalizedExpected, StringComparison.OrdinalIgnoreCase))
-            {
-                profile.ContextWindowTokens = ctxTokens;
-            }
-
+            profile.ContextWindowTokens = AgentProfileAcpPresentationHelper.IsAcpProfile(profile)
+                ? null
+                : normalized;
             return;
         }
 
-        if (profile.DifficultyOverrides != null &&
-            profile.DifficultyOverrides.TryGetValue(difficulty, out var ov) &&
-            ov != null)
+        if (!AgentProfileAcpPresentationHelper.IsStageHarnessSelectable(profile.Id) ||
+            profile.DifficultyOverrides == null ||
+            !profile.DifficultyOverrides.TryGetValue(difficulty, out var ov) ||
+            ov == null)
         {
-            var effectiveHarness = string.IsNullOrWhiteSpace(ov.HarnessId) ? profile.HarnessId : ov.HarnessId;
-            if (!string.Equals(effectiveHarness, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(ov.ModelName?.Trim(), normalizedExpected, StringComparison.OrdinalIgnoreCase))
-            {
-                ov.ContextWindowTokens = ctxTokens;
-            }
+            return;
         }
+
+        var effectiveHarness = string.IsNullOrWhiteSpace(ov.HarnessId) ? profile.HarnessId : ov.HarnessId;
+        ov.ContextWindowTokens = string.Equals(effectiveHarness, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : normalized;
     }
 
     public static IReadOnlyList<ProfileTierViewState> BuildTierViewStates(
@@ -440,11 +446,9 @@ public static class AgentProfileSettingsPresentationHelper
         string? selectedHarnessId,
         string? fallbackCrucibleModel,
         LlmProviderType providerType,
-        IReadOnlyDictionary<string, int> discoveredContextWindows,
         AcpCatalogProviderStatus? acpStatus)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ArgumentNullException.ThrowIfNull(discoveredContextWindows);
 
         if (!AgentProfileAcpPresentationHelper.IsStageHarnessSelectable(profile.Id))
         {
@@ -463,11 +467,7 @@ public static class AgentProfileSettingsPresentationHelper
 
             if (!isStdAcp)
             {
-                profile.ContextWindowTokens = !string.IsNullOrWhiteSpace(profile.ModelName) &&
-                                              discoveredContextWindows.TryGetValue(profile.ModelName, out var stdTokens) &&
-                                              stdTokens > 0
-                    ? stdTokens
-                    : null;
+                profile.ContextWindowTokens = NormalizeContextWindowTokens(profile.ContextWindowTokens);
             }
 
             EnforceHarnessInvariants(profile);
@@ -505,17 +505,14 @@ public static class AgentProfileSettingsPresentationHelper
             {
                 ov.ContextWindowTokens = null;
             }
+            else
+            {
+                ov.ContextWindowTokens = NormalizeContextWindowTokens(ov.ContextWindowTokens);
+            }
 
             if (providerType != LlmProviderType.OllamaRouter)
             {
                 ov.RoutingTarget = OllamaRoutingTarget.Auto;
-            }
-
-            if (!string.IsNullOrWhiteSpace(ov.ModelName) &&
-                discoveredContextWindows.TryGetValue(ov.ModelName, out var ovTokens) &&
-                ovTokens > 0)
-            {
-                ov.ContextWindowTokens = ovTokens;
             }
         }
 
@@ -526,11 +523,9 @@ public static class AgentProfileSettingsPresentationHelper
         AgentProfile profile,
         TaskDifficulty difficulty,
         string? modelName,
-        IReadOnlyDictionary<string, int> discoveredContextWindows,
         AcpCatalogProviderStatus? acpStatus)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ArgumentNullException.ThrowIfNull(discoveredContextWindows);
 
         var updatedModel = modelName?.Trim() ?? string.Empty;
 
@@ -542,12 +537,6 @@ public static class AgentProfileSettingsPresentationHelper
             if (AgentProfileAcpPresentationHelper.IsAcpProfile(profile))
             {
                 AgentProfileAcpPresentationHelper.NormalizeAcpProfileSettings(profile, acpStatus);
-            }
-            else if (!string.IsNullOrWhiteSpace(profile.ModelName) &&
-                     discoveredContextWindows.TryGetValue(profile.ModelName, out var ctxTokens) &&
-                     ctxTokens > 0)
-            {
-                profile.ContextWindowTokens = ctxTokens;
             }
 
             EnforceHarnessInvariants(profile);
@@ -568,12 +557,6 @@ public static class AgentProfileSettingsPresentationHelper
             ov.ThinkingTokenBudget = null;
             ov.RoutingTarget = OllamaRoutingTarget.Auto;
             ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, ov.ModelName, ov.ThinkingEffort);
-        }
-        else if (!string.IsNullOrWhiteSpace(ov.ModelName) &&
-                 discoveredContextWindows.TryGetValue(ov.ModelName, out var ctxTokens) &&
-                 ctxTokens > 0)
-        {
-            ov.ContextWindowTokens = ctxTokens;
         }
 
         EnforceHarnessInvariants(profile);
@@ -871,11 +854,9 @@ public static class AgentProfileSettingsPresentationHelper
     public static void NormalizeDifficultyOverridesForSave(
         AgentProfile profile,
         LlmProviderType providerType,
-        IReadOnlyDictionary<string, int> discoveredContextWindows,
         AcpCatalogProviderStatus? acpStatus)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ArgumentNullException.ThrowIfNull(discoveredContextWindows);
 
         if (!AgentProfileAcpPresentationHelper.IsStageHarnessSelectable(profile.Id))
         {
@@ -924,9 +905,9 @@ public static class AgentProfileSettingsPresentationHelper
                     ov.ModelName,
                     ov.ThinkingEffort);
             }
-            else if (discoveredContextWindows.TryGetValue(ov.ModelName, out var ctxTokens) && ctxTokens > 0)
+            else
             {
-                ov.ContextWindowTokens = ctxTokens;
+                ov.ContextWindowTokens = NormalizeContextWindowTokens(ov.ContextWindowTokens);
             }
         }
 
@@ -1001,6 +982,7 @@ public static class AgentProfileSettingsPresentationHelper
                 current.ThinkingEffort == ThinkingEffort.CustomBudget ? current.ThinkingTokenBudget : null,
                 baseline.ThinkingEffort == ThinkingEffort.CustomBudget ? baseline.ThinkingTokenBudget : null) ||
             current.RoutingTarget != baseline.RoutingTarget ||
+            !NullableIntEquals(NormalizeContextWindowTokens(current.ContextWindowTokens), NormalizeContextWindowTokens(baseline.ContextWindowTokens)) ||
             current.MaxTurns != baseline.MaxTurns ||
             !NullableDoubleEquals(current.Temperature, baseline.Temperature) ||
             current.SecurityTier != baseline.SecurityTier ||
@@ -1194,7 +1176,8 @@ public static class AgentProfileSettingsPresentationHelper
                 !NullableIntEquals(
                     ovA.ThinkingEffort == ThinkingEffort.CustomBudget ? ovA.ThinkingTokenBudget : null,
                     ovB.ThinkingEffort == ThinkingEffort.CustomBudget ? ovB.ThinkingTokenBudget : null) ||
-                ovA.RoutingTarget != ovB.RoutingTarget)
+                ovA.RoutingTarget != ovB.RoutingTarget ||
+                !NullableIntEquals(NormalizeContextWindowTokens(ovA.ContextWindowTokens), NormalizeContextWindowTokens(ovB.ContextWindowTokens)))
             {
                 return false;
             }

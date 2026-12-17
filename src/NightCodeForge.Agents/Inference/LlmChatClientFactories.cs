@@ -136,6 +136,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 
     protected virtual IOpenAiCallCostCalculator? CallCostCalculator => null;
     protected virtual IOpenAiSessionUsageStore? SessionUsageStore => null;
+    protected virtual string GetTelemetryEndpoint(LlmProviderOptions options) => options.EffectiveEndpoint;
 
     private IChatClient BuildClient(LlmProviderOptions options, string effectiveModel, OllamaRoutingTarget routingTarget, string? sessionId)
     {
@@ -156,7 +157,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
             new TelemetryChatClientSettings(
                 DefaultModel: effectiveModel,
                 DefaultTarget: targetLabel,
-                Endpoint: options.EffectiveEndpoint,
+                Endpoint: GetTelemetryEndpoint(options),
                 SessionId: sessionId,
                 FirstTokenTimeout: firstTokenTimeout,
                 StreamIdleTimeout: streamIdleTimeout,
@@ -177,6 +178,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
             MaxRetries = baseOptions.MaxRetries,
             BaseDelay = baseOptions.BaseDelay,
             MaxDelay = baseOptions.MaxDelay,
+            MaxRetryAfterDelay = baseOptions.MaxRetryAfterDelay,
             MaxRetryDuration = baseOptions.MaxRetryDuration,
             MaxTimeoutRetries = baseOptions.MaxTimeoutRetries,
             PerAttemptTimeout = baseOptions.PerAttemptTimeout,
@@ -331,7 +333,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 
     private void OnRoutingOverrideChanged(MachineRoutingTargetOverride _) => InvalidateClientCache();
 
-    private void OnLlmProviderOptionsChanged(LlmProviderOptions updatedOptions, string? name) =>
+    protected virtual void OnLlmProviderOptionsChanged(LlmProviderOptions updatedOptions, string? name) =>
         InvalidateClientCache();
 
     protected void InvalidateClientCache()
@@ -369,10 +371,34 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
 }
 
 /// <summary>
+/// Cohesive dependencies injected into <see cref="OllamaChatClientFactoryBase"/> for lazy catalog warmup
+/// and automatic default model resolution while keeping constructor arity within limits.
+/// </summary>
+public sealed class OllamaChatClientDependencies
+{
+    public OllamaChatClientDependencies(
+        IDefaultModelSelector defaultModelSelector,
+        IOllamaModelCatalogWarmupCoordinator warmupCoordinator)
+    {
+        DefaultModelSelector = defaultModelSelector ?? throw new ArgumentNullException(nameof(defaultModelSelector));
+        WarmupCoordinator = warmupCoordinator ?? throw new ArgumentNullException(nameof(warmupCoordinator));
+    }
+
+    public IDefaultModelSelector DefaultModelSelector { get; }
+    public IOllamaModelCatalogWarmupCoordinator WarmupCoordinator { get; }
+}
+
+/// <summary>
 /// Common base for Ollama-based chat client factories (standalone and router).
 /// </summary>
 public abstract class OllamaChatClientFactoryBase : LlmChatClientFactoryBase
 {
+    private readonly IDefaultModelSelector _defaultModelSelector;
+    private readonly IOllamaModelCatalogWarmupCoordinator _warmupCoordinator;
+    private readonly object _optionsStateGate = new();
+    private string _lastObservedEndpoint;
+    private LlmProviderType _lastObservedProviderType;
+
     protected OllamaChatClientFactoryBase(
         IOptionsMonitor<LlmProviderOptions> options,
         ILoggerFactory loggerFactory,
@@ -381,10 +407,65 @@ public abstract class OllamaChatClientFactoryBase : LlmChatClientFactoryBase
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
         IAgentActivityStreamer activityStreamer,
-        IMachineRoutingOverrideProvider routingOverrideProvider)
+        IMachineRoutingOverrideProvider routingOverrideProvider,
+        OllamaChatClientDependencies ollamaDependencies)
         : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
     {
+        ArgumentNullException.ThrowIfNull(ollamaDependencies);
+        _defaultModelSelector = ollamaDependencies.DefaultModelSelector;
+        _warmupCoordinator = ollamaDependencies.WarmupCoordinator;
+        var initialOptions = options.CurrentValue;
+        _lastObservedEndpoint = NormalizeEndpointOrRaw(initialOptions.EffectiveEndpoint);
+        _lastObservedProviderType = initialOptions.ProviderType;
     }
+
+    public override Task EnsureModelCatalogWarmedAsync(CancellationToken cancellationToken = default) =>
+        _warmupCoordinator.EnsureWarmedAsync(cancellationToken);
+
+    protected override string? TryResolveEffectiveModelId(string? modelId, LlmProviderOptions options)
+    {
+        var explicitOrDefault = base.TryResolveEffectiveModelId(modelId, options);
+        if (!string.IsNullOrWhiteSpace(explicitOrDefault))
+        {
+            return explicitOrDefault;
+        }
+
+        var discovered = _warmupCoordinator.GetDiscoveredModels();
+        if (discovered.Count > 0)
+        {
+            var selected = _defaultModelSelector.SelectDefaultModel(discovered);
+            if (selected != null && !string.IsNullOrWhiteSpace(selected.ModelId))
+            {
+                return selected.ModelId;
+            }
+        }
+
+        return null;
+    }
+
+    protected override void OnLlmProviderOptionsChanged(LlmProviderOptions updatedOptions, string? name)
+    {
+        base.OnLlmProviderOptionsChanged(updatedOptions, name);
+
+        var nextEndpoint = NormalizeEndpointOrRaw(updatedOptions.EffectiveEndpoint);
+        var nextProviderType = updatedOptions.ProviderType;
+        bool shouldClearCatalog;
+        lock (_optionsStateGate)
+        {
+            shouldClearCatalog = !string.Equals(_lastObservedEndpoint, nextEndpoint, StringComparison.OrdinalIgnoreCase) ||
+                                 _lastObservedProviderType != nextProviderType;
+            _lastObservedEndpoint = nextEndpoint;
+            _lastObservedProviderType = nextProviderType;
+        }
+
+        if (shouldClearCatalog)
+        {
+            _warmupCoordinator.InvalidateCache();
+        }
+    }
+
+    private static string NormalizeEndpointOrRaw(string? endpoint) =>
+        string.IsNullOrWhiteSpace(endpoint) ? string.Empty : endpoint.Trim().TrimEnd('/');
 
     protected override IChatClient CreateRawChatClient(
         LlmProviderOptions options,
@@ -430,8 +511,9 @@ public sealed class OllamaRouterChatClientFactory : OllamaChatClientFactoryBase
         IOptions<LlmRetryPolicyOptions> retryOptions,
         IAgentActivityStreamer activityStreamer,
         IMachineRoutingOverrideProvider routingOverrideProvider,
-        IOptionsMonitor<SecurityOptions> securityOptions)
-        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
+        IOptionsMonitor<SecurityOptions> securityOptions,
+        OllamaChatClientDependencies ollamaDependencies)
+        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider, ollamaDependencies)
     {
         _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _securityOptionsSubscription = _securityOptions.OnChange(OnSecurityOptionsChanged);
@@ -482,8 +564,9 @@ public sealed class StandaloneOllamaChatClientFactory : OllamaChatClientFactoryB
         TimeProvider timeProvider,
         IOptions<LlmRetryPolicyOptions> retryOptions,
         IAgentActivityStreamer activityStreamer,
-        IMachineRoutingOverrideProvider routingOverrideProvider)
-        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider)
+        IMachineRoutingOverrideProvider routingOverrideProvider,
+        OllamaChatClientDependencies ollamaDependencies)
+        : base(options, loggerFactory, telemetryService, operationsControlService, timeProvider, retryOptions, activityStreamer, routingOverrideProvider, ollamaDependencies)
     {
     }
 

@@ -3189,6 +3189,7 @@ public class IdeationConversationCoordinatorTests
                 sessionStore,
                 Mock.Of<IApiKeySecretStore>(),
                 new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()),
+                new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()),
                 NullLogger<NightCodeForge.Infrastructure.Inference.OpenAiCompatibleGatewayService>.Instance);
         }
         else

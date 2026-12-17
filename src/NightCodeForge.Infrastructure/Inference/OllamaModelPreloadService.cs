@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Exceptions;
@@ -81,7 +82,14 @@ public class OllamaModelPreloadService : ILlmModelPreloadService
         try
         {
             _logger.LogInformation("Triggering JIT model preload for '{ModelName}' with keep_alive={KeepAlive}", modelName, keepAliveDisplay);
-            var payload = new { model = modelName, keep_alive = keepAlivePayload };
+            var payload = new OllamaGeneratePreloadRequest
+            {
+                Model = modelName,
+                KeepAlive = keepAlivePayload,
+                Options = options?.ContextIntentTokens is > 0
+                    ? new OllamaGeneratePreloadOptions { NumCtx = options.ContextIntentTokens.Value }
+                    : null
+            };
             var requestUri = LlmEndpointHttpClient.BuildRequestUri(_options, _httpClient, OllamaApiPaths.Generate);
             using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
             {
@@ -487,5 +495,24 @@ public class OllamaModelPreloadService : ILlmModelPreloadService
         }
 
         return string.Concat(buffer[..prefixLength], TruncationSuffix);
+    }
+
+    private sealed class OllamaGeneratePreloadRequest
+    {
+        [JsonPropertyName("model")]
+        public required string Model { get; init; }
+
+        [JsonPropertyName("keep_alive")]
+        public required object KeepAlive { get; init; }
+
+        [JsonPropertyName("options")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public OllamaGeneratePreloadOptions? Options { get; init; }
+    }
+
+    private sealed class OllamaGeneratePreloadOptions
+    {
+        [JsonPropertyName("num_ctx")]
+        public int NumCtx { get; init; }
     }
 }

@@ -533,7 +533,8 @@ public class Step1147CompactionResumeAndTelemetryTests : IDisposable
             TimeProvider.System,
             Options.Create(retryOptions),
             mockStreamer.Object,
-            NoOpMachineRoutingOverrideProvider.Instance);
+            NoOpMachineRoutingOverrideProvider.Instance,
+            new OllamaChatClientDependencies(new OllamaDefaultModelSelector(), new Mock<IOllamaModelCatalogWarmupCoordinator>().Object));
 
         using var httpClient = new HttpClient();
         var sessionId = LlmSessionIds.ForStage(105, "task-implementation");

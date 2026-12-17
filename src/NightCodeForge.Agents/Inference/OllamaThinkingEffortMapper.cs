@@ -28,7 +28,7 @@ public static class OllamaThinkingEffortMapper
 
         if (effort == ThinkingEffort.None)
         {
-            return false;
+            return capability.AllowsBooleanFalse ? false : null;
         }
 
         var validLevels = GetNormalizedLevels(capability.StringLevels);

@@ -111,6 +111,11 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             if (capability.SupportsBooleanOnly && capability.StringLevels.Count == 0)
             {
                 bool enableThink = !IsThinkDisabledEffort(actualEffort);
+                if (!enableThink && !capability.AllowsBooleanFalse)
+                {
+                    return new AdditionalPropertiesDictionary();
+                }
+
                 return new AdditionalPropertiesDictionary
                 {
                     ["think"] = enableThink
@@ -121,6 +126,11 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             {
                 if (IsThinkDisabledEffort(actualEffort))
                 {
+                    if (!capability.AllowsBooleanFalse)
+                    {
+                        return new AdditionalPropertiesDictionary();
+                    }
+
                     return new AdditionalPropertiesDictionary
                     {
                         ["think"] = false
@@ -301,7 +311,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             return capability.SupportsThinking;
         }
 
-        return ReasoningModelClassifier.IsTemperatureRestrictedModelName(effectiveModel);
+        return StaticProfileSupportsThinking(profile) || ReasoningModelClassifier.IsReasoningModelName(effectiveModel);
     }
 
     public bool ShouldSuppressTemperature(string? modelId)

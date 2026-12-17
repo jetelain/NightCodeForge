@@ -97,8 +97,8 @@ public class ReasoningNormalizationChatClientTests
 
         var contents = response.Messages.Single().Contents;
         var reasonings = contents.OfType<TextReasoningContent>().Select(r => r.Text).ToList();
-        Assert.Equal(["Internal plan", "Inline trace"], reasonings);
-        Assert.Equal("Visible reply", Assert.Single(contents.OfType<TextContent>()).Text);
+        Assert.Equal(["Internal plan"], reasonings);
+        Assert.Equal("<think>Inline trace</think>Visible reply", Assert.Single(contents.OfType<TextContent>()).Text);
 
         // When TextReasoningContent is already present, Patch reasoning_content must not be duplicated
         const string completionWithReasoningContent = """

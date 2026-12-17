@@ -26,6 +26,62 @@ public sealed class OllamaGatewayService : OllamaGatewayServiceBase
 
     public override LlmProviderType ProviderType => LlmProviderType.Ollama;
 
+    protected override bool TryResolveCachedContextWindow(string normalizedModelName, out int tokens)
+    {
+        if (!ContextWindowCache.TryGetContextWindowDetails(normalizedModelName, out tokens, out var architecturalTokens, out var appliedCeilingTokens))
+        {
+            return false;
+        }
+
+        if (architecturalTokens is { } archTokens && archTokens > 0)
+        {
+            var currentCeiling = ResolveConfiguredContextCeiling();
+            if (appliedCeilingTokens != currentCeiling)
+            {
+                tokens = Math.Min(archTokens, currentCeiling);
+                ContextWindowCache.SetArchitecturalContextWindow(normalizedModelName, tokens, archTokens, currentCeiling);
+            }
+        }
+
+        return tokens > 0;
+    }
+
+    internal override int? ResolveEffectiveShowContextWindow(OllamaShowParser.OllamaShowContextWindow showContextWindow)
+    {
+        if (showContextWindow.ExplicitNumCtx is { } explicitNumCtx && explicitNumCtx > 0)
+        {
+            return explicitNumCtx;
+        }
+
+        if (showContextWindow.ArchitecturalContextLength is { } archTokens && archTokens > 0)
+        {
+            return Math.Min(archTokens, ResolveConfiguredContextCeiling());
+        }
+
+        return null;
+    }
+
+    internal override void CacheResolvedShowContextWindow(string normalizedModelName, OllamaShowParser.OllamaShowContextWindow showContextWindow)
+    {
+        if (showContextWindow.ExplicitNumCtx is { } explicitNumCtx && explicitNumCtx > 0)
+        {
+            ContextWindowCache.SetContextWindow(normalizedModelName, explicitNumCtx);
+            return;
+        }
+
+        if (showContextWindow.ArchitecturalContextLength is { } archTokens && archTokens > 0)
+        {
+            var ceiling = ResolveConfiguredContextCeiling();
+            var effective = Math.Min(archTokens, ceiling);
+            ContextWindowCache.SetArchitecturalContextWindow(normalizedModelName, effective, archTokens, ceiling);
+        }
+    }
+
+    private int ResolveConfiguredContextCeiling() =>
+        EndpointOptions.ContextWindowTokens > 0
+            ? EndpointOptions.ContextWindowTokens
+            : LlmEndpointOptions.DefaultContextWindowTokens;
+
     public override async Task<GatewayStatusReport> GetGatewayStatusAsync(CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();

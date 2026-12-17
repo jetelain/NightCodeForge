@@ -502,7 +502,8 @@ public class CrucibleTransientRetryTests : IDisposable
             Microsoft.Extensions.Options.Options.Create(new LlmRetryPolicyOptions()),
             streamer,
             NoOpMachineRoutingOverrideProvider.Instance,
-            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()));
+            new NightCodeForge.Core.Inference.StaticOptionsMonitor<NightCodeForge.Core.Security.SecurityOptions>(new NightCodeForge.Core.Security.SecurityOptions()),
+            new NightCodeForge.Agents.Inference.OllamaChatClientDependencies(new NightCodeForge.Core.Inference.OllamaDefaultModelSelector(), new Moq.Mock<NightCodeForge.Agents.Inference.IOllamaModelCatalogWarmupCoordinator>().Object));
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
         request.Headers.Add(NightCodeForge.Agents.Inference.LlmCorrelationHeaders.TaskId, "101");

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Infrastructure.Showcase;
@@ -58,7 +59,7 @@ public sealed class ShowcaseOpenAiEndpointProbeService : IOpenAiEndpointProbeSer
                     DisplayName: string.IsNullOrWhiteSpace(allowed.DisplayName) ? trimmedId : allowed.DisplayName.Trim(),
                     ContextWindowTokens: allowed.ContextWindowTokens > 0 ? allowed.ContextWindowTokens : defaultCtx,
                     ProviderType: LlmProviderType.OpenAiCompatible,
-                    SupportsReasoning: allowed.SupportsReasoning,
+                    SupportsReasoning: allowed.SupportsReasoning ?? ReasoningModelClassifier.IsReasoningModelName(trimmedId),
                     PromptCostPerMillion: allowed.PromptCostPerMillion,
                     CompletionCostPerMillion: allowed.CompletionCostPerMillion,
                     SupportsVision: allowed.SupportsVision ?? false,

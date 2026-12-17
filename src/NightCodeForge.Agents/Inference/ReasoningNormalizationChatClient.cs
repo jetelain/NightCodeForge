@@ -41,7 +41,7 @@ public sealed class ReasoningNormalizationChatClient : DelegatingChatClient
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var parser = new ThinkTagStreamParser();
+        var state = new StreamNormalizationState();
         string? lastModelId = null;
         string? lastResponseId = null;
 
@@ -55,14 +55,14 @@ public sealed class ReasoningNormalizationChatClient : DelegatingChatClient
             lastModelId = update.ModelId ?? lastModelId;
             lastResponseId = update.ResponseId ?? lastResponseId;
 
-            var normalized = NormalizeUpdate(update, parser);
+            var normalized = NormalizeUpdate(update, state);
             if (normalized != null)
             {
                 yield return normalized;
             }
         }
 
-        if (parser.Flush() is { } flushed && !string.IsNullOrEmpty(flushed.Text))
+        if (!state.HasStructuredReasoning && state.Parser.Flush() is { } flushed && !string.IsNullOrEmpty(flushed.Text))
         {
             yield return new ChatResponseUpdate
             {
@@ -109,7 +109,7 @@ public sealed class ReasoningNormalizationChatClient : DelegatingChatClient
             }
         }
 
-        if (response.Messages == null)
+        if (response.Messages == null || response.Messages.Any(HasNonEmptyReasoningContent))
         {
             return;
         }
@@ -151,19 +151,48 @@ public sealed class ReasoningNormalizationChatClient : DelegatingChatClient
         }
     }
 
-    private static ChatResponseUpdate? NormalizeUpdate(ChatResponseUpdate update, ThinkTagStreamParser parser)
+    private sealed class StreamNormalizationState
+    {
+        public ThinkTagStreamParser Parser { get; } = new();
+        public bool HasStructuredReasoning { get; private set; }
+
+        public void MarkStructuredReasoningActive(List<AIContent> destination)
+        {
+            if (HasStructuredReasoning)
+            {
+                return;
+            }
+
+            HasStructuredReasoning = true;
+            FlushInto(destination, Parser);
+        }
+    }
+
+    private static ChatResponseUpdate? NormalizeUpdate(ChatResponseUpdate update, StreamNormalizationState state)
     {
         var normalizedContents = new List<AIContent>();
         bool hadTextInput = false;
 
-        if (!HasNonEmptyReasoningContent(update.Contents)
+        bool updateHasStructuredReasoning = HasNonEmptyReasoningContent(update.Contents);
+        string? patchReasoning = null;
+        if (!updateHasStructuredReasoning
             && update.RawRepresentation is StreamingChatCompletionUpdate streamUpdate)
         {
-            var patchReasoning = TryExtractReasoningFromStreamUpdate(streamUpdate);
+            patchReasoning = TryExtractReasoningFromStreamUpdate(streamUpdate);
             if (!string.IsNullOrEmpty(patchReasoning))
             {
-                normalizedContents.Add(new TextReasoningContent(patchReasoning));
+                updateHasStructuredReasoning = true;
             }
+        }
+
+        if (updateHasStructuredReasoning)
+        {
+            state.MarkStructuredReasoningActive(normalizedContents);
+        }
+
+        if (!string.IsNullOrEmpty(patchReasoning))
+        {
+            normalizedContents.Add(new TextReasoningContent(patchReasoning));
         }
 
         if (update.Contents != null && update.Contents.Count > 0)
@@ -175,12 +204,19 @@ public sealed class ReasoningNormalizationChatClient : DelegatingChatClient
                     hadTextInput = true;
                     if (!string.IsNullOrEmpty(tc.Text))
                     {
-                        AppendSegments(normalizedContents, parser.ProcessChunk(tc.Text));
+                        if (state.HasStructuredReasoning)
+                        {
+                            normalizedContents.Add(new TextContent(tc.Text));
+                        }
+                        else
+                        {
+                            AppendSegments(normalizedContents, state.Parser.ProcessChunk(tc.Text));
+                        }
                     }
                 }
                 else if (content is FunctionCallContent)
                 {
-                    FlushInto(normalizedContents, parser);
+                    FlushInto(normalizedContents, state.Parser);
                     normalizedContents.Add(content);
                 }
                 else
@@ -192,12 +228,19 @@ public sealed class ReasoningNormalizationChatClient : DelegatingChatClient
         else if (!string.IsNullOrEmpty(update.Text))
         {
             hadTextInput = true;
-            AppendSegments(normalizedContents, parser.ProcessChunk(update.Text));
+            if (state.HasStructuredReasoning)
+            {
+                normalizedContents.Add(new TextContent(update.Text));
+            }
+            else
+            {
+                AppendSegments(normalizedContents, state.Parser.ProcessChunk(update.Text));
+            }
         }
 
         if (update.FinishReason != null)
         {
-            FlushInto(normalizedContents, parser);
+            FlushInto(normalizedContents, state.Parser);
         }
 
         if (!ShouldEmitNormalizedUpdate(update, normalizedContents, hadTextInput))

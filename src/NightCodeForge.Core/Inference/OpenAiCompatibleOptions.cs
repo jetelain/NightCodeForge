@@ -24,9 +24,10 @@ public class OpenAiAllowedModel
     public int ContextWindowTokens { get; set; } = LlmProviderOptions.DefaultContextWindowTokens;
 
     /// <summary>
-    /// Indicates whether the model supports chain-of-thought or reasoning parameters (e.g. OpenAI o1/o3-mini, DeepSeek-R1).
+    /// Optional static override indicating whether the model supports chain-of-thought or reasoning parameters (e.g. OpenAI o1/o3-mini, DeepSeek-R1).
+    /// When <see langword="null"/>, dynamic discovery metadata and model-family heuristics are used.
     /// </summary>
-    public bool SupportsReasoning { get; set; } = false;
+    public bool? SupportsReasoning { get; set; }
 
     /// <summary>
     /// Default thinking effort level if reasoning is enabled (Low, Medium, High).

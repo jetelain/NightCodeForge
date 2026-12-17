@@ -141,7 +141,7 @@ public class OpenAiCapabilityResolverTests
 
         var profile = new AgentProfile
         {
-            ModelName = "o1-mini",
+            ModelName = "o3-mini",
             ThinkingEffort = effort
         };
 
@@ -309,9 +309,11 @@ public class OpenAiCapabilityResolverTests
     [InlineData("deepseek/deepseek-r1", true, false)]
     [InlineData("qwen/qwen3-235b-a22b-thinking-2507", true, false)]
     [InlineData("google/gemini-2.5-pro", true, false)]
-    [InlineData("anthropic/claude-sonnet-4", true, false)]
+    [InlineData("anthropic/claude-sonnet-4", true, true)]
     [InlineData("gpt-4o", false, false)]
-    [InlineData("o1-preview", true, true)]
+    [InlineData("gpt-5-chat-latest", false, false)]
+    [InlineData("o1-mini", false, true)]
+    [InlineData("o1-preview", false, true)]
     [InlineData("o3-mini", true, true)]
     [InlineData("o4-mini", true, true)]
     [InlineData("gpt-5", true, true)]
@@ -340,7 +342,7 @@ public class OpenAiCapabilityResolverTests
         });
 
         Assert.Equal(expectedSupportsReasoning, resolver.SupportsReasoning(modelId));
-        Assert.Equal(expectedSuppressTemperature, resolver.ShouldSuppressTemperature(modelId));
+        Assert.Equal(expectedSuppressTemperature, resolver.ShouldSuppressTemperature(modelId, ThinkingEffort.High));
         if (expectedSuppressTemperature)
         {
             Assert.Null(chatOptions.Temperature);
