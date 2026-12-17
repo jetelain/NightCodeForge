@@ -1034,7 +1034,6 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             wslDistribution: isWslUnc && !string.IsNullOrWhiteSpace(wslDistro) ? wslDistro : null,
             containerImage: customContainerImage,
             containerName: containerName,
-            useWslForContainers: isWslUnc,
             repositoryPath: workspacePath,
             ext4MirrorPath: isWslUnc ? wslLinuxPath : null,
             virtualRootPath: taskVirtualPath,

@@ -143,6 +143,7 @@ public sealed class HandoffGitWorkspaceEngine
             Name = workspace.Name,
             SourceRepoFolderName = sourceFolderName,
             DefaultBaseBranch = workspace.DefaultBaseBranch,
+            ExecutionMode = workspace.ExecutionMode,
             HasHostGitBundle = hasHostBundle,
             HostRootCommits = rootCommits,
             HostHeadRef = headRef,
@@ -300,7 +301,7 @@ public sealed class HandoffGitWorkspaceEngine
             : _pathResolver.GetAgentWorkspaceRootPath(workspaceId);
         var hostWorkspaceRoot = TryToHostPath(agentWorkspaceRoot, wslDistro);
         if (!wsManifest.HasCloneGitBundle &&
-            !binding.UseWslForContainers &&
+            wsManifest.ExecutionMode == ExecutionMode.BareHost &&
             (string.IsNullOrWhiteSpace(hostWorkspaceRoot) || !Directory.Exists(hostWorkspaceRoot)))
         {
             return;

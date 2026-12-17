@@ -214,7 +214,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             Id = workspaceId,
             Name = $"ToolsWorkspace-{workspaceId}",
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = _useWsl,
             RepositoryPath = _testRoot,
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage
         };
@@ -567,7 +566,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             Id = workspaceId,
             Name = $"FreshRoWorkspace-{workspaceId}",
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = _useWsl,
             WslDistribution = wslDistro,
             RepositoryPath = cloneDir,
             ContainerName = baseContainerName,
@@ -583,10 +581,11 @@ public class ContainerToolsIntegrationTests : IDisposable
         Assert.True(Directory.Exists(freshSkillsMountpoint));
         Assert.True(Directory.Exists(memoryDir));
         Assert.True(Directory.Exists(attachmentsDir));
-        Assert.True(Directory.Exists(tmpDir));
+        Assert.False(Directory.Exists(tmpDir));
 
         var checkResult = await env.ExecuteAsync(
             "! test -w /workspace && " +
+            "test -d /tmp && test -w /tmp && " +
             $"test -d {ContainerExecutorOptions.HostSkillsContainerPath} && " +
             $"! test -w {ContainerExecutorOptions.HostSkillsContainerPath} && " +
             "test -d /workspace/memory && test -w /workspace/memory && " +

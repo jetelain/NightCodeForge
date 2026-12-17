@@ -33,6 +33,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
     private Process? _shellProcess;
     private StreamWriter? _stdin;
     private StreamReader? _stdout;
+    private bool _hasConfiguredSessionStartup;
 
     public PersistentContainerShellSession(
         ContainerExecutorOptions options,
@@ -65,6 +66,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
 
     public void Start()
     {
+        _hasConfiguredSessionStartup = false;
         if (_options.CustomProcessFactory != null)
         {
             _shellProcess = _options.CustomProcessFactory();
@@ -130,6 +132,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             _shellProcess = null;
             _stdin = null;
             _stdout = null;
+            _hasConfiguredSessionStartup = false;
         }
     }
 
@@ -147,7 +150,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         Terminate();
     }
 
-    public async Task WriteEnvironmentPreambleAsync(IReadOnlyDictionary<string, string>? environmentVariables)
+    public async Task WriteEnvironmentPreambleAsync()
     {
         if (_stdin == null)
         {
@@ -155,68 +158,35 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         }
 
         var computedPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(_options);
-        var hasCustomPath = environmentVariables != null && environmentVariables.ContainsKey("PATH");
-        if (!hasCustomPath)
-        {
-            await _stdin.WriteLineAsync($"export PATH=\"{computedPath}\"");
-        }
+        await _stdin.WriteLineAsync($"export PATH=\"{computedPath}\"");
 
         await _stdin.WriteLineAsync("export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0");
         foreach (var (hygieneKey, hygieneValue) in DotNetCliEnvironmentConstants.CreateHygieneEnvironment())
         {
-            if (environmentVariables == null || !environmentVariables.ContainsKey(hygieneKey))
-            {
-                await _stdin.WriteLineAsync($"export {hygieneKey}={hygieneValue}");
-            }
+            await _stdin.WriteLineAsync($"export {hygieneKey}={hygieneValue}");
         }
-        if (environmentVariables == null ||
-            !environmentVariables.ContainsKey(ContainerExecutorOptions.DotNetRollForwardEnvVar))
-        {
-            await _stdin.WriteLineAsync(
-                $"export {ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}");
-        }
+
+        await _stdin.WriteLineAsync(
+            $"export {ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}");
+
         var isManagedBaseImage = ContainerMountAndDriftBuilder.IsManagedBaseImage(_options.ContainerImage);
-        if (_options.MountHostSdks &&
-            isManagedBaseImage &&
-            (environmentVariables == null ||
-             !environmentVariables.ContainsKey(ContainerExecutorOptions.DotNetRootEnvVarName)))
+        if (_options.MountHostSdks && isManagedBaseImage)
         {
             var dotnetRoot = ContainerMountAndDriftBuilder.ResolveDotnetRootPath(_options);
             await _stdin.WriteLineAsync($"export {ContainerExecutorOptions.DotNetRootEnvVarName}=\"{dotnetRoot}\"");
         }
-        var hasCustomLang = environmentVariables != null && environmentVariables.ContainsKey("LANG");
-        var hasCustomLcAll = environmentVariables != null && environmentVariables.ContainsKey("LC_ALL");
-        if (!hasCustomLang || !hasCustomLcAll)
+
+        if (isManagedBaseImage)
         {
-            if (ContainerMountAndDriftBuilder.IsManagedBaseImage(_options.ContainerImage))
-            {
-                if (!hasCustomLang)
-                {
-                    await _stdin.WriteLineAsync($"export LANG={ContainerExecutorOptions.ManagedBaseImageLocale}");
-                }
-
-                if (!hasCustomLcAll)
-                {
-                    await _stdin.WriteLineAsync($"export LC_ALL={ContainerExecutorOptions.ManagedBaseImageLocale}");
-                }
-            }
-            else
-            {
-                var localeAssignments = new List<string>(2);
-                if (!hasCustomLang)
-                {
-                    localeAssignments.Add("LANG=\"$_ncf_locale\"");
-                }
-
-                if (!hasCustomLcAll)
-                {
-                    localeAssignments.Add("LC_ALL=\"$_ncf_locale\"");
-                }
-
-                await _stdin.WriteLineAsync(
-                    $"if locale -a 2>/dev/null | grep -qiE '^en_US\\.utf-?8$'; then _ncf_locale={ContainerExecutorOptions.ManagedBaseImageLocale}; else _ncf_locale={ContainerExecutorOptions.CustomImageFallbackLocale}; fi; export {string.Join(" ", localeAssignments)}; unset _ncf_locale");
-            }
+            await _stdin.WriteLineAsync($"export LANG={ContainerExecutorOptions.ManagedBaseImageLocale}");
+            await _stdin.WriteLineAsync($"export LC_ALL={ContainerExecutorOptions.ManagedBaseImageLocale}");
         }
+        else
+        {
+            await _stdin.WriteLineAsync(
+                $"if locale -a 2>/dev/null | grep -qiE '^en_US\\.utf-?8$'; then _ncf_locale={ContainerExecutorOptions.ManagedBaseImageLocale}; else _ncf_locale={ContainerExecutorOptions.CustomImageFallbackLocale}; fi; export LANG=\"$_ncf_locale\" LC_ALL=\"$_ncf_locale\"; unset _ncf_locale");
+        }
+
         var deterministicTmpHome = ContainerMountAndDriftBuilder.ResolveDeterministicTmpHomePath(_options);
         if (isManagedBaseImage)
         {
@@ -231,21 +201,29 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         {
             var customHome = ContainerMountAndDriftBuilder.ResolveContainerHomePath(_options);
             await _stdin.WriteLineAsync($"export HOME=\"{customHome}\"; mkdir -p \"$HOME/.dotnet\" 2>/dev/null || true");
-        }
-        if (!hasCustomPath)
-        {
-            await _stdin.WriteLineAsync("if [ -d \"$HOME/.cargo/bin\" ]; then case \":$PATH:\" in *\":$HOME/.cargo/bin:\"*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac; fi");
-        }
-        foreach (var (sdkEnvName, sdkEnvValue) in ContainerMountAndDriftBuilder.ResolveHostSdkEnvironmentVariables(_options))
-        {
-            if (environmentVariables == null || !environmentVariables.ContainsKey(sdkEnvName))
+            if (ContainerMountAndDriftBuilder.ShouldMountNuGetConfig(_options))
             {
-                await _stdin.WriteLineAsync($"export {sdkEnvName}={ShellQuoting.QuotePosix(sdkEnvValue)}");
+                var mountedNuGetConfig = ContainerMountAndDriftBuilder.ResolveNuGetConfigContainerPath(_options);
+                await _stdin.WriteLineAsync(
+                    $"mkdir -p \"$HOME/.nuget/NuGet\" 2>/dev/null || true; if [ -f {ShellQuoting.QuotePosix(mountedNuGetConfig)} ]; then ln -sf {ShellQuoting.QuotePosix(mountedNuGetConfig)} \"$HOME/.nuget/NuGet/NuGet.Config\" 2>/dev/null || true; fi");
             }
         }
+
+        await _stdin.WriteLineAsync("if [ -d \"$HOME/.cargo/bin\" ]; then case \":$PATH:\" in *\":$HOME/.cargo/bin:\"*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac; fi");
+
+        foreach (var (sdkEnvName, sdkEnvValue) in ContainerMountAndDriftBuilder.ResolveHostSdkEnvironmentVariables(_options))
+        {
+            await _stdin.WriteLineAsync($"export {sdkEnvName}={ShellQuoting.QuotePosix(sdkEnvValue)}");
+        }
+
         await _stdin.WriteLineAsync($"mkdir -p \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" 2>/dev/null || true");
         await _stdin.WriteLineAsync($"if [ -d \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ] && [ -w \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" ]; then export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\"; else export {ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}=\"{deterministicTmpHome}/{ContainerExecutorOptions.VsTestArtifactsSubDirectoryName}\"; mkdir -p \"${ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}\" 2>/dev/null || true; fi");
-        await _stdin.WriteLineAsync("git config --global --add safe.directory '*' 2>/dev/null || true");
+
+        if (!_hasConfiguredSessionStartup)
+        {
+            _hasConfiguredSessionStartup = true;
+            await _stdin.WriteLineAsync("git config --global --replace-all safe.directory '*' 2>/dev/null || true");
+        }
 
         var isOffline = _options.IsRestrictedReadOnly || _options.DisableNetwork;
         if (_options.MountPackageCaches)
@@ -254,11 +232,6 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             {
                 if (string.Equals(name, ContainerExecutorOptions.CargoHomeEnvVarName, StringComparison.Ordinal) &&
                     string.IsNullOrWhiteSpace(_options.CargoCachePath))
-                {
-                    continue;
-                }
-
-                if (environmentVariables != null && environmentVariables.ContainsKey(name))
                 {
                     continue;
                 }
@@ -288,9 +261,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
                 }
             }
 
-            if (ContainerMountAndDriftBuilder.ShouldMountNuGetFallbackPackages(_options) &&
-                (environmentVariables == null ||
-                 !environmentVariables.ContainsKey(ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName)))
+            if (ContainerMountAndDriftBuilder.ShouldMountNuGetFallbackPackages(_options))
             {
                 await _stdin.WriteLineAsync(
                     $"export {ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}=\"{ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}\"");
@@ -298,54 +269,19 @@ public sealed partial class PersistentContainerShellSession : IDisposable
 
             if (ContainerMountAndDriftBuilder.ShouldUseOfflineNuGetRestore(_options))
             {
-                if (environmentVariables == null ||
-                    !environmentVariables.ContainsKey(ContainerExecutorOptions.RestoreSourcesEnvVarName))
-                {
-                    await _stdin.WriteLineAsync(
-                        $"export {ContainerExecutorOptions.RestoreSourcesEnvVarName}={ShellQuoting.QuotePosix(ContainerMountAndDriftBuilder.BuildOfflineRestoreSources(_options))}");
-                }
-
-                if (environmentVariables == null ||
-                    !environmentVariables.ContainsKey(ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName))
-                {
-                    await _stdin.WriteLineAsync(
-                        $"export {ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName}={ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue}");
-                }
+                await _stdin.WriteLineAsync(
+                    $"export {ContainerExecutorOptions.RestoreSourcesEnvVarName}={ShellQuoting.QuotePosix(ContainerMountAndDriftBuilder.BuildOfflineRestoreSources(_options))}");
+                await _stdin.WriteLineAsync(
+                    $"export {ContainerExecutorOptions.RestoreIgnoreFailedSourcesEnvVarName}={ContainerExecutorOptions.RestoreIgnoreFailedSourcesTrueValue}");
             }
         }
 
         if (isOffline)
         {
-            if (environmentVariables == null || !environmentVariables.ContainsKey(ContainerExecutorOptions.NpmConfigOfflineEnvVarName))
-            {
-                await _stdin.WriteLineAsync(
-                    $"export {ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}");
-            }
-
-            if (environmentVariables == null || !environmentVariables.ContainsKey(ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName))
-            {
-                await _stdin.WriteLineAsync(
-                    $"export {ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}");
-            }
-        }
-
-        if (environmentVariables != null && environmentVariables.Count > 0)
-        {
-            foreach (var (k, v) in environmentVariables)
-            {
-                if (!ShellQuoting.IsValidVariableName(k))
-                {
-                    _logger.LogWarning("Skipping environment variable with invalid name '{Key}'", k);
-                    continue;
-                }
-
-                if (_options.IsRestrictedReadOnly && IsSensitiveEnvVar(k))
-                {
-                    continue;
-                }
-
-                await _stdin.WriteLineAsync($"export {k}={ShellQuoting.QuotePosix(v)}");
-            }
+            await _stdin.WriteLineAsync(
+                $"export {ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}");
+            await _stdin.WriteLineAsync(
+                $"export {ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}");
         }
 
         if (_options.IsRestrictedReadOnly)
@@ -354,15 +290,24 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         }
     }
 
-    internal static string BuildFramedCommand(string workDir, string cleanCommand)
+    internal static string BuildFramedCommand(string workDir, string cleanCommand) =>
+        BuildFramedCommand(workDir, cleanCommand, environmentVariables: null, isRestrictedReadOnly: false, logger: null);
+
+    internal static string BuildFramedCommand(
+        string workDir,
+        string cleanCommand,
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        bool isRestrictedReadOnly,
+        ILogger? logger)
     {
+        var exportPrefix = BuildSubshellEnvExports(environmentVariables, isRestrictedReadOnly, logger);
         var quotedWorkDir = ShellQuoting.QuotePosix(workDir);
         if (Encoding.UTF8.GetByteCount(cleanCommand) <= MaxInlineCommandBytes)
         {
             var quotedCommand = ShellQuoting.QuotePosix(cleanCommand);
             if (Encoding.UTF8.GetByteCount(quotedCommand) <= MaxInlineCommandBytes)
             {
-                return $"( cd {quotedWorkDir} && bash --noprofile --norc -c -- {quotedCommand} ) < /dev/null 2>&1";
+                return $"( cd {quotedWorkDir} && {exportPrefix}bash --noprofile --norc -c -- {quotedCommand} ) < /dev/null 2>&1";
             }
         }
 
@@ -373,8 +318,61 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         }
         while (cleanCommand.Contains(delimiter, StringComparison.Ordinal));
 
-        return $"( cd {quotedWorkDir} && bash --noprofile --norc /dev/fd/3 ) < /dev/null 2>&1 3<<'{delimiter}'\n{cleanCommand}\n{delimiter}";
+        return $"( cd {quotedWorkDir} && {exportPrefix}bash --noprofile --norc /dev/fd/3 ) < /dev/null 2>&1 3<<'{delimiter}'\n{cleanCommand}\n{delimiter}";
     }
+
+    private static string BuildSubshellEnvExports(
+        IReadOnlyDictionary<string, string>? environmentVariables,
+        bool isRestrictedReadOnly,
+        ILogger? logger)
+    {
+        var sb = new StringBuilder();
+        if (environmentVariables != null && environmentVariables.Count > 0)
+        {
+            foreach (var (k, v) in environmentVariables)
+            {
+                if (!ShellQuoting.IsValidVariableName(k))
+                {
+                    logger?.LogWarning("Skipping environment variable with invalid name '{Key}'", k);
+                    continue;
+                }
+
+                if (isRestrictedReadOnly && IsSensitiveEnvVar(k))
+                {
+                    continue;
+                }
+
+                sb.Append($"export {k}={ShellQuoting.QuotePosix(v)}; ");
+            }
+        }
+
+        if (isRestrictedReadOnly)
+        {
+            sb.Append("export HTTP_PROXY=\"\" HTTPS_PROXY=\"\" ALL_PROXY=\"\"; ");
+        }
+
+        return sb.ToString();
+    }
+
+    public Task<int> ExecuteFramedCommandAsync(
+        string workDir,
+        string cleanCommand,
+        string sentinel,
+        int timeoutSeconds,
+        string commandId,
+        HeadTailBuffer buffer,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken) =>
+        ExecuteFramedCommandAsync(
+            workDir,
+            cleanCommand,
+            sentinel,
+            timeoutSeconds,
+            commandId,
+            buffer,
+            stopwatch,
+            environmentVariables: null,
+            cancellationToken);
 
     public async Task<int> ExecuteFramedCommandAsync(
         string workDir,
@@ -384,6 +382,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         string commandId,
         HeadTailBuffer buffer,
         Stopwatch stopwatch,
+        IReadOnlyDictionary<string, string>? environmentVariables,
         CancellationToken cancellationToken)
     {
         if (_stdin == null)
@@ -394,7 +393,8 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         WasDrainedOnLastCancel = false;
         LastCancelledCommandResult = null;
 
-        await _stdin.WriteLineAsync(BuildFramedCommand(workDir, cleanCommand));
+        await _stdin.WriteLineAsync(
+            BuildFramedCommand(workDir, cleanCommand, environmentVariables, _options.IsRestrictedReadOnly, _logger));
         await _stdin.WriteLineAsync($"echo \"{sentinel} $?\"");
         await _stdin.FlushAsync();
 

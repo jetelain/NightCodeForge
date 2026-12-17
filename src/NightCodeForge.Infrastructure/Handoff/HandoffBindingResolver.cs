@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
@@ -48,7 +49,6 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
             : document.DefaultRepositoryRoot;
 
         var defaultWslDistro = ResolveDefaultWslDistribution();
-        var defaultUseWsl = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         IReadOnlyList<(string FullPath, IReadOnlySet<string> RootCommits)>? discoveredWithRoots = null;
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -61,7 +61,7 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
 
             if (explicitBindings != null && explicitBindings.TryGetValue(ws.Uid, out var explicitBinding))
             {
-                var normalizedExplicit = NormalizeBinding(explicitBinding, defaultWslDistro);
+                var normalizedExplicit = NormalizeBinding(ws, explicitBinding, defaultWslDistro);
                 if (!string.IsNullOrWhiteSpace(normalizedExplicit.RepositoryPath))
                 {
                     assignedRepoPaths.Add(normalizedExplicit.RepositoryPath);
@@ -80,7 +80,7 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
             if (document.Workspaces.TryGetValue(ws.Uid, out var existingBinding) &&
                 !string.IsNullOrWhiteSpace(existingBinding.RepositoryPath))
             {
-                var normalizedExisting = NormalizeBinding(existingBinding, defaultWslDistro);
+                var normalizedExisting = NormalizeBinding(ws, existingBinding, defaultWslDistro);
                 if (!string.IsNullOrWhiteSpace(normalizedExisting.RepositoryPath))
                 {
                     assignedRepoPaths.Add(normalizedExisting.RepositoryPath);
@@ -107,8 +107,7 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
                     var matchedBinding = new WorkspaceMachineBinding
                     {
                         RepositoryPath = fullMatchedRepo,
-                        UseWslForContainers = defaultUseWsl,
-                        WslDistribution = defaultWslDistro
+                        WslDistribution = ws.ExecutionMode != ExecutionMode.BareHost ? defaultWslDistro : null
                     };
                     plans.Add(new HandoffWorkspaceBindingPlan(
                         ws.Uid,
@@ -133,8 +132,7 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
                 var cloneBinding = new WorkspaceMachineBinding
                 {
                     RepositoryPath = targetRepoPath,
-                    UseWslForContainers = defaultUseWsl,
-                    WslDistribution = defaultWslDistro
+                    WslDistribution = ws.ExecutionMode != ExecutionMode.BareHost ? defaultWslDistro : null
                 };
                 var validationError = await TryValidateAsync(ws, cloneBinding, cancellationToken).ConfigureAwait(false);
                 plans.Add(new HandoffWorkspaceBindingPlan(
@@ -289,12 +287,15 @@ public sealed class HandoffBindingResolver : IHandoffBindingResolver
     }
 
     private static WorkspaceMachineBinding NormalizeBinding(
+        HandoffWorkspaceManifest wsManifest,
         WorkspaceMachineBinding binding,
         string? defaultWslDistro)
     {
-        var distro = string.IsNullOrWhiteSpace(binding.WslDistribution)
-            ? (binding.UseWslForContainers ? defaultWslDistro : null)
-            : binding.WslDistribution.Trim();
+        var distro = wsManifest.ExecutionMode == ExecutionMode.BareHost
+            ? null
+            : (string.IsNullOrWhiteSpace(binding.WslDistribution)
+                ? defaultWslDistro
+                : binding.WslDistribution.Trim());
 
         return binding with
         {

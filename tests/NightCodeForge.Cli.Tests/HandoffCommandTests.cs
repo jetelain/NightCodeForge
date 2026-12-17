@@ -191,8 +191,7 @@ public sealed class HandoffCommandTests : IDisposable
                     uid,
                     new WorkspaceMachineBinding
                     {
-                        RepositoryPath = repoDir,
-                        UseWslForContainers = false
+                        RepositoryPath = repoDir
                     });
             }
 

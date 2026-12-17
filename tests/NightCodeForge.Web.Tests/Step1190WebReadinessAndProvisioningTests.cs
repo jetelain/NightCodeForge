@@ -68,8 +68,7 @@ public sealed class Step1190WebReadinessAndProvisioningTests : IDisposable
             Uid = Guid.NewGuid(),
             Name = "ContainerRepo",
             RepositoryPath = existingRepo,
-            ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = false
+            ExecutionMode = ExecutionMode.ContainerSandbox
         });
 
         var runnerMock = new Mock<IProcessRunner>();
@@ -121,14 +120,10 @@ public sealed class Step1190WebReadinessAndProvisioningTests : IDisposable
         runnerMock.Verify(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "podman"), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Theory]
-    [InlineData(ExecutionMode.BareHost, false)]
-    [InlineData(ExecutionMode.ContainerSandbox, false)]
-    public async Task WorkspaceProvisioningService_SkipsWslProbeAndExt4Mirror_WhenNonWslOrBareHostOnWindows(
-        ExecutionMode mode,
-        bool useWslForContainers)
+    [Fact]
+    public async Task WorkspaceProvisioningService_SkipsWslProbeAndExt4Mirror_OnlyWhenBareHostOnWindows()
     {
-        var repoDir = Path.Combine(_tempDir, $"prov-{mode}");
+        var repoDir = Path.Combine(_tempDir, "prov-BareHost");
         Directory.CreateDirectory(repoDir);
 
         var wslMetaMock = new Mock<IWslMetadataService>();
@@ -159,22 +154,43 @@ public sealed class Step1190WebReadinessAndProvisioningTests : IDisposable
             IsWindowsOverride = true
         };
 
-        var model = new WorkspaceCreationModel
+        var bareModel = new WorkspaceCreationModel
         {
             Name = "NativeWorkspace",
             RepositoryPath = repoDir,
             DefaultBaseBranch = "main",
-            ExecutionMode = mode,
-            UseWslForContainers = useWslForContainers,
+            ExecutionMode = ExecutionMode.BareHost,
             UseDedicatedAgentProfiles = false
         };
 
-        var ws = await service.ProvisionWorkspaceAsync(model);
+        var bareWs = await service.ProvisionWorkspaceAsync(bareModel);
 
-        Assert.False(ws.UseWslForContainers);
-        Assert.Null(ws.Ext4MirrorPath);
+        Assert.Null(bareWs.Ext4MirrorPath);
         wslMetaMock.Verify(m => m.ProbeEnvironment(), Times.Never);
         mirrorMock.Verify(m => m.InitializeMirrorAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        var containerRepoDir = Path.Combine(_tempDir, "prov-ContainerSandbox");
+        Directory.CreateDirectory(containerRepoDir);
+        wslMetaMock.Setup(m => m.ProbeEnvironment())
+            .Returns(new WslProbeResult(true, "Ubuntu", ["Ubuntu"], null));
+        mirrorMock.Setup(m => m.InitializeMirrorAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("/home/dev/.nightcodeforge/wks/2/clone");
+
+        var containerModel = new WorkspaceCreationModel
+        {
+            Name = "Wsl2ContainerWorkspace",
+            RepositoryPath = containerRepoDir,
+            DefaultBaseBranch = "main",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            UseDedicatedAgentProfiles = false
+        };
+
+        var containerWs = await service.ProvisionWorkspaceAsync(containerModel);
+
+        Assert.Equal("Ubuntu", containerWs.WslDistribution);
+        Assert.Equal("/home/dev/.nightcodeforge/wks/2/clone", containerWs.Ext4MirrorPath);
+        wslMetaMock.Verify(m => m.ProbeEnvironment(), Times.Once);
+        mirrorMock.Verify(m => m.InitializeMirrorAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

@@ -115,7 +115,6 @@ public class ExecutionEnvironmentTests
             SdkMountPaths = new List<string>
             {
                 "/usr/lib/dotnet",
-                "/root/.dotnet",
                 "/home/gruearbre/.dotnet/tools",
                 "/home/gruearbre/.dotnet"
             }
@@ -126,15 +125,24 @@ public class ExecutionEnvironmentTests
         var sysDotnetMount = Assert.Single(mounts, m => m.ContainerPath == "/usr/lib/dotnet");
         Assert.True(sysDotnetMount.IsReadOnly);
 
-        var rootDotnetMount = Assert.Single(mounts, m => m.ContainerPath == "/root/.dotnet");
-        Assert.True(rootDotnetMount.IsReadOnly);
-
         var containerHomeDotnetMount = Assert.Single(mounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
         Assert.Equal("/home/gruearbre/.dotnet", containerHomeDotnetMount.HostPath);
         Assert.False(containerHomeDotnetMount.IsReadOnly);
 
         Assert.DoesNotContain(mounts, m => m.ContainerPath == "/home/gruearbre/.dotnet");
         Assert.DoesNotContain(mounts, m => m.ContainerPath == "/home/gruearbre/.dotnet/tools");
+
+        // /root/.dotnet is also recognized as a user dotnet root (e.g. when WSL default user is root)
+        var rootUserOptions = new ContainerExecutorOptions
+        {
+            HostWorkspacePath = "/root/.nightcodeforge/wks/1",
+            MountHostSdks = true,
+            SdkMountPaths = new List<string> { "/root/.dotnet" }
+        };
+        var rootUserMounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(rootUserOptions);
+        var rootMappedMount = Assert.Single(rootUserMounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
+        Assert.Equal("/root/.dotnet", rootMappedMount.HostPath);
+        Assert.False(rootMappedMount.IsReadOnly);
     }
 
     [Fact]
@@ -201,8 +209,7 @@ public class ExecutionEnvironmentTests
         {
             Id = 42,
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            ContainerName = "my-test-container",
-            UseWslForContainers = true
+            ContainerName = "my-test-container"
         };
 
         var env = await provider.GetEnvironmentAsync(workspace);
@@ -250,7 +257,7 @@ public class ExecutionEnvironmentTests
     }
 
     [Fact]
-    public async Task ExecutionEnvironmentProvider_RestrictedReadOnly_BindMountsHostTmpReadOnly()
+    public async Task ExecutionEnvironmentProvider_RestrictedReadOnly_LeavesTmpUnboundForWritableTmpfs()
     {
         var pathResolver = new FakePathResolver();
         var provider = new TestExecutionEnvironmentProviderBuilder { PathResolver = pathResolver }.Build();
@@ -264,7 +271,9 @@ public class ExecutionEnvironmentTests
         var env = await provider.GetEnvironmentAsync(workspace, SandboxSecurityTier.RestrictedReadOnly);
         var containerExecutor = Assert.IsType<NightCodeForgeContainerExecutor>(env);
 
-        Assert.Contains(containerExecutor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp" && m.IsReadOnly);
+        Assert.DoesNotContain(containerExecutor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp");
+        Assert.Contains("--tmpfs", NightCodeForgeContainerExecutor.BuildDockerRunArgs(containerExecutor.Options));
+        Assert.Contains(NightCodeForgeContainerExecutor.BuildDockerRunArgs(containerExecutor.Options), a => a.StartsWith("/tmp:rw,", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -526,6 +535,10 @@ public class ExecutionEnvironmentTests
             if (args.Contains("inspect") && args.Contains(".Config.Image"))
             {
                 return new ProcessExecutionResult(0, image + "\n", string.Empty);
+            }
+            if (args.Contains("inspect") && (args.Contains("{{.Image}}") || args.Contains("{{.Id}}")))
+            {
+                return new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty);
             }
             if (args.Contains("inspect") && args.Contains(".Config.User"))
             {
@@ -804,6 +817,10 @@ public class ExecutionEnvironmentTests
             {
                 return new ProcessExecutionResult(0, "alpine\n", string.Empty);
             }
+            if (args.Contains("inspect") && (args.Contains("{{.Image}}") || args.Contains("{{.Id}}")))
+            {
+                return new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty);
+            }
             if (args.Contains("inspect") && args.Contains(".HostConfig.ReadonlyRootfs"))
             {
                 return new ProcessExecutionResult(0, "false\n", string.Empty);
@@ -999,7 +1016,9 @@ public class ExecutionEnvironmentTests
         Assert.Equal("/mnt/c/project", env.DefaultWorkingDirectory);
     }
 
-    private static (ExecutionEnvironmentProvider Provider, List<string> Executed) BuildCleanupProvider(Func<string, ProcessExecutionResult>? handler = null)
+    private static (ExecutionEnvironmentProvider Provider, List<string> Executed) BuildCleanupProvider(
+        Func<string, ProcessExecutionResult>? handler = null,
+        bool isWindows = false)
     {
         var executed = new List<string>();
         var runner = new MockProcessRunner((exe, args) =>
@@ -1012,7 +1031,8 @@ public class ExecutionEnvironmentTests
         {
             ProcessRunner = runner,
             PathResolver = new FakePathResolver(),
-            Options = Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions { AutoDetectWsl = false })
+            Options = Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()),
+            IsWindowsOverride = isWindows
         }.Build();
         return (provider, executed);
     }
@@ -1020,7 +1040,7 @@ public class ExecutionEnvironmentTests
     [Fact]
     public async Task CleanupTaskContainerAsync_RemovesMatchingTaskContainer()
     {
-        var (provider, executed) = BuildCleanupProvider();
+        var (provider, executed) = BuildCleanupProvider(isWindows: false);
         var workspace = new Workspace { Id = 3, ExecutionMode = ExecutionMode.ContainerSandbox, ContainerName = "ncf-sandbox-3" };
 
         await provider.CleanupTaskContainerAsync(workspace, 5);
@@ -1036,13 +1056,12 @@ public class ExecutionEnvironmentTests
     [Fact]
     public async Task CleanupTaskContainerAsync_WithWsl_RoutesThroughWslExecutable()
     {
-        var (provider, executed) = BuildCleanupProvider();
+        var (provider, executed) = BuildCleanupProvider(isWindows: true);
         var workspace = new Workspace
         {
             Id = 3,
             ExecutionMode = ExecutionMode.ContainerSandbox,
             ContainerName = "ncf-sandbox-3",
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         };
 

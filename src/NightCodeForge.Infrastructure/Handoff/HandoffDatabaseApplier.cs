@@ -209,15 +209,11 @@ public sealed class HandoffDatabaseApplier : IHandoffDatabaseApplier
             }
 
             ws.RepositoryPath = Path.GetFullPath(binding.RepositoryPath);
-            ws.UseWslForContainers = binding.UseWslForContainers;
-            ws.WslDistribution = string.IsNullOrWhiteSpace(binding.WslDistribution)
+            ws.WslDistribution = ws.ExecutionMode == ExecutionMode.BareHost
                 ? null
-                : binding.WslDistribution.Trim();
+                : (string.IsNullOrWhiteSpace(binding.WslDistribution) ? null : binding.WslDistribution.Trim());
 
-            var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-            var needsWorkingClone = ws.ExecutionMode == ExecutionMode.WslDirect ||
-                                    ws.UseWslForContainers ||
-                                    (ws.ExecutionMode == ExecutionMode.ContainerSandbox && !isWindows);
+            var needsWorkingClone = ws.ExecutionMode != ExecutionMode.BareHost;
             ws.Ext4MirrorPath = needsWorkingClone
                 ? (!string.IsNullOrWhiteSpace(ws.WslDistribution)
                     ? pathResolver.GetAgentWorkingClonePath(ws.Id, ws.WslDistribution)

@@ -10,9 +10,6 @@ public sealed record WorkspaceMachineBinding
     [JsonPropertyName("repositoryPath")]
     public string RepositoryPath { get; init; } = string.Empty;
 
-    [JsonPropertyName("useWslForContainers")]
-    public bool UseWslForContainers { get; init; }
-
     [JsonPropertyName("wslDistribution")]
     public string? WslDistribution { get; init; }
 

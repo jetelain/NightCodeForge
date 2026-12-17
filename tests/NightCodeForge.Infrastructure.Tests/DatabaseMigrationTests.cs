@@ -83,7 +83,7 @@ public class DatabaseMigrationTests : IDisposable
             historyRows.Add((reader.GetString(0), reader.GetString(1)));
         }
 
-        Assert.Equal(17, historyRows.Count);
+        Assert.Equal(18, historyRows.Count);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.InitialCreateMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddAgentProfileContextWindowTokensMigrationId);
@@ -101,9 +101,13 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.DropAgentProfileMaxOutputTokensMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddWorkspaceUidMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddOpenAiSessionUsageCheckpointsMigrationId);
+        Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.DropWorkspaceUseWslForContainersMigrationId);
 
         using var colCmd = _inMemoryConnection.CreateCommand();
         colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+        Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
+
+        colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Workspaces') WHERE name = 'UseWslForContainers';";
         Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
     }
 
@@ -268,7 +272,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Null(ex);
 
         var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(17, appliedMigrations.Count);
+        Assert.Equal(18, appliedMigrations.Count);
         Assert.Contains(AppDbContext.InitialCreateMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddAgentProfileContextWindowTokensMigrationId, appliedMigrations);

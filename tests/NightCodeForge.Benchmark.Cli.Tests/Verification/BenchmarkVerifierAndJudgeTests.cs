@@ -2727,7 +2727,6 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         const string uncWorkspace = @"\\wsl.localhost\Ubuntu\home\gruearbre\.nightcodeforge\benchmarks\workspaces\serilog-123";
         var scope = BenchmarkVerifier.CreateVerificationScope(uncWorkspace, customContainerImage: null, ExecutionMode.ContainerSandbox, "ncf-bench-verify-test");
 
-        Assert.True(scope.UseWslForContainers);
         Assert.Equal("Ubuntu", scope.WslDistribution);
         Assert.Equal("/home/gruearbre/.nightcodeforge/benchmarks/workspaces/serilog-123", scope.Ext4MirrorPath);
         Assert.Equal("/home/gruearbre/.nightcodeforge/benchmarks/workspaces/serilog-123", scope.MountTable.Entries.First(e => e.VirtualMountPath == "/workspace").WslTargetDirectoryPath);

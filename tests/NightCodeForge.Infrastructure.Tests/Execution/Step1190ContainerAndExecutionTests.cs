@@ -230,7 +230,10 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         };
 
         Assert.Equal(expectedHome, ContainerMountAndDriftBuilder.ResolveContainerHomePath(options));
-        var expectedNuGetContainer = $"{expectedHome}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}";
+        var isManagedImage = ContainerMountAndDriftBuilder.IsManagedBaseImage(image);
+        var expectedNuGetContainer = isManagedImage
+            ? $"{expectedHome}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"
+            : ContainerExecutorOptions.CustomImageNuGetConfigContainerPath;
         Assert.Equal(expectedNuGetContainer, ContainerMountAndDriftBuilder.ResolveNuGetConfigContainerPath(options));
 
         var args = ContainerMountAndDriftBuilder.BuildDockerRunArgs(options);
@@ -299,7 +302,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         Assert.Empty(noWslDetails.MountPaths);
         processRunnerMock.Verify(r => r.Run(It.IsAny<ProcessStartSpec>()), Times.Never);
 
-        // 3. ContainerEnvironmentFactory honors useWsl == false: no wsl.exe SDK probe, no .dotnet/tools mount, MountHostSdks = false on Windows
+        // 3. ContainerEnvironmentFactory on non-Windows host skips WSL SDK probe and .dotnet/tools mounts
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
@@ -327,9 +330,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                DefaultWslDistribution = "Ubuntu",
-                UseWslForContainers = false,
-                AutoDetectWsl = false
+                DefaultWslDistribution = "Ubuntu"
             }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
@@ -339,15 +340,14 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             Mock.Of<ICompanionToolInstaller>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
-            IsWindowsOverride = true
+            IsWindowsOverride = false
         };
 
         var workspace = new Workspace
         {
             Id = 42,
-            Name = "NoWslWorkspace",
+            Name = "NativeLinuxWorkspace",
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = false,
             WslDistribution = null,
             RepositoryPath = _tempDir
         };
@@ -355,11 +355,11 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         var env = Assert.IsType<NightCodeForgeContainerExecutor>(
             await factory.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: null));
 
-        Assert.False(env.Options.MountHostSdks);
-        Assert.False(env.Options.MountHostDotnetTools);
+        Assert.False(env.Options.UseWsl);
         Assert.Null(env.Options.WslUserName);
 
-        sdkDiscoveryMock.Verify(s => s.DiscoverSdkDetails(It.IsAny<string?>(), false), Times.Once);
+        sdkDiscoveryMock.Verify(s => s.DiscoverSdkDetails(null), Times.Once);
+        sdkDiscoveryMock.Verify(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()), Times.Never);
         pathResolverMock.Verify(p => p.GetAttachmentsPath(It.IsAny<int>(), It.IsAny<string>()), Times.Never);
         pathResolverMock.Verify(p => p.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string>()), Times.Never);
     }
@@ -417,7 +417,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
     }
 
     [Fact]
-    public async Task ContainerEnvironmentFactory_UseWslFalse_DoesNotResurrectScopeWslDistributionForHostDirs()
+    public async Task ContainerEnvironmentFactory_NonWindows_DoesNotResurrectScopeWslDistributionForHostDirs()
     {
         var processRunnerMock = new Mock<IProcessRunner>();
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
@@ -441,9 +441,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                DefaultWslDistribution = "Ubuntu",
-                UseWslForContainers = false,
-                AutoDetectWsl = false
+                DefaultWslDistribution = "Ubuntu"
             }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
@@ -453,10 +451,9 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             Mock.Of<ICompanionToolInstaller>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
-            IsWindowsOverride = true
+            IsWindowsOverride = false
         };
 
-        // Scope has no WslDistribution, UseWslForContainers = false, attachments + memory entries
         var mountTable = SandboxMountTable.ForWorkspace(
             hostWorkingDirectory: _tempDir,
             wslWorkingDirectory: "/mnt/c/temp",
@@ -480,9 +477,8 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         var workspace = new Workspace
         {
             Id = 99,
-            Name = "WinDesktopAttachMem",
+            Name = "LinuxAttachMem",
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = false,
             WslDistribution = null,
             RepositoryPath = _tempDir
         };
@@ -693,7 +689,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         string image,
         string mountsOut,
         string userOut = "",
-        string envOut = "GIT_TERMINAL_PROMPT=0\nnpm_config_offline=true\nNPM_CONFIG_OFFLINE=true\n",
+        string envOut = "DOTNET_ROOT=/usr/share/dotnet\nGIT_TERMINAL_PROMPT=0\nnpm_config_offline=true\nNPM_CONFIG_OFFLINE=true\n",
         string readonlyRootfsOut = "false") =>
         CreateDriftRunner(
             image,
@@ -725,6 +721,8 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         SetupToken("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}", mountsOut);
         SetupToken("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}", string.Empty);
         SetupToken("{{.Config.Image}}", image + "\n");
+        SetupToken("{{.Image}}", "sha256:testimageid\n");
+        SetupToken("{{.Id}}", "sha256:testimageid\n");
         SetupToken("{{.Config.User}}", userOut + "\n");
         SetupToken("{{.HostConfig.ReadonlyRootfs}}", readonlyRootfsOut + "\n");
         SetupToken("{{.HostConfig.NetworkMode}}", networkModeOut + "\n");

@@ -231,7 +231,6 @@ static async Task SeedContainerFixtureAsync(AppDbContext context, WorkflowDefini
             ContainerImage = "ncf-agent-base:latest",
             ContainerName = $"ncf-sandbox-{wsId}",
             Ext4MirrorPath = ext4Path,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu",
             DefaultWorkflowId = defaultWorkflow.Id,
             BuildTimeoutSeconds = 300,

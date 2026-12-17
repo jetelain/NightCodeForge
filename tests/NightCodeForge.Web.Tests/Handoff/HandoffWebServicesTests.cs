@@ -249,7 +249,6 @@ public sealed class HandoffWebServicesTests : IDisposable
             Name = "MissingRepo",
             RepositoryPath = Path.Combine(_tempDir, "does-not-exist"),
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu",
             GitHubSettings = new GitHubIntegrationSettings { Enabled = true }
         });

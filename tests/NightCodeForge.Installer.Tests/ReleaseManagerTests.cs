@@ -84,7 +84,7 @@ public sealed class ReleaseManagerTests : IDisposable
         File.WriteAllText(Path.Combine(installDir, "nightcodeforge-web.cmd"), "legacy cmd");
         File.WriteAllText(Path.Combine(installDir, "config", "config.json"), """{"UserKey":"keep-me"}""");
         File.WriteAllText(Path.Combine(installDir, "config", "default-key.dat"), "secret-key");
-        const string machineBindingsJson = """{"schemaVersion":1,"defaultRepositoryRoot":null,"routingTargetOverride":"None","workspaces":{"11111111-1111-1111-1111-111111111111":{"repositoryPath":"C:\\Repos\\App","useWslForContainers":false,"wslDistribution":null}}}""";
+        const string machineBindingsJson = """{"schemaVersion":1,"defaultRepositoryRoot":null,"routingTargetOverride":"None","workspaces":{"11111111-1111-1111-1111-111111111111":{"repositoryPath":"C:\\Repos\\App","wslDistribution":null}}}""";
         const string handoffStateJson = """{"state":"Standby","targetPeerLabel":"laptop-node"}""";
         File.WriteAllText(Path.Combine(installDir, "config", InstallerConstants.MachineBindingsFileName), machineBindingsJson);
         File.WriteAllText(Path.Combine(installDir, "config", InstallerConstants.HandoffStateFileName), handoffStateJson);

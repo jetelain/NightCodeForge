@@ -57,6 +57,14 @@ public sealed class Step1166ContainerHardeningTests
                 .ReturnsAsync(new ProcessExecutionResult(0, imageOut + "\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}"))))
                 .Returns(new ProcessExecutionResult(0, imageOut + "\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, readonlyRootfsOut + "\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}"))))
@@ -173,7 +181,7 @@ public sealed class Step1166ContainerHardeningTests
 
         var staleTmpfsRunner = CreateOnlineDriftRunner(
             dotnetMountsOut,
-            envOut: string.Empty,
+            envOut: "DOTNET_ROOT=/ncf-home/.dotnet\n",
             tmpfsOut: $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools=ro,noexec,nosuid,size=1m;",
             imageOut: ContainerExecutorOptions.DefaultAgentBaseImage);
         var staleTmpfsDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleTmpfsRunner.Object, dotnetToolsEnabledOptions);
@@ -181,7 +189,7 @@ public sealed class Step1166ContainerHardeningTests
 
         var cleanToolsRunner = CreateOnlineDriftRunner(
             dotnetMountsOut,
-            envOut: string.Empty,
+            envOut: "DOTNET_ROOT=/ncf-home/.dotnet\n",
             tmpfsOut: string.Empty,
             imageOut: ContainerExecutorOptions.DefaultAgentBaseImage);
         Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(cleanToolsRunner.Object, dotnetToolsEnabledOptions));
@@ -230,6 +238,10 @@ public sealed class Step1166ContainerHardeningTests
                 nullInspectToken == "tmpfs" ? null : new ProcessExecutionResult(0, validTmpfs, string.Empty));
             SetupToken("{{.Config.Image}}",
                 nullInspectToken == "image" ? null : new ProcessExecutionResult(0, $"{ContainerExecutorOptions.DefaultAgentBaseImage}\n", string.Empty));
+            SetupToken("{{.Image}}",
+                nullInspectToken == "imageId" ? null : new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            SetupToken("{{.Id}}",
+                nullInspectToken == "targetImageId" ? null : new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
             SetupToken("{{.Config.User}}",
                 nullInspectToken == "user" ? null : new ProcessExecutionResult(0, "1000:1000\n", string.Empty));
             SetupToken("{{.HostConfig.ReadonlyRootfs}}",
@@ -239,12 +251,12 @@ public sealed class Step1166ContainerHardeningTests
             SetupToken("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}",
                 nullInspectToken == "extraHosts" ? null : new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             SetupToken("{{range .Config.Env}}{{.}}\n{{end}}",
-                nullInspectToken == "env" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
+                nullInspectToken == "env" ? null : new ProcessExecutionResult(0, "DOTNET_ROOT=/ncf-home/.dotnet\n", string.Empty));
 
             return runner;
         }
 
-        foreach (var stage in new[] { "mounts", "tmpfs", "image", "user", "readonly", "network", "extraHosts", "env" })
+        foreach (var stage in new[] { "mounts", "tmpfs", "image", "imageId", "targetImageId", "user", "readonly", "network", "extraHosts", "env" })
         {
             var runner = CreateRunnerReturningNullAt(stage, mountsOut, validTmpfs);
             var asyncDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(runner.Object, options);

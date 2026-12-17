@@ -11,11 +11,6 @@ public class ExecutionEnvironmentProviderOptions
     public const string SectionName = "ExecutionEnvironment";
 
     /// <summary>
-    /// If true, container operations (e.g. docker exec) are invoked via wsl.exe into a WSL2 environment.
-    /// </summary>
-    public bool UseWslForContainers { get; set; } = false;
-
-    /// <summary>
     /// Optional default WSL2 distribution name to target when using WSL2.
     /// </summary>
     public string? DefaultWslDistribution { get; set; }
@@ -24,11 +19,6 @@ public class ExecutionEnvironmentProviderOptions
     /// Path or name of the WSL2 executable on Windows (defaults to "wsl.exe").
     /// </summary>
     public string WslExecutable { get; set; } = "wsl.exe";
-
-    /// <summary>
-    /// If true and running on Windows, automatically routes Docker commands through WSL2 if Docker is not found on Windows PATH.
-    /// </summary>
-    public bool AutoDetectWsl { get; set; } = true;
 
     /// <summary>
     /// Additional host SDK directories to mount into containers.

@@ -114,7 +114,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false, AutoDetectWsl = false }),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
             sdkMock.Object,
@@ -302,7 +302,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
             ("RUSTUP_HOME", "/home/user/.rustup")
         })
         {
-            var staleRunner = CreateDriftRunner(managedOptions, mountsOut, $"{envVarName}={envValue}\n");
+            var staleRunner = CreateDriftRunner(managedOptions, mountsOut, $"DOTNET_ROOT=/usr/share/dotnet\n{envVarName}={envValue}\n");
             var drift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleRunner.Object, managedOptions);
             Assert.NotNull(drift);
             Assert.Contains($"stale {envVarName}='{envValue}'", drift);
@@ -329,7 +329,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
     }
 
     [Fact]
-    public async Task WriteEnvironmentPreambleAsync_RespectsExplicitCommandOverridesForJavaAndAndroidEnvVars()
+    public async Task WriteEnvironmentPreambleAsync_AndBuildFramedCommand_KeepBaseJavaAndAndroidExportsAndScopeOverridesInSubshell()
     {
         var options = new ContainerExecutorOptions
         {
@@ -345,13 +345,21 @@ public sealed class ContainerJavaAndroidSdkWiringTests
             ["ANDROID_HOME"] = "/opt/custom-android"
         };
 
-        var preamble = await CaptureShellPreambleAsync(options, overrides);
+        var preamble = await CaptureShellPreambleAsync(options);
 
-        Assert.DoesNotContain("export JAVA_HOME='/usr/lib/jvm/default-java'", preamble);
-        Assert.DoesNotContain("export ANDROID_HOME='/opt/android-sdk'", preamble);
+        Assert.Contains("export JAVA_HOME='/usr/lib/jvm/default-java'", preamble);
+        Assert.Contains("export ANDROID_HOME='/opt/android-sdk'", preamble);
         Assert.Contains("export ANDROID_SDK_ROOT='/opt/android-sdk'", preamble);
-        Assert.Contains("export JAVA_HOME='/opt/custom-jdk'", preamble);
-        Assert.Contains("export ANDROID_HOME='/opt/custom-android'", preamble);
+
+        var framed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "env",
+            overrides,
+            isRestrictedReadOnly: false,
+            NullLogger.Instance);
+        Assert.Contains("export JAVA_HOME='/opt/custom-jdk'", framed);
+        Assert.Contains("export ANDROID_HOME='/opt/custom-android'", framed);
+        Assert.DoesNotContain("ANDROID_SDK_ROOT", framed);
     }
 
     private static Mock<IProcessRunner> CreateDriftRunner(ContainerExecutorOptions options, string mountsOut, string envOut)
@@ -369,6 +377,8 @@ public sealed class ContainerJavaAndroidSdkWiringTests
         }
 
         SetupInspect("{{.Config.Image}}", options.ContainerImage ?? ContainerExecutorOptions.DefaultAgentBaseImage);
+        SetupInspect("{{.Image}}", "sha256:testimageid");
+        SetupInspect("{{.Id}}", "sha256:testimageid");
         SetupInspect("{{.Config.User}}", options.UserUidGid ?? string.Empty);
         SetupInspect("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}", mountsOut);
         SetupInspect("{{.HostConfig.ReadonlyRootfs}}", "false");
@@ -379,8 +389,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
     }
 
     private static async Task<string> CaptureShellPreambleAsync(
-        ContainerExecutorOptions options,
-        IReadOnlyDictionary<string, string>? environmentVariables = null)
+        ContainerExecutorOptions options)
     {
         var memoryStream = new MemoryStream();
         var writer = new StreamWriter(memoryStream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
@@ -397,7 +406,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
             new Mock<IOperationsTelemetryService>().Object,
             NullLogger.Instance);
         shell.Start();
-        await shell.WriteEnvironmentPreambleAsync(environmentVariables);
+        await shell.WriteEnvironmentPreambleAsync();
         await writer.FlushAsync();
 
         return Encoding.UTF8.GetString(memoryStream.ToArray());

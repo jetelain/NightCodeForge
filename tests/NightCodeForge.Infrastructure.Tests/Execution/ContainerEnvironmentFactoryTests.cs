@@ -86,8 +86,7 @@ public class ContainerEnvironmentFactoryTests
             RepositoryPath = "/host/wks/1/clone",
             ContainerName = "ncf-sandbox-wks-1",
             ContainerImage = "ncf-sandbox:custom",
-            ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true
+            ExecutionMode = ExecutionMode.ContainerSandbox
         };
 
         var env = await sut.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: 99);
@@ -112,7 +111,7 @@ public class ContainerEnvironmentFactoryTests
     }
 
     [Fact]
-    public async Task CreateContainerEnvironmentAsync_RestrictedReadOnlyWithoutTaskId_UsesRoSuffixContainerNameAndMountsTmpReadOnly()
+    public async Task CreateContainerEnvironmentAsync_RestrictedReadOnlyWithoutTaskId_UsesRoSuffixContainerNameAndLeavesTmpUnboundForWritableTmpfs()
     {
         var sut = CreateSut();
         var workspace = new Workspace
@@ -131,13 +130,15 @@ public class ContainerEnvironmentFactoryTests
         Assert.Equal(ContainerExecutorOptions.DefaultAgentBaseImage, executor.Options.ContainerImage);
         Assert.Equal("/workspace/clone", executor.Options.DefaultWorkingDirectory);
         Assert.True(executor.Options.IsRestrictedReadOnly);
-        Assert.Contains(executor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp" && m.IsReadOnly);
+        Assert.DoesNotContain(executor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp");
         Assert.Contains(executor.Options.AdditionalVolumeMounts, m =>
             m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath && m.IsReadOnly);
         var builtMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(executor.Options);
         var skillsMount = Assert.Single(builtMounts, m =>
             m.ContainerPath == ContainerExecutorOptions.HostSkillsContainerPath);
         Assert.True(skillsMount.IsReadOnly);
+        var runArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(executor.Options);
+        Assert.Contains(runArgs, a => a.StartsWith("/tmp:rw,", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -178,8 +179,7 @@ public class ContainerEnvironmentFactoryTests
         {
             Id = 3,
             ContainerName = "ncf-wks-3",
-            ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = false
+            ExecutionMode = ExecutionMode.ContainerSandbox
         };
         await sut.RemoveTaskContainerAsync(containerWorkspace, 42);
         await sut.RemoveBaseContainerAsync(containerWorkspace);
@@ -246,8 +246,7 @@ public class ContainerEnvironmentFactoryTests
             Id = 77,
             Name = "ACP Mount WS",
             Ext4MirrorPath = "/home/testuser/.nightcodeforge/wks/77/clone",
-            ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true
+            ExecutionMode = ExecutionMode.ContainerSandbox
         };
 
         var env1 = Assert.IsType<NightCodeForgeContainerExecutor>(
@@ -281,8 +280,7 @@ public class ContainerEnvironmentFactoryTests
         {
             Id = 78,
             Ext4MirrorPath = "/home/testuser/.nightcodeforge/wks/78/clone",
-            ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true
+            ExecutionMode = ExecutionMode.ContainerSandbox
         };
 
         var roEnv = Assert.IsType<NightCodeForgeContainerExecutor>(

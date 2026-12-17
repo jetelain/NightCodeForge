@@ -42,7 +42,7 @@ public sealed class Step1179WslDistroInstallerTests : IDisposable
           "UserSetting": "keep-value",
           "ExecutionEnvironment": {
             "DefaultWslDistribution": "Ubuntu-22.04",
-            "UseWslForContainers": true
+            "MaxParallelContainers": 4
           }
         }
         """);
@@ -57,7 +57,7 @@ public sealed class Step1179WslDistroInstallerTests : IDisposable
         Assert.Equal("keep-value", updatedDoc.RootElement.GetProperty("UserSetting").GetString());
         var execSection = updatedDoc.RootElement.GetProperty(InstallerConstants.ExecutionEnvironmentSectionName);
         Assert.Equal("Debian", execSection.GetProperty(InstallerConstants.DefaultWslDistributionKey).GetString());
-        Assert.True(execSection.GetProperty("UseWslForContainers").GetBoolean());
+        Assert.Equal(4, execSection.GetProperty("MaxParallelContainers").GetInt32());
     }
 
     [Fact]

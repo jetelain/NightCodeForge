@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using NightCodeForge.Core.Domain;
 
 namespace NightCodeForge.Core.Handoff;
 
@@ -57,6 +58,10 @@ public sealed record HandoffWorkspaceManifest
 
     [JsonPropertyName("defaultBaseBranch")]
     public string DefaultBaseBranch { get; init; } = string.Empty;
+
+    [JsonPropertyName("executionMode")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public ExecutionMode ExecutionMode { get; init; } = ExecutionMode.ContainerSandbox;
 
     [JsonPropertyName("hasHostGitBundle")]
     public bool HasHostGitBundle { get; init; }

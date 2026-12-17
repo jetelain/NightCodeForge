@@ -26,7 +26,6 @@ public class Workspace
     public string? ContainerImage { get; set; }
     public string? ContainerName { get; set; }
     public string? Ext4MirrorPath { get; set; }
-    public bool UseWslForContainers { get; set; }
     public string? WslDistribution { get; set; }
     public int? BuildTimeoutSeconds { get; set; }
     public int? TestTimeoutSeconds { get; set; }

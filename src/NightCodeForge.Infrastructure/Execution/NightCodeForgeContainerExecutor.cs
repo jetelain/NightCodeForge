@@ -74,7 +74,9 @@ public class ContainerExecutorOptions
     public const string VsTestArtifactsBaseDirectoryEnvVar = "VSTEST_ARTIFACTS_BASE_DIRECTORY";
     public const string VsTestArtifactsSubDirectoryName = ".vstest-artifacts";
     public const string ContainerVsTestArtifactsBaseDirectory = $"{ContainerHomePath}/{VsTestArtifactsSubDirectoryName}";
+    public const string NuGetDirectoryRelativePath = ".nuget/NuGet";
     public const string NuGetConfigRelativeContainerPath = ".nuget/NuGet/NuGet.Config";
+    public const string CustomImageNuGetConfigContainerPath = "/etc/opt/NuGet/Config/NuGet.Config";
     public const string ContainerNuGetCachePath = "/cache/nuget";
     public const string ContainerNuGetFallbackPackagesPath = "/cache/nuget-fallback";
     public const string NuGetFallbackPackagesEnvVarName = "NUGET_FALLBACK_PACKAGES";
@@ -276,6 +278,7 @@ ENV CARGO_HOME=/cache/cargo
     };
 
     public IList<string> SdkMountPaths { get; set; } = new List<string>(DefaultSdkMountPaths);
+    public string? DotnetRootPath { get; set; }
     public string? JavaHomePath { get; set; }
     public string? AndroidHomePath { get; set; }
     public IList<ContainerVolumeMount> AdditionalVolumeMounts { get; set; } = new List<ContainerVolumeMount>();
@@ -371,7 +374,7 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
             var sentinel = $"__NCF_SENTINEL_{Guid.NewGuid():N}__";
             var workDir = ResolveContainerWorkingDirectory(workingDirectory, _options);
 
-            await _shellSession.WriteEnvironmentPreambleAsync(environmentVariables);
+            await _shellSession.WriteEnvironmentPreambleAsync();
 
             var cleanCommand = command.Replace("\r", "").Trim();
             var commandId = Guid.NewGuid().ToString("N");
@@ -398,6 +401,7 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
                     commandId,
                     buffer,
                     stopwatch,
+                    environmentVariables,
                     cancellationToken);
 
                 stopwatch.Stop();

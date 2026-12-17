@@ -280,8 +280,7 @@ public sealed class HandoffGitWorkspaceEngineWslStagingTests : IDisposable
 
         var binding = new WorkspaceMachineBinding
         {
-            RepositoryPath = targetHostRepo,
-            UseWslForContainers = false
+            RepositoryPath = targetHostRepo
         };
 
         await targetEngine.RestoreWorkspacePayloadAsync(
@@ -363,8 +362,7 @@ public sealed class HandoffGitWorkspaceEngineWslStagingTests : IDisposable
 
         var binding = new WorkspaceMachineBinding
         {
-            RepositoryPath = targetHostRepo,
-            UseWslForContainers = false
+            RepositoryPath = targetHostRepo
         };
 
         await targetEngine.RestoreWorkspacePayloadAsync(

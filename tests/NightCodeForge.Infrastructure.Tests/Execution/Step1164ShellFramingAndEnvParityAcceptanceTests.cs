@@ -82,7 +82,6 @@ public sealed class Step1164ShellFramingAndEnvParityAcceptanceTests : IDisposabl
         var wslMetadata = new WslMetadataService(processRunner, Options.Create(new ExecutionEnvironmentProviderOptions()), NullLogger<WslMetadataService>.Instance);
         var providerOptions = Options.Create(new ExecutionEnvironmentProviderOptions
         {
-            UseWslForContainers = _useWsl,
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
         var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadata, providerOptions, NullLogger<HostSdkDiscoveryService>.Instance);
@@ -109,7 +108,6 @@ public sealed class Step1164ShellFramingAndEnvParityAcceptanceTests : IDisposabl
             repositoryPath: wksDir,
             hostWorkspacePath: wksDir,
             mountHostDotnetTools: true,
-            useWslForContainers: _useWsl,
             wslDistribution: providerOptions.Value.DefaultWslDistribution,
             mountAcpHostPaths: false);
 

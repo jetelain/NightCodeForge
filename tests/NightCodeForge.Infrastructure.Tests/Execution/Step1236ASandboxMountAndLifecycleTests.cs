@@ -113,14 +113,17 @@ public class Step1236ASandboxMountAndLifecycleTests
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = true, DefaultWslDistribution = "Ubuntu" }),
+            Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
             Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
             pathResolverMock.Object,
             sdkMock.Object,
             identityMock.Object,
             telemetryMock.Object,
             companionMock.Object,
-            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            NullLogger<NightCodeForgeContainerExecutor>.Instance)
+        {
+            IsWindowsOverride = true
+        };
 
         var ws1 = new Workspace { Id = 1, ExecutionMode = ExecutionMode.ContainerSandbox, RepositoryPath = "/repo/1" };
         var ws2 = new Workspace { Id = 2, ExecutionMode = ExecutionMode.ContainerSandbox, RepositoryPath = "/repo/2" };
@@ -455,14 +458,17 @@ public class Step1236ASandboxMountAndLifecycleTests
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", UseWslForContainers = true }),
+            Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
             Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
             pathResolverMock.Object,
             sdkMock.Object,
             identityMock.Object,
             telemetryMock.Object,
             companionMock.Object,
-            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            NullLogger<NightCodeForgeContainerExecutor>.Instance)
+        {
+            IsWindowsOverride = true
+        };
 
         var ws = new Workspace
         {
@@ -470,8 +476,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             Name = "WSL Scope Consistency",
             Ext4MirrorPath = "/home/testuser/.nightcodeforge/wks/3/clone",
             ContainerName = "ncf-ws-3",
-            ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true
+            ExecutionMode = ExecutionMode.ContainerSandbox
         };
 
         var builtScope = factory.BuildWorkspaceScope(ws, SandboxSecurityTier.Standard, effectiveTaskId: 5);

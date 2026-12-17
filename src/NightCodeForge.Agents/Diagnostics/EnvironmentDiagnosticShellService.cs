@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -60,6 +61,8 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    internal bool? IsWindowsOverride { get; set; }
 
     public async Task<EnvironmentInspectionSnapshot> InspectEnvironmentAsync(
         EnvironmentDiagnosticTarget target,
@@ -333,21 +336,28 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
 
     private SandboxScopeDescriptor BuildNightwatchScope()
     {
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var hostNcfLogsPath = Path.Combine(AppContext.BaseDirectory, NightwatchLogsDirectoryName);
         var wslNcfLogsPath = WslPathConverter.ToWslPath(hostNcfLogsPath);
 
-        var useWsl = _providerOptions.UseWslForContainers;
-        var wslDistribution = useWsl ? _providerOptions.DefaultWslDistribution : null;
+        var useWsl = isWindows;
+        var wslDistribution = useWsl
+            ? (!string.IsNullOrWhiteSpace(_providerOptions.DefaultWslDistribution)
+                ? _providerOptions.DefaultWslDistribution.Trim()
+                : (!string.IsNullOrWhiteSpace(_workspacePathResolver.GetWslDistributionName())
+                    ? _workspacePathResolver.GetWslDistributionName().Trim()
+                    : null))
+            : null;
 
         var rawSkillsPath = Path.Combine(userProfile, NightwatchConfigRootDir, NightwatchSkillsRelativeDir);
-        var hostSkillsPath = useWsl ? ResolveHostAccessiblePath(rawSkillsPath) : rawSkillsPath;
+        var hostSkillsPath = useWsl ? ResolveHostAccessiblePath(rawSkillsPath, wslDistribution) : rawSkillsPath;
         var wslSkillsPath = WslPathConverter.ToWslPath(rawSkillsPath);
 
         string hostWorkspacesRootPath;
         if (useWsl)
         {
-            var resolvedWksHost = _workspacePathResolver.ToHostPath(NightwatchWksVirtualSource);
+            var resolvedWksHost = ResolveHostAccessiblePath(NightwatchWksVirtualSource, wslDistribution);
             hostWorkspacesRootPath = !string.IsNullOrWhiteSpace(resolvedWksHost) &&
                                      !string.Equals(resolvedWksHost, NightwatchWksVirtualSource, StringComparison.Ordinal)
                 ? resolvedWksHost
@@ -367,13 +377,14 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
             wslWorkspacesRootPath: NightwatchWksVirtualSource,
             executionMode: ExecutionMode.ContainerSandbox,
             securityTier: SandboxSecurityTier.RestrictedReadOnly,
-            wslDistribution: wslDistribution,
-            useWslForContainers: useWsl);
+            wslDistribution: wslDistribution);
     }
 
-    private string ResolveHostAccessiblePath(string path)
+    private string ResolveHostAccessiblePath(string path, string? wslDistribution)
     {
-        var resolved = _workspacePathResolver.ToHostPath(path);
+        var resolved = !string.IsNullOrWhiteSpace(wslDistribution)
+            ? _workspacePathResolver.ToHostPath(path, wslDistribution)
+            : _workspacePathResolver.ToHostPath(path);
         return !string.IsNullOrWhiteSpace(resolved) ? resolved : path;
     }
 
@@ -482,13 +493,13 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
             IsContainerRunning: null,
             DriftDescription: null,
             UserUidGid: null,
-            UseWsl: scope.UseWslForContainers,
+            UseWsl: (IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) && scope.ExecutionMode != ExecutionMode.BareHost,
             WslDistribution: scope.WslDistribution,
             SynthesizedPath: string.Empty,
             ConfiguredMounts: scopeMounts);
     }
 
-    private static IReadOnlyList<EnvironmentMountInfo> ResolveConfiguredMounts(
+    private IReadOnlyList<EnvironmentMountInfo> ResolveConfiguredMounts(
         SandboxScopeDescriptor scope,
         IExecutionEnvironment env)
     {
@@ -500,9 +511,10 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         }
 
         var isRestricted = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var useWsl = env is WslExecutionEnvironment ||
                      (env is NightCodeForgeContainerExecutor container && container.Options.UseWsl) ||
-                     (env.Tier != ExecutionTier.BareHost && scope.UseWslForContainers);
+                     (env.Tier != ExecutionTier.BareHost && isWindows && scope.ExecutionMode != ExecutionMode.BareHost);
 
         return scope.MountTable.Entries
             .Select(e => new EnvironmentMountInfo(

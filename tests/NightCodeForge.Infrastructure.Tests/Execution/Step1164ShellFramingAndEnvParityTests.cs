@@ -70,7 +70,7 @@ public sealed class Step1164ShellFramingAndEnvParityTests
             MountHostSdks = false
         };
 
-        var defaultPreamble = await CapturePreambleAsync(options, null);
+        var defaultPreamble = await CapturePreambleAsync(options);
         Assert.Contains("export DOTNET_ROLL_FORWARD=LatestMajor", defaultPreamble, StringComparison.Ordinal);
         Assert.Contains(
             "if [ -d \"/cache/pnpm\" ] && [ -w \"/cache/pnpm\" ]; then export npm_config_store_dir=\"/cache/pnpm\"; else mkdir -p \"/tmp/ncf-pnpm-store\" 2>/dev/null || true; export npm_config_store_dir=\"/tmp/ncf-pnpm-store\"; fi",
@@ -81,21 +81,21 @@ public sealed class Step1164ShellFramingAndEnvParityTests
             defaultPreamble,
             StringComparison.Ordinal);
 
-        var overridePreamble = await CapturePreambleAsync(
-            options,
+        var framed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "env",
             new Dictionary<string, string>
             {
                 ["DOTNET_ROLL_FORWARD"] = "Major",
                 ["npm_config_store_dir"] = "/custom/pnpm-store",
                 ["npm_config_cache"] = "/custom/npm-cache"
-            });
+            },
+            isRestrictedReadOnly: false,
+            NullLogger.Instance);
 
-        Assert.DoesNotContain("export DOTNET_ROLL_FORWARD=LatestMajor", overridePreamble, StringComparison.Ordinal);
-        Assert.Contains("export DOTNET_ROLL_FORWARD='Major'", overridePreamble, StringComparison.Ordinal);
-        Assert.DoesNotContain("/tmp/ncf-pnpm-store", overridePreamble, StringComparison.Ordinal);
-        Assert.DoesNotContain("/tmp/ncf-npm-cache", overridePreamble, StringComparison.Ordinal);
-        Assert.Contains("export npm_config_store_dir='/custom/pnpm-store'", overridePreamble, StringComparison.Ordinal);
-        Assert.Contains("export npm_config_cache='/custom/npm-cache'", overridePreamble, StringComparison.Ordinal);
+        Assert.Contains("export DOTNET_ROLL_FORWARD='Major'", framed, StringComparison.Ordinal);
+        Assert.Contains("export npm_config_store_dir='/custom/pnpm-store'", framed, StringComparison.Ordinal);
+        Assert.Contains("export npm_config_cache='/custom/npm-cache'", framed, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -114,7 +114,7 @@ public sealed class Step1164ShellFramingAndEnvParityTests
             IsRestrictedReadOnly = isRestrictedReadOnly
         };
 
-        var defaultPreamble = await CapturePreambleAsync(options, null);
+        var defaultPreamble = await CapturePreambleAsync(options);
         Assert.DoesNotContain("if [ -d \"/cache/npm\" ]", defaultPreamble, StringComparison.Ordinal);
         Assert.Contains(
             $"mkdir -p \"{ContainerExecutorOptions.FallbackNpmCachePath}\" 2>/dev/null || true; export {ContainerExecutorOptions.NpmCacheEnvVarName}=\"{ContainerExecutorOptions.FallbackNpmCachePath}\"",
@@ -129,26 +129,24 @@ public sealed class Step1164ShellFramingAndEnvParityTests
             defaultPreamble,
             StringComparison.Ordinal);
 
-        var overridePreamble = await CapturePreambleAsync(
-            options,
+        var framed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "env",
             new Dictionary<string, string>
             {
                 [ContainerExecutorOptions.NpmCacheEnvVarName] = "/custom/offline-npm",
                 [ContainerExecutorOptions.NpmConfigOfflineEnvVarName] = "false",
                 [ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName] = "false"
-            });
+            },
+            isRestrictedReadOnly: isRestrictedReadOnly,
+            NullLogger.Instance);
 
-        Assert.DoesNotContain(ContainerExecutorOptions.FallbackNpmCachePath, overridePreamble, StringComparison.Ordinal);
-        Assert.DoesNotContain($"export {ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}", overridePreamble, StringComparison.Ordinal);
-        Assert.DoesNotContain($"export {ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}", overridePreamble, StringComparison.Ordinal);
-        Assert.Contains($"export {ContainerExecutorOptions.NpmCacheEnvVarName}='/custom/offline-npm'", overridePreamble, StringComparison.Ordinal);
-        Assert.Contains($"export {ContainerExecutorOptions.NpmConfigOfflineEnvVarName}='false'", overridePreamble, StringComparison.Ordinal);
-        Assert.Contains($"export {ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}='false'", overridePreamble, StringComparison.Ordinal);
+        Assert.Contains($"export {ContainerExecutorOptions.NpmCacheEnvVarName}='/custom/offline-npm'", framed, StringComparison.Ordinal);
+        Assert.Contains($"export {ContainerExecutorOptions.NpmConfigOfflineEnvVarName}='false'", framed, StringComparison.Ordinal);
+        Assert.Contains($"export {ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}='false'", framed, StringComparison.Ordinal);
     }
 
-    private static async Task<string> CapturePreambleAsync(
-        ContainerExecutorOptions options,
-        IReadOnlyDictionary<string, string>? envVars)
+    private static async Task<string> CapturePreambleAsync(ContainerExecutorOptions options)
     {
         using var stdinBuffer = new MemoryStream();
         using var stdinWriter = new StreamWriter(stdinBuffer, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
@@ -169,7 +167,7 @@ public sealed class Step1164ShellFramingAndEnvParityTests
             new Mock<IOperationsTelemetryService>().Object,
             NullLogger.Instance);
         session.Start();
-        await session.WriteEnvironmentPreambleAsync(envVars);
+        await session.WriteEnvironmentPreambleAsync();
         await stdinWriter.FlushAsync();
 
         stdinBuffer.Position = 0;

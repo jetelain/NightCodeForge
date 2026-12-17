@@ -59,7 +59,6 @@ public sealed class HandoffStartupCoordinatorTests : IDisposable
                 RepositoryPath = oldRepoPath,
                 DefaultBaseBranch = "main",
                 ExecutionMode = ExecutionMode.ContainerSandbox,
-                UseWslForContainers = true,
                 WslDistribution = "OldDistro"
             };
             db.Workspaces.Add(ws);
@@ -119,7 +118,6 @@ public sealed class HandoffStartupCoordinatorTests : IDisposable
         bindingsStore.UpsertWorkspaceBinding(wsUid, new WorkspaceMachineBinding
         {
             RepositoryPath = newLocalRepoPath,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu-24.04"
         });
 

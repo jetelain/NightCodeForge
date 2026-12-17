@@ -26,6 +26,7 @@ public class TestExecutionEnvironmentProviderBuilder
     public ICompanionToolInstaller CompanionToolInstaller { get; set; } = new Mock<ICompanionToolInstaller>().Object;
     public ILogger<NightCodeForgeContainerExecutor> Logger { get; set; } = NullLogger<NightCodeForgeContainerExecutor>.Instance;
     public ILogger<ExecutionEnvironmentProvider> ProviderLogger { get; set; } = NullLogger<ExecutionEnvironmentProvider>.Instance;
+    public bool? IsWindowsOverride { get; set; }
 
     public IContainerEnvironmentFactory BuildContainerFactory() =>
         new ContainerEnvironmentFactory(
@@ -37,7 +38,10 @@ public class TestExecutionEnvironmentProviderBuilder
             UserIdentityResolver,
             TelemetryService,
             CompanionToolInstaller,
-            Logger);
+            Logger)
+        {
+            IsWindowsOverride = IsWindowsOverride
+        };
 
     public ExecutionEnvironmentProvider Build()
     {

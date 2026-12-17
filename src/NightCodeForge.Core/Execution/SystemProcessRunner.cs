@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -15,6 +16,7 @@ namespace NightCodeForge.Core.Execution;
 /// </summary>
 public class SystemProcessRunner : IProcessRunner
 {
+    public const string ProcessLaunchFailureMarkerPrefix = "[NCF_PROCESS_START_ERROR:";
     private const int TimeoutStreamDrainSeconds = 2;
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private readonly ILogger _logger;
@@ -82,7 +84,7 @@ public class SystemProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to execute process '{FileName}'", spec.FileName);
-            return new ProcessExecutionResult(-1, string.Empty, ex.Message);
+            return new ProcessExecutionResult(-1, string.Empty, FormatExecutionFailureMessage(ex));
         }
     }
 
@@ -153,7 +155,7 @@ public class SystemProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to execute async process '{FileName}'", spec.FileName);
-            return new ProcessExecutionResult(-1, string.Empty, ex.Message);
+            return new ProcessExecutionResult(-1, string.Empty, FormatExecutionFailureMessage(ex));
         }
     }
 
@@ -219,9 +221,16 @@ public class SystemProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to execute raw async process '{FileName}'", spec.FileName);
-            return new ProcessRawExecutionResult(-1, [], ex.Message);
+            return new ProcessRawExecutionResult(-1, [], FormatExecutionFailureMessage(ex));
         }
     }
+
+    internal static string FormatExecutionFailureMessage(Exception ex) => ex switch
+    {
+        Win32Exception win32Ex => $"{ProcessLaunchFailureMarkerPrefix}Win32:{win32Ex.NativeErrorCode}] {win32Ex.Message}",
+        FileNotFoundException fnfEx => $"{ProcessLaunchFailureMarkerPrefix}FileNotFound] {fnfEx.Message}",
+        _ => ex.Message
+    };
 
     private void TryWaitForStreams(Task stdoutTask, Task stderrTask, TimeSpan timeout)
     {
@@ -289,7 +298,7 @@ public class SystemProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to start streaming process '{FileName}'", spec.FileName);
-            errorChunk = new ProcessStreamChunk(ProcessStreamKind.StandardError, ex.Message, -1);
+            errorChunk = new ProcessStreamChunk(ProcessStreamKind.StandardError, FormatExecutionFailureMessage(ex), -1);
         }
 
         if (session == null || errorChunk != null)
@@ -415,9 +424,7 @@ public class SystemProcessRunner : IProcessRunner
     {
         private readonly Process _process;
         private readonly int _timeoutSeconds;
-        private const int TimeoutStreamDrainSeconds = 2;
-    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-    private readonly ILogger _logger;
+        private readonly ILogger _logger;
         private readonly Channel<ProcessStreamChunk> _channel;
         private readonly CancellationTokenSource _cts = new();
         private Task? _stdoutTask;

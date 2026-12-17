@@ -1068,6 +1068,7 @@ public class WorkspaceWizardComponentTests : BunitContext
             .Add(p => p.Model, model)
             .Add(p => p.IsWindowsOverride, true));
 
+        Assert.Empty(cut.FindAll("#container-use-wsl-checkbox"));
         var distroInput = cut.Find("#container-wsl-distro-input");
         Assert.Equal("Ubuntu-24.04", model.WslDistribution);
         distroInput.Change("Debian");
@@ -1090,23 +1091,24 @@ public class WorkspaceWizardComponentTests : BunitContext
             .Add(p => p.IsWindowsOverride, true));
 
         Assert.Null(model.WslDistribution);
-        Assert.False(model.UseWslForContainers);
+        Assert.Empty(cut.FindAll("#container-use-wsl-checkbox"));
         var banner = cut.Find("#wsl-probe-error-banner");
         Assert.Contains("WSL2: Unavailable", banner.TextContent);
         Assert.Contains("WSL2 has no installed distributions.", banner.TextContent);
     }
 
     [Fact]
-    public void WizardStep3Environment_WslDirectInitialState_DisablesUseWslForContainers()
+    public void WizardStep3Environment_WslDirectInitialState_SelectsWslDistroAndOmitsLegacyToggle()
     {
         _wslMetadataService.ProbeResult = new WslProbeResult(true, "Ubuntu-24.04", ["Ubuntu-24.04"], null);
         var model = new WorkspaceCreationModel { ExecutionMode = ExecutionMode.WslDirect };
 
-        Render<WizardStep3Environment>(ps => ps
+        var cut = Render<WizardStep3Environment>(ps => ps
             .Add(p => p.Model, model)
             .Add(p => p.IsWindowsOverride, true));
 
-        Assert.False(model.UseWslForContainers);
+        Assert.Equal("Ubuntu-24.04", model.WslDistribution);
+        Assert.Empty(cut.FindAll("#container-use-wsl-checkbox"));
     }
 
     [Fact]

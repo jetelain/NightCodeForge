@@ -115,7 +115,6 @@ public sealed class Step1163BenchmarkContainerAcceptanceTests : IDisposable
         var wslMetadata = new WslMetadataService(processRunner, Options.Create(new ExecutionEnvironmentProviderOptions()), NullLogger<WslMetadataService>.Instance);
         var providerOptions = Options.Create(new ExecutionEnvironmentProviderOptions
         {
-            UseWslForContainers = _useWsl,
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
 

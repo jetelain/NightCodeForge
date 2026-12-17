@@ -263,7 +263,7 @@ public sealed class HandoffCommand
                 hasValidationIssue = true;
             }
 
-            writeLine($"  [{status}] {uid} ({name}) -> {binding.RepositoryPath} (WSL={binding.UseWslForContainers}, Distro={binding.WslDistribution ?? "default"})");
+            writeLine($"  [{status}] {uid} ({name}) -> {binding.RepositoryPath} (Distro={binding.WslDistribution ?? "default"})");
         }
 
         return hasValidationIssue ? ExitCodeFailure : ExitCodeSuccess;

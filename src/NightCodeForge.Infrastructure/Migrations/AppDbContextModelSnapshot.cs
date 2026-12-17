@@ -1046,11 +1046,6 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Property<Guid>("Uid")
                         .HasColumnType("TEXT");
 
-                    b.Property<bool>("UseWslForContainers")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER")
-                        .HasDefaultValue(false);
-
                     b.Property<string>("WslDistribution")
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");

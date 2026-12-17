@@ -47,6 +47,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     private readonly ILogger<BenchmarkCustomImageBuilder> _logger;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _imageBuildLocks = new(StringComparer.OrdinalIgnoreCase);
 
+    internal bool? IsWindowsOverride { get; set; }
+
     public BenchmarkCustomImageBuilder(
         IProcessRunner processRunner,
         IOptions<ExecutionEnvironmentProviderOptions> executionOptions,
@@ -195,7 +197,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
             };
         }
 
-        if (_workspaceOptions.UseWslExt4Workspaces && RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (_workspaceOptions.UseWslExt4Workspaces && isWindows)
         {
             return new ContainerExecutorOptions
             {
@@ -207,62 +210,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
         return new ContainerExecutorOptions
         {
-            UseWsl = ShouldUseWslForContainers(),
+            UseWsl = isWindows,
             WslDistribution = _options.DefaultWslDistribution,
             WslExecutable = _options.WslExecutable
         };
-    }
-
-    private bool ShouldUseWslForContainers() =>
-        _options.UseWslForContainers ||
-        !string.IsNullOrWhiteSpace(_options.DefaultWslDistribution) ||
-        (_options.AutoDetectWsl && ShouldAutoUseWslForContainers());
-
-    private static bool ShouldAutoUseWslForContainers()
-    {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            return false;
-        }
-
-        var envVar = Environment.GetEnvironmentVariable("NCF_USE_WSL_DOCKER") ??
-                     Environment.GetEnvironmentVariable("NCF_USE_WSL");
-        if (string.Equals(envVar, "true", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(envVar, "1", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        return !IsExecutableOnWindowsPath("docker.exe") &&
-               !IsExecutableOnWindowsPath("docker") &&
-               (IsExecutableOnWindowsPath("wsl.exe") ||
-                File.Exists(Path.Combine(Environment.SystemDirectory, "wsl.exe")));
-    }
-
-    private static bool IsExecutableOnWindowsPath(string executable)
-    {
-        try
-        {
-            var pathEnv = Environment.GetEnvironmentVariable("PATH");
-            if (string.IsNullOrWhiteSpace(pathEnv))
-            {
-                return false;
-            }
-
-            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var full = Path.Combine(dir.Trim(), executable);
-                if (File.Exists(full))
-                {
-                    return true;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            // Justification: malformed PATH entries should not prevent WSL fallback probing.
-        }
-
-        return false;
     }
 }

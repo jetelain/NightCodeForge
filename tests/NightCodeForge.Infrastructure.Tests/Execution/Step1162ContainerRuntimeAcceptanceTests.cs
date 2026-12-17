@@ -72,7 +72,6 @@ public sealed class Step1162ContainerRuntimeAcceptanceTests : IDisposable
         var wslMetadata = new WslMetadataService(processRunner, Options.Create(new ExecutionEnvironmentProviderOptions()), NullLogger<WslMetadataService>.Instance);
         var providerOptions = Options.Create(new ExecutionEnvironmentProviderOptions
         {
-            UseWslForContainers = _useWsl,
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
         var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadata, providerOptions, NullLogger<HostSdkDiscoveryService>.Instance);
@@ -106,7 +105,6 @@ public sealed class Step1162ContainerRuntimeAcceptanceTests : IDisposable
                 repositoryPath: wksDir,
                 hostWorkspacePath: wksDir,
                 mountHostDotnetTools: false,
-                useWslForContainers: _useWsl,
                 wslDistribution: providerOptions.Value.DefaultWslDistribution,
                 mountAcpHostPaths: false);
 
@@ -154,7 +152,6 @@ public sealed class Step1162ContainerRuntimeAcceptanceTests : IDisposable
                 repositoryPath: managedWks,
                 hostWorkspacePath: managedWks,
                 mountHostDotnetTools: false,
-                useWslForContainers: _useWsl,
                 wslDistribution: providerOptions.Value.DefaultWslDistribution,
                 mountAcpHostPaths: false);
 
@@ -234,7 +231,6 @@ public sealed class Step1162ContainerRuntimeAcceptanceTests : IDisposable
         var wslMetadata = new WslMetadataService(processRunner, Options.Create(new ExecutionEnvironmentProviderOptions()), NullLogger<WslMetadataService>.Instance);
         var providerOptions = Options.Create(new ExecutionEnvironmentProviderOptions
         {
-            UseWslForContainers = _useWsl,
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
         var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadata, providerOptions, NullLogger<HostSdkDiscoveryService>.Instance);
@@ -292,7 +288,6 @@ public sealed class Step1162ContainerRuntimeAcceptanceTests : IDisposable
             repositoryPath: wksDir,
             hostWorkspacePath: wksDir,
             mountHostDotnetTools: false,
-            useWslForContainers: _useWsl,
             wslDistribution: providerOptions.Value.DefaultWslDistribution,
             mountAcpHostPaths: false);
 

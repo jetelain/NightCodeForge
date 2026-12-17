@@ -97,7 +97,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         var hostSkillsDir = EnsureHostSkillsDirectory();
 
         string? rawTmpDir = null;
-        if (!string.IsNullOrWhiteSpace(hostWorkspacePath))
+        if (!isReadOnly && !string.IsNullOrWhiteSpace(hostWorkspacePath))
         {
             rawTmpDir = EnsureHostTmpDirectory(hostWorkspacePath, wslDistribution);
         }
@@ -292,7 +292,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             }
         }
 
-        if (scope.MountTable.SandboxTmpMount != null)
+        if (scope.SecurityTier != SandboxSecurityTier.RestrictedReadOnly &&
+            scope.MountTable.SandboxTmpMount != null)
         {
             var tmpMount = scope.MountTable.SandboxTmpMount;
             var tmpSource = useWsl && !string.IsNullOrWhiteSpace(tmpMount.WslTargetDirectoryPath)
@@ -303,7 +304,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 additionalMounts.Add(new(
                     hostPath: tmpSource,
                     containerPath: "/tmp",
-                    isReadOnly: scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly || tmpMount.IsReadOnly));
+                    isReadOnly: tmpMount.IsReadOnly));
             }
         }
 
@@ -358,6 +359,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             MountHostSdks = !(isWindows && !useWsl),
             MountHostDotnetTools = mountHostDotnetTools,
             SdkMountPaths = sdkMountPaths?.ToList() ?? new List<string>(),
+            DotnetRootPath = HostSdkDiscoveryService.ResolveMountableDotnetRoot(sdkDetails),
             JavaHomePath = HostSdkDiscoveryService.ResolveMountableJavaHome(sdkDetails),
             AndroidHomePath = HostSdkDiscoveryService.ResolveMountableAndroidHome(sdkDetails),
             AdditionalVolumeMounts = additionalMounts,
@@ -1398,17 +1400,17 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         return rawAttachmentsDir;
     }
 
-    private bool ShouldUseWslForContainers(Workspace workspace) =>
-        workspace.UseWslForContainers ||
-        !string.IsNullOrWhiteSpace(workspace.WslDistribution) ||
-        _options.UseWslForContainers ||
-        (_options.AutoDetectWsl && ShouldAutoUseWslForContainers(workspace.Ext4MirrorPath));
+    private bool ShouldUseWslForContainers(Workspace workspace)
+    {
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        return isWindows && workspace.ExecutionMode != ExecutionMode.BareHost;
+    }
 
-    private bool ShouldUseWslForScope(SandboxScopeDescriptor scope) =>
-        scope.UseWslForContainers ||
-        !string.IsNullOrWhiteSpace(scope.WslDistribution) ||
-        _options.UseWslForContainers ||
-        (_options.AutoDetectWsl && ShouldAutoUseWslForContainers(scope.Ext4MirrorPath));
+    private bool ShouldUseWslForScope(SandboxScopeDescriptor scope)
+    {
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        return isWindows && scope.ExecutionMode != ExecutionMode.BareHost;
+    }
 
     private static string ResolveBaseContainerName(Workspace workspace) =>
         !string.IsNullOrWhiteSpace(workspace.ContainerName)
@@ -1523,57 +1525,5 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         {
             _containerLogger.LogWarning(ex, "Failed to remove container {Container}", containerName);
         }
-    }
-
-    private bool ShouldAutoUseWslForContainers(string? ext4MirrorPath)
-    {
-        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        if (!isWindows)
-        {
-            return false;
-        }
-
-        var envVar = Environment.GetEnvironmentVariable("NCF_USE_WSL_DOCKER") ??
-                     Environment.GetEnvironmentVariable("NCF_USE_WSL");
-        if (string.Equals(envVar, "true", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(envVar, "1", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrWhiteSpace(ext4MirrorPath))
-        {
-            return true;
-        }
-
-        if (!IsExecutableOnWindowsPath("docker.exe") && !IsExecutableOnWindowsPath("docker") &&
-            (IsExecutableOnWindowsPath("wsl.exe") || File.Exists(Path.Combine(Environment.SystemDirectory, "wsl.exe"))))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsExecutableOnWindowsPath(string executable)
-    {
-        try
-        {
-            var pathEnv = Environment.GetEnvironmentVariable("PATH");
-            if (string.IsNullOrWhiteSpace(pathEnv)) return false;
-
-            var paths = pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var dir in paths)
-            {
-                var full = Path.Combine(dir.Trim(), executable);
-                if (File.Exists(full)) return true;
-            }
-        }
-        catch (Exception)
-        {
-            // Expected when environment variables or PATH entries contain invalid characters or restricted permissions
-        }
-
-        return false;
     }
 }

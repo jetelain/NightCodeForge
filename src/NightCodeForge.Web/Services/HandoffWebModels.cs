@@ -49,7 +49,7 @@ public sealed record HandoffImportWorkspaceRow(
     HandoffWorkspaceManifest ManifestWorkspace,
     HandoffWorkspaceBindingPlan BindingPlan,
     string RepositoryPathInput,
-    bool UseWslForContainers,
+    bool RequiresWsl,
     string? WslDistribution,
     bool TargetDirectoryExists,
     bool TargetIsGitRepo,

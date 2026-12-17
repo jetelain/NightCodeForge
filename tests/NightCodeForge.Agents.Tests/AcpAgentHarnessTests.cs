@@ -915,7 +915,7 @@ public class AcpAgentHarnessTests
             pathResolverMock.Object,
             NullLogger<AcpProcessLauncher>.Instance);
 
-        var containerWs = new Workspace { Id = 5, ExecutionMode = ExecutionMode.ContainerSandbox, UseWslForContainers = true, WslDistribution = "Ubuntu" };
+        var containerWs = new Workspace { Id = 5, ExecutionMode = ExecutionMode.ContainerSandbox, WslDistribution = "Ubuntu" };
         var containerScope = SandboxScopeDescriptor.ForWorkspace(
             containerWs,
             SandboxSecurityTier.Standard,
@@ -1020,7 +1020,6 @@ public class AcpAgentHarnessTests
         {
             Id = 9,
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         };
         var expectedVsTestEnv = $"{ContainerExecutorOptions.VsTestArtifactsBaseDirectoryEnvVar}={ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}";

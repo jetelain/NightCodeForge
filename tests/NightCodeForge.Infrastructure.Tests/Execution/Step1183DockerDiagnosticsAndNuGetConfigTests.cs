@@ -59,7 +59,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             processRunner,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                UseWslForContainers = useWsl,
                 DefaultWslDistribution = useWsl ? "Ubuntu-24.04" : null,
                 WslExecutable = "wsl.exe"
             }),
@@ -69,7 +68,10 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
-            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            NullLogger<NightCodeForgeContainerExecutor>.Instance)
+        {
+            IsWindowsOverride = useWsl
+        };
     }
 
     private static NightCodeForgeContainerExecutor CreateExecutor(ContainerExecutorOptions options, IProcessRunner runner) =>
@@ -99,7 +101,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             scopeCacheKey: $"step1183-{tier}-{Guid.NewGuid():N}",
             hostWorkspacePath: hostPath,
             mountHostDotnetTools: false,
-            useWslForContainers: useWsl,
             wslDistribution: useWsl ? "Ubuntu-24.04" : null,
             mountAcpHostPaths: false);
 
@@ -133,6 +134,10 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             new ProcessExecutionResult(0, string.Empty, string.Empty));
         SetupInspect("{{.Config.Image}}",
             new ProcessExecutionResult(0, image + "\n", string.Empty));
+        SetupInspect("{{.Image}}",
+            new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+        SetupInspect("{{.Id}}",
+            new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
         SetupInspect("{{.HostConfig.ReadonlyRootfs}}",
             new ProcessExecutionResult(0, readonlyRootfs.ToString().ToLowerInvariant() + "\n", string.Empty));
         SetupInspect("{{.HostConfig.NetworkMode}}",
@@ -364,19 +369,19 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         1,
         "The command 'docker' could not be found in this WSL 2 distro.\nWe recommend to activate the WSL integration in Docker Desktop settings.",
         "",
-        "WSL Integration",
+        "Docker CLI is unavailable in WSL distro",
         "Ubuntu-24.04")]
     [InlineData(
         1,
         "",
         "execvpe(docker) failed: No such file or directory",
-        "WSL Integration",
+        "Docker CLI is unavailable in WSL distro",
         "Ubuntu-24.04")]
     [InlineData(
         127,
         "",
         "bash: docker: command not found",
-        "WSL Integration",
+        "Docker CLI is unavailable in WSL distro",
         "Ubuntu-24.04")]
     [InlineData(
         1,
@@ -643,7 +648,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
 
         var nwScope = SandboxScopeDescriptor.ForNightwatch("/logs", "/logs", "/skills", "/skills") with
         {
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu-24.04"
         };
         await using var nwExec = Assert.IsType<NightCodeForgeContainerExecutor>(
@@ -668,7 +672,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         };
 
         var customMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(customOptions);
-        var customConfigMount = Assert.Single(customMounts, m => m.ContainerPath == "/tmp/ncf-home/.nuget/NuGet/NuGet.Config");
+        var customConfigMount = Assert.Single(customMounts, m => m.ContainerPath == ContainerExecutorOptions.CustomImageNuGetConfigContainerPath);
         Assert.Equal("/home/wsluser/.nuget/NuGet/NuGet.Config", customConfigMount.HostPath);
         Assert.True(customConfigMount.IsReadOnly);
 
@@ -734,6 +738,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
 
         var expectedMountsOut = BuildMountsInspectOutput(baseOptions);
         var validEnv =
+            $"DOTNET_ROOT=/usr/share/dotnet\n" +
             $"CARGO_HOME=/cache/cargo\n" +
             $"{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n" +
             $"{ContainerExecutorOptions.NuGetFallbackPackagesEnvVarName}={ContainerExecutorOptions.ContainerNuGetFallbackPackagesPath}\n";
@@ -785,7 +790,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         // 5. Missing NUGET_FALLBACK_PACKAGES env var
         var missingFallbackEnvRunner = CreateDriftRunner(
             expectedMountsOut,
-            $"CARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n");
+            $"DOTNET_ROOT=/usr/share/dotnet\nCARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n");
         var missingFallbackEnvDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(missingFallbackEnvRunner.Object, baseOptions);
         Assert.NotNull(missingFallbackEnvDrift);
         Assert.Contains("NUGET_FALLBACK_PACKAGES='/cache/nuget-fallback'", missingFallbackEnvDrift);
@@ -835,7 +840,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             NullLogger.Instance);
         shell.Start();
 
-        await shell.WriteEnvironmentPreambleAsync(environmentVariables: null);
+        await shell.WriteEnvironmentPreambleAsync();
         await writer.FlushAsync();
         return Encoding.UTF8.GetString(memoryStream.ToArray());
     }
@@ -1150,7 +1155,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             runnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                UseWslForContainers = true,
                 DefaultWslDistribution = "Ubuntu-24.04",
                 WslExecutable = "wsl.exe"
             }),

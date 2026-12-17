@@ -65,6 +65,8 @@ public class ContainerMountAndDriftBuilder
     public const string ReadOnlyContainerSuffix = SandboxScopeDescriptor.ReadOnlyContainerSuffix;
     private const string MountInspectFormat = "{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}";
     private const string ImageInspectFormat = "{{.Config.Image}}";
+    private const string ContainerImageIdInspectFormat = "{{.Image}}";
+    private const string TargetImageIdInspectFormat = "{{.Id}}";
     private const string UserInspectFormat = "{{.Config.User}}";
     private const string RunningInspectFormat = "{{.State.Running}}";
     // codecondenser:ignore-string
@@ -590,6 +592,33 @@ public class ContainerMountAndDriftBuilder
             return $"Image mismatch: '{actualImage}' vs '{expectedImage}'";
         }
 
+        var containerImageIdResult = await runInspect(BuildDockerProcessSpec(
+            options,
+            ["inspect", "-f", ContainerImageIdInspectFormat, options.ContainerNameOrId],
+            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+        if (containerImageIdResult == null || containerImageIdResult.ExitCode != 0)
+        {
+            return $"Failed to inspect image ID of container (exit code {containerImageIdResult?.ExitCode ?? -1}): {containerImageIdResult?.StandardError}";
+        }
+
+        var targetImageIdResult = await runInspect(BuildDockerProcessSpec(
+            options,
+            ["image", "inspect", "-f", TargetImageIdInspectFormat, expectedImage],
+            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+        if (targetImageIdResult == null || targetImageIdResult.ExitCode != 0)
+        {
+            return $"Failed to inspect target image '{expectedImage}' ID (exit code {targetImageIdResult?.ExitCode ?? -1}): {targetImageIdResult?.StandardError}";
+        }
+
+        var actualContainerImageId = containerImageIdResult.StandardOutput.Trim();
+        var expectedTargetImageId = targetImageIdResult.StandardOutput.Trim();
+        if (string.IsNullOrEmpty(actualContainerImageId) ||
+            string.IsNullOrEmpty(expectedTargetImageId) ||
+            !string.Equals(actualContainerImageId, expectedTargetImageId, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Image mismatch: container image ID '{actualContainerImageId}' vs '{expectedTargetImageId}'";
+        }
+
         var expectedUser = options.IsRestrictedReadOnly ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid : options.UserUidGid;
         if (!string.IsNullOrWhiteSpace(expectedUser))
         {
@@ -673,10 +702,7 @@ public class ContainerMountAndDriftBuilder
             return $"Failed to inspect environment of container (exit code {envResult?.ExitCode ?? -1}): {envResult?.StandardError}";
         }
 
-        if (options.IsRestrictedReadOnly &&
-            mountedDotnetRoots.Any(r => r.Equals(
-                ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath,
-                StringComparison.OrdinalIgnoreCase)))
+        if (IsManagedBaseImage(options.ContainerImage))
         {
             var dotnetRootDrift = EvaluateRequiredEnvVarDrift(
                 envResult.StandardOutput,
@@ -991,9 +1017,11 @@ public class ContainerMountAndDriftBuilder
 
         if (!string.IsNullOrWhiteSpace(options.HostWorkspacePath) &&
             !options.ProtectCloneWorkingTree &&
-            !options.IsRestrictedReadOnly &&
-            TryResolveInWorkspaceCloneSubPath(options, out _, out var protectedCloneContainerPath, out _))
+            !options.IsRestrictedReadOnly)
         {
+            var protectedCloneContainerPath = TryResolveInWorkspaceCloneSubPath(options, out _, out var resolvedCloneContainerPath, out _)
+                ? resolvedCloneContainerPath
+                : $"{normWks}/clone";
             var normProtectedClone = NormalizeContainerPath(protectedCloneContainerPath);
             var expectedHasProtectedClone = expectedMounts.Any(m =>
                 string.Equals(NormalizeContainerPath(m.ContainerPath), normProtectedClone, StringComparison.OrdinalIgnoreCase));
@@ -1062,7 +1090,28 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
+        if (options.IsRestrictedReadOnly &&
+            !expectedMounts.Any(m => string.Equals(NormalizeContainerPath(m.ContainerPath), "/tmp", StringComparison.OrdinalIgnoreCase)) &&
+            actual.TryGetValue("/tmp", out var staleTmpMount) &&
+            !string.IsNullOrEmpty(staleTmpMount.Source))
+        {
+            problems.Add("/tmp (expected absent)");
+        }
+
         var nugetConfigDest = NormalizeContainerPath(ResolveNuGetConfigContainerPath(options));
+        var nugetRelSuffix = "/" + ContainerExecutorOptions.NuGetConfigRelativeContainerPath;
+        var possibleNugetConfigDests = actual.Keys
+            .Where(dest =>
+                dest.EndsWith(nugetRelSuffix, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(dest, ContainerExecutorOptions.CustomImageNuGetConfigContainerPath, StringComparison.OrdinalIgnoreCase))
+            .Concat([
+                nugetConfigDest,
+                NormalizeContainerPath(ContainerExecutorOptions.CustomImageNuGetConfigContainerPath),
+                NormalizeContainerPath($"{ContainerExecutorOptions.ContainerHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"),
+                NormalizeContainerPath($"{ContainerExecutorOptions.CustomImageDefaultHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}")
+            ])
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
         if (ShouldMountNuGetConfig(options))
         {
             if (actual.TryGetValue(nugetConfigDest, out var actualNugetConfig))
@@ -1073,19 +1122,19 @@ public class ContainerMountAndDriftBuilder
                     problems.Add($"{nugetConfigDest} (source '{actualNugetConfig.Source}' vs '{expectedNugetConfigSource}')");
                 }
             }
+
+            foreach (var candidateDest in possibleNugetConfigDests)
+            {
+                if (!string.Equals(candidateDest, nugetConfigDest, StringComparison.OrdinalIgnoreCase) &&
+                    actual.TryGetValue(candidateDest, out var staleNugetConfig) &&
+                    !string.IsNullOrEmpty(staleNugetConfig.Source))
+                {
+                    problems.Add($"{candidateDest} (expected absent)");
+                }
+            }
         }
         else
         {
-            var nugetRelSuffix = "/" + ContainerExecutorOptions.NuGetConfigRelativeContainerPath;
-            var possibleNugetConfigDests = actual.Keys
-                .Where(dest => dest.EndsWith(nugetRelSuffix, StringComparison.OrdinalIgnoreCase))
-                .Concat([
-                    nugetConfigDest,
-                    NormalizeContainerPath($"{ContainerExecutorOptions.ContainerHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"),
-                    NormalizeContainerPath($"{ContainerExecutorOptions.CustomImageDefaultHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}")
-                ])
-                .Distinct(StringComparer.OrdinalIgnoreCase);
-
             foreach (var candidateDest in possibleNugetConfigDests)
             {
                 if (actual.TryGetValue(candidateDest, out var staleNugetConfig) &&
@@ -1374,16 +1423,18 @@ public class ContainerMountAndDriftBuilder
             ? ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath
             : $"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}";
 
-    public static bool IsNonRootUserDotnetRoot(string trimmedPath)
+    public static bool IsUserDotnetRoot(string trimmedPath)
     {
-        if (trimmedPath.Equals($"~{DotnetDirectorySuffix}", StringComparison.OrdinalIgnoreCase))
+        var normalized = trimmedPath.Trim().TrimEnd('/', '\\');
+        if (normalized.Equals($"~{DotnetDirectorySuffix}", StringComparison.OrdinalIgnoreCase) ||
+            normalized.Equals($"{WslHomePathHelper.RootHomeDirectory}{DotnetDirectorySuffix}", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        return trimmedPath.StartsWith("/home/", StringComparison.OrdinalIgnoreCase) &&
-               trimmedPath.EndsWith(DotnetDirectorySuffix, StringComparison.OrdinalIgnoreCase) &&
-               !trimmedPath.Equals($"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}", StringComparison.OrdinalIgnoreCase);
+        return normalized.StartsWith("/home/", StringComparison.OrdinalIgnoreCase) &&
+               normalized.EndsWith(DotnetDirectorySuffix, StringComparison.OrdinalIgnoreCase) &&
+               !normalized.Equals($"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ResolveContainerSdkPath(string sdkPath, ContainerExecutorOptions options)
@@ -1579,19 +1630,37 @@ public class ContainerMountAndDriftBuilder
             }
 
             var containerHomeDotnet = GetUserDotnetContainerPath(options);
+            if (isManagedBaseImage && !string.IsNullOrWhiteSpace(options.DotnetRootPath))
+            {
+                var primaryDotnetRoot = ResolveDotnetRootCandidate(options.DotnetRootPath, options);
+                if (!string.IsNullOrEmpty(primaryDotnetRoot))
+                {
+                    if (options.MountHostDotnetTools)
+                    {
+                        var primaryToolsDir = primaryDotnetRoot.Equals(containerHomeDotnet, StringComparison.OrdinalIgnoreCase) ||
+                                              primaryDotnetRoot.EndsWith(DotnetDirectorySuffix, StringComparison.OrdinalIgnoreCase)
+                            ? $"{primaryDotnetRoot}{DotnetToolsSubdirectorySuffix}"
+                            : $"{WslHomePathHelper.RootHomeDirectory}{DotnetDirectorySuffix}{DotnetToolsSubdirectorySuffix}";
+                        pathEntries.Add(primaryToolsDir);
+                    }
+
+                    pathEntries.Add(primaryDotnetRoot);
+                }
+            }
+
             var userDotnetRoots = isManagedBaseImage
                 ? options.SdkMountPaths
                     .Where(p => !string.IsNullOrWhiteSpace(p))
                     .Select(p =>
                     {
                         var resolvedContainer = ResolveContainerSdkPath(p, options);
-                        if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+                        if (resolvedContainer != null && IsUserDotnetRoot(resolvedContainer))
                         {
                             return resolvedContainer;
                         }
 
                         var rawTrimmed = p.Trim().TrimEnd('/');
-                        return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
+                        return IsUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
                     })
                     .Where(p => p != null)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase)!
@@ -1602,7 +1671,7 @@ public class ContainerMountAndDriftBuilder
                 if (string.IsNullOrWhiteSpace(sdk)) continue;
                 var rawTrimmed = sdk.Trim().TrimEnd('/');
                 var trimmedSdk = ResolveContainerSdkPath(sdk, options)
-                    ?? (IsNonRootUserDotnetRoot(rawTrimmed) || rawTrimmed.Equals($"~{DotnetToolsDirectorySuffix}", StringComparison.OrdinalIgnoreCase)
+                    ?? (IsUserDotnetRoot(rawTrimmed) || rawTrimmed.Equals($"~{DotnetToolsDirectorySuffix}", StringComparison.OrdinalIgnoreCase)
                         ? rawTrimmed
                         : null);
                 if (string.IsNullOrEmpty(trimmedSdk)) continue;
@@ -1871,13 +1940,13 @@ public class ContainerMountAndDriftBuilder
                 .Select(p =>
                 {
                     var resolvedContainer = ResolveContainerSdkPath(p, options);
-                    if (resolvedContainer != null && IsNonRootUserDotnetRoot(resolvedContainer))
+                    if (resolvedContainer != null && IsUserDotnetRoot(resolvedContainer))
                     {
                         return resolvedContainer;
                     }
 
                     var rawTrimmed = p.Trim().TrimEnd('/');
-                    return IsNonRootUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
+                    return IsUserDotnetRoot(rawTrimmed) ? rawTrimmed : null;
                 })
                 .Where(p => p != null)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)!
@@ -1900,7 +1969,7 @@ public class ContainerMountAndDriftBuilder
 
             var rawTrimmed = sdkPath.Trim().TrimEnd('/');
             var containerSdkPath = ResolveContainerSdkPath(sdkPath, options);
-            var trimmedSdk = containerSdkPath ?? (IsNonRootUserDotnetRoot(rawTrimmed) || rawTrimmed.Equals($"~{DotnetToolsDirectorySuffix}", StringComparison.OrdinalIgnoreCase)
+            var trimmedSdk = containerSdkPath ?? (IsUserDotnetRoot(rawTrimmed) || rawTrimmed.Equals($"~{DotnetToolsDirectorySuffix}", StringComparison.OrdinalIgnoreCase)
                 ? rawTrimmed
                 : null);
             if (trimmedSdk == null)
@@ -1995,24 +2064,76 @@ public class ContainerMountAndDriftBuilder
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var resolvedSdkPaths = options.MountHostSdks && options.SdkMountPaths != null
-            ? options.SdkMountPaths
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p => ResolveContainerSdkPath(p, options))
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Cast<string>()
-                .ToList()
-            : [];
-        return resolvedSdkPaths
-            .FirstOrDefault(p => p.Equals("/usr/lib/dotnet", StringComparison.OrdinalIgnoreCase))
-            ?? resolvedSdkPaths
-                .FirstOrDefault(p => p.Equals("/usr/share/dotnet", StringComparison.OrdinalIgnoreCase) ||
-                                     (p.EndsWith("/dotnet", StringComparison.OrdinalIgnoreCase) && !IsNonRootUserDotnetRoot(p)))
-            ?? (options.MountHostSdks && options.SdkMountPaths != null &&
-                options.SdkMountPaths.Any(p => !string.IsNullOrWhiteSpace(p) && IsNonRootUserDotnetRoot(ResolveContainerSdkPath(p, options) ?? p.Trim().TrimEnd('/', '\\')))
-                ? GetUserDotnetContainerPath(options)
-                : null)
-            ?? "/usr/share/dotnet";
+        if (!options.MountHostSdks)
+        {
+            return "/usr/share/dotnet";
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.DotnetRootPath))
+        {
+            var explicitCandidate = ResolveDotnetRootCandidate(options.DotnetRootPath, options);
+            if (explicitCandidate != null)
+            {
+                return explicitCandidate;
+            }
+        }
+
+        if (options.SdkMountPaths != null)
+        {
+            foreach (var sdkPath in options.SdkMountPaths)
+            {
+                if (string.IsNullOrWhiteSpace(sdkPath))
+                {
+                    continue;
+                }
+
+                var candidate = ResolveDotnetRootCandidate(sdkPath, options);
+                if (candidate != null)
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return "/usr/share/dotnet";
+    }
+
+    private static string? ResolveDotnetRootCandidate(string sdkPath, ContainerExecutorOptions options)
+    {
+        var rawTrimmed = sdkPath.Trim().TrimEnd('/', '\\');
+        if (string.IsNullOrEmpty(rawTrimmed))
+        {
+            return null;
+        }
+
+        var resolved = ResolveContainerSdkPath(sdkPath, options);
+        if (resolved != null && IsUserDotnetRoot(resolved))
+        {
+            return GetUserDotnetContainerPath(options);
+        }
+
+        if (IsUserDotnetRoot(rawTrimmed))
+        {
+            return GetUserDotnetContainerPath(options);
+        }
+
+        if (resolved == null || resolved.EndsWith(DotnetToolsDirectorySuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (resolved.Equals("/usr/lib/dotnet", StringComparison.OrdinalIgnoreCase) ||
+            resolved.Equals("/usr/share/dotnet", StringComparison.OrdinalIgnoreCase) ||
+            resolved.Equals(ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath, StringComparison.OrdinalIgnoreCase) ||
+            resolved.Equals($"{ContainerExecutorOptions.ContainerHomePath}{DotnetDirectorySuffix}", StringComparison.OrdinalIgnoreCase) ||
+            (resolved.EndsWith("/dotnet", StringComparison.OrdinalIgnoreCase) &&
+             !resolved.StartsWith($"{SandboxMountTable.WorkspaceVirtualRoot}/", StringComparison.OrdinalIgnoreCase) &&
+             !resolved.StartsWith($"{SandboxMountTable.NightwatchVirtualRoot}/", StringComparison.OrdinalIgnoreCase)))
+        {
+            return resolved;
+        }
+
+        return null;
     }
 
     public static List<string> BuildDockerRunArgs(ContainerExecutorOptions options)
@@ -2350,7 +2471,7 @@ public class ContainerMountAndDriftBuilder
                MatchesPathOrSubpath(norm, containerHomeDotnet) ||
                MatchesPathOrSubpath(norm, rootHomeDotnet) ||
                MatchesPathOrSubpath(norm, tildeDotnet) ||
-               IsNonRootUserDotnetRoot(norm) ||
+               IsUserDotnetRoot(norm) ||
                (norm.StartsWith("/home/", StringComparison.OrdinalIgnoreCase) &&
                 norm.Contains($"{DotnetDirectorySuffix}/", StringComparison.OrdinalIgnoreCase)) ||
                (norm.EndsWith("/dotnet", StringComparison.OrdinalIgnoreCase) &&
@@ -2372,7 +2493,8 @@ public class ContainerMountAndDriftBuilder
         containerClonePath = string.Empty;
         relativeSubPath = string.Empty;
 
-        if (string.IsNullOrWhiteSpace(options.HostWorkspacePath))
+        if (string.IsNullOrWhiteSpace(options.HostWorkspacePath) ||
+            string.IsNullOrWhiteSpace(options.CanonicalClonePath))
         {
             return false;
         }
@@ -2384,27 +2506,19 @@ public class ContainerMountAndDriftBuilder
             : "/workspace";
         var normContainer = containerWks.Replace('\\', '/').TrimEnd('/');
 
-        if (!string.IsNullOrWhiteSpace(options.CanonicalClonePath))
+        var normClone = ResolveHostPath(options.CanonicalClonePath, options).Replace('\\', '/').TrimEnd('/');
+        if (!normClone.StartsWith(normHost + "/", StringComparison.OrdinalIgnoreCase))
         {
-            var normClone = ResolveHostPath(options.CanonicalClonePath, options).Replace('\\', '/').TrimEnd('/');
-            if (!normClone.StartsWith(normHost + "/", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            relativeSubPath = normClone[(normHost.Length + 1)..].Trim('/');
-            if (string.IsNullOrEmpty(relativeSubPath))
-            {
-                return false;
-            }
-
-            hostClonePath = normClone;
-            containerClonePath = $"{normContainer}/{relativeSubPath}";
-            return true;
+            return false;
         }
 
-        relativeSubPath = "clone";
-        hostClonePath = $"{normHost}/{relativeSubPath}";
+        relativeSubPath = normClone[(normHost.Length + 1)..].Trim('/');
+        if (string.IsNullOrEmpty(relativeSubPath))
+        {
+            return false;
+        }
+
+        hostClonePath = normClone;
         containerClonePath = $"{normContainer}/{relativeSubPath}";
         return true;
     }
@@ -2412,8 +2526,13 @@ public class ContainerMountAndDriftBuilder
     /// <summary>
     /// Returns the container path where <c>NuGet.Config</c> is mounted for the configured image.
     /// </summary>
-    public static string ResolveNuGetConfigContainerPath(ContainerExecutorOptions options) =>
-        $"{ResolveContainerHomePath(options)}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}";
+    public static string ResolveNuGetConfigContainerPath(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return IsManagedBaseImage(options.ContainerImage)
+            ? $"{ContainerExecutorOptions.ContainerHomePath}/{ContainerExecutorOptions.NuGetConfigRelativeContainerPath}"
+            : ContainerExecutorOptions.CustomImageNuGetConfigContainerPath;
+    }
 
     /// <summary>
     /// Returns <see langword="true"/> when <c>NuGet.Config</c> should be bind-mounted into the container.
@@ -2486,10 +2605,9 @@ public class ContainerMountAndDriftBuilder
 
         var baseMsg = options.UseWsl
             ? $"Docker CLI '{options.ShellExecutable}' could not be launched in WSL distro '{distroLabel}'. " +
-              $"Enable WSL Integration for '{distroLabel}' in Docker Desktop (Settings -> Resources -> WSL Integration) " +
-              "or install/start Docker Engine inside that WSL distribution."
+              $"Install and start Docker Engine inside WSL distribution '{distroLabel}' (e.g. 'sudo service docker start' or 'sudo systemctl start docker')."
             : $"Docker CLI executable '{options.ShellExecutable}' could not be found or launched. " +
-              "Install Docker (or Docker Desktop) and ensure it is available on PATH.";
+              "Install Docker and ensure it is available on PATH.";
 
         return string.IsNullOrWhiteSpace(underlyingError)
             ? baseMsg
@@ -2548,7 +2666,13 @@ public class ContainerMountAndDriftBuilder
             return true;
         }
 
-        // 2. Docker CLI missing or Docker Desktop WSL integration disabled stub.
+        if (combined.Contains(SystemProcessRunner.ProcessLaunchFailureMarkerPrefix, StringComparison.Ordinal))
+        {
+            diagnosticMessage = BuildMissingDockerExecutableMessage(options, combined);
+            return true;
+        }
+
+        // 2. Docker CLI missing in WSL or host PATH.
         var isMissingCliOrWslIntegration =
             (exitCode == PosixCommandNotFoundExitCode && !hasDaemonOrBuildResponse) ||
             combined.Contains("could not be found in this wsl", StringComparison.OrdinalIgnoreCase) ||
@@ -2564,12 +2688,11 @@ public class ContainerMountAndDriftBuilder
         if (isMissingCliOrWslIntegration)
         {
             diagnosticMessage = options.UseWsl
-                ? $"Docker CLI is unavailable or Docker Desktop WSL Integration is disabled for WSL distro '{distroLabel}'. " +
-                  $"Enable WSL Integration for '{distroLabel}' in Docker Desktop (Settings -> Resources -> WSL Integration) " +
-                  "or install and run native Docker Engine inside WSL." +
+                ? $"Docker CLI is unavailable in WSL distro '{distroLabel}'. " +
+                  $"Install Docker Engine inside WSL distribution '{distroLabel}' and ensure 'docker' is available on PATH." +
                   (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}")
                 : $"Docker CLI '{options.ShellExecutable}' was not found on PATH. " +
-                  "Install Docker (or Docker Desktop) and ensure 'docker' is available." +
+                  "Install Docker and ensure 'docker' is available." +
                   (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}");
             return true;
         }
@@ -2592,10 +2715,16 @@ public class ContainerMountAndDriftBuilder
         {
             diagnosticMessage = options.UseWsl
                 ? $"Docker daemon is unreachable or stopped for WSL distro '{distroLabel}'. " +
-                  "Start Docker Desktop on Windows or start the Docker Engine service inside WSL (`sudo service docker start` or `sudo systemctl start docker`)." +
+                  "Start the Docker Engine service inside WSL (`sudo service docker start` or `sudo systemctl start docker`)." +
                   (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}")
-                : "Docker daemon is unreachable or stopped. Start Docker Desktop or the Docker Engine service." +
+                : "Docker daemon is unreachable or stopped. Start the Docker Engine service." +
                   (string.IsNullOrWhiteSpace(combined) ? string.Empty : $" Raw output: {combined}");
+            return true;
+        }
+
+        if (exitCode == -1 && !hasDaemonOrBuildResponse)
+        {
+            diagnosticMessage = BuildMissingDockerExecutableMessage(options, combined);
             return true;
         }
 

@@ -156,8 +156,10 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
                 string.Join("; ", missingPaths));
         }
 
+        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var wslDistros = workspaces
-            .Where(w => w.UseWslForContainers || !string.IsNullOrWhiteSpace(w.WslDistribution))
+            .Where(w => (isWindows && w.ExecutionMode != ExecutionMode.BareHost) ||
+                        !string.IsNullOrWhiteSpace(w.WslDistribution))
             .Select(w => w.WslDistribution)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -222,17 +224,25 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
         IReadOnlyList<Workspace> workspaces,
         CancellationToken cancellationToken)
     {
+        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var needsContainer = workspaces.Any(w => w.ExecutionMode == ExecutionMode.ContainerSandbox);
-        var usesWsl = workspaces.Any(w => w.UseWslForContainers);
+        var usesWslDocker = isWindows &&
+                            (needsContainer ||
+                             workspaces.Any(w => w.ExecutionMode == ExecutionMode.WslDirect ||
+                                                 !string.IsNullOrWhiteSpace(w.WslDistribution)));
         var wslDistro = workspaces
-            .Where(w => w.UseWslForContainers && !string.IsNullOrWhiteSpace(w.WslDistribution))
+            .Where(w => w.ExecutionMode != ExecutionMode.BareHost && !string.IsNullOrWhiteSpace(w.WslDistribution))
             .Select(w => w.WslDistribution)
-            .FirstOrDefault();
+            .FirstOrDefault()
+            ?? workspaces
+                .Where(w => !string.IsNullOrWhiteSpace(w.WslDistribution))
+                .Select(w => w.WslDistribution)
+                .FirstOrDefault();
 
         try
         {
             ProcessExecutionResult result;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (usesWsl || !string.IsNullOrWhiteSpace(wslDistro)))
+            if (usesWslDocker)
             {
                 var wslArgs = string.IsNullOrWhiteSpace(wslDistro)
                     ? new[] { "sh", "-lc", "command -v docker >/dev/null && docker info >/dev/null 2>&1" }

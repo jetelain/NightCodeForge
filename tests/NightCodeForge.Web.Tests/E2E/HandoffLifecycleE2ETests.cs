@@ -87,7 +87,6 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
                 RepositoryPath = desktopRepoDir,
                 DefaultBaseBranch = "main",
                 ExecutionMode = ExecutionMode.BareHost,
-                UseWslForContainers = false,
                 CreatedAt = DateTime.UtcNow
             };
             db.Workspaces.Add(ws);
@@ -149,7 +148,6 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
         var initialLaptopBootId = (await laptop.GetHealthAsync()).BootId;
 
         await AutoBindViaUiAsync(page, laptopReposRoot);
-        await EnsureUseWslUncheckedAsync(page);
 
         var executeImportBtn = page.Locator("#import-execute-btn");
         await Assertions.Expect(executeImportBtn).ToBeEnabledAsync(new LocatorAssertionsToBeEnabledOptions { Timeout = 10000 });
@@ -195,7 +193,6 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
                 RepositoryPath = desktopRepoDir,
                 DefaultBaseBranch = "main",
                 ExecutionMode = ExecutionMode.BareHost,
-                UseWslForContainers = false,
                 CreatedAt = DateTime.UtcNow
             };
             db.Workspaces.Add(ws);
@@ -248,7 +245,6 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
         await Assertions.Expect(page.Locator("#import-classification-banner")).ToContainTextAsync("Fresh / Empty Instance", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
 
         await AutoBindViaUiAsync(page, laptopReposRoot);
-        await EnsureUseWslUncheckedAsync(page);
 
         await Assertions.Expect(page.Locator("#import-execute-btn")).ToBeEnabledAsync();
         await page.ClickAsync("#import-execute-btn");
@@ -296,7 +292,6 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
             await AutoBindViaUiAsync(page, desktopReposRoot);
         }
 
-        await EnsureUseWslUncheckedAsync(page);
         await Assertions.Expect(desktopImportBtn).ToBeEnabledAsync(new LocatorAssertionsToBeEnabledOptions { Timeout = 10000 });
 
         var allowDirtyCheckbox = page.Locator("#import-allow-dirty-target-checkbox");
@@ -435,22 +430,6 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
         }
 
         Assert.Fail($"Failed to trigger #import-autobind-all-btn for root '{defaultReposRoot}'.");
-    }
-
-    private static async Task EnsureUseWslUncheckedAsync(IPage page)
-    {
-        var wslCheckboxes = page.Locator(".wsl-toggle-check input[type='checkbox']");
-        var count = await wslCheckboxes.CountAsync();
-        for (var i = 0; i < count; i++)
-        {
-            var cb = wslCheckboxes.Nth(i);
-            if (await cb.IsCheckedAsync())
-            {
-                await cb.UncheckAsync();
-            }
-        }
-
-        await page.WaitForTimeoutAsync(200);
     }
 
     private static async Task PauseAndEnsureExportReadyAsync(IPage page, List<string> browserErrors)

@@ -46,13 +46,14 @@ internal static partial class EnvironmentDoctorProbe
             return BuildWindowsBareHostScript(scope, expectedMounts, effectiveTier);
         }
 
-        return BuildPosixScript(scope, expectedMounts, effectiveTier);
+        return BuildPosixScript(scope, expectedMounts, effectiveTier, isWindows);
     }
 
     private static string BuildPosixScript(
         SandboxScopeDescriptor scope,
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
-        ExecutionTier effectiveTier)
+        ExecutionTier effectiveTier,
+        bool isWindows)
     {
         var sb = new StringBuilder();
         sb.AppendLine("set +e");
@@ -80,7 +81,7 @@ internal static partial class EnvironmentDoctorProbe
         sb.AppendLine($"echo \"{MountsMarker}\"");
         if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier);
+            var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier, isWindows);
             foreach (var mount in mountsToCheck)
             {
                 var expectedMode = mount.IsReadOnly ? "RO" : "RW";
@@ -161,7 +162,7 @@ internal static partial class EnvironmentDoctorProbe
 
         if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier))
+            foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier, isWindows: true))
             {
                 var probePath = !string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath;
                 if (string.IsNullOrWhiteSpace(probePath))
@@ -292,14 +293,15 @@ internal static partial class EnvironmentDoctorProbe
     private static IReadOnlyList<EnvironmentMountInfo> SelectMountsToProbe(
         SandboxScopeDescriptor scope,
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
-        ExecutionTier effectiveTier)
+        ExecutionTier effectiveTier,
+        bool isWindows)
     {
         if (effectiveTier != ExecutionTier.ContainerSandbox)
         {
             return Array.Empty<EnvironmentMountInfo>();
         }
 
-        var useWsl = scope.UseWslForContainers;
+        var useWsl = isWindows && scope.ExecutionMode != ExecutionMode.BareHost;
 
         var virtualMounts = expectedMounts
             .Where(m => m.ContainerPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase) ||

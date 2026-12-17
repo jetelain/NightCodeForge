@@ -47,8 +47,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
             Id = 10,
             Name = "PosixDoctor",
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            RepositoryPath = _tempDir,
-            UseWslForContainers = true
+            RepositoryPath = _tempDir
         };
         var scope = SandboxScopeDescriptor.ForWorkspace(
             workspaceMount,
@@ -93,8 +92,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
             Id = 11,
             Name = "WinBareDoctor",
             ExecutionMode = ExecutionMode.BareHost,
-            RepositoryPath = @"C:\repos\my-win-app",
-            UseWslForContainers = false
+            RepositoryPath = @"C:\repos\my-win-app"
         };
         var winBareScope = SandboxScopeDescriptor.ForWorkspace(
             winBareWorkspace,
@@ -182,8 +180,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
                 Id = 12,
                 Name = "LiveWinBareDoctor",
                 ExecutionMode = ExecutionMode.BareHost,
-                RepositoryPath = repoDir,
-                UseWslForContainers = false
+                RepositoryPath = repoDir
             };
             var mountTable = SandboxMountTable.ForWorkspace(
                 hostWorkingDirectory: repoDir,
@@ -232,13 +229,14 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task EnvironmentDiagnosticShellService_HonorsUseWslFalse_EvenWhenDefaultWslDistributionPopulated()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnvironmentDiagnosticShellService_BuildNightwatchScope_UsesWsl2OnWindowsAndNativeOnLinux(bool isWindows)
     {
         var providerOptions = new ExecutionEnvironmentProviderOptions
         {
-            DefaultWslDistribution = "Ubuntu-24.04",
-            UseWslForContainers = false
+            DefaultWslDistribution = "Ubuntu-24.04"
         };
 
         SandboxScopeDescriptor? capturedScope = null;
@@ -260,7 +258,8 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
 
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(r => r.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
-        pathResolverMock.Setup(r => r.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
+        pathResolverMock.Setup(r => r.ToHostPath(It.IsAny<string>(), It.IsAny<string?>()))
+            .Returns<string, string?>((p, d) => $"resolved({d}):{p}");
 
         var service = new EnvironmentDiagnosticShellService(
             new InMemoryWorkspaceRepository(),
@@ -271,14 +270,26 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
             Mock.Of<IOperationsTelemetryService>(),
             Options.Create(providerOptions),
             SecretRedactor.CreatePatternOnly(),
-            NullLogger<EnvironmentDiagnosticShellService>.Instance);
+            NullLogger<EnvironmentDiagnosticShellService>.Instance)
+        {
+            IsWindowsOverride = isWindows
+        };
 
         var target = new EnvironmentDiagnosticTarget(
             WorkspaceId: null,
             ScopeKindOverride: SandboxScopeKind.SystemNightwatch);
         var doctorResults = await service.RunEnvironmentDoctorAsync(target);
         Assert.NotNull(capturedScope);
-        Assert.False(capturedScope!.UseWslForContainers);
+        if (isWindows)
+        {
+            Assert.Equal("Ubuntu-24.04", capturedScope!.WslDistribution);
+            pathResolverMock.Verify(r => r.ToHostPath(It.IsAny<string>(), "Ubuntu-24.04"), Times.AtLeastOnce);
+        }
+        else
+        {
+            Assert.Null(capturedScope!.WslDistribution);
+            pathResolverMock.Verify(r => r.ToHostPath(It.IsAny<string>(), It.IsAny<string?>()), Times.Never);
+        }
         Assert.NotEmpty(doctorResults);
     }
 

@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Repositories;
@@ -549,9 +550,11 @@ public sealed class HandoffBundleEngine : IHandoffBundleEngine
         }
 
         // 5. Verify WSL2 distribution reachability before extracting or mutating anything
-        var distinctDistros = resolvedBindings.Values
-            .Where(b => b.UseWslForContainers || !string.IsNullOrWhiteSpace(b.WslDistribution))
-            .Select(b => b.WslDistribution)
+        var distinctDistros = manifest.Workspaces
+            .Select(ws => (Workspace: ws, Binding: resolvedBindings[ws.Uid]))
+            .Where(x => x.Workspace.ExecutionMode != ExecutionMode.BareHost ||
+                        !string.IsNullOrWhiteSpace(x.Binding.WslDistribution))
+            .Select(x => x.Binding.WslDistribution)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 

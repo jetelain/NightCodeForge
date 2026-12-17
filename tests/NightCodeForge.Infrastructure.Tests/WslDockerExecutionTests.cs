@@ -169,7 +169,6 @@ public class WslDockerExecutionTests
             Id = 101,
             ExecutionMode = ExecutionMode.ContainerSandbox,
             ContainerName = "wsl-sandbox-container",
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         };
 
@@ -183,7 +182,6 @@ public class WslDockerExecutionTests
     {
         var providerOptions = new ExecutionEnvironmentProviderOptions
         {
-            UseWslForContainers = true,
             DefaultWslDistribution = "Debian"
         };
         var provider = new TestExecutionEnvironmentProviderBuilder { Options = Microsoft.Extensions.Options.Options.Create(providerOptions) }.Build();
@@ -264,6 +262,7 @@ public class WslDockerExecutionTests
         var options = new ContainerExecutorOptions
         {
             HostWorkspacePath = "/home/developer/.nightcodeforge/wks/42",
+            CanonicalClonePath = "/home/developer/.nightcodeforge/wks/42/clone",
             ContainerWorkspacePath = "/workspace",
             MountPackageCaches = true,
             MountHostSdks = true

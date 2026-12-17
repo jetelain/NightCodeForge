@@ -469,7 +469,6 @@ public sealed record SandboxScopeDescriptor
     public string? WslDistribution { get; init; }
     public string? ContainerImage { get; init; }
     public string? ContainerName { get; init; }
-    public bool UseWslForContainers { get; init; }
     public string? RepositoryPath { get; init; }
     public string? Ext4MirrorPath { get; init; }
     public string? HostWorkspacePath { get; init; }
@@ -495,7 +494,6 @@ public sealed record SandboxScopeDescriptor
         string? wslDistribution = null,
         string? containerImage = null,
         string? containerName = null,
-        bool useWslForContainers = false,
         string? repositoryPath = null,
         string? ext4MirrorPath = null,
         string? virtualRootPath = null,
@@ -523,7 +521,6 @@ public sealed record SandboxScopeDescriptor
         WslDistribution = wslDistribution;
         ContainerImage = containerImage;
         ContainerName = containerName;
-        UseWslForContainers = useWslForContainers;
         RepositoryPath = repositoryPath;
         Ext4MirrorPath = ext4MirrorPath;
         HostWorkspacePath = hostWorkspacePath;
@@ -614,7 +611,6 @@ public sealed record SandboxScopeDescriptor
             wslDistribution: workspace.WslDistribution,
             containerImage: workspace.ContainerImage,
             containerName: workspace.ContainerName,
-            useWslForContainers: workspace.UseWslForContainers,
             repositoryPath: workspace.RepositoryPath,
             ext4MirrorPath: workspace.Ext4MirrorPath,
             virtualRootPath: SandboxMountTable.WorkspaceVirtualRoot,
@@ -705,7 +701,6 @@ public sealed record SandboxScopeDescriptor
         SandboxSecurityTier securityTier = SandboxSecurityTier.RestrictedReadOnly,
         string? wslDistribution = null,
         string? containerImage = null,
-        bool useWslForContainers = false,
         string? containerName = null)
     {
         var mountTable = SandboxMountTable.ForNightwatch(
@@ -723,7 +718,6 @@ public sealed record SandboxScopeDescriptor
             securityTier: securityTier,
             wslDistribution: wslDistribution,
             containerImage: containerImage,
-            useWslForContainers: useWslForContainers,
             containerName: containerName);
     }
 
@@ -733,7 +727,6 @@ public sealed record SandboxScopeDescriptor
         SandboxSecurityTier securityTier = SandboxSecurityTier.RestrictedReadOnly,
         string? wslDistribution = null,
         string? containerImage = null,
-        bool useWslForContainers = false,
         string? containerName = null)
     {
         ArgumentNullException.ThrowIfNull(mountTable);
@@ -748,7 +741,6 @@ public sealed record SandboxScopeDescriptor
             wslDistribution: wslDistribution,
             containerImage: containerImage,
             containerName: !string.IsNullOrWhiteSpace(containerName) ? containerName : NightwatchContainerBaseName,
-            useWslForContainers: useWslForContainers,
             virtualRootPath: SandboxMountTable.NightwatchVirtualRoot,
             defaultWorkingDirectory: SandboxMountTable.NightwatchVirtualRoot);
     }

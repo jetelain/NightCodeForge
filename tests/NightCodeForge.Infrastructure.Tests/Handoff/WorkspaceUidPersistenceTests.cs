@@ -146,14 +146,12 @@ VALUES
             Name = "BoundRepo",
             RepositoryPath = Path.Combine(_tempDir, "repo-a"),
             DefaultBaseBranch = "main",
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu-24.04"
         });
 
         var binding = bindingsStore.GetWorkspaceBinding(ws.Uid);
         Assert.NotNull(binding);
         Assert.Equal(Path.Combine(_tempDir, "repo-a"), binding!.RepositoryPath);
-        Assert.True(binding.UseWslForContainers);
         Assert.Equal("Ubuntu-24.04", binding.WslDistribution);
 
         ws.RepositoryPath = Path.Combine(_tempDir, "repo-b");

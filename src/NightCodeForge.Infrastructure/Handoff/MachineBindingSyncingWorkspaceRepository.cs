@@ -80,7 +80,6 @@ public sealed class MachineBindingSyncingWorkspaceRepository : IWorkspaceReposit
             new WorkspaceMachineBinding
             {
                 RepositoryPath = workspace.RepositoryPath.Trim(),
-                UseWslForContainers = workspace.UseWslForContainers,
                 WslDistribution = string.IsNullOrWhiteSpace(workspace.WslDistribution)
                     ? null
                     : workspace.WslDistribution.Trim(),

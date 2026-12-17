@@ -294,10 +294,8 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         }
 
         var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        var useWslForContainers = isWindows &&
-                                  model.ExecutionMode == ExecutionMode.ContainerSandbox &&
-                                  model.UseWslForContainers;
-        var requiresWsl = model.ExecutionMode == ExecutionMode.WslDirect || useWslForContainers;
+        var requiresWsl = model.ExecutionMode == ExecutionMode.WslDirect ||
+                          (isWindows && model.ExecutionMode == ExecutionMode.ContainerSandbox);
         string? wslDistro = null;
         if (requiresWsl)
         {
@@ -342,7 +340,6 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             ExecutionMode = model.ExecutionMode,
             ContainerImage = model.ContainerImage,
             WslDistribution = wslDistro,
-            UseWslForContainers = useWslForContainers,
             BuildTimeoutSeconds = model.BuildTimeoutSeconds,
             TestTimeoutSeconds = model.TestTimeoutSeconds,
             GitHubSettings = model.GitHubSettings?.Clone() ?? new GitHubIntegrationSettings(),
@@ -351,13 +348,10 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 
         workspace = await _workspaceRepository.CreateAsync(workspace, cancellationToken);
 
-        // 2. Ext4 Mirror Setup (skipped for BareHost and non-WSL Windows Docker Desktop containers)
-        if (workspace.ExecutionMode == ExecutionMode.BareHost ||
-            (workspace.ExecutionMode == ExecutionMode.ContainerSandbox && isWindows && !workspace.UseWslForContainers))
+        // 2. Ext4 Mirror Setup (skipped for BareHost)
+        if (workspace.ExecutionMode == ExecutionMode.BareHost)
         {
-            progress?.Report(workspace.ExecutionMode == ExecutionMode.BareHost
-                ? "Skipping Ext4 mirror (Bare Host execution mode)..."
-                : "Skipping Ext4 mirror (Windows Docker Desktop mode)...");
+            progress?.Report("Skipping Ext4 mirror (Bare Host execution mode)...");
         }
         else
         {

@@ -26,7 +26,7 @@ public class HostSdkDiscoveryService : IHostSdkDiscoveryService
 if [ -f ""$HOME/.bashrc"" ]; then
   . <(sed 's/return/true/g' ""$HOME/.bashrc"" 2>/dev/null) 2>/dev/null || . ""$HOME/.bashrc"" 2>/dev/null
 fi
-for dir in ""$HOME/.dotnet/tools"" ""$HOME/.cargo/bin"" ""$HOME/.local/bin"" ""$HOME/bin"" ""$HOME/.nvm""; do
+for dir in ""$HOME/.dotnet"" ""$HOME/.dotnet/tools"" ""$HOME/.cargo/bin"" ""$HOME/.local/bin"" ""$HOME/bin"" ""$HOME/.nvm""; do
   [ -d ""$dir"" ] && PATH=""$dir:$PATH""
 done
 export PATH
@@ -518,6 +518,26 @@ done";
     }
 
     /// <summary>
+    /// Resolves a mountable host <c>.NET</c> SDK root directory (<c>DOTNET_ROOT</c> or derived from the <c>dotnet</c> binary)
+    /// from discovered environment variables or commands.
+    /// </summary>
+    public static string? ResolveMountableDotnetRoot(HostSdkDiscoveryDetails? details)
+    {
+        var mountablePrefixes = GetMountablePrefixes(details);
+        if (details == null || mountablePrefixes.Count == 0)
+        {
+            return null;
+        }
+
+        return ResolveMountableHomeFromKeysAndCommands(
+            details,
+            mountablePrefixes,
+            [ContainerExecutorOptions.DotNetRootEnvVarName],
+            ["dotnet"],
+            IsValidDotnetRootCandidate);
+    }
+
+    /// <summary>
     /// Resolves a mountable host <c>JAVA_HOME</c> directory from discovered environment variables, commands, or JDK mount paths.
     /// </summary>
     public static string? ResolveMountableJavaHome(HostSdkDiscoveryDetails? details)
@@ -589,6 +609,10 @@ done";
 
         return null;
     }
+
+    private static bool IsValidDotnetRootCandidate(string normalizedPath) =>
+        !IsNonSdkConfigOrSystemAssetPath(normalizedPath) &&
+        !normalizedPath.EndsWith("/.dotnet/tools", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsValidJavaHomeCandidate(string normalizedPath) =>
         !normalizedPath.Equals(DefaultJvmRootPath, StringComparison.OrdinalIgnoreCase) &&

@@ -80,25 +80,14 @@
                     @if (_isWindows)
                     {
                         <div class="mode-field-subgroup" @onclick:stopPropagation>
-                            <label class="mode-sublabel">
-                                <input id="container-use-wsl-checkbox"
-                                       type="checkbox"
-                                       @bind="Model.UseWslForContainers" />
-                                Use WSL2 Docker &amp; Ext4 Mirror
-                            </label>
+                            <label class="mode-sublabel" for="container-wsl-distro-input">Target WSL2 Distribution</label>
+                            <input id="container-wsl-distro-input"
+                                   type="text"
+                                   class="forge-input font-mono text-sm"
+                                   list="wsl-distro-options"
+                                   @bind="Model.WslDistribution"
+                                   placeholder="@(_defaultWslDistro ?? "Enter WSL2 distribution name")" />
                         </div>
-                        @if (Model.UseWslForContainers)
-                        {
-                            <div class="mode-field-subgroup" @onclick:stopPropagation>
-                                <label class="mode-sublabel" for="container-wsl-distro-input">Target WSL2 Distribution</label>
-                                <input id="container-wsl-distro-input"
-                                       type="text"
-                                       class="forge-input font-mono text-sm"
-                                       list="wsl-distro-options"
-                                       @bind="Model.WslDistribution"
-                                       placeholder="@(_defaultWslDistro ?? "Enter WSL2 distribution name")" />
-                            </div>
-                        }
                     }
                 }
             </div>
@@ -253,10 +242,6 @@
     protected override async Task OnInitializedAsync()
     {
         _isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        if (!_isWindows || Model.ExecutionMode != ExecutionMode.ContainerSandbox)
-        {
-            Model.UseWslForContainers = false;
-        }
         if (_isWindows)
         {
             try
@@ -278,11 +263,6 @@
                     DefaultDistribution: null,
                     AvailableDistributions: Array.Empty<string>(),
                     ErrorMessage: ex.Message);
-            }
-
-            if (_wslProbeResult is { IsAvailable: false })
-            {
-                Model.UseWslForContainers = false;
             }
         }
 
@@ -325,9 +305,6 @@
     private void SetMode(ExecutionMode mode)
     {
         Model.ExecutionMode = mode;
-        Model.UseWslForContainers = mode == ExecutionMode.ContainerSandbox &&
-                                    _isWindows &&
-                                    (_wslProbeResult?.IsAvailable ?? true);
     }
 
     private void ToggleDedicatedProfiles()

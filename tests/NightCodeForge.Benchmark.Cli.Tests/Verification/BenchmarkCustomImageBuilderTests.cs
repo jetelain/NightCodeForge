@@ -36,7 +36,7 @@ public sealed class BenchmarkCustomImageBuilderTests
 
         var builder = new BenchmarkCustomImageBuilder(
             processRunner.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false, AutoDetectWsl = false }),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new BenchmarkWorkspaceOptions()),
             NullLogger<BenchmarkCustomImageBuilder>.Instance);
 
@@ -79,7 +79,7 @@ public sealed class BenchmarkCustomImageBuilderTests
 
         var builder = new BenchmarkCustomImageBuilder(
             processRunner.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false, AutoDetectWsl = false }),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new BenchmarkWorkspaceOptions()),
             NullLogger<BenchmarkCustomImageBuilder>.Instance);
 
@@ -126,12 +126,14 @@ public sealed class BenchmarkCustomImageBuilderTests
             wslRunner.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                UseWslForContainers = true,
                 DefaultWslDistribution = "Ubuntu-24.04",
                 WslExecutable = "wsl.exe"
             }),
             Options.Create(new BenchmarkWorkspaceOptions()),
-            NullLogger<BenchmarkCustomImageBuilder>.Instance);
+            NullLogger<BenchmarkCustomImageBuilder>.Instance)
+        {
+            IsWindowsOverride = true
+        };
 
         var ex = await Assert.ThrowsAsync<BenchmarkException>(() =>
             wslBuilder.EnsureImageAsync(BenchmarkContainerImages.Python311ChildImage));
@@ -157,13 +159,12 @@ public sealed class BenchmarkCustomImageBuilderTests
 
         var directBuilder = new BenchmarkCustomImageBuilder(
             directRunner.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions
-            {
-                UseWslForContainers = false,
-                AutoDetectWsl = false
-            }),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new BenchmarkWorkspaceOptions()),
-            NullLogger<BenchmarkCustomImageBuilder>.Instance);
+            NullLogger<BenchmarkCustomImageBuilder>.Instance)
+        {
+            IsWindowsOverride = false
+        };
 
         await directBuilder.EnsureImageAsync(BenchmarkContainerImages.Python311ChildImage);
         Assert.NotNull(capturedDirectInspect);
@@ -197,8 +198,6 @@ public sealed class BenchmarkCustomImageBuilderTests
             runner.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                UseWslForContainers = false,
-                AutoDetectWsl = false,
                 WslExecutable = "wsl.exe"
             }),
             Options.Create(new BenchmarkWorkspaceOptions
@@ -226,7 +225,7 @@ public sealed class BenchmarkCustomImageBuilderTests
 
         var builder = new BenchmarkCustomImageBuilder(
             runner.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false, AutoDetectWsl = false }),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new BenchmarkWorkspaceOptions()),
             NullLogger<BenchmarkCustomImageBuilder>.Instance);
 

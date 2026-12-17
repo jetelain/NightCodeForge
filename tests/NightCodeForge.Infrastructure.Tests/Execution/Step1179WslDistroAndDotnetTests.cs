@@ -25,8 +25,7 @@ public sealed class Step1179WslDistroAndDotnetTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                [$"{ExecutionEnvironmentProviderOptions.SectionName}:DefaultWslDistribution"] = "Ubuntu-24.04",
-                [$"{ExecutionEnvironmentProviderOptions.SectionName}:UseWslForContainers"] = "true"
+                [$"{ExecutionEnvironmentProviderOptions.SectionName}:DefaultWslDistribution"] = "Ubuntu-24.04"
             })
             .Build();
 
@@ -39,7 +38,6 @@ public sealed class Step1179WslDistroAndDotnetTests
         var options = provider.GetRequiredService<IOptions<ExecutionEnvironmentProviderOptions>>().Value;
 
         Assert.Equal("Ubuntu-24.04", options.DefaultWslDistribution);
-        Assert.True(options.UseWslForContainers);
     }
 
     [Fact]
@@ -203,8 +201,7 @@ public sealed class Step1179WslDistroAndDotnetTests
                 RepositoryPath = hostRepoDir.FullName,
                 Ext4MirrorPath = "/home/devuser/.nightcodeforge/wks/42/clone",
                 DefaultBaseBranch = "main",
-                WslDistribution = "Debian-Dev",
-                UseWslForContainers = true
+                WslDistribution = "Debian-Dev"
             };
 
             await mirrorSync.PullFromHostAsync(workspace.Ext4MirrorPath, "main", "Debian-Dev");
@@ -229,7 +226,7 @@ public sealed class Step1179WslDistroAndDotnetTests
 
             var factory = new ContainerEnvironmentFactory(
                 processRunner.Object,
-                Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = true }),
+                Options.Create(new ExecutionEnvironmentProviderOptions()),
                 Options.Create(new SecurityOptions()),
                 pathResolver,
                 sdkMock.Object,
@@ -313,7 +310,7 @@ public sealed class Step1179WslDistroAndDotnetTests
                 devSkimRunnerMock.Object,
                 devSkimGitCliMock.Object,
                 devSkimGitMgrMock.Object,
-                new WorkspacePathResolver(wslMock.Object, Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = true })),
+                new WorkspacePathResolver(wslMock.Object, Options.Create(new ExecutionEnvironmentProviderOptions())),
                 devSkimCompanionMock.Object,
                 Options.Create(new SecurityOptions()),
                 NullLogger<DevSkimSastRunner>.Instance);
@@ -542,6 +539,7 @@ public sealed class Step1179WslDistroAndDotnetTests
                 if (args.Contains("HostConfig.Binds")) return new ProcessExecutionResult(0, string.Empty, string.Empty);
                 if (args.Contains("Tmpfs")) return new ProcessExecutionResult(0, "/opt/ncf-dotnet/tools=ro,noexec,nosuid,size=1m;", string.Empty);
                 if (args.Contains(".Config.Image")) return new ProcessExecutionResult(0, ContainerExecutorOptions.DefaultAgentBaseImage, string.Empty);
+                if (args.Contains("{{.Image}}") || args.Contains("{{.Id}}")) return new ProcessExecutionResult(0, "sha256:testimageid", string.Empty);
                 if (args.Contains(".Config.User")) return new ProcessExecutionResult(0, "1000:1000", string.Empty);
                 if (args.Contains("ReadonlyRootfs")) return new ProcessExecutionResult(0, "true", string.Empty);
                 if (args.Contains("NetworkMode")) return new ProcessExecutionResult(0, "none", string.Empty);
@@ -571,7 +569,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             new Mock<IOperationsTelemetryService>().Object,
             NullLogger.Instance);
         session.Start();
-        await session.WriteEnvironmentPreambleAsync(environmentVariables: null);
+        await session.WriteEnvironmentPreambleAsync();
         await stdinWriter.FlushAsync();
 
         stdinBuffer.Position = 0;

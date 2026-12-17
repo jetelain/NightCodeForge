@@ -175,7 +175,7 @@ public sealed class ContainerDotnetToolsMountToggleTests
         var runnerMock = new Mock<IProcessRunner>();
         var telemetryMock = new Mock<IOperationsTelemetryService>();
 
-        async Task<string> CapturePreambleAsync(IReadOnlyDictionary<string, string>? envVars)
+        async Task<string> CapturePreambleAsync()
         {
             using var stdinBuffer = new MemoryStream();
             using var stdinWriter = new StreamWriter(stdinBuffer, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
@@ -191,7 +191,7 @@ public sealed class ContainerDotnetToolsMountToggleTests
 
             using var session = new PersistentContainerShellSession(options, runnerMock.Object, telemetryMock.Object, NullLogger.Instance);
             session.Start();
-            await session.WriteEnvironmentPreambleAsync(envVars);
+            await session.WriteEnvironmentPreambleAsync();
             await stdinWriter.FlushAsync();
 
             stdinBuffer.Position = 0;
@@ -199,22 +199,26 @@ public sealed class ContainerDotnetToolsMountToggleTests
             return await reader.ReadToEndAsync();
         }
 
-        var defaultPreamble = await CapturePreambleAsync(null);
+        var defaultPreamble = await CapturePreambleAsync();
         Assert.Contains("if [ -d \"$HOME/.cargo/bin\" ]", defaultPreamble);
         Assert.Contains("export RUSTUP_HOME='/opt/my'\\''s/.rustup'", defaultPreamble);
 
-        var customEnvPreamble = await CapturePreambleAsync(new Dictionary<string, string>
-        {
-            ["PATH"] = "/custom/bin",
-            ["RUSTUP_HOME"] = "/custom/rustup"
-        });
-        Assert.DoesNotContain("if [ -d \"$HOME/.cargo/bin\" ]", customEnvPreamble);
-        Assert.DoesNotContain("export RUSTUP_HOME='/opt/my'\\''s/.rustup'", customEnvPreamble);
-        Assert.Contains("export RUSTUP_HOME='/custom/rustup'", customEnvPreamble);
+        var framed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "env",
+            new Dictionary<string, string>
+            {
+                ["PATH"] = "/custom/bin",
+                ["RUSTUP_HOME"] = "/custom/rustup"
+            },
+            isRestrictedReadOnly: false,
+            NullLogger.Instance);
+        Assert.Contains("export PATH='/custom/bin'", framed);
+        Assert.Contains("export RUSTUP_HOME='/custom/rustup'", framed);
     }
 
     [Fact]
-    public void BuildDockerRunArgs_MasksRootDotnetToolsWhenRootDotnetIsMountedAndToolsDisabled()
+    public void BuildDockerRunArgs_MasksContainerHomeDotnetToolsWhenRootDotnetIsMountedAndToolsDisabled()
     {
         var options = new ContainerExecutorOptions
         {
@@ -226,7 +230,7 @@ public sealed class ContainerDotnetToolsMountToggleTests
         };
 
         var dockerArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(options);
-        Assert.Contains("/root/.dotnet/tools:ro,noexec,nosuid,size=1m", dockerArgs);
+        Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools:ro,noexec,nosuid,size=1m", dockerArgs);
     }
 
     [Theory]
@@ -281,6 +285,14 @@ public sealed class ContainerDotnetToolsMountToggleTests
                 .ReturnsAsync(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.DefaultAgentBaseImage}\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}"))))
                 .Returns(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.DefaultAgentBaseImage}\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, "false\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}"))))
@@ -294,9 +306,9 @@ public sealed class ContainerDotnetToolsMountToggleTests
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}")), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+                .ReturnsAsync(new ProcessExecutionResult(0, "DOTNET_ROOT=/ncf-home/.dotnet\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}"))))
-                .Returns(new ProcessExecutionResult(0, string.Empty, string.Empty));
+                .Returns(new ProcessExecutionResult(0, "DOTNET_ROOT=/ncf-home/.dotnet\n", string.Empty));
             return runner;
         }
 
@@ -353,6 +365,14 @@ public sealed class ContainerDotnetToolsMountToggleTests
                 .ReturnsAsync(new ProcessExecutionResult(0, "alpine\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}"))))
                 .Returns(new ProcessExecutionResult(0, "alpine\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.User}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, ContainerExecutorOptions.RestrictedReadOnlyUserUidGid + "\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.User}}"))))
@@ -563,6 +583,14 @@ public sealed class ContainerDotnetToolsMountToggleTests
                 .ReturnsAsync(new ProcessExecutionResult(0, "alpine\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}"))))
                 .Returns(new ProcessExecutionResult(0, "alpine\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}"))))
+                .Returns(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.NetworkMode}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, "none\n", string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.NetworkMode}}"))))

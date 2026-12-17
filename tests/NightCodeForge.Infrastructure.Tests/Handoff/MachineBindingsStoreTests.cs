@@ -38,7 +38,6 @@ public class MachineBindingsStoreTests : IDisposable
         store.UpsertWorkspaceBinding(uid, new WorkspaceMachineBinding
         {
             RepositoryPath = @"C:\Users\dev\source\repos\my-app",
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu",
             LastBoundAtUtc = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero)
         });

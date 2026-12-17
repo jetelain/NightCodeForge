@@ -103,6 +103,14 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, imageOut + "\n", string.Empty));
             runner.Setup(r => r.RunAsync(
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Image}}")),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.RunAsync(
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Id}}")),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty));
+            runner.Setup(r => r.RunAsync(
                     It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.ReadonlyRootfs}}")),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, "false\n", string.Empty));
@@ -122,7 +130,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         }
 
         // 1. Clean match
-        var cleanEnv = $"CARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n";
+        var cleanEnv = $"DOTNET_ROOT=/usr/share/dotnet\nCARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n";
         var cleanRunner = BuildDriftRunner(matchingMounts, ContainerExecutorOptions.DefaultAgentBaseImage, cleanEnv);
         Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(cleanRunner.Object, options));
 
@@ -133,7 +141,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         Assert.Contains("Image mismatch", legacyDrift);
 
         // 3. Missing CARGO_HOME=/cache/cargo triggers drift
-        var missingCargoEnvRunner = BuildDriftRunner(matchingMounts, ContainerExecutorOptions.DefaultAgentBaseImage, "PATH=/usr/bin\n");
+        var missingCargoEnvRunner = BuildDriftRunner(matchingMounts, ContainerExecutorOptions.DefaultAgentBaseImage, "DOTNET_ROOT=/usr/share/dotnet\nPATH=/usr/bin\n");
         var envDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(missingCargoEnvRunner.Object, options);
         Assert.NotNull(envDrift);
         Assert.Contains("CARGO_HOME='/cache/cargo'", envDrift);
@@ -147,9 +155,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         Assert.Contains("/cache/cargo (expected rw)", mountDrift);
     }
 
-    private static async Task<string> CapturePreambleAsync(
-        ContainerExecutorOptions options,
-        IReadOnlyDictionary<string, string>? envOverrides)
+    private static async Task<string> CapturePreambleAsync(ContainerExecutorOptions options)
     {
         var memoryStream = new MemoryStream();
         var writer = new StreamWriter(memoryStream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
@@ -168,7 +174,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             NullLogger.Instance);
         shell.Start();
 
-        await shell.WriteEnvironmentPreambleAsync(envOverrides);
+        await shell.WriteEnvironmentPreambleAsync();
         await writer.FlushAsync();
         return Encoding.UTF8.GetString(memoryStream.ToArray());
     }
@@ -194,7 +200,6 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             processRunner,
             Options.Create(new ExecutionEnvironmentProviderOptions
             {
-                UseWslForContainers = useWsl,
                 DefaultWslDistribution = useWsl ? "Ubuntu-24.04" : null,
                 WslExecutable = "wsl.exe"
             }),
@@ -204,11 +209,14 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
-            NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            NullLogger<NightCodeForgeContainerExecutor>.Instance)
+        {
+            IsWindowsOverride = useWsl
+        };
     }
 
     [Fact]
-    public async Task WriteEnvironmentPreambleAsync_ExportsCargoHomeAndRespectsExplicitOverride()
+    public async Task WriteEnvironmentPreambleAsync_ExportsCargoHomeAndLocale_AndSubshellScopesOverrides()
     {
         var managedOptions = new ContainerExecutorOptions
         {
@@ -217,16 +225,18 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             MountHostSdks = false
         };
 
-        var defaultPreamble = await CapturePreambleAsync(managedOptions, null);
+        var defaultPreamble = await CapturePreambleAsync(managedOptions);
         Assert.Contains("export CARGO_HOME=\"/cache/cargo\"", defaultPreamble);
         Assert.Contains("export LANG=en_US.UTF-8", defaultPreamble);
         Assert.Contains("export LC_ALL=en_US.UTF-8", defaultPreamble);
 
-        var overridePreamble = await CapturePreambleAsync(
-            managedOptions,
-            new Dictionary<string, string> { ["CARGO_HOME"] = "/custom/cargo-home" });
-        Assert.DoesNotContain("export CARGO_HOME=\"/cache/cargo\"", overridePreamble);
-        Assert.Contains("export CARGO_HOME='/custom/cargo-home'", overridePreamble);
+        var framed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "env",
+            new Dictionary<string, string> { ["CARGO_HOME"] = "/custom/cargo-home" },
+            isRestrictedReadOnly: false,
+            NullLogger.Instance);
+        Assert.Contains("export CARGO_HOME='/custom/cargo-home'", framed);
 
         var customImageOptions = new ContainerExecutorOptions
         {
@@ -234,14 +244,14 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             MountPackageCaches = true,
             MountHostSdks = false
         };
-        var customPreamble = await CapturePreambleAsync(customImageOptions, null);
+        var customPreamble = await CapturePreambleAsync(customImageOptions);
         Assert.DoesNotContain("\nexport LANG=en_US.UTF-8\n", customPreamble);
         Assert.Contains("locale -a 2>/dev/null", customPreamble);
         Assert.Contains("C.UTF-8", customPreamble);
     }
 
     [Fact]
-    public async Task WriteEnvironmentPreambleAsync_CustomImage_RespectsPartialAndFullLocaleOverrides()
+    public async Task WriteEnvironmentPreambleAsync_CustomImage_ProbesBothLocalesInBaseAndScopesPartialOverridesInSubshell()
     {
         var customImageOptions = new ContainerExecutorOptions
         {
@@ -250,29 +260,26 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             MountHostSdks = false
         };
 
-        // 1. Only LANG provided: must probe and export LC_ALL without overwriting LANG
-        var langOnlyPreamble = await CapturePreambleAsync(
-            customImageOptions,
-            new Dictionary<string, string> { ["LANG"] = "fr_FR.UTF-8" });
-        Assert.Contains("export LC_ALL=\"$_ncf_locale\"", langOnlyPreamble);
-        Assert.DoesNotContain("LANG=\"$_ncf_locale\"", langOnlyPreamble);
-        Assert.Contains("export LANG='fr_FR.UTF-8'", langOnlyPreamble);
+        var basePreamble = await CapturePreambleAsync(customImageOptions);
+        Assert.Contains("export LANG=\"$_ncf_locale\" LC_ALL=\"$_ncf_locale\"", basePreamble);
 
-        // 2. Only LC_ALL provided: must probe and export LANG without overwriting LC_ALL
-        var lcAllOnlyPreamble = await CapturePreambleAsync(
-            customImageOptions,
-            new Dictionary<string, string> { ["LC_ALL"] = "fr_FR.UTF-8" });
-        Assert.Contains("export LANG=\"$_ncf_locale\"", lcAllOnlyPreamble);
-        Assert.DoesNotContain("LC_ALL=\"$_ncf_locale\"", lcAllOnlyPreamble);
-        Assert.Contains("export LC_ALL='fr_FR.UTF-8'", lcAllOnlyPreamble);
+        var langOnlyFramed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "locale",
+            new Dictionary<string, string> { ["LANG"] = "fr_FR.UTF-8" },
+            isRestrictedReadOnly: false,
+            NullLogger.Instance);
+        Assert.Contains("export LANG='fr_FR.UTF-8'", langOnlyFramed);
+        Assert.DoesNotContain("LC_ALL", langOnlyFramed);
 
-        // 3. Both LANG and LC_ALL provided: skips locale probe entirely
-        var bothPreamble = await CapturePreambleAsync(
-            customImageOptions,
-            new Dictionary<string, string> { ["LANG"] = "fr_FR.UTF-8", ["LC_ALL"] = "fr_FR.UTF-8" });
-        Assert.DoesNotContain("locale -a", bothPreamble);
-        Assert.Contains("export LANG='fr_FR.UTF-8'", bothPreamble);
-        Assert.Contains("export LC_ALL='fr_FR.UTF-8'", bothPreamble);
+        var lcAllOnlyFramed = PersistentContainerShellSession.BuildFramedCommand(
+            "/workspace",
+            "locale",
+            new Dictionary<string, string> { ["LC_ALL"] = "fr_FR.UTF-8" },
+            isRestrictedReadOnly: false,
+            NullLogger.Instance);
+        Assert.Contains("export LC_ALL='fr_FR.UTF-8'", lcAllOnlyFramed);
+        Assert.DoesNotContain("export LANG=", lcAllOnlyFramed);
     }
 
     [Fact]
@@ -291,7 +298,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         Assert.DoesNotContain("CARGO_HOME=/cache/cargo", dockerArgs);
         Assert.Contains("NUGET_PACKAGES=/cache/nuget", dockerArgs);
 
-        var preamble = await CapturePreambleAsync(options, null);
+        var preamble = await CapturePreambleAsync(options);
         Assert.DoesNotContain("export CARGO_HOME=\"/cache/cargo\"", preamble);
         Assert.Contains("export NUGET_PACKAGES=\"/cache/nuget\"", preamble);
     }
@@ -358,7 +365,6 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             scopeCacheKey: "test-wsl-cache",
             hostWorkspacePath: "/home/wsluser/repo",
             mountHostDotnetTools: false,
-            useWslForContainers: true,
             wslDistribution: "Ubuntu-24.04",
             mountAcpHostPaths: false);
 

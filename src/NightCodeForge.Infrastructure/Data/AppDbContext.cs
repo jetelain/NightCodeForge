@@ -84,7 +84,6 @@ public class AppDbContext : DbContext
             b.Property(w => w.ContainerImage).HasMaxLength(512);
             b.Property(w => w.ContainerName).HasMaxLength(256);
             b.Property(w => w.Ext4MirrorPath).HasMaxLength(1024);
-            b.Property(w => w.UseWslForContainers).HasDefaultValue(false);
             b.Property(w => w.WslDistribution).HasMaxLength(128);
             b.Property(w => w.BuildTimeoutSeconds);
             b.Property(w => w.TestTimeoutSeconds);
@@ -646,6 +645,11 @@ public class AppDbContext : DbContext
     public const string AddOpenAiSessionUsageCheckpointsMigrationId = "20261214162848_AddOpenAiSessionUsageCheckpoints";
 
     /// <summary>
+    /// Migration identifier dropping obsolete Workspace.UseWslForContainers column (Step 11.94).
+    /// </summary>
+    public const string DropWorkspaceUseWslForContainersMigrationId = "20261217111529_DropWorkspaceUseWslForContainers";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>
@@ -883,6 +887,17 @@ VALUES ('" + AddWorkspaceUidMigrationId + @"', '10.0.12');";
                 {
                     cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
 VALUES ('" + AddOpenAiSessionUsageCheckpointsMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Workspaces') WHERE name = 'UseWslForContainers';";
+                var hasUseWslForContainersColumn = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken)) > 0;
+
+                if (!hasUseWslForContainersColumn)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + DropWorkspaceUseWslForContainersMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
             }

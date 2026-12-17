@@ -213,7 +213,7 @@ public sealed class Step1162AbiIsolationAndRustupDiscoveryTests
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions { UseWslForContainers = false, AutoDetectWsl = false }),
+            Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
             sdkMock.Object,
@@ -268,7 +268,7 @@ public sealed class Step1162AbiIsolationAndRustupDiscoveryTests
             new Mock<IOperationsTelemetryService>().Object,
             NullLogger.Instance);
         shell.Start();
-        await shell.WriteEnvironmentPreambleAsync(null);
+        await shell.WriteEnvironmentPreambleAsync();
         await writer.FlushAsync();
 
         var preamble = Encoding.UTF8.GetString(memoryStream.ToArray());

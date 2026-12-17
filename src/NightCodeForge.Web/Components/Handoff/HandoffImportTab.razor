@@ -257,17 +257,11 @@
                                     <input type="text"
                                            id="@wslInputId"
                                            class="forge-input"
-                                           placeholder="Ubuntu (optional)"
-                                           disabled="@(!row.UseWslForContainers)"
+                                           placeholder="@(row.RequiresWsl ? "Ubuntu (optional)" : "Not required (BareHost)")"
+                                           disabled="@(!row.RequiresWsl)"
                                            value="@row.WslDistribution"
                                            @oninput="e => OnWslDistributionInput(row, e.Value?.ToString())" />
                                 </div>
-                                <label class="wsl-toggle-check">
-                                    <input type="checkbox"
-                                           checked="@row.UseWslForContainers"
-                                           @onchange="e => OnUseWslChanged(row, e.Value is bool b && b)" />
-                                    <span>Use WSL2 for containers</span>
-                                </label>
                             </div>
 
                             @if (!string.IsNullOrWhiteSpace(row.ErrorMessage))
@@ -592,7 +586,7 @@
                 WorkspaceName = row.ManifestWorkspace.Name,
                 ResolutionKind = row.BindingPlan.ResolutionKind,
                 RepositoryPath = row.RepositoryPathInput,
-                UseWslForContainers = row.UseWslForContainers,
+                RequiresWsl = row.RequiresWsl,
                 WslDistribution = row.WslDistribution ?? string.Empty,
                 TargetHasDirtyChanges = row.TargetHasDirtyChanges,
                 TargetUncommittedCount = row.TargetUncommittedCount,
@@ -684,7 +678,6 @@
                 b => new WorkspaceMachineBinding
                 {
                     RepositoryPath = b.RepositoryPath.Trim(),
-                    UseWslForContainers = b.UseWslForContainers,
                     WslDistribution = string.IsNullOrWhiteSpace(b.WslDistribution) ? null : b.WslDistribution.Trim()
                 });
     }
@@ -706,12 +699,6 @@
     private static void OnWslDistributionInput(EditableWorkspaceBindingRow row, string? value)
     {
         row.WslDistribution = value ?? string.Empty;
-        row.IsManuallyEdited = true;
-    }
-
-    private static void OnUseWslChanged(EditableWorkspaceBindingRow row, bool enabled)
-    {
-        row.UseWslForContainers = enabled;
         row.IsManuallyEdited = true;
     }
 
@@ -746,7 +733,7 @@
         public string WorkspaceName { get; init; } = string.Empty;
         public HandoffWorkspaceBindingResolutionKind ResolutionKind { get; init; }
         public string RepositoryPath { get; set; } = string.Empty;
-        public bool UseWslForContainers { get; set; }
+        public bool RequiresWsl { get; init; }
         public string WslDistribution { get; set; } = string.Empty;
         public bool TargetHasDirtyChanges { get; init; }
         public int TargetUncommittedCount { get; init; }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.ExternalProcess;
@@ -185,7 +186,7 @@ public class AcpProcessLauncher : IAcpProcessLauncher
         {
             ContainerNameOrId = fallbackContainerName,
             ShellExecutable = DockerExecutableName,
-            UseWsl = workspace.UseWslForContainers || !string.IsNullOrWhiteSpace(workspace.WslDistribution),
+            UseWsl = RuntimeInformation.IsOSPlatform(OSPlatform.Windows),
             WslDistribution = workspace.WslDistribution,
             WslExecutable = WslExecutableName
         };

@@ -222,7 +222,6 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
             RepositoryPath = sourceRepo.RepositoryPath,
             DefaultBaseBranch = "main",
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         });
 
@@ -712,7 +711,6 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
             [ws.Uid] = new WorkspaceMachineBinding
             {
                 RepositoryPath = Path.Combine(wslTarget.RootDir, "repo"),
-                UseWslForContainers = true,
                 WslDistribution = "Ubuntu-Missing"
             }
         };
@@ -998,10 +996,10 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
         }
         var ws = await new EfCoreWorkspaceRepository(source.DbFactory).CreateAsync(new Workspace
         {
-            Name = "NoWslWs",
+            Name = "BareHostWs",
             RepositoryPath = repo.RepositoryPath,
             DefaultBaseBranch = "main",
-            UseWslForContainers = false
+            ExecutionMode = ExecutionMode.BareHost
         });
 
         var bundlePath = Path.Combine(source.RootDir, "nowsl.ncf-handoff");
@@ -1015,7 +1013,6 @@ public class HandoffBundleEngineIntegrationTests : IDisposable
                     [ws.Uid] = new WorkspaceMachineBinding
                     {
                         RepositoryPath = Path.Combine(target.RootDir, "non-wsl-repo"),
-                        UseWslForContainers = false,
                         WslDistribution = null
                     }
                 }),

@@ -447,35 +447,32 @@ public sealed class Step1190GitIsolationTests : IDisposable
         await using var dbContext = new AppDbContext(dbOptions);
         await dbContext.EnsureDatabaseCreatedAndWalAsync();
 
-        var winNoWslUid = Guid.NewGuid();
-        var winWslUid = Guid.NewGuid();
+        var winBareHostUid = Guid.NewGuid();
+        var winContainerUid = Guid.NewGuid();
         var nonWinUid = Guid.NewGuid();
 
         dbContext.Workspaces.AddRange(
             new Workspace
             {
-                Uid = winNoWslUid,
-                Name = "WinDockerDesktop",
+                Uid = winBareHostUid,
+                Name = "WinBareHost",
                 RepositoryPath = @"C:\old\repo1",
-                ExecutionMode = ExecutionMode.ContainerSandbox,
-                UseWslForContainers = false,
+                ExecutionMode = ExecutionMode.BareHost,
                 Ext4MirrorPath = "/stale/mirror"
             },
             new Workspace
             {
-                Uid = winWslUid,
+                Uid = winContainerUid,
                 Name = "WinWslDocker",
                 RepositoryPath = @"C:\old\repo2",
-                ExecutionMode = ExecutionMode.ContainerSandbox,
-                UseWslForContainers = true
+                ExecutionMode = ExecutionMode.ContainerSandbox
             },
             new Workspace
             {
                 Uid = nonWinUid,
                 Name = "LinuxContainer",
                 RepositoryPath = "/old/repo3",
-                ExecutionMode = ExecutionMode.ContainerSandbox,
-                UseWslForContainers = false
+                ExecutionMode = ExecutionMode.ContainerSandbox
             });
         await dbContext.SaveChangesAsync();
 
@@ -491,9 +488,9 @@ public sealed class Step1190GitIsolationTests : IDisposable
             HandoffDatabaseApplier.IsWindowsOverride = true;
             var bindingsWin = new Dictionary<Guid, WorkspaceMachineBinding>
             {
-                [winNoWslUid] = new() { RepositoryPath = _tempDir, UseWslForContainers = false, WslDistribution = null },
-                [winWslUid] = new() { RepositoryPath = _tempDir, UseWslForContainers = true, WslDistribution = "Ubuntu-22.04" },
-                [nonWinUid] = new() { RepositoryPath = _tempDir, UseWslForContainers = false, WslDistribution = null }
+                [winBareHostUid] = new() { RepositoryPath = _tempDir, WslDistribution = null },
+                [winContainerUid] = new() { RepositoryPath = _tempDir, WslDistribution = "Ubuntu-22.04" },
+                [nonWinUid] = new() { RepositoryPath = _tempDir, WslDistribution = null }
             };
 
             await HandoffDatabaseApplier.ApplyFinalizationMutationsAsync(
@@ -503,10 +500,10 @@ public sealed class Step1190GitIsolationTests : IDisposable
                 keepPaused: true,
                 CancellationToken.None);
 
-            var wsWinNoWsl = await dbContext.Workspaces.SingleAsync(w => w.Uid == winNoWslUid);
-            var wsWinWsl = await dbContext.Workspaces.SingleAsync(w => w.Uid == winWslUid);
-            Assert.Null(wsWinNoWsl.Ext4MirrorPath);
-            Assert.Equal($"/home/dev/.nightcodeforge/wks/{wsWinWsl.Id}/clone", wsWinWsl.Ext4MirrorPath);
+            var wsWinBareHost = await dbContext.Workspaces.SingleAsync(w => w.Uid == winBareHostUid);
+            var wsWinContainer = await dbContext.Workspaces.SingleAsync(w => w.Uid == winContainerUid);
+            Assert.Null(wsWinBareHost.Ext4MirrorPath);
+            Assert.Equal($"/home/dev/.nightcodeforge/wks/{wsWinContainer.Id}/clone", wsWinContainer.Ext4MirrorPath);
 
             HandoffDatabaseApplier.IsWindowsOverride = false;
             await HandoffDatabaseApplier.ApplyFinalizationMutationsAsync(

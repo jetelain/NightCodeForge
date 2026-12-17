@@ -218,7 +218,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
             Name = "PyRepo",
             RepositoryPath = @"C:\unresolvable\repo",
             Ext4MirrorPath = wslMirrorPath,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         };
 
@@ -295,7 +294,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
             Id = 8,
             Name = "AirGappedRepo",
             RepositoryPath = tempRoot,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         };
 
@@ -401,6 +399,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
                 {
                     return new ProcessExecutionResult(
                         0,
+                        $"DOTNET_ROOT=/usr/share/dotnet\n" +
                         $"NUGET_PACKAGES={ContainerExecutorOptions.ContainerNuGetCachePath}\n" +
                         $"{ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}\n" +
                         $"{ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}\n" +
@@ -410,6 +409,10 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
                 if (argLine.Contains(".Config.Image", StringComparison.Ordinal))
                 {
                     return new ProcessExecutionResult(0, ContainerExecutorOptions.DefaultAgentBaseImage + "\n", string.Empty);
+                }
+                if (argLine.Contains("{{.Image}}", StringComparison.Ordinal) || argLine.Contains("{{.Id}}", StringComparison.Ordinal))
+                {
+                    return new ProcessExecutionResult(0, "sha256:testimageid\n", string.Empty);
                 }
                 if (argLine.Contains(".State.Running", StringComparison.Ordinal))
                 {
@@ -450,7 +453,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
 
         using var session = new PersistentContainerShellSession(options, runnerMock.Object, new Mock<IOperationsTelemetryService>().Object, NullLogger.Instance);
         session.Start();
-        await session.WriteEnvironmentPreambleAsync(null);
+        await session.WriteEnvironmentPreambleAsync();
         await stdinWriter.FlushAsync();
         stdinBuffer.Position = 0;
         var preamble = await new StreamReader(stdinBuffer, Encoding.UTF8).ReadToEndAsync();
@@ -650,7 +653,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
             Id = 19,
             Name = "FallbackRepo",
             RepositoryPath = tempRoot,
-            UseWslForContainers = true,
             WslDistribution = "Ubuntu"
         };
 

@@ -275,7 +275,8 @@ public sealed class HandoffWebService : IHandoffWebService
             cancellationToken).ConfigureAwait(false);
 
         var currentBindings = _collab.BindingsStore.Load();
-        var defaultDistro = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+        var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var defaultDistro = isWindows
             ? _collab.WslMetadataService.GetDefaultDistributionName()
             : null;
 
@@ -284,8 +285,8 @@ public sealed class HandoffWebService : IHandoffWebService
         {
             var wsManifest = plan.Manifest.Workspaces.First(w => w.Uid == wsPlan.WorkspaceUid);
             var repoPath = wsPlan.ResolvedBinding?.RepositoryPath ?? string.Empty;
-            var useWsl = wsPlan.ResolvedBinding?.UseWslForContainers ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-            var distro = wsPlan.ResolvedBinding?.WslDistribution ?? (useWsl ? defaultDistro : null);
+            var requiresWsl = isWindows && wsManifest.ExecutionMode != Core.Domain.ExecutionMode.BareHost;
+            var distro = requiresWsl ? (wsPlan.ResolvedBinding?.WslDistribution ?? defaultDistro) : null;
 
             var dirExists = !string.IsNullOrWhiteSpace(repoPath) && Directory.Exists(repoPath);
             var isGit = dirExists && (Directory.Exists(Path.Combine(repoPath, ".git")) || File.Exists(Path.Combine(repoPath, ".git")));
@@ -303,7 +304,7 @@ public sealed class HandoffWebService : IHandoffWebService
                 ManifestWorkspace: wsManifest,
                 BindingPlan: wsPlan,
                 RepositoryPathInput: repoPath,
-                UseWslForContainers: useWsl,
+                RequiresWsl: requiresWsl,
                 WslDistribution: distro,
                 TargetDirectoryExists: dirExists,
                 TargetIsGitRepo: isGit,
