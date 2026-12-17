@@ -16,6 +16,15 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 2. Remaining Steps
 
+### 🛡️ `v0.1.0` — Pre-Release Hardening (Windows + WSL2, .NET & LLM Providers)
+
+| Step | Specification | Focus & Key Deliverables | Status |
+| :--- | :--- | :--- | :--- |
+| **11.94** | [🐳 Step 11.94: WSL2-Only Windows Containers, Custom Image Writable $HOME, .NET SDK Alignment & Docker Diagnostics](STEP_11_94_WSL2_ONLY_CONTAINERS_CUSTOM_HOME_DOTNET_SDK_AND_DIAGNOSTICS.md) | Enforce WSL2 + Docker in WSL2 unconditionally on Windows (clean-break removal of `UseWslForContainers` / `AutoDetectWsl`, Handoff `ExecutionMode` `BareHost` preservation, Nightwatch WSL scope & `clone/` guard), ensure writable `$HOME` and writable `/tmp` tmpfs for custom images across `Standard` / `RestrictedReadOnly`, align container `DOTNET_ROOT` with `PATH` (and `/root/.dotnet`), diagnose `ExitCode = -1` Docker failures locale-independently, detect base image ID drift, and isolate persistent shell env / `safe.directory`. | Planned (`v0.1.0` — Priority 1 / Critical) |
+| **11.95** | [🧠 Step 11.95: OllamaRouter `num_ctx` Preservation, Standalone Ollama Caps & OpenAI-Compatible Endpoint/Allowlist/Reasoning Hardening](STEP_11_95_OLLAMAROUTER_NUM_CTX_STANDALONE_CAPS_AND_OPENAI_PROVIDER_HARDENING.md) | Stop auto-stamping `AgentProfile.ContextWindowTokens` across Crucible providers with UI reset-to-Auto (`null`), cap Standalone Ollama architectural `*.context_length` across gateway & catalog + align preload `num_ctx` + lazy Ollama warmup, persist canonical `Endpoint` / cache runtime `ResolvedBaseUrl` for bare OpenAI-compatible URLs, enforce `AllowedModels` precedence over `_allowlistCache`, fix `gpt-5-chat-latest`/Anthropic active-thinking temperature & `gpt-oss` `think: false` compatibility, share OpenRouter probe caching, and clamp `Retry-After` / `<think>` stripping. | Planned (`v0.1.0` — Priority 2 / High) |
+| **11.96** | [🛠️ Step 11.96: Agent `edit` CRLF Integrity, .NET Quality Gates (`testCommand` / MTP / Coverage) & `ncf` CLI Hardening](STEP_11_96_AGENT_EDIT_CRLF_DOTNET_QUALITY_GATES_COVERAGE_AND_CLI_HARDENING.md) | Normalize CRLF in `edit` for `replace_all: false` + fix outdent/blank-line corruption in fuzzy edits, preserve `.NET` custom `testCommand` & distinguish .NET 10 MTP from VSTest RunSettings `--` in `test-with-coverage` / `ncf audit`, align `DeterministicSastStage` config root & wire `DeterministicStageConfig.Command`, deduplicate multi-project Cobertura coverage + exclude `/bin/` workspace-relatively, honor custom `formatCommand` on `ncf init`, support single nested `.csproj` discovery, and harden `EditorConfigService` / Windows-safe `CliProcessHelper`. | Planned (`v0.1.0` — Priority 3 / High) |
+| **11.97** | [🪟 Step 11.97: Windows + WSL2 Installer OOBE, Real Distro Probing, Shell Framing & Git Locale/Mirror Resilience](STEP_11_97_INSTALLER_WSL2_OOBE_DISTRO_PROBE_SHELL_FRAMING_AND_GIT_LOCALE.md) | Bootstrap `$HOME/.dotnet` in `CompanionNuGetProvisioner`, clear stale `_state.LatestProbe` on Step 1 distro change, restart `NightCodeForge.Web` after Step 4 provider switches, enforce native WSL2 Docker Engine & Git `>= 2.38.0` checks, run real `wsl --list --verbose` probes in `WslMetadataService`, use `id -un` with sanitized fallback, frame `WslExecutionEnvironment`/`BareHost` commands safely, quote spaces context-aware in `TranslateBashCommand`, enforce UTF-8-safe English locale (`LC_ALL=C.UTF-8` / `LC_MESSAGES=C` + `LANGUAGE=en`) in `GitCliRunner`, and harden mirror pull/init & cold-WSL checks. | Planned (`v0.1.0` — Priority 4 / High) |
+
 ### 🐳 `v0.2` — Container Infrastructure & Security (Aligned Fixes)
 
 | Step | Specification | Focus & Key Deliverables | Status |
@@ -32,6 +41,34 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 ---
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
+
+- [ ] **Step 11.94 (WSL2-Only Windows Containers, Custom Image Writable `$HOME`, .NET SDK Alignment & Docker Diagnostics — `v0.1.0` Priority 1):**
+  - [ ] Perform clean-break removal of `UseWslForContainers` / `AutoDetectWsl` across workspace wizard, settings, handoff (`ExecutionMode` on `HandoffWorkspaceManifest` for `BareHost` parity), domain/options/DB, CLI, and benchmark tooling; auto-target WSL2 on Windows in `EnvironmentDiagnosticShellService.BuildNightwatchScope`; guard `TryResolveInWorkspaceCloneSubPath` against null `CanonicalClonePath`; and retain `docker-desktop` helper-distro filtering.
+  - [ ] Ensure non-managed/custom images have a container-user-writable `$HOME` (`/tmp/ncf-home-<uid>`) and writable `/tmp` tmpfs in both `Standard` and `RestrictedReadOnly` without Docker creating `root:root` parent directories for `NuGet.Config` (plus drift detection).
+  - [ ] Align `ResolveDotnetRootPath` with `PATH` discovery precedence, include `$HOME/.dotnet` in `HostSdkDiscoveryService.ProbeScript`, support `/root/.dotnet`, and check `DOTNET_ROOT` drift for `Standard`-mode managed containers.
+  - [ ] Diagnose `SystemProcessRunner` `ExitCode = -1` launch failures locale-independently as `DockerUnavailableException`, detect image ID drift (`{{.Image}}` vs `{{.Id}}`), scope per-command env vars in `PersistentContainerShellSession` without dropping base session exports, and make `git config --global safe.directory '*'` idempotent.
+  - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+
+- [ ] **Step 11.95 (OllamaRouter `num_ctx` Preservation, Standalone Ollama Caps & OpenAI-Compatible Hardening — `v0.1.0` Priority 2):**
+  - [ ] Stop auto-stamping discovered `RecommendedContextWindow` into `AgentProfile.ContextWindowTokens` (and `DifficultyOverrides`) across Crucible providers, and expose baseline/per-tier edit & reset-to-Auto (`null`) controls with dirty tracking.
+  - [ ] Cap Standalone Ollama raw architectural `*.context_length` with `LlmProviderOptions.ContextWindowTokens` in both `OllamaGatewayService` and `OllamaModelCatalogService`, align preload `num_ctx` with Turn 1, and add lazy catalog warmup to `OllamaChatClientFactoryBase` within the `<= 10` constructor limit.
+  - [ ] Probe bare OpenAI-compatible endpoints before keyring/config persistence to save canonical `Endpoint`, cache runtime `ResolvedBaseUrl`, and enforce `AllowedModels` precedence over `_allowlistCache` with invalidation on `AllowedModels` changes.
+  - [ ] Fix `gpt-5-chat-latest` / `o1-mini` / active-thinking Anthropic temperature handling, add tri-state `SupportsReasoning` opt-out, omit `think` for `gpt-oss` (`ThinkingEffort.None`) in mapper & resolver, add shared readiness caching and eliminate `AgentProfilesTab` double-fetch, preserve literal `<think>` text when structured reasoning is active in normalization & telemetry clients, and clamp `Retry-After` to a bounded per-attempt ceiling.
+  - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+
+- [ ] **Step 11.96 (Agent `edit` CRLF Integrity, .NET Quality Gates & `ncf` CLI Hardening — `v0.1.0` Priority 3):**
+  - [ ] Apply `\n` ↔ `\r\n` normalization for `replaceAll: false` in `WorkspaceFileToolModule` (without `\r\r\n` artifacts) and fix outdent alignment, tab/space parity, and blank-line parity in `ApplyIndentationTolerantEdit`.
+  - [ ] Preserve `.NET` custom chained/env-prefixed/scripted `testCommand` in `CodeStackPresets.ResolveConfig`, distinguish .NET 10 MTP from VSTest RunSettings `--` cleanly in `DotNetCliCommandHelper` and `AuditCommand`, align `DeterministicSastStage` with `ResolveConfigRoot`, and wire `DeterministicStageConfig.Command` overrides across build/test/coverage stages.
+  - [ ] Deduplicate shared assemblies by package/class/line in `CoverletCoverageParser.AggregateCoverageAsync` (preserving summary-only fallback) and exclude `/bin/` workspace-relatively in `CoverletCoverageParser` and `TestDiagnosticsParser`.
+  - [ ] Honor custom `formatCommand` on `ncf init` re-runs, discover unambiguous single nested `.csproj`/`.fsproj` targets, replace bare `catch { }` with structured logging and add ancestor-chain cache invalidation in `EditorConfigService`, and extract POSIX `KEY=VAL` prefixes cleanly across Windows and Unix in `CliProcessHelper`.
+  - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
+
+- [ ] **Step 11.97 (Windows + WSL2 Installer OOBE, Real Distro Probing, Shell Framing & Git Locale/Mirror Resilience — `v0.1.0` Priority 4):**
+  - [ ] Bootstrap `$HOME/.dotnet` safely in `CompanionNuGetProvisioner`, clear `_state.LatestProbe` on Step 1 distro changes (guarding in-flight rescans), restart `NightCodeForge.Web` after Step 4 provider changes across Launch/Finish/Back flows, fail fast on conflicting Docker Desktop WSL shims, and validate Git `>= 2.38.0` in Installer/Doctor.
+  - [ ] Always run `wsl --list --verbose` in `WslMetadataService.ProbeEnvironment()` (surfacing missing-distro warnings and rejecting uninstalled explicit distros in `WorkspaceProvisioningService`) and use `id -un` + sanitized username fallback.
+  - [ ] Frame `WslExecutionEnvironment` and Linux `BareHostExecutionEnvironment` commands with newline separation against `#` comments, heredocs, and failed `cd`, quote spaces context-aware in `SandboxPathResolver.TranslateBashCommand` (`BareHost` vs `WslDirect`), fix `WslPathConverter` / `WorkspacePathResolver` edge cases, and register `IOptionsChangeTokenSource<TOptions>` in `BindConfigurationSectionAsDefault`.
+  - [ ] Set UTF-8-safe English locale (`LC_ALL=C.UTF-8` / `LC_MESSAGES=C` + `LANGUAGE=en`) in `GitCliRunner`, protect `PullFromHostAsync` / `InitializeMirrorAsync` against branch clobbering, swallowed cancellations, and `\\wsl.localhost` mirror wipes, add `wsl.exe test -d` fallback for cold WSL distros across mirror/worktree checks, and preserve branch casing in `ResolveDefaultBaseBranch`.
+  - [ ] Verify unit/integration tests and `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 
 - [ ] **Step 11.68 (Clean Offline Benchmark Pre-Warm, Isolated Caches & Host Tool/Mount Hardening — `v0.2` alongside `12.45A/B`):**
   - [ ] Phase A (`main`, merged into `feat/bench`): mount host user `.dotnet` root `:ro` with container-local `DOTNET_CLI_HOME=/tmp/ncf-dotnet-home`, allowlist host `.dotnet/tools` (`csnav`, `codecondenser`, `mdfetch`) to stop `ilspycmd` exposure, and support per-scope isolated package cache root overrides and `:ro` cache mounts with symmetric drift detection and unit tests.
@@ -55,6 +92,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 87 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.93`, excluding the 3 remaining steps above) are archived in:
+All 87 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.93`, excluding the remaining steps listed above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)
