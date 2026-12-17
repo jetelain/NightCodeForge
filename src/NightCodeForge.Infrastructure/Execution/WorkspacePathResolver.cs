@@ -571,7 +571,10 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
         if (string.IsNullOrWhiteSpace(raw))
         {
             if (isRootUnc) return workspaceRoot.Replace('/', '\\');
-            return isRootUnix ? workspaceRoot.Replace('\\', '/') : Path.GetFullPath(workspaceRoot);
+            if (isRootUnix) return workspaceRoot.Replace('\\', '/');
+            return OperatingSystem.IsWindows()
+                ? Path.GetFullPath(workspaceRoot)
+                : NormalizeWindowsDrivePath(workspaceRoot);
         }
 
         if (isRootUnc)
@@ -586,7 +589,9 @@ public partial class WorkspacePathResolver : IWorkspacePathResolver
             return $"{workspaceRoot.Replace('\\', '/').TrimEnd('/')}/{raw.Replace('\\', '/').TrimStart('/')}";
         }
 
-        return Path.GetFullPath(Path.Combine(workspaceRoot, raw));
+        return OperatingSystem.IsWindows()
+            ? Path.GetFullPath(Path.Combine(workspaceRoot, raw))
+            : NormalizeWindowsDrivePath($"{workspaceRoot.TrimEnd('/', '\\')}\\{raw.TrimStart('/', '\\')}");
     }
 
     private static string JoinMemoryPath(string baseDir, string relative, char separator)
