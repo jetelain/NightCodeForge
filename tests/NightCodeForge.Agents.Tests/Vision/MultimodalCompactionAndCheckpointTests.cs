@@ -205,7 +205,7 @@ public class MultimodalCompactionAndCheckpointTests : IDisposable
         var fileModule = new WorkspaceFileToolModule(
             new CanonicalToolScope(_tempDir, SandboxPathResolver: sandboxResolver, SupportsVision: true),
             sandboxResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -380,7 +380,7 @@ public class MultimodalCompactionAndCheckpointTests : IDisposable
             var textOnlyModule = new WorkspaceFileToolModule(
                 new CanonicalToolScope(_tempDir, SandboxPathResolver: sandboxResolver, SupportsVision: false),
                 sandboxResolver,
-                new EditorConfigService(),
+                new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                 new EditorConfigFileApplier(),
                 NullLogger.Instance);
 

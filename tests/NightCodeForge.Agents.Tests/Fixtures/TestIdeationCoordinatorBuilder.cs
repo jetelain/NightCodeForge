@@ -38,7 +38,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
     public IExecutionEnvironmentProvider EnvProvider { get; set; } = new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object);
     public IWebSearchService WebSearchService { get; set; } = new Mock<IWebSearchService>().Object;
     public Func<IServiceProvider, IWebSearchService>? WebSearchServiceFactory { get; set; }
-    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService();
+    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance);
     public IEditorConfigFileApplier EditorConfigFileApplier { get; set; } = new EditorConfigFileApplier();
     public AgentsMdService AgentsMdService { get; set; } = new();
     public ISecretRedactor SecretRedactor { get; set; } = Core.Security.SecretRedactor.CreatePatternOnly();

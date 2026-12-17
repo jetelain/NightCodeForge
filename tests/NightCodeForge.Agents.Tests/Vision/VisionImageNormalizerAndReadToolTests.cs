@@ -114,7 +114,7 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
                 ActiveModelId: "qwen3-vl:8b",
                 MultimodalAttachmentQueue: queue),
             sandboxResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -139,7 +139,7 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
                 SupportsVision: false,
                 ActiveModelId: "qwen2.5-coder:32b"),
             sandboxResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -170,7 +170,7 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
                 SupportsVision: false,
                 ActiveModelId: "text-only-model"),
             sandboxResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -370,7 +370,7 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
                 ActiveModelId: "qwen3-vl:8b",
                 MultimodalAttachmentQueue: null),
             sandboxResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -402,7 +402,7 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
                 SupportsVision: false,
                 ActiveModelId: "text-only-coder"),
             sandboxResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 

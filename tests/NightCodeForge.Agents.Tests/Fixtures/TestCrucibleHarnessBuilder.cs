@@ -31,7 +31,7 @@ public class TestCrucibleHarnessBuilder
     public IChatClient? BaseChatClient { get; set; }
     public IExecutionEnvironmentProvider EnvProvider { get; set; } = new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object);
     public IMcpClientManager McpManager { get; set; } = CreateDefaultMcpManager();
-    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService();
+    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance);
     public IEditorConfigFileApplier EditorConfigFileApplier { get; set; } = new EditorConfigFileApplier();
 
     private static IMcpClientManager CreateDefaultMcpManager()

@@ -185,7 +185,7 @@ public sealed class Step1191EditorConfigAndDoctorTests : IDisposable
         var module = new WorkspaceFileToolModule(
             scope,
             new SandboxPathResolver(scopeDescriptor),
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 

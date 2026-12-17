@@ -998,7 +998,7 @@ public class IdeationConversationCoordinatorTests
     }
 
     // -------------------------------------------------------------------------
-    // Step 12.31 Coordinator Tests (§4.3)
+    // Step 12.31 Coordinator Tests (Â§4.3)
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -1093,7 +1093,7 @@ public class IdeationConversationCoordinatorTests
                 var realFactory = new CanonicalToolsetFactory(
                     TestPathResolver.Create(),
                     new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-                    new EditorConfigService(),
+                    new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                     new EditorConfigFileApplier(),
                     new Mock<IWebSearchService>().Object,
                     new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
@@ -1195,7 +1195,7 @@ public class IdeationConversationCoordinatorTests
                 var real = new CanonicalToolsetFactory(
                     TestPathResolver.Create(),
                     new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-                    new EditorConfigService(),
+                    new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                     new EditorConfigFileApplier(),
                     new Mock<IWebSearchService>().Object,
                     new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),

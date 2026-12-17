@@ -14,7 +14,7 @@ public class AcpHostRpcHandlerTests
     private static AcpHostRpcHandler Create(IExecutionEnvironmentProvider? env = null)
         => new(
             env ?? new Mock<IExecutionEnvironmentProvider>().Object,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             new Mock<IWorkspacePathResolver>().Object,
             new Mock<NightCodeForge.Agents.Memory.IAgentMemoryWriteNotifier>().Object,
@@ -358,7 +358,7 @@ public class AcpHostRpcHandlerTests
 
             var handler = new AcpHostRpcHandler(
                 new Mock<IExecutionEnvironmentProvider>().Object,
-                new EditorConfigService(),
+                new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                 new EditorConfigFileApplier(),
                 pathResolverMock.Object,
                 new Mock<NightCodeForge.Agents.Memory.IAgentMemoryWriteNotifier>().Object,
@@ -457,7 +457,7 @@ public class AcpHostRpcHandlerTests
 
             var handler = new AcpHostRpcHandler(
                 new Mock<IExecutionEnvironmentProvider>().Object,
-                new EditorConfigService(),
+                new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                 new EditorConfigFileApplier(),
                 pathResolverMock.Object,
                 new Mock<NightCodeForge.Agents.Memory.IAgentMemoryWriteNotifier>().Object,
@@ -551,7 +551,7 @@ public class AcpHostRpcHandlerTests
             var ws = new Workspace { Id = 9, RepositoryPath = repoDir, ExecutionMode = ExecutionMode.BareHost };
             var handler = new AcpHostRpcHandler(
                 new Mock<IExecutionEnvironmentProvider>().Object,
-                new EditorConfigService(),
+                new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                 new EditorConfigFileApplier(),
                 pathResolverMock.Object,
                 new Mock<NightCodeForge.Agents.Memory.IAgentMemoryWriteNotifier>().Object,
@@ -645,7 +645,7 @@ public class AcpHostRpcHandlerTests
 
             var handler = new AcpHostRpcHandler(
                 new Mock<IExecutionEnvironmentProvider>().Object,
-                new EditorConfigService(),
+                new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
                 new EditorConfigFileApplier(),
                 pathResolverMock.Object,
                 new Mock<NightCodeForge.Agents.Memory.IAgentMemoryWriteNotifier>().Object,

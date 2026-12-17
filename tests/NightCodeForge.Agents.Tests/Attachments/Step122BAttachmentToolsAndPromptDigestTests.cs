@@ -546,7 +546,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
         var fileModule = new WorkspaceFileToolModule(
             new CanonicalToolScope(repoDir, WorkspaceId: 3, IsReadOnly: true, SandboxScope: triageScope, SandboxPathResolver: resolver),
             resolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -947,7 +947,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Disk Synced Feature
 
-            ## 📋 Requirements & Description
+            ## ðŸ“‹ Requirements & Description
             Read @attachment:{att1.Id} before modifying auth.
             """);
 
@@ -963,7 +963,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Disk Synced Feature
 
-            ## 📋 Requirements & Description
+            ## ðŸ“‹ Requirements & Description
             Citation removed; no attachment_ids present.
             """;
         await File.WriteAllTextAsync(validDiskFile, editedDiskContent);
@@ -979,7 +979,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Disk Synced Feature
 
-            ## 📋 Requirements & Description
+            ## ðŸ“‹ Requirements & Description
             Explicit attachment_ids cleared.
             """;
         await File.WriteAllTextAsync(validDiskFile, clearedAttachmentsDiskContent);
@@ -994,7 +994,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Invalid Attachment Markdown
 
-            ## 📋 Requirements & Description
+            ## ðŸ“‹ Requirements & Description
             Requires nonexistent @attachment:88888.
             """;
         await File.WriteAllTextAsync(invalidDiskFile, badDiskContent);
@@ -1063,7 +1063,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Task With Stale Citation
 
-            ## 📋 Requirements & Description
+            ## ðŸ“‹ Requirements & Description
             Updated from disk with @attachment:{keptAtt.Id} and @attachment:{deletedAtt.Id}.
             """);
 
@@ -1349,8 +1349,8 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             isReadOnly ? SandboxSecurityTier.RestrictedReadOnly : SandboxSecurityTier.Standard);
         var scope = new CanonicalToolScope(repoDir, WorkspaceId: workspaceId, IsReadOnly: isReadOnly, SandboxPathResolver: resolver);
         return scopeFactory != null
-            ? new WorkspaceFileToolModule(scope, resolver, new EditorConfigService(), new EditorConfigFileApplier(), scopeFactory, NullLogger.Instance)
-            : new WorkspaceFileToolModule(scope, resolver, new EditorConfigService(), new EditorConfigFileApplier(), NullLogger.Instance);
+            ? new WorkspaceFileToolModule(scope, resolver, new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance), new EditorConfigFileApplier(), scopeFactory, NullLogger.Instance)
+            : new WorkspaceFileToolModule(scope, resolver, new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance), new EditorConfigFileApplier(), NullLogger.Instance);
     }
 
     private static (IBacklogPlanningContext Context, ServiceProvider Provider) BuildRealBacklogContext(

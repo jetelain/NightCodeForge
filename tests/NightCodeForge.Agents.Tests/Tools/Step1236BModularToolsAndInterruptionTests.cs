@@ -104,7 +104,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var fileModule = new WorkspaceFileToolModule(
             toolScope,
             pathResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -178,7 +178,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var fileModule = new WorkspaceFileToolModule(
             scope,
             pathResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             mockScopeFactory.Object,
             NullLogger.Instance);
@@ -306,7 +306,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var factory = new CanonicalToolsetFactory(
             TestPathResolver.Create(),
             envProvider.Object,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
@@ -375,7 +375,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var fileModule = new WorkspaceFileToolModule(
             toolScope,
             nwResolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 
@@ -588,7 +588,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var factory = new CanonicalToolsetFactory(
             TestPathResolver.Create(),
             envProvider.Object,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
@@ -659,7 +659,7 @@ public class Step1236BModularToolsAndInterruptionTests : IDisposable
         var innerToolsetFactory = new CanonicalToolsetFactory(
             TestPathResolver.Create(),
             envProvider,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),

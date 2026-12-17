@@ -11,7 +11,7 @@ using NightCodeForge.Core.Memory;
 
 namespace NightCodeForge.Agents.Tests;
 
-/// <summary>Step 12.39 §2.3: Markdown-only memory write guard in read-only mode, locking and the memory write seam.</summary>
+/// <summary>Step 12.39 Â§2.3: Markdown-only memory write guard in read-only mode, locking and the memory write seam.</summary>
 public sealed class AgentMemoryWriteGuardTests : IDisposable
 {
     private readonly string _root;
@@ -70,7 +70,7 @@ public sealed class AgentMemoryWriteGuardTests : IDisposable
         return new WorkspaceFileToolModule(
             toolScope,
             resolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
     }
@@ -405,7 +405,7 @@ public sealed class AgentMemoryWriteGuardTests : IDisposable
         var module = new WorkspaceFileToolModule(
             toolScope,
             resolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
 

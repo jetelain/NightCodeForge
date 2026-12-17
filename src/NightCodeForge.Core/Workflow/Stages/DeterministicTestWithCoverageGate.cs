@@ -75,8 +75,7 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
     {
         var testCommand = !string.IsNullOrWhiteSpace(_testCommand)
             ? _testCommand
-            : (context.DataBag.Get<string>(PipelineDataBagKeys.CoverageCommand)
-               ?? WorkflowDefaults.DefaultCoverageTestCommand);
+            : context.DataBag.Get<string>(PipelineDataBagKeys.CoverageCommand);
 
         var testStage = new DeterministicTestStage(
             _envProvider,

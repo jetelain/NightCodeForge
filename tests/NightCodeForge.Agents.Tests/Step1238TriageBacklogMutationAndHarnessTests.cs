@@ -1019,7 +1019,7 @@ public class Step1238TriageBacklogMutationAndHarnessTests : IDisposable
             scope,
             TestPathResolver.Create(),
             new Mock<IExecutionEnvironment>().Object,
-            new NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService(),
+            new NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new NightCodeForge.Agents.Tools.EditorConfig.EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             skillsService,

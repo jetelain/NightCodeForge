@@ -314,7 +314,7 @@ public sealed class Step1185AgentsSecretRedactionTests : IDisposable
         var fileModule = new WorkspaceFileToolModule(
             toolScope,
             resolver,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             NullLogger.Instance);
         var readOutput = await fileModule.ReadAsync(".env.sample");

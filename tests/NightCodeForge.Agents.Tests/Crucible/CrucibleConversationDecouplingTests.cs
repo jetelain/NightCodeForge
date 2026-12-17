@@ -474,7 +474,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
         var toolsetFactory = new CanonicalToolsetFactory(
             TestPathResolver.Create(),
             new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),

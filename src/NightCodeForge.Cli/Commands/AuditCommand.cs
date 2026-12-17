@@ -250,10 +250,21 @@ public class AuditCommand
                 err.Contains("MSB1011", StringComparison.OrdinalIgnoreCase))
             {
                 var discovery = CodeStackPresets.DiscoverDotNetSolutions(targetDir);
-                var candidates = discovery.RootSolutions.Concat(discovery.NestedSolutions).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var candidates = discovery.RootSolutions
+                    .Concat(discovery.NestedSolutions)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (candidates.Count == 0)
+                {
+                    candidates = discovery.RootProjects
+                        .Concat(discovery.NestedProjects)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+
                 if (candidates.Count > 0)
                 {
-                    details.Add($"Discovered .NET solution(s): {string.Join(", ", candidates)}. Configure an explicit target in .nightcodeforge/config.json (buildCommand, testCommand, formatCommand).");
+                    details.Add($"Discovered .NET target(s): {string.Join(", ", candidates)}. Configure an explicit target in .nightcodeforge/config.json (buildCommand, testCommand, formatCommand).");
                 }
                 else
                 {
@@ -283,8 +294,9 @@ public class AuditCommand
             return new PillarResult("Test Fast Feedback", PillarStatus.Warning, "No test command configured", details);
         }
 
-        // Apply fast filter for dotnet before any '--' RunSettings separator
-        if (DotNetCliCommandHelper.IsSingleDotNetSubcommand(testCommand, "test"))
+        // Apply fast filter for VSTest dotnet test before any '--' RunSettings separator (skip for MTP)
+        if (DotNetCliCommandHelper.IsSingleDotNetSubcommand(testCommand, "test") &&
+            !DotNetCliCommandHelper.IsDotNetMtpTestCommand(testCommand))
         {
             var optionsToInsert = new List<string>(2);
             if (!DotNetCliCommandHelper.ContainsOptionBeforeSeparator(testCommand, "--filter"))

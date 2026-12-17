@@ -22,7 +22,7 @@ public class TestAcpHarnessBuilder
     public IOptions<AcpHarnessOptions> Options { get; set; } = Microsoft.Extensions.Options.Options.Create(new AcpHarnessOptions());
     public IExecutionEnvironmentProvider EnvProvider { get; set; } = new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object);
     public IMcpClientManager McpManager { get; set; } = new Mock<IMcpClientManager>().Object;
-    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService();
+    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance);
     public IEditorConfigFileApplier EditorConfigFileApplier { get; set; } = new EditorConfigFileApplier();
     public AgentsMdService AgentsMdService { get; set; } = new();
     public ISecretRedactor SecretRedactor { get; set; } = Core.Security.SecretRedactor.CreatePatternOnly();

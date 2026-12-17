@@ -72,7 +72,8 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var globalOpt = sp.GetService<IGlobalOptimizationSettingsService>();
             var routingOverride = sp.GetService<IMachineRoutingOverrideProvider>() ?? NoOpMachineRoutingOverrideProvider.Instance;
             var contextIntentResolver = sp.GetService<ILlmPreloadContextIntentResolver>();
-            var options = new DeterministicBuildStageOptions(DeterministicBuildStage.DefaultBuildCommand, def.StageId, def.DisplayName);
+            var config = DeserializeDeterministicStageConfig(def);
+            var options = new DeterministicBuildStageOptions(config?.Command, def.StageId, def.DisplayName);
             return new DeterministicBuildStage(env, pathResolver, preload, runner, logger, options, wsRepo, globalOpt, routingOverride, contextIntentResolver);
         });
         RegisterHandler(StageImplementationTypes.DeterministicTest, (sp, def) =>
@@ -81,7 +82,8 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicTestStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance;
-            return new DeterministicTestStage(env, pathResolver, logger, DeterministicStageConstants.DefaultTestCommand, def.StageId, def.DisplayName);
+            var config = DeserializeDeterministicStageConfig(def);
+            return new DeterministicTestStage(env, pathResolver, logger, config?.Command, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicFormat, (sp, def) =>
         {
@@ -89,9 +91,7 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicFormatStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicFormatStage>.Instance;
-            var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
-                ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions)
-                : null;
+            var config = DeserializeDeterministicStageConfig(def);
             return new DeterministicFormatStage(env, pathResolver, logger, config?.Command, def.StageId, def.DisplayName, config?.IgnoreFormatFailures);
         });
         RegisterHandler(StageImplementationTypes.DeterministicTestWithCoverage, (sp, def) =>
@@ -100,7 +100,8 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var pathResolver = sp.GetRequiredService<IWorkspacePathResolver>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicTestWithCoverageGate>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestWithCoverageGate>.Instance;
-            return new DeterministicTestWithCoverageGate(env, pathResolver, logger, def.StageId, def.DisplayName, null);
+            var config = DeserializeDeterministicStageConfig(def);
+            return new DeterministicTestWithCoverageGate(env, pathResolver, logger, def.StageId, def.DisplayName, config?.Command);
         });
         RegisterHandler(StageImplementationTypes.DeterministicSast, (sp, def) =>
         {
@@ -111,9 +112,7 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var streamer = sp.GetRequiredService<Streaming.IAgentActivityStreamer>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicSastStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSastStage>.Instance;
-            var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
-                ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions) ?? new DeterministicStageConfig()
-                : new DeterministicStageConfig();
+            var config = DeserializeDeterministicStageConfig(def) ?? new DeterministicStageConfig();
             return new DeterministicSastStage(env, devSkimRunner, securitySettings, pathResolver, streamer, logger, config, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicSecurityGuardrail, (sp, def) =>
@@ -123,9 +122,7 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             var streamer = sp.GetRequiredService<Streaming.IAgentActivityStreamer>();
             var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicSecurityGuardrailStage>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSecurityGuardrailStage>.Instance;
-            var config = !string.IsNullOrWhiteSpace(def.ConfigurationJson)
-                ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions) ?? new DeterministicStageConfig()
-                : new DeterministicStageConfig();
+            var config = DeserializeDeterministicStageConfig(def) ?? new DeterministicStageConfig();
             return new DeterministicSecurityGuardrailStage(diffRiskScanner, securitySettings, streamer, logger, config, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicRatchet, (sp, def) => new DeterministicWarningRatchetStage(def.StageId, def.DisplayName));
@@ -133,4 +130,9 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
             new CompositeDeterministicStage(def, sp, this, sp.GetRequiredService<IWorkspacePathResolver>()));
         RegisterHandler(StageImplementationTypes.DeterministicScript, (sp, def) => new DeterministicScriptStage(def, sp));
     }
+
+    private static DeterministicStageConfig? DeserializeDeterministicStageConfig(StageDefinition def) =>
+        !string.IsNullOrWhiteSpace(def.ConfigurationJson)
+            ? JsonSerializer.Deserialize<DeterministicStageConfig>(def.ConfigurationJson, JsonOptions)
+            : null;
 }

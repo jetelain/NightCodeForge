@@ -60,7 +60,7 @@ public sealed class AcpMemoryTests : IDisposable
 
     private AcpHostRpcHandler CreateHandler() => new(
         new Mock<IExecutionEnvironmentProvider>().Object,
-        new EditorConfigService(),
+        new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
         new EditorConfigFileApplier(),
         _resolver.Object,
         _notifier.Object,

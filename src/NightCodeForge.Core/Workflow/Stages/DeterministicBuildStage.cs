@@ -11,10 +11,10 @@ namespace NightCodeForge.Core.Workflow.Stages;
 /// <summary>
 /// Cohesive identity and command configuration for <see cref="DeterministicBuildStage"/>.
 /// </summary>
-public sealed record DeterministicBuildStageOptions(string BuildCommand, string StageId, string DisplayName)
+public sealed record DeterministicBuildStageOptions(string? BuildCommand, string StageId, string DisplayName)
 {
     public static readonly DeterministicBuildStageOptions Default = new(
-        DeterministicBuildStage.DefaultBuildCommand,
+        null,
         DeterministicBuildStage.DefaultStageId,
         DeterministicBuildStage.DefaultDisplayName);
 }
@@ -45,7 +45,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
     private readonly ILlmModelPreloadService? _preloadService;
     private readonly IBackgroundTaskRunner _backgroundTaskRunner;
     private readonly ILogger<DeterministicBuildStage> _logger;
-    private readonly string _buildCommand;
+    private readonly string? _buildCommand;
     private readonly IWorkspaceRepository? _workspaceRepository;
     private readonly IGlobalOptimizationSettingsService? _globalOptimizationSettings;
     private readonly IMachineRoutingOverrideProvider _routingOverrideProvider;
@@ -149,7 +149,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
         _backgroundTaskRunner = backgroundTaskRunner ?? throw new ArgumentNullException(nameof(backgroundTaskRunner));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         ArgumentNullException.ThrowIfNull(options);
-        _buildCommand = !string.IsNullOrWhiteSpace(options.BuildCommand) ? options.BuildCommand : DefaultBuildCommand;
+        _buildCommand = !string.IsNullOrWhiteSpace(options.BuildCommand) ? options.BuildCommand.Trim() : null;
         StageId = !string.IsNullOrWhiteSpace(options.StageId) ? options.StageId : DefaultStageId;
         DisplayName = !string.IsNullOrWhiteSpace(options.DisplayName) ? options.DisplayName : DefaultDisplayName;
         _workspaceRepository = workspaceRepository;
@@ -178,7 +178,7 @@ public partial class DeterministicBuildStage : IWorkflowStage
         var configRoot = DeterministicStagePathHelper.ResolveConfigRoot(hostWorkDir, hostRepoPath);
 
         var config = CodeStackPresets.ResolveConfig(configRoot, bag, _logger);
-        var command = config.BuildCommand ?? _buildCommand;
+        var command = _buildCommand ?? config.BuildCommand ?? DefaultBuildCommand;
 
         // Trigger JIT model preloading asynchronously for the next agentic stage's model
         if (_preloadService != null)

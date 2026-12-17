@@ -20,6 +20,12 @@ public record CoverageMetric(long CoveredLines, long ValidLines, double LineRate
 /// </summary>
 public static partial class CoverletCoverageParser
 {
+    private readonly record struct CoberturaLineKey(
+        string PackageName,
+        string ClassName,
+        string NormalizedFilename,
+        int LineNumber);
+
     [GeneratedRegex(@"(?im)^\s*\|?\s*Total\s*\|\s*([0-9]+(?:[\.,][0-9]+)?)\s*%", RegexOptions.IgnoreCase)]
     private static partial Regex CoverletTableTotalRegex();
 
@@ -265,8 +271,9 @@ public static partial class CoverletCoverageParser
         ILogger? logger = null,
         CancellationToken cancellationToken = default)
     {
-        long totalCovered = 0;
-        long totalValid = 0;
+        long summaryCovered = 0;
+        long summaryValid = 0;
+        var coberturaLineHits = new Dictionary<CoberturaLineKey, bool>();
         double? fallbackRateWithoutValidLines = null;
         int scannedCount = 0;
 
@@ -279,8 +286,7 @@ public static partial class CoverletCoverageParser
                 var candidateFiles = Directory.EnumerateFiles(workDir, "*.*", SearchOption.AllDirectories)
                     .Where(f =>
                     {
-                        var norm = f.Replace('\\', '/');
-                        if (norm.Contains("/.git/") || norm.Contains("/node_modules/") || norm.Contains("/obj/"))
+                        if (WorkflowArtifactPathFilter.IsExcludedArtifactPath(workDir, f))
                         {
                             return false;
                         }
@@ -293,7 +299,7 @@ public static partial class CoverletCoverageParser
                         }
 
                         var name = Path.GetFileName(f);
-                        var isTestResults = norm.Contains("/TestResults/", StringComparison.OrdinalIgnoreCase);
+                        var isTestResults = WorkflowArtifactPathFilter.IsInDirectory(workDir, f, "TestResults");
 
                         return name.Equals("coverage.cobertura.xml", StringComparison.OrdinalIgnoreCase) ||
                                name.EndsWith(".cobertura.xml", StringComparison.OrdinalIgnoreCase) ||
@@ -345,6 +351,7 @@ public static partial class CoverletCoverageParser
                     {
                         var content = await File.ReadAllTextAsync(file, cancellationToken);
                         CoverageMetric? metric = null;
+                        bool mergedCoberturaLines = false;
 
                         if (string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
                         {
@@ -358,20 +365,32 @@ public static partial class CoverletCoverageParser
                             }
                             else if (content.Contains("<coverage", StringComparison.OrdinalIgnoreCase))
                             {
-                                metric = ParseCobertura(content, logger);
+                                mergedCoberturaLines = TryMergeCoberturaLines(content, coberturaLineHits);
+                                if (!mergedCoberturaLines)
+                                {
+                                    metric = ParseCobertura(content, logger);
+                                }
                             }
                             else
                             {
-                                metric = ParseCobertura(content, logger) ?? ParseOpenCover(content, logger);
+                                mergedCoberturaLines = TryMergeCoberturaLines(content, coberturaLineHits);
+                                if (!mergedCoberturaLines)
+                                {
+                                    metric = ParseCobertura(content, logger) ?? ParseOpenCover(content, logger);
+                                }
                             }
                         }
 
-                        if (metric != null)
+                        if (mergedCoberturaLines)
+                        {
+                            scannedCount++;
+                        }
+                        else if (metric != null)
                         {
                             if (metric.ValidLines > 0)
                             {
-                                totalCovered += metric.CoveredLines;
-                                totalValid += metric.ValidLines;
+                                summaryCovered += metric.CoveredLines;
+                                summaryValid += metric.ValidLines;
                                 scannedCount++;
                             }
                             else if (!fallbackRateWithoutValidLines.HasValue)
@@ -391,6 +410,9 @@ public static partial class CoverletCoverageParser
                 logger?.LogWarning(ex, "Failed while scanning for coverage files in '{WorkDir}'", workDir);
             }
         }
+
+        long totalCovered = summaryCovered + coberturaLineHits.Values.Count(hit => hit);
+        long totalValid = summaryValid + coberturaLineHits.Count;
 
         if (totalValid > 0)
         {
@@ -416,6 +438,92 @@ public static partial class CoverletCoverageParser
         return null;
     }
 
+    private static bool TryMergeCoberturaLines(string xmlContent, Dictionary<CoberturaLineKey, bool> lineHits)
+    {
+        if (string.IsNullOrWhiteSpace(xmlContent))
+        {
+            return false;
+        }
+
+        var doc = XDocument.Parse(xmlContent);
+        var root = doc.Root;
+        if (root == null)
+        {
+            return false;
+        }
+
+        var packages = root.Descendants()
+            .Where(e => string.Equals(e.Name.LocalName, "package", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var extractedAnyLine = false;
+
+        void ProcessClass(string packageName, XElement classElement)
+        {
+            var className = classElement.Attribute("name")?.Value?.Trim() ?? string.Empty;
+            var filename = (classElement.Attribute("filename")?.Value ?? string.Empty)
+                .Replace('\\', '/')
+                .Trim();
+
+            var directLinesElement = classElement.Elements()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "lines", StringComparison.OrdinalIgnoreCase));
+
+            IEnumerable<XElement> lineElements;
+            if (directLinesElement != null)
+            {
+                lineElements = directLinesElement.Elements()
+                    .Where(e => string.Equals(e.Name.LocalName, "line", StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                var methodsElement = classElement.Elements()
+                    .FirstOrDefault(e => string.Equals(e.Name.LocalName, "methods", StringComparison.OrdinalIgnoreCase));
+                lineElements = methodsElement == null
+                    ? []
+                    : methodsElement.Elements()
+                        .Where(e => string.Equals(e.Name.LocalName, "method", StringComparison.OrdinalIgnoreCase))
+                        .SelectMany(m => m.Elements().Where(e => string.Equals(e.Name.LocalName, "lines", StringComparison.OrdinalIgnoreCase)))
+                        .SelectMany(l => l.Elements().Where(e => string.Equals(e.Name.LocalName, "line", StringComparison.OrdinalIgnoreCase)));
+            }
+
+            foreach (var lineElement in lineElements)
+            {
+                if (!int.TryParse(lineElement.Attribute("number")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var lineNumber))
+                {
+                    continue;
+                }
+
+                var isHit = long.TryParse(lineElement.Attribute("hits")?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hits) &&
+                            hits > 0;
+                var key = new CoberturaLineKey(packageName, className, filename, lineNumber);
+                lineHits[key] = lineHits.TryGetValue(key, out var previouslyHit)
+                    ? (previouslyHit || isHit)
+                    : isHit;
+                extractedAnyLine = true;
+            }
+        }
+
+        if (packages.Count > 0)
+        {
+            foreach (var pkg in packages)
+            {
+                var pkgName = pkg.Attribute("name")?.Value?.Trim() ?? string.Empty;
+                foreach (var cls in pkg.Descendants().Where(e => string.Equals(e.Name.LocalName, "class", StringComparison.OrdinalIgnoreCase)))
+                {
+                    ProcessClass(pkgName, cls);
+                }
+            }
+        }
+        else
+        {
+            foreach (var cls in root.Descendants().Where(e => string.Equals(e.Name.LocalName, "class", StringComparison.OrdinalIgnoreCase)))
+            {
+                ProcessClass(string.Empty, cls);
+            }
+        }
+
+        return extractedAnyLine;
+    }
+
     private static string GetReportStem(string filePath)
     {
         var fileName = Path.GetFileName(filePath);
@@ -428,5 +536,54 @@ public static partial class CoverletCoverageParser
         if (fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
             return fileName[..^".json".Length];
         return fileName;
+    }
+}
+
+internal static class WorkflowArtifactPathFilter
+{
+    private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git",
+        "node_modules",
+        "obj",
+        "bin"
+    };
+
+    public static bool IsExcludedArtifactPath(string workDir, string filePath)
+    {
+        foreach (var segment in GetRelativeDirectorySegments(workDir, filePath))
+        {
+            if (ExcludedDirectories.Contains(segment))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsInDirectory(string workDir, string filePath, string directoryName)
+    {
+        foreach (var segment in GetRelativeDirectorySegments(workDir, filePath))
+        {
+            if (string.Equals(segment, directoryName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string[] GetRelativeDirectorySegments(string workDir, string filePath)
+    {
+        var relative = Path.GetRelativePath(workDir, filePath).Replace('\\', '/');
+        var lastSlash = relative.LastIndexOf('/');
+        if (lastSlash <= 0)
+        {
+            return [];
+        }
+
+        return relative[..lastSlash].Split('/', StringSplitOptions.RemoveEmptyEntries);
     }
 }

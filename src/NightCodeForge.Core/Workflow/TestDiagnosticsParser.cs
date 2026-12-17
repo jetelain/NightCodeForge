@@ -27,8 +27,7 @@ public static class TestDiagnosticsParser
             var trxFiles = Directory.EnumerateFiles(workDir, "*.trx", SearchOption.AllDirectories)
                 .Where(f =>
                 {
-                    var norm = f.Replace('\\', '/');
-                    if (norm.Contains("/.git/") || norm.Contains("/node_modules/") || norm.Contains("/obj/"))
+                    if (WorkflowArtifactPathFilter.IsExcludedArtifactPath(workDir, f))
                     {
                         return false;
                     }

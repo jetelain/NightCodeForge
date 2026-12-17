@@ -91,15 +91,10 @@ public class DeterministicSastStage : IWorkflowStage
         bag.Remove(PipelineDataBagKeys.StageToolResultMetadata(StageId));
 
         var repoPath = workspace.RepositoryPath;
-        var workDir = !string.IsNullOrWhiteSpace(context.WorkingDirectory)
-            ? context.WorkingDirectory
-            : (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath)
-                ? workspace.Ext4MirrorPath
-                : repoPath);
-
-        var hostWorkDir = !string.IsNullOrWhiteSpace(workDir) ? _pathResolver.ToHostPath(workDir, workspace.WslDistribution) : workDir;
-        var hostRepoPath = !string.IsNullOrWhiteSpace(repoPath) ? _pathResolver.ToHostPath(repoPath, workspace.WslDistribution) : repoPath;
-        var configRoot = !string.IsNullOrWhiteSpace(hostWorkDir) && Directory.Exists(hostWorkDir) ? hostWorkDir : hostRepoPath;
+        var workDir = DeterministicStagePathHelper.ResolveExecutionWorkDir(context);
+        var hostWorkDir = DeterministicStagePathHelper.ResolveHostPath(workDir, workspace, _pathResolver);
+        var hostRepoPath = DeterministicStagePathHelper.ResolveHostPath(repoPath, workspace, _pathResolver);
+        var configRoot = DeterministicStagePathHelper.ResolveConfigRoot(hostWorkDir, hostRepoPath);
         var repoConfig = CodeStackPresets.ResolveConfig(configRoot, dataBag: null, logger: _logger);
         var effectiveOptions = _securitySettingsService.ResolveEffectiveSastOptions(
             workspace.Id,

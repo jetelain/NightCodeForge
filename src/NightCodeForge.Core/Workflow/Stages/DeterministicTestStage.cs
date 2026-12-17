@@ -34,7 +34,7 @@ public partial class DeterministicTestStage : IWorkflowStage
     private readonly IExecutionEnvironmentProvider _envProvider;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly ILogger<DeterministicTestStage> _logger;
-    private readonly string _testCommand;
+    private readonly string? _testCommand;
 
     public string StageId { get; }
     public string DisplayName { get; }
@@ -52,21 +52,21 @@ public partial class DeterministicTestStage : IWorkflowStage
         IExecutionEnvironmentProvider envProvider,
         IWorkspacePathResolver pathResolver,
         ILogger<DeterministicTestStage> logger)
-        : this(envProvider, pathResolver, logger, DeterministicStageConstants.DefaultTestCommand, DefaultStageId, "Deterministic Unit Test Gate")
+        : this(envProvider, pathResolver, logger, null, DefaultStageId, "Deterministic Unit Test Gate")
     {
     }
 
     public DeterministicTestStage(
         IExecutionEnvironmentProvider envProvider,
         IWorkspacePathResolver pathResolver)
-        : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, DeterministicStageConstants.DefaultTestCommand, DefaultStageId, "Deterministic Unit Test Gate")
+        : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, null, DefaultStageId, "Deterministic Unit Test Gate")
     {
     }
 
     public DeterministicTestStage(
         IExecutionEnvironmentProvider envProvider,
         IWorkspacePathResolver pathResolver,
-        string testCommand,
+        string? testCommand,
         string stageId,
         string displayName)
         : this(envProvider, pathResolver, Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicTestStage>.Instance, testCommand, stageId, displayName)
@@ -77,14 +77,14 @@ public partial class DeterministicTestStage : IWorkflowStage
         IExecutionEnvironmentProvider envProvider,
         IWorkspacePathResolver pathResolver,
         ILogger<DeterministicTestStage> logger,
-        string testCommand,
+        string? testCommand,
         string stageId,
         string displayName)
     {
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _testCommand = !string.IsNullOrWhiteSpace(testCommand) ? testCommand : DeterministicStageConstants.DefaultTestCommand;
+        _testCommand = !string.IsNullOrWhiteSpace(testCommand) ? testCommand.Trim() : null;
         StageId = !string.IsNullOrWhiteSpace(stageId) ? stageId : DefaultStageId;
         DisplayName = !string.IsNullOrWhiteSpace(displayName) ? displayName : "Deterministic Unit Test Gate";
     }
@@ -117,8 +117,8 @@ public partial class DeterministicTestStage : IWorkflowStage
 
         var config = CodeStackPresets.ResolveConfig(configRoot, bag, _logger);
         var command = CollectCoverage
-            ? (config.CoverageCommand ?? _testCommand)
-            : (config.TestCommand ?? _testCommand);
+            ? (_testCommand ?? config.CoverageCommand ?? WorkflowDefaults.DefaultCoverageTestCommand)
+            : (_testCommand ?? config.TestCommand ?? DeterministicStageConstants.DefaultTestCommand);
 
         var effectiveEnv = await _envProvider.GetEnvironmentAsync(workspace, SandboxSecurityTier.Standard, context.ForgeTask?.Id, cancellationToken)
             ?? throw new InvalidOperationException($"No execution environment could be resolved for workspace #{workspace.Id}.");

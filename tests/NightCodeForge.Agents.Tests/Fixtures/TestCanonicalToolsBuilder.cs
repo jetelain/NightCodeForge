@@ -15,7 +15,7 @@ public class TestCanonicalToolsBuilder
     public string WorkspaceRoot { get; set; } = Directory.GetCurrentDirectory();
     public IWorkspacePathResolver PathResolver { get; set; } = new Mock<IWorkspacePathResolver>().Object;
     public IExecutionEnvironment ExecutionEnv { get; set; } = new Mock<IExecutionEnvironment>().Object;
-    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService();
+    public IEditorConfigService EditorConfigService { get; set; } = new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance);
     public IEditorConfigFileApplier EditorConfigFileApplier { get; set; } = new EditorConfigFileApplier();
     public IWebSearchService WebSearchService { get; set; } = new Mock<IWebSearchService>().Object;
     public IWorkspaceSkillsService? SkillsService { get; set; }

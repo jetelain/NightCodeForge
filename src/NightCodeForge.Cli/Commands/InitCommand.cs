@@ -1,5 +1,6 @@
 namespace NightCodeForge.Cli.Commands;
 
+using System.Text.Json;
 using NightCodeForge.Cli.Common;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
@@ -94,6 +95,10 @@ public class InitCommand
             {
                 log($"[ncf] Warning: Multiple nested .NET solutions found ({string.Join(", ", discovery.NestedSolutions)}). Configure explicit buildCommand/testCommand/formatCommand targets in .nightcodeforge/config.json.");
             }
+            else if (discovery.RootSolutions.Count == 0 && discovery.RootProjects.Count == 0 && discovery.NestedSolutions.Count == 0 && discovery.NestedProjects.Count > 1)
+            {
+                log($"[ncf] Warning: Multiple nested .NET projects found ({string.Join(", ", discovery.NestedProjects)}). Configure explicit buildCommand/testCommand/formatCommand targets in .nightcodeforge/config.json.");
+            }
         }
 
         // 3. Resolve Git base branch
@@ -158,9 +163,11 @@ public class InitCommand
         ConfigBootstrapper.BootstrapConfig(targetDir, preset, baseBranch, options.DryRun, log);
 
         // 8. Initial format pass
-        var dotnetRestoreCmd = ResolveDotNetRestoreCommand(preset);
-        var dotnetFormatCmd = ResolveDotNetFormatNoRestoreCommand(preset);
-        var hygieneEnv = preset.Name == CodeStack.DotNet
+        var effectiveFormatCommand = ResolveEffectiveFormatCommand(targetDir, preset);
+        var isSingleDotNetFormat = DotNetCliCommandHelper.IsSingleDotNetSubcommand(effectiveFormatCommand, "format");
+        var dotnetRestoreCmd = isSingleDotNetFormat ? ResolveDotNetRestoreCommand(effectiveFormatCommand) : null;
+        var dotnetFormatCmd = isSingleDotNetFormat ? ResolveDotNetFormatNoRestoreCommand(effectiveFormatCommand) : null;
+        var hygieneEnv = (preset.Name == CodeStack.DotNet || isSingleDotNetFormat)
             ? DotNetCliEnvironmentConstants.CreateHygieneEnvironment()
             : null;
 
@@ -170,39 +177,40 @@ public class InitCommand
             {
                 log("[dry-run] Would skip initial format pass (--skip-format specified).");
             }
-            else if (preset.Name == CodeStack.DotNet)
+            else if (string.IsNullOrWhiteSpace(effectiveFormatCommand))
+            {
+                log("[dry-run] Would skip initial format pass (no format command configured).");
+            }
+            else if (isSingleDotNetFormat)
             {
                 log($"[dry-run] Would run initial restore command: {dotnetRestoreCmd}");
                 log($"[dry-run] Would run initial format command: {dotnetFormatCmd}");
             }
             else
             {
-                log($"[dry-run] Would run initial format command: {preset.FormatCommand ?? "none"}");
+                log($"[dry-run] Would run initial format command: {effectiveFormatCommand}");
             }
         }
         else if (options.SkipFormat)
         {
             log("[ncf] Skipping initial format pass (--skip-format specified).");
         }
-        else if (!string.IsNullOrWhiteSpace(preset.FormatCommand))
+        else if (string.IsNullOrWhiteSpace(effectiveFormatCommand))
         {
-            var canRunFormat = true;
-            if (preset.Name == CodeStack.DotNet)
+            log("[ncf] Skipping initial format pass (no format command configured).");
+        }
+        else if (isSingleDotNetFormat)
+        {
+            log($"[ncf] Restoring .NET dependencies ({dotnetRestoreCmd})...");
+            var restoreResult = await CliProcessHelper.RunCommandAsync(_processRunner, dotnetRestoreCmd!, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
+            if (restoreResult.ExitCode != 0)
             {
-                log($"[ncf] Restoring .NET dependencies ({dotnetRestoreCmd})...");
-                var restoreResult = await CliProcessHelper.RunCommandAsync(_processRunner, dotnetRestoreCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
-                if (restoreResult.ExitCode != 0)
-                {
-                    log($"[ncf] Warning: Initial dotnet restore exited with code {restoreResult.ExitCode}. Skipping initial format pass.");
-                    canRunFormat = false;
-                }
+                log($"[ncf] Warning: Initial dotnet restore exited with code {restoreResult.ExitCode}. Skipping initial format pass.");
             }
-
-            if (canRunFormat)
+            else
             {
-                var formatCmd = preset.Name == CodeStack.DotNet ? dotnetFormatCmd : preset.FormatCommand;
-                log($"[ncf] Running initial format pass ({formatCmd})...");
-                var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, formatCmd, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
+                log($"[ncf] Running initial format pass ({dotnetFormatCmd})...");
+                var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, dotnetFormatCmd!, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
                 if (formatResult.ExitCode == 0)
                 {
                     log("[ncf] Initial format pass succeeded.");
@@ -213,30 +221,71 @@ public class InitCommand
                 }
             }
         }
+        else
+        {
+            log($"[ncf] Running initial format pass ({effectiveFormatCommand})...");
+            var formatResult = await CliProcessHelper.RunCommandAsync(_processRunner, effectiveFormatCommand, targetDir, Constants.DefaultCliCommandTimeoutSeconds, cancellationToken, hygieneEnv);
+            if (formatResult.ExitCode == 0)
+            {
+                log("[ncf] Initial format pass succeeded.");
+            }
+            else
+            {
+                log($"[ncf] Warning: Initial format command exited with code {formatResult.ExitCode}.");
+            }
+        }
 
         log("[ncf] Initialization complete! Run 'ncf audit' to verify repository readiness.");
         return 0;
     }
 
-    internal static string ResolveDotNetRestoreCommand(CodeStackPreset preset)
+    internal static string? ResolveEffectiveFormatCommand(string targetDir, CodeStackPreset preset)
     {
-        var target = ExtractFormatTarget(preset.FormatCommand);
+        var configPath = Path.Combine(targetDir, ".nightcodeforge", "config.json");
+        if (File.Exists(configPath))
+        {
+            try
+            {
+                var json = File.ReadAllText(configPath);
+                var existingConfig = JsonSerializer.Deserialize<WorkspaceProjectConfig>(
+                    json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (existingConfig?.FormatCommand != null)
+                {
+                    return existingConfig.FormatCommand;
+                }
+            }
+            catch (JsonException ex)
+            {
+                throw new InvalidOperationException($"Existing .nightcodeforge/config.json is corrupted or invalid JSON: {ex.Message}", ex);
+            }
+        }
+
+        return preset.FormatCommand;
+    }
+
+    internal static string ResolveDotNetRestoreCommand(CodeStackPreset preset) =>
+        ResolveDotNetRestoreCommand(preset.FormatCommand);
+
+    internal static string ResolveDotNetRestoreCommand(string? formatCommand)
+    {
+        var target = ExtractFormatTarget(formatCommand);
         return string.IsNullOrWhiteSpace(target)
             ? DotNetRestoreCommand
             : $"{DotNetRestoreCommand} {target}";
     }
 
-    private static string ResolveDotNetFormatNoRestoreCommand(CodeStackPreset preset)
+    private static string ResolveDotNetFormatNoRestoreCommand(string? formatCommand)
     {
-        if (string.IsNullOrWhiteSpace(preset.FormatCommand) ||
-            !DotNetCliCommandHelper.IsSingleDotNetSubcommand(preset.FormatCommand, "format"))
+        if (string.IsNullOrWhiteSpace(formatCommand) ||
+            !DotNetCliCommandHelper.IsSingleDotNetSubcommand(formatCommand, "format"))
         {
             return DotNetFormatNoRestoreCommand;
         }
 
-        return DotNetCliCommandHelper.ContainsOptionBeforeSeparator(preset.FormatCommand, "--no-restore")
-            ? preset.FormatCommand.Trim()
-            : DotNetCliCommandHelper.InsertOptionsBeforeSeparator(preset.FormatCommand, ["--no-restore"]);
+        return DotNetCliCommandHelper.ContainsOptionBeforeSeparator(formatCommand, "--no-restore")
+            ? formatCommand.Trim()
+            : DotNetCliCommandHelper.InsertOptionsBeforeSeparator(formatCommand, ["--no-restore"]);
     }
 
     internal static string? ExtractFormatTarget(string? formatCommand)

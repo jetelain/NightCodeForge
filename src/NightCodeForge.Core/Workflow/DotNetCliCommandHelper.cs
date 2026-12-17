@@ -12,6 +12,20 @@ public static partial class DotNetCliCommandHelper
     private static readonly char[] ShellSpecialChars =
         ['(', ')', '&', ';', '|', '<', '>', '\'', '#', '*', '?', '[', ']', '$', '`'];
 
+    private static readonly string[] NativeMtpOptions =
+    [
+        "--coverage",
+        "--report-trx",
+        "--coverage-output-format",
+        "--treenode-filter",
+        "--filter-uid",
+        "--filter-class",
+        "--filter-namespace",
+        "--filter-method",
+        "--project",
+        "--solution"
+    ];
+
     [GeneratedRegex(@"(?:^|\s)--collect(?:$|\s|:|=)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CollectOptionRegex();
 
@@ -225,18 +239,64 @@ public static partial class DotNetCliCommandHelper
         var trimmed = commandLine.Trim();
         var separatorIdx = FindRunSettingsSeparatorIndex(trimmed);
         var prefix = separatorIdx >= 0 ? trimmed[..separatorIdx] : trimmed;
-        var opt = optionName.Trim();
+        return ContainsOptionInSegment(prefix, optionName);
+    }
 
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="commandLine"/> is a single <c>dotnet test</c>
+    /// invocation targeting Microsoft.Testing.Platform (MTP) rather than VSTest, either because tokens
+    /// after standalone <c>--</c> start with <c>-</c> or because native .NET 10 MTP options are present.
+    /// </summary>
+    public static bool IsDotNetMtpTestCommand(string? commandLine)
+    {
+        if (!IsSingleDotNetSubcommand(commandLine, "test"))
+        {
+            return false;
+        }
+
+        var trimmed = commandLine!.Trim();
+        foreach (var mtpOption in NativeMtpOptions)
+        {
+            if (ContainsOptionInSegment(trimmed, mtpOption))
+            {
+                return true;
+            }
+        }
+
+        var separatorIdx = FindRunSettingsSeparatorIndex(trimmed);
+        if (separatorIdx >= 0)
+        {
+            var afterSeparator = trimmed[(separatorIdx + 2)..];
+            foreach (var token in TokenizeQuoteAware(afterSeparator))
+            {
+                if (token.StartsWith('-'))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsOptionInSegment(string segment, string optionName)
+    {
+        if (string.IsNullOrWhiteSpace(segment) || string.IsNullOrWhiteSpace(optionName))
+        {
+            return false;
+        }
+
+        var opt = optionName.Trim();
         bool inSingleQuote = false;
         bool inDoubleQuote = false;
 
-        for (int i = 0; i < prefix.Length; i++)
+        for (int i = 0; i < segment.Length; i++)
         {
-            var ch = prefix[i];
+            var ch = segment[i];
 
             if (inDoubleQuote)
             {
-                if (ch == '\\' && i + 1 < prefix.Length && prefix[i + 1] is '"' or '\\')
+                if (ch == '\\' && i + 1 < segment.Length && segment[i + 1] is '"' or '\\')
                 {
                     i++;
                     continue;
@@ -272,15 +332,15 @@ public static partial class DotNetCliCommandHelper
                 continue;
             }
 
-            bool validStart = i == 0 || char.IsWhiteSpace(prefix[i - 1]);
+            bool validStart = i == 0 || char.IsWhiteSpace(segment[i - 1]);
             if (validStart &&
-                i + opt.Length <= prefix.Length &&
-                prefix.AsSpan(i, opt.Length).Equals(opt.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                i + opt.Length <= segment.Length &&
+                segment.AsSpan(i, opt.Length).Equals(opt.AsSpan(), StringComparison.OrdinalIgnoreCase))
             {
                 int endIdx = i + opt.Length;
-                bool validEnd = endIdx == prefix.Length ||
-                                char.IsWhiteSpace(prefix[endIdx]) ||
-                                prefix[endIdx] is ':' or '=';
+                bool validEnd = endIdx == segment.Length ||
+                                char.IsWhiteSpace(segment[endIdx]) ||
+                                segment[endIdx] is ':' or '=';
                 if (validEnd)
                 {
                     return true;
@@ -291,16 +351,97 @@ public static partial class DotNetCliCommandHelper
         return false;
     }
 
+    private static List<string> TokenizeQuoteAware(string input)
+    {
+        var tokens = new List<string>();
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return tokens;
+        }
+
+        var current = new StringBuilder();
+        bool inSingleQuote = false;
+        bool inDoubleQuote = false;
+
+        for (int i = 0; i < input.Length; i++)
+        {
+            var ch = input[i];
+
+            if (inDoubleQuote)
+            {
+                current.Append(ch);
+                if (ch == '\\' && i + 1 < input.Length && input[i + 1] is '"' or '\\')
+                {
+                    current.Append(input[i + 1]);
+                    i++;
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inDoubleQuote = false;
+                }
+
+                continue;
+            }
+
+            if (inSingleQuote)
+            {
+                current.Append(ch);
+                if (ch == '\'')
+                {
+                    inSingleQuote = false;
+                }
+
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                inDoubleQuote = true;
+                current.Append(ch);
+                continue;
+            }
+
+            if (ch == '\'')
+            {
+                inSingleQuote = true;
+                current.Append(ch);
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                if (current.Length > 0)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                }
+
+                continue;
+            }
+
+            current.Append(ch);
+        }
+
+        if (current.Length > 0)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
+    }
+
     /// <summary>
     /// Derives a coverage-collecting <c>dotnet test</c> command from a custom <paramref name="testCommand"/>
     /// by inserting <c>--collect:"XPlat Code Coverage"</c> and <c>--logger trx</c> before any <c>--</c>
     /// separator when absent, while preserving all existing arguments such as <c>--filter</c> or solution targets.
-    /// Never mutates non-<c>dotnet test</c> commands.
+    /// Never mutates non-<c>dotnet test</c> or Microsoft.Testing.Platform (MTP) commands.
     /// </summary>
     public static bool TryDeriveDotNetCoverageCommand(string? testCommand, out string coverageCommand)
     {
         coverageCommand = string.Empty;
-        if (!IsSingleDotNetSubcommand(testCommand, "test"))
+        if (!IsSingleDotNetSubcommand(testCommand, "test") || IsDotNetMtpTestCommand(testCommand))
         {
             return false;
         }

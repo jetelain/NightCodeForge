@@ -3,7 +3,7 @@
 > **Bug Fix & .NET Workflow Step (CRLF `edit` Normalization, Custom `testCommand` & MTP Support, Multi-Project Cobertura Deduplication & `ncf` CLI Hardening)**  
 > *Parent Plan:* [Bug Fixes & Resiliency Roadmap](README.md)  
 > *Target Release:* `v0.1.0` (Priority 3 — High)  
-> *Target Framework:* .NET 10 (C# 13) | *Status:* Planned  
+> *Target Framework:* .NET 10 (C# 13) | *Status:* Completed  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Cli`](../../src/NightCodeForge.Cli), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests), [`tests/NightCodeForge.Cli.Tests`](../../tests/NightCodeForge.Cli.Tests)  
 > *Aligns With:* [AGENTS.md](../../AGENTS.md), [docs/PLAN.md](../PLAN.md)
 
@@ -79,9 +79,9 @@ Reviewing end-to-end `.NET` development workflows (agent editing, deterministic 
 ## 4. Verification & Acceptance Criteria
 
 1. **Unit & Integration Tests (`NightCodeForge.Core.Tests`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Cli.Tests`):**
-   - [ ] Verify `WorkspaceFileToolModule` `edit` with `replaceAll: false` succeeds on CRLF `.yml`/`.cs`/`.razor` files while preserving CRLF (without `\r\r\n` double-CR artifacts and including single-line `oldText` -> multi-line `newText`), preserves outdented lines and tab/space units in fuzzy mode, rejects empty `oldText`, and avoids duplicating blank lines.
-   - [ ] Verify `CodeStackPresets.ResolveConfig` preserves `.NET` chained/env-prefixed/scripted `testCommand` instead of replacing it with `preset.CoverageCommand` (while keeping non-`.NET` stack `CoverageCommand` behavior intact), and `DotNetCliCommandHelper` / `AuditCommand` detect .NET 10 MTP (avoiding VSTest flags and `--nologo`) while preserving VSTest RunSettings `--` flag placement.
-   - [ ] Verify `CoverletCoverageParser.AggregateCoverageAsync` deduplicates shared assembly lines across multiple Cobertura reports (ignoring duplicate `<methods>` line nodes and preserving summary-only `<packages />` fallback) and excludes `/bin/` artifacts workspace-relatively alongside `TestDiagnosticsParser`.
-   - [ ] Verify `DeterministicSastStage` uses `DeterministicStagePathHelper.ResolveConfigRoot`, `WorkflowStageRegistry` / build & test stages honor nullable `DeterministicStageConfig.Command` overrides without shadowing `config.json`, `ncf init` honors custom `formatCommand` (normal & `--dry-run`), unambiguous single nested `.csproj` repos resolve a valid build target, `EditorConfigService` logs parse errors and refreshes on `.editorconfig` edits/additions, and `CliProcessHelper` extracts/executes `FOO=bar ...` commands cleanly on both Windows and Unix.
+   - [x] Verify `WorkspaceFileToolModule` `edit` with `replaceAll: false` succeeds on CRLF `.yml`/`.cs`/`.razor` files while preserving CRLF (without `\r\r\n` double-CR artifacts and including single-line `oldText` -> multi-line `newText`), preserves outdented lines and tab/space units in fuzzy mode, rejects empty `oldText`, and avoids duplicating blank lines.
+   - [x] Verify `CodeStackPresets.ResolveConfig` preserves `.NET` chained/env-prefixed/scripted `testCommand` instead of replacing it with `preset.CoverageCommand` (while keeping non-`.NET` stack `CoverageCommand` behavior intact), and `DotNetCliCommandHelper` / `AuditCommand` detect .NET 10 MTP (avoiding VSTest flags and `--nologo`) while preserving VSTest RunSettings `--` flag placement.
+   - [x] Verify `CoverletCoverageParser.AggregateCoverageAsync` deduplicates shared assembly lines across multiple Cobertura reports (ignoring duplicate `<methods>` line nodes and preserving summary-only `<packages />` fallback) and excludes `/bin/` artifacts workspace-relatively alongside `TestDiagnosticsParser`.
+   - [x] Verify `DeterministicSastStage` uses `DeterministicStagePathHelper.ResolveConfigRoot`, `WorkflowStageRegistry` / build & test stages honor nullable `DeterministicStageConfig.Command` overrides without shadowing `config.json`, `ncf init` honors custom `formatCommand` (normal & `--dry-run`), unambiguous single nested `.csproj` repos resolve a valid build target, `EditorConfigService` logs parse errors and refreshes on `.editorconfig` edits/additions, and `CliProcessHelper` extracts/executes `FOO=bar ...` commands cleanly on both Windows and Unix.
 2. **Regression Gate:**
-   - [ ] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.
+   - [x] Run `dotnet test --filter "Category!=Acceptance&Category!=E2E"` and confirm all tests pass.

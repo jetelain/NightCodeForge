@@ -39,7 +39,7 @@ public class CanonicalToolsetFactoryTests : IDisposable
         var factory = new CanonicalToolsetFactory(
             TestPathResolver.Create(),
             env.Object,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
@@ -164,7 +164,7 @@ public class CanonicalToolsetFactoryTests : IDisposable
         var env = new Mock<IExecutionEnvironmentProvider>();
         env.Setup(e => e.GetEnvironmentAsync(It.IsAny<Workspace>(), It.IsAny<SandboxSecurityTier>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync((IExecutionEnvironment)null!);
         var factory = new CanonicalToolsetFactory(
-            TestPathResolver.Create(), env.Object, new EditorConfigService(), new EditorConfigFileApplier(),
+            TestPathResolver.Create(), env.Object, new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance), new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),
             new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(),
@@ -178,13 +178,13 @@ public class CanonicalToolsetFactoryTests : IDisposable
     public void Constructor_RejectsNullDependencies()
     {
         Assert.Throws<ArgumentNullException>(() => new CanonicalToolsetFactory(
-            null!, new Mock<IExecutionEnvironmentProvider>().Object, new EditorConfigService(), new EditorConfigFileApplier(),
+            null!, new Mock<IExecutionEnvironmentProvider>().Object, new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance), new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object, new Mock<IWorkspaceSkillsServiceFactory>().Object,
             new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(),
             NightCodeForge.Core.Workflow.Filtering.CliOutputFilterRegistry.Default,
             SecretRedactor.CreatePatternOnly()));
         Assert.Throws<ArgumentNullException>(() => new CanonicalToolsetFactory(
-            TestPathResolver.Create(), new Mock<IExecutionEnvironmentProvider>().Object, new EditorConfigService(), new EditorConfigFileApplier(),
+            TestPathResolver.Create(), new Mock<IExecutionEnvironmentProvider>().Object, new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance), new EditorConfigFileApplier(),
             new Mock<IWebSearchService>().Object, new Mock<IWorkspaceSkillsServiceFactory>().Object,
             new Mock<IMcpClientManager>().Object, TestBacklogContext.CreateDefault(), null!,
             SecretRedactor.CreatePatternOnly()));
@@ -268,7 +268,7 @@ public class CanonicalToolsetFactoryTests : IDisposable
         var factory = new CanonicalToolsetFactory(
             TestPathResolver.Create(),
             env.Object,
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             scopedWebSearch.Object,
             new WorkspaceSkillsServiceFactory(new SkillsService(), new BundledSkillsProvider(), NullLogger<WorkspaceSkillsService>.Instance),

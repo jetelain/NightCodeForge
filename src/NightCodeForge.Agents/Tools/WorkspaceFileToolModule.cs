@@ -1144,31 +1144,19 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
         return result.IsValid ? null : result.ErrorMessage;
     }
 
+    private const int TabColumnWidth = 4;
+
     private (string Content, int Occurrences) ApplySingleEdit(string source, string oldText, string newText, bool replaceAll, bool isStrictWhitespace, string path, int editIndex)
     {
+        if (string.IsNullOrEmpty(oldText))
+        {
+            throw new InvalidOperationException($"Edit #{editIndex} failed: oldText cannot be empty.");
+        }
+
+        var (effectiveOldText, effectiveNewText) = NormalizeLineEndingsToTarget(source, oldText, newText);
+
         if (replaceAll)
         {
-            if (string.IsNullOrEmpty(oldText))
-            {
-                throw new InvalidOperationException($"Edit #{editIndex} failed: oldText cannot be empty.");
-            }
-
-            string effectiveOldText = oldText;
-            string effectiveNewText = newText ?? string.Empty;
-            if (effectiveOldText.Contains('\n') && !source.Contains(effectiveOldText, StringComparison.Ordinal))
-            {
-                if (source.Contains("\r\n") && !effectiveOldText.Contains("\r\n"))
-                {
-                    effectiveOldText = effectiveOldText.Replace("\n", "\r\n");
-                    effectiveNewText = effectiveNewText.Replace("\n", "\r\n");
-                }
-                else if (!source.Contains("\r\n") && effectiveOldText.Contains("\r\n"))
-                {
-                    effectiveOldText = effectiveOldText.Replace("\r\n", "\n");
-                    effectiveNewText = effectiveNewText.Replace("\r\n", "\n");
-                }
-            }
-
             int count = 0;
             int searchIdx = 0;
             while ((searchIdx = source.IndexOf(effectiveOldText, searchIdx, StringComparison.Ordinal)) != -1)
@@ -1186,16 +1174,16 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
             return (replaced, count);
         }
 
-        int matchIndex = source.IndexOf(oldText, StringComparison.Ordinal);
+        int matchIndex = source.IndexOf(effectiveOldText, StringComparison.Ordinal);
         if (matchIndex >= 0)
         {
-            int nextMatch = source.IndexOf(oldText, matchIndex + oldText.Length, StringComparison.Ordinal);
+            int nextMatch = source.IndexOf(effectiveOldText, matchIndex + effectiveOldText.Length, StringComparison.Ordinal);
             if (nextMatch >= 0)
             {
                 throw new InvalidOperationException($"Edit #{editIndex} failed: oldText matches multiple locations in '{path}'. Please provide more surrounding context to disambiguate or use replaceAll: true.");
             }
 
-            return (source.Substring(0, matchIndex) + newText + source.Substring(matchIndex + oldText.Length), 1);
+            return (source.Substring(0, matchIndex) + effectiveNewText + source.Substring(matchIndex + effectiveOldText.Length), 1);
         }
 
         if (isStrictWhitespace)
@@ -1203,8 +1191,52 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
             throw new InvalidOperationException($"Edit #{editIndex} failed: exact oldText not found in whitespace-sensitive file '{path}'. Exact indentation is required.");
         }
 
-        return (ApplyIndentationTolerantEdit(source, oldText, newText, path, editIndex), 1);
+        return (ApplyIndentationTolerantEdit(source, effectiveOldText, effectiveNewText, path, editIndex), 1);
     }
+
+    private static (string EffectiveOldText, string EffectiveNewText) NormalizeLineEndingsToTarget(
+        string source,
+        string oldText,
+        string newText)
+    {
+        string effectiveOldText = oldText;
+        string effectiveNewText = newText ?? string.Empty;
+
+        bool sourceHasCrLf = source.Contains("\r\n", StringComparison.Ordinal);
+        bool sourceHasLf = !sourceHasCrLf && source.Contains('\n');
+
+        if (sourceHasCrLf)
+        {
+            if (!source.Contains(effectiveOldText, StringComparison.Ordinal) &&
+                (effectiveOldText.Contains('\n') || effectiveOldText.Contains('\r')))
+            {
+                effectiveOldText = CanonicalizeToCrLf(effectiveOldText);
+            }
+
+            if (effectiveNewText.Contains('\n') || effectiveNewText.Contains('\r'))
+            {
+                effectiveNewText = CanonicalizeToCrLf(effectiveNewText);
+            }
+        }
+        else if (sourceHasLf)
+        {
+            if (!source.Contains(effectiveOldText, StringComparison.Ordinal) &&
+                effectiveOldText.Contains('\r'))
+            {
+                effectiveOldText = NewlineRegex().Replace(effectiveOldText, "\n");
+            }
+
+            if (effectiveNewText.Contains('\r'))
+            {
+                effectiveNewText = NewlineRegex().Replace(effectiveNewText, "\n");
+            }
+        }
+
+        return (effectiveOldText, effectiveNewText);
+    }
+
+    private static string CanonicalizeToCrLf(string text) =>
+        NewlineRegex().Replace(text, "\n").Replace("\n", "\r\n", StringComparison.Ordinal);
 
     private static string ApplyIndentationTolerantEdit(string source, string oldText, string newText, string path, int editIndex)
     {
@@ -1261,32 +1293,164 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
         string fileBaseIndent = GetLeadingWhitespace(sourceLines[matchLineStart]);
         string oldBaseIndent = GetLeadingWhitespace(oldLines[patternStart]);
 
-        var newLines = NewlineRegex().Split(newText);
-        var reindentedNewLines = new List<string>(newLines.Length);
+        int oldLeadingBlanks = patternStart;
+        int oldTrailingBlanks = oldLines.Length - 1 - patternEnd;
 
-        foreach (var nl in newLines)
+        var reindentedNewLines = ReindentNewLinesWithBlankLineParity(
+            newText,
+            fileBaseIndent,
+            oldBaseIndent,
+            oldLeadingBlanks,
+            oldTrailingBlanks,
+            out int leadingBlanksToConsumeFromSource,
+            out int trailingBlanksToConsumeFromSource);
+
+        int sliceStart = matchLineStart;
+        while (leadingBlanksToConsumeFromSource > 0 &&
+               sliceStart > 0 &&
+               string.IsNullOrWhiteSpace(sourceLines[sliceStart - 1]))
         {
+            sliceStart--;
+            leadingBlanksToConsumeFromSource--;
+        }
+
+        int sliceEnd = matchLineStart + activePattern.Length;
+        int maxSliceEnd = sourceLines.Length > 0 && sourceLines[^1].Length == 0
+            ? sourceLines.Length - 1
+            : sourceLines.Length;
+        while (trailingBlanksToConsumeFromSource > 0 &&
+               sliceEnd < maxSliceEnd &&
+               string.IsNullOrWhiteSpace(sourceLines[sliceEnd]))
+        {
+            sliceEnd++;
+            trailingBlanksToConsumeFromSource--;
+        }
+
+        string eol = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var finalLines = new List<string>(sliceStart + reindentedNewLines.Count + (sourceLines.Length - sliceEnd));
+        for (int i = 0; i < sliceStart; i++) finalLines.Add(sourceLines[i]);
+        finalLines.AddRange(reindentedNewLines);
+        for (int i = sliceEnd; i < sourceLines.Length; i++) finalLines.Add(sourceLines[i]);
+
+        return string.Join(eol, finalLines);
+    }
+
+    private static List<string> ReindentNewLinesWithBlankLineParity(
+        string newText,
+        string fileBaseIndent,
+        string oldBaseIndent,
+        int oldLeadingBlanks,
+        int oldTrailingBlanks,
+        out int leadingBlanksToConsumeFromSource,
+        out int trailingBlanksToConsumeFromSource)
+    {
+        if (string.IsNullOrEmpty(newText))
+        {
+            leadingBlanksToConsumeFromSource = oldLeadingBlanks;
+            trailingBlanksToConsumeFromSource = oldTrailingBlanks;
+            return [];
+        }
+
+        var newLines = NewlineRegex().Split(newText);
+        int newLeadingBlanks = 0;
+        while (newLeadingBlanks < newLines.Length && string.IsNullOrWhiteSpace(newLines[newLeadingBlanks]))
+        {
+            newLeadingBlanks++;
+        }
+
+        if (newLeadingBlanks == newLines.Length)
+        {
+            int sharedLeading = Math.Min(oldLeadingBlanks, newLeadingBlanks);
+            leadingBlanksToConsumeFromSource = Math.Max(0, oldLeadingBlanks - newLeadingBlanks);
+            trailingBlanksToConsumeFromSource = oldTrailingBlanks;
+            int remainingBlanks = newLeadingBlanks - sharedLeading;
+            return Enumerable.Repeat(string.Empty, remainingBlanks).ToList();
+        }
+
+        int newEnd = newLines.Length - 1;
+        while (newEnd >= newLeadingBlanks && string.IsNullOrWhiteSpace(newLines[newEnd]))
+        {
+            newEnd--;
+        }
+
+        int newTrailingBlanks = newLines.Length - 1 - newEnd;
+        int sharedLead = Math.Min(oldLeadingBlanks, newLeadingBlanks);
+        int sharedTrail = Math.Min(oldTrailingBlanks, newTrailingBlanks);
+
+        leadingBlanksToConsumeFromSource = Math.Max(0, oldLeadingBlanks - newLeadingBlanks);
+        trailingBlanksToConsumeFromSource = Math.Max(0, oldTrailingBlanks - newTrailingBlanks);
+
+        int effectiveStart = sharedLead;
+        int effectiveEnd = newLines.Length - 1 - sharedTrail;
+
+        var result = new List<string>(effectiveEnd - effectiveStart + 1);
+        for (int i = effectiveStart; i <= effectiveEnd; i++)
+        {
+            var nl = newLines[i];
             if (string.IsNullOrWhiteSpace(nl))
             {
-                reindentedNewLines.Add(string.Empty);
+                result.Add(string.Empty);
                 continue;
             }
 
             string nlIndent = GetLeadingWhitespace(nl);
             string trimmedContent = nl.Substring(nlIndent.Length);
-
-            int delta = Math.Max(0, nlIndent.Length - oldBaseIndent.Length);
-            string adjustedIndent = fileBaseIndent + new string(' ', delta);
-            reindentedNewLines.Add(adjustedIndent + trimmedContent);
+            string adjustedIndent = ComputeAdjustedIndent(fileBaseIndent, oldBaseIndent, nlIndent);
+            result.Add(adjustedIndent + trimmedContent);
         }
 
-        string eol = source.Contains("\r\n") ? "\r\n" : "\n";
-        var finalLines = new List<string>();
-        for (int i = 0; i < matchLineStart; i++) finalLines.Add(sourceLines[i]);
-        finalLines.AddRange(reindentedNewLines);
-        for (int i = matchLineStart + activePattern.Length; i < sourceLines.Length; i++) finalLines.Add(sourceLines[i]);
+        return result;
+    }
 
-        return string.Join(eol, finalLines);
+    private static string ComputeAdjustedIndent(string fileBaseIndent, string oldBaseIndent, string nlIndent)
+    {
+        bool anyTabs = fileBaseIndent.Contains('\t') || oldBaseIndent.Contains('\t') || nlIndent.Contains('\t');
+        bool anySpaces = fileBaseIndent.Contains(' ') || oldBaseIndent.Contains(' ') || nlIndent.Contains(' ');
+
+        if (anyTabs && !anySpaces)
+        {
+            int targetTabs = Math.Max(0, fileBaseIndent.Length + (nlIndent.Length - oldBaseIndent.Length));
+            return new string('\t', targetTabs);
+        }
+
+        if (!anyTabs)
+        {
+            int targetSpaces = Math.Max(0, fileBaseIndent.Length + (nlIndent.Length - oldBaseIndent.Length));
+            return new string(' ', targetSpaces);
+        }
+
+        int fileCols = MeasureIndentColumns(fileBaseIndent);
+        int oldCols = MeasureIndentColumns(oldBaseIndent);
+        int nlCols = MeasureIndentColumns(nlIndent);
+        int targetCols = Math.Max(0, fileCols + (nlCols - oldCols));
+
+        bool preferTabs = fileBaseIndent.Contains('\t') ||
+                          (fileBaseIndent.Length == 0 && nlIndent.Contains('\t'));
+        if (preferTabs)
+        {
+            int tabs = targetCols / TabColumnWidth;
+            int spaces = targetCols % TabColumnWidth;
+            return new string('\t', tabs) + new string(' ', spaces);
+        }
+
+        return new string(' ', targetCols);
+    }
+
+    private static int MeasureIndentColumns(string indent)
+    {
+        int cols = 0;
+        foreach (char ch in indent)
+        {
+            if (ch == '\t')
+            {
+                cols += TabColumnWidth - (cols % TabColumnWidth);
+            }
+            else
+            {
+                cols++;
+            }
+        }
+        return cols;
     }
 
     private static string GetLeadingWhitespace(string line)

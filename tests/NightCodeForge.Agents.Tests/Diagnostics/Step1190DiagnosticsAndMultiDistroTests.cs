@@ -378,7 +378,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
 
         var rpcHandler = new AcpHostRpcHandler(
             Mock.Of<IExecutionEnvironmentProvider>(),
-            new EditorConfigService(),
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
             new EditorConfigFileApplier(),
             resolverMock.Object,
             Mock.Of<IAgentMemoryWriteNotifier>(),
