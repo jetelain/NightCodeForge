@@ -998,7 +998,7 @@ public class IdeationConversationCoordinatorTests
     }
 
     // -------------------------------------------------------------------------
-    // Step 12.31 Coordinator Tests (Â§4.3)
+    // Step 12.31 Coordinator Tests (§4.3)
     // -------------------------------------------------------------------------
 
     [Fact]

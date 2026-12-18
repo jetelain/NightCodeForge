@@ -479,17 +479,17 @@ public sealed class WorkspaceFileToolModuleTests : IDisposable
         // 3. Valid UTF-8 file > 8 KB with multi-byte emoji split across byte 8192
         var utf8Prefix = new byte[BinaryContentDetector.DefaultRawByteSampleSize - 1];
         Array.Fill(utf8Prefix, (byte)'a');
-        var utf8Tail = Encoding.UTF8.GetBytes("ðŸš€\nSecond line ok");
+        var utf8Tail = Encoding.UTF8.GetBytes("🚀\nSecond line ok");
         await File.WriteAllBytesAsync(Path.Combine(_workspaceRoot, "multibyte-boundary.txt"), [.. utf8Prefix, .. utf8Tail]);
         var boundaryRes = await module.ReadAsync("multibyte-boundary.txt", offset: 2, limit: 1);
         Assert.Contains("Second line ok", boundaryRes);
         Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, boundaryRes);
 
         // 4. UTF-16LE BOM text file > 8 KB
-        var utf16Body = string.Join("\n", Enumerable.Range(1, 200).Select(i => $"Line {i} cafÃ© æ—¥æœ¬èªž"));
+        var utf16Body = string.Join("\n", Enumerable.Range(1, 200).Select(i => $"Line {i} café 日本語"));
         await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "utf16.txt"), utf16Body, Encoding.Unicode);
         var utf16Res = await module.ReadAsync("utf16.txt", offset: 1, limit: 5);
-        Assert.Contains("Line 1 cafÃ© æ—¥æœ¬èªž", utf16Res);
+        Assert.Contains("Line 1 café 日本語", utf16Res);
         Assert.DoesNotContain(BinaryContentDetector.BinaryFileNoticePrefix, utf16Res);
     }
 

@@ -11,7 +11,7 @@ using NightCodeForge.Core.Memory;
 
 namespace NightCodeForge.Agents.Tests;
 
-/// <summary>Step 12.39 Â§2.3: Markdown-only memory write guard in read-only mode, locking and the memory write seam.</summary>
+/// <summary>Step 12.39 §2.3: Markdown-only memory write guard in read-only mode, locking and the memory write seam.</summary>
 public sealed class AgentMemoryWriteGuardTests : IDisposable
 {
     private readonly string _root;

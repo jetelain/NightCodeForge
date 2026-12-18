@@ -947,7 +947,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Disk Synced Feature
 
-            ## ðŸ“‹ Requirements & Description
+            ## 📋 Requirements & Description
             Read @attachment:{att1.Id} before modifying auth.
             """);
 
@@ -963,7 +963,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Disk Synced Feature
 
-            ## ðŸ“‹ Requirements & Description
+            ## 📋 Requirements & Description
             Citation removed; no attachment_ids present.
             """;
         await File.WriteAllTextAsync(validDiskFile, editedDiskContent);
@@ -979,7 +979,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Disk Synced Feature
 
-            ## ðŸ“‹ Requirements & Description
+            ## 📋 Requirements & Description
             Explicit attachment_ids cleared.
             """;
         await File.WriteAllTextAsync(validDiskFile, clearedAttachmentsDiskContent);
@@ -994,7 +994,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Invalid Attachment Markdown
 
-            ## ðŸ“‹ Requirements & Description
+            ## 📋 Requirements & Description
             Requires nonexistent @attachment:88888.
             """;
         await File.WriteAllTextAsync(invalidDiskFile, badDiskContent);
@@ -1063,7 +1063,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             ---
             # Task With Stale Citation
 
-            ## ðŸ“‹ Requirements & Description
+            ## 📋 Requirements & Description
             Updated from disk with @attachment:{keptAtt.Id} and @attachment:{deletedAtt.Id}.
             """);
 
