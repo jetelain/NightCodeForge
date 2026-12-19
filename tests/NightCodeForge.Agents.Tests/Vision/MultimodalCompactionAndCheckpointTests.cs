@@ -9,11 +9,11 @@ using NightCodeForge.Agents.Crucible;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Tools.EditorConfig;
-using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Workflow;
+using Pmad.AI.Vision;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
@@ -135,7 +135,7 @@ public class MultimodalCompactionAndCheckpointTests : IDisposable
                 "image/png",
                 512,
                 512,
-                VisionImageNormalizer.ComputeSha256Hex(png),
+                VisionDefaults.ComputeSha256Hex(png),
                 VisionConstants.EstimateVisionTokens(512, 512),
                 png);
             queue.Stage(staged);
@@ -170,7 +170,7 @@ public class MultimodalCompactionAndCheckpointTests : IDisposable
         var imgPath = Path.Combine(_tempDir, "mockup.png");
         var rawBytes = CreatePngBytes(640, 480);
         await File.WriteAllBytesAsync(imgPath, rawBytes);
-        var sha = VisionImageNormalizer.ComputeSha256Hex(rawBytes);
+        var sha = VisionDefaults.ComputeSha256Hex(rawBytes);
 
         var data = new DataContent(rawBytes, "image/png")
         {
@@ -320,7 +320,7 @@ public class MultimodalCompactionAndCheckpointTests : IDisposable
             var outsideImg = Path.Combine(outsideDir, "secret.png");
             var outsideBytes = CreatePngBytes(64, 64);
             await File.WriteAllBytesAsync(outsideImg, outsideBytes);
-            var sha = VisionImageNormalizer.ComputeSha256Hex(outsideBytes);
+            var sha = VisionDefaults.ComputeSha256Hex(outsideBytes);
 
             var data = new DataContent(outsideBytes, "image/png")
             {
@@ -363,7 +363,7 @@ public class MultimodalCompactionAndCheckpointTests : IDisposable
                 AdditionalProperties = new AdditionalPropertiesDictionary
                 {
                     [VisionConstants.PropSourcePath] = "inside.png",
-                    [VisionConstants.PropSha256] = VisionImageNormalizer.ComputeSha256Hex(insideBytes),
+                    [VisionConstants.PropSha256] = VisionDefaults.ComputeSha256Hex(insideBytes),
                     [VisionConstants.PropWidthPx] = 64,
                     [VisionConstants.PropHeightPx] = 64
                 }

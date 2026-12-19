@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
+using Pmad.AI.Vision.ImageSharp;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
@@ -79,6 +80,8 @@ public interface IAttachmentUiService
 /// <inheritdoc />
 public class AttachmentUiService : IAttachmentUiService
 {
+    private static readonly ImageSharpVisionImageNormalizer ImageNormalizer = new();
+
     private readonly IAttachmentIntakeService _intakeService;
     private readonly ITaskAttachmentRepository _attachmentRepository;
     private readonly ITaskRepository _taskRepository;
@@ -685,7 +688,7 @@ public class AttachmentUiService : IAttachmentUiService
 
                 if (downscaleForThumbnail)
                 {
-                    var thumb = VisionImageNormalizer.TryCreateThumbnailBytes(bytes, VisionConstants.ThumbnailMaxDimensionPx);
+                    var thumb = ImageNormalizer.TryCreateThumbnailBytes(bytes, VisionConstants.ThumbnailMaxDimensionPx);
                     if (thumb is var (thumbBytes, thumbMediaType))
                     {
                         return ($"data:{thumbMediaType};base64,{Convert.ToBase64String(thumbBytes)}", null);

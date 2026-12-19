@@ -6,11 +6,12 @@ using Moq;
 using NightCodeForge.Agents.Tests.Fixtures;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Tools.EditorConfig;
-using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.Vision;
+using Pmad.AI.Vision.ImageSharp;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
@@ -19,6 +20,8 @@ namespace NightCodeForge.Agents.Tests.Vision;
 
 public class VisionImageNormalizerAndReadToolTests : IDisposable
 {
+    private static readonly ImageSharpVisionImageNormalizer ImageNormalizer = new();
+
     private readonly string _tempRoot;
     private readonly string _workspaceDir;
     private readonly string _attachmentsDir;
@@ -63,28 +66,31 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
     {
         var bigPath = Path.Combine(_workspaceDir, "oversized.png");
         WriteSolidPng(bigPath, 2400, 1200);
+        var rawBigBytes = await File.ReadAllBytesAsync(bigPath);
 
-        var normalized = await VisionImageNormalizer.LoadAndNormalizeAsync(bigPath, "oversized.png");
+        var normalized = await ImageNormalizer.LoadAndNormalizeAsync(bigPath, "oversized.png");
 
         Assert.Equal("image/png", normalized.MediaType);
         Assert.Equal(VisionConstants.MaxVisionImageDimensionPx, normalized.WidthPx);
         Assert.Equal(VisionConstants.MaxVisionImageDimensionPx / 2, normalized.HeightPx);
         Assert.Equal(VisionConstants.EstimateVisionTokens(normalized.WidthPx, normalized.HeightPx), normalized.EstimatedTokens);
+        Assert.Equal(VisionDefaults.ComputeSha256Hex(normalized.Bytes), normalized.Sha256);
+        Assert.NotEqual(VisionDefaults.ComputeSha256Hex(rawBigBytes), normalized.Sha256);
 
-        // Corrupt bytes with .png extension must throw AttachmentConversionException
+        // Corrupt bytes with .png extension must throw VisionImageException
         var corruptPath = Path.Combine(_workspaceDir, "corrupt.png");
         await File.WriteAllBytesAsync(corruptPath, "not really a png"u8.ToArray());
-        await Assert.ThrowsAsync<AttachmentConversionException>(() =>
-            VisionImageNormalizer.LoadAndNormalizeAsync(corruptPath, "corrupt.png"));
+        await Assert.ThrowsAsync<VisionImageException>(() =>
+            ImageNormalizer.LoadAndNormalizeAsync(corruptPath, "corrupt.png"));
 
-        // Bytes exceeding MaxVisionImageBytes must throw AttachmentConversionException
+        // Bytes exceeding MaxVisionImageBytes must throw VisionImageException
         var tooLarge = new byte[VisionConstants.MaxVisionImageBytes + 1];
         tooLarge[0] = 0x89;
         tooLarge[1] = 0x50;
         tooLarge[2] = 0x4E;
         tooLarge[3] = 0x47;
-        Assert.Throws<AttachmentConversionException>(() =>
-            VisionImageNormalizer.NormalizeBytes(tooLarge, ".png", "huge.png"));
+        Assert.Throws<VisionImageException>(() =>
+            ImageNormalizer.NormalizeBytes(tooLarge, ".png", "huge.png"));
     }
 
     [Fact]
@@ -310,8 +316,8 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
         BinaryPrimitives.WriteUInt32BigEndian(bombHeaderPng.AsSpan(16), 20_000);
         BinaryPrimitives.WriteUInt32BigEndian(bombHeaderPng.AsSpan(20), 20_000);
 
-        var ex = Assert.Throws<AttachmentConversionException>(() =>
-            VisionImageNormalizer.NormalizeBytes(bombHeaderPng, ".png", "bomb.png"));
+        var ex = Assert.Throws<VisionImageException>(() =>
+            ImageNormalizer.NormalizeBytes(bombHeaderPng, ".png", "bomb.png"));
         Assert.Contains("exceed maximum allowed source dimensions", ex.Message);
     }
 
@@ -321,8 +327,8 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
         var extensionlessPath = Path.Combine(_workspaceDir, "blob-without-ext");
         await File.WriteAllBytesAsync(extensionlessPath, "not actually a png"u8.ToArray());
 
-        await Assert.ThrowsAsync<AttachmentConversionException>(() =>
-            VisionImageNormalizer.LoadAndNormalizeAsync(extensionlessPath, "logical-ui.png"));
+        await Assert.ThrowsAsync<VisionImageException>(() =>
+            ImageNormalizer.LoadAndNormalizeAsync(extensionlessPath, "logical-ui.png"));
     }
 
     [Fact]
@@ -332,10 +338,10 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
         WriteSolidPng(bigPath, 640, 320);
         var bigBytes = File.ReadAllBytes(bigPath);
 
-        var thumb = VisionImageNormalizer.TryCreateThumbnailBytes(bigBytes, VisionConstants.ThumbnailMaxDimensionPx);
+        var thumb = ImageNormalizer.TryCreateThumbnailBytes(bigBytes, VisionConstants.ThumbnailMaxDimensionPx);
         Assert.NotNull(thumb);
         Assert.Equal("image/png", thumb!.Value.MediaType);
-        Assert.True(Core.Services.ImageHeaderInspector.TryInspect(thumb.Value.Bytes, out var thumbInfo));
+        Assert.True(ImageHeaderInspector.TryInspect(thumb.Value.Bytes, out var thumbInfo));
         Assert.Equal(VisionConstants.ThumbnailMaxDimensionPx, thumbInfo.WidthPx);
         Assert.Equal(64, thumbInfo.HeightPx);
 
@@ -343,9 +349,43 @@ public class VisionImageNormalizerAndReadToolTests : IDisposable
         WriteSolidPng(smallPath, 64, 64);
         var smallBytes = File.ReadAllBytes(smallPath);
 
-        var passThrough = VisionImageNormalizer.TryCreateThumbnailBytes(smallBytes, VisionConstants.ThumbnailMaxDimensionPx);
+        var passThrough = ImageNormalizer.TryCreateThumbnailBytes(smallBytes, VisionConstants.ThumbnailMaxDimensionPx);
         Assert.NotNull(passThrough);
         Assert.Same(smallBytes, passThrough!.Value.Bytes);
+
+        Assert.Null(ImageNormalizer.TryCreateThumbnailBytes("not an image"u8.ToArray(), VisionConstants.ThumbnailMaxDimensionPx));
+
+        var tooLarge = new byte[VisionConstants.MaxVisionImageBytes + 1];
+        Assert.Null(ImageNormalizer.TryCreateThumbnailBytes(tooLarge, VisionConstants.ThumbnailMaxDimensionPx));
+    }
+
+    [Fact]
+    public async Task ReadAsync_MapsVisionImageExceptionToAttachmentConversionException()
+    {
+        var corruptImg = Path.Combine(_workspaceDir, "corrupt-read.png");
+        await File.WriteAllBytesAsync(corruptImg, "not a png"u8.ToArray());
+
+        var mountTable = SandboxMountTable.ForWorkspace(_workspaceDir);
+        var sandboxResolver = new SandboxPathResolver(
+            SandboxScopeDescriptor.ForWorkspace(
+                new Workspace { Id = 1, Name = "W", RepositoryPath = _workspaceDir },
+                SandboxSecurityTier.Standard,
+                taskId: null,
+                mountTable: mountTable));
+
+        var module = new WorkspaceFileToolModule(
+            new CanonicalToolScope(
+                _workspaceDir,
+                SandboxPathResolver: sandboxResolver,
+                SupportsVision: true,
+                ActiveModelId: "qwen3-vl:8b",
+                MultimodalAttachmentQueue: new MultimodalAttachmentQueue()),
+            sandboxResolver,
+            new EditorConfigService(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Agents.Tools.EditorConfig.EditorConfigService>.Instance),
+            new EditorConfigFileApplier(),
+            NullLogger.Instance);
+
+        await Assert.ThrowsAsync<AttachmentConversionException>(() => module.ReadAsync("corrupt-read.png"));
     }
 
     [Fact]

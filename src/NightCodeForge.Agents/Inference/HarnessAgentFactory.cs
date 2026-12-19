@@ -5,12 +5,12 @@ using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Compaction;
 using NightCodeForge.Agents.Dispatcher;
 using NightCodeForge.Agents.Optimizations;
-using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using OllamaSharp;
 using OllamaSharp.Models;
 using Pmad.AI.Tools;
+using Pmad.AI.Vision;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -171,7 +171,10 @@ public sealed class HarnessAgentFactory : IHarnessAgentFactory
         var activeClient = request.DecorateTracingClient?.Invoke(tracingClient) ?? tracingClient;
         if (request.MultimodalAttachmentQueue != null)
         {
-            activeClient = new MultimodalToolInjectionChatClient(activeClient, request.MultimodalAttachmentQueue);
+            activeClient = new MultimodalToolInjectionChatClient(
+                activeClient,
+                request.MultimodalAttachmentQueue,
+                VisionConstants.CreateMultimodalToolInjectionOptions());
         }
 
         if (!string.IsNullOrWhiteSpace(effectiveModel))

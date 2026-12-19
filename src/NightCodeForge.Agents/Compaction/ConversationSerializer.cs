@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Workflow;
 

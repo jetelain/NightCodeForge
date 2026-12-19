@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Workflow;
 using OllamaSharp;

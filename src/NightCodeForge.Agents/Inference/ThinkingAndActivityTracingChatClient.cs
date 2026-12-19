@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using NightCodeForge.Agents.Transcripts;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
@@ -255,7 +255,7 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
             var (inputTokens, outputTokens) = ExtractUsageTokens(usageDetails);
             measuredInput = usageDetails.InputTokenCount is >= 0 ? inputTokens : null;
             int responseMsgCount = response.Messages is { Count: > 0 } ? response.Messages.Count : 1;
-            int sentIncludedCount = Math.Max(0, messages.Count - CountNewlyInjectedMiddlewareMessages(messages));
+            int sentIncludedCount = Math.Max(0, messages.Count - MultimodalToolInjectionChatClient.CountNewlyInjectedMessages(messages));
             RecordMeasuredUsage(inputTokens, outputTokens, sentIncludedCount, responseMsgCount);
         }
 
@@ -467,7 +467,7 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         RecordMeasuredCachedInputTokens(clampedCached);
         if (measuredInputTokens.HasValue || measuredOutputTokens.HasValue)
         {
-            int sentIncludedCount = Math.Max(0, messages.Count - CountNewlyInjectedMiddlewareMessages(messages));
+            int sentIncludedCount = Math.Max(0, messages.Count - MultimodalToolInjectionChatClient.CountNewlyInjectedMessages(messages));
             RecordMeasuredUsage(measuredInputTokens ?? 0, measuredOutputTokens ?? 0, sentIncludedCount, 1);
         }
     }
@@ -698,24 +698,6 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
         RecordModelCall(messages, options);
     }
 
-    private static bool HasTrueProperty(ChatMessage msg, string key) =>
-        msg.AdditionalProperties != null &&
-        msg.AdditionalProperties.TryGetValue(key, out var flag) &&
-        (flag is true || (flag is JsonElement je && je.ValueKind == JsonValueKind.True));
-
-    private static int CountNewlyInjectedMiddlewareMessages(IReadOnlyList<ChatMessage> messages)
-    {
-        int count = 0;
-        foreach (var msg in messages)
-        {
-            if (HasTrueProperty(msg, MultimodalToolInjectionChatClient.PropNewlyInjectedInMiddleware))
-            {
-                count++;
-            }
-        }
-        return count;
-    }
-
     private void RecordNewlyInjectedVisualTurns(IReadOnlyList<ChatMessage> messages)
     {
         foreach (var msg in messages)
@@ -725,8 +707,8 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
                 continue;
             }
 
-            if (!HasTrueProperty(msg, VisionConstants.PropIsInjectedVisual) ||
-                !HasTrueProperty(msg, MultimodalToolInjectionChatClient.PropNewlyInjectedInMiddleware))
+            if (!MultimodalToolInjectionChatClient.IsInjectedVisualMessage(msg) ||
+                !MultimodalToolInjectionChatClient.IsNewlyInjectedInMiddleware(msg))
             {
                 continue;
             }

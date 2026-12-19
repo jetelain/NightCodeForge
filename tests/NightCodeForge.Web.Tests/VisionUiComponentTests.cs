@@ -23,6 +23,7 @@ using NightCodeForge.Web.Components.Settings;
 using NightCodeForge.Web.Components.Workspaces.Steps;
 using NightCodeForge.Web.Models;
 using NightCodeForge.Web.Services;
+using Pmad.AI.Vision;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Xunit;

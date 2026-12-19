@@ -10,7 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Memory;
 using NightCodeForge.Agents.Tools.EditorConfig;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
+using Pmad.AI.Vision.ImageSharp;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
@@ -45,6 +46,8 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
     private readonly string _workspaceRoot;
     private readonly bool _isReadOnly;
     private readonly int _maxReadFileBytes;
+    private static readonly ImageSharpVisionImageNormalizer ImageNormalizer = new();
+
     private readonly bool _supportsVision;
     private readonly string _activeModelId;
     private readonly IMultimodalAttachmentQueue? _multimodalAttachmentQueue;
@@ -410,7 +413,16 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
             return $"Error: File not found: '{requestedPath}'";
         }
 
-        var normalized = await VisionImageNormalizer.LoadAndNormalizeAsync(hostPath, requestedPath, cancellationToken);
+        NormalizedVisionImage normalized;
+        try
+        {
+            normalized = await ImageNormalizer.LoadAndNormalizeAsync(hostPath, requestedPath, cancellationToken);
+        }
+        catch (VisionImageException ex)
+        {
+            throw new AttachmentConversionException(ex.SourcePath, ex.Message, ex);
+        }
+
         if (_multimodalAttachmentQueue == null)
         {
             throw new InvalidOperationException(
@@ -418,16 +430,7 @@ public sealed partial class WorkspaceFileToolModule : IAgentToolModule
         }
 
         var callId = FunctionInvokingChatClient.CurrentContext?.CallContent?.CallId;
-
-        _multimodalAttachmentQueue.Stage(new StagedVisualContent(
-            CallId: callId,
-            SourcePath: requestedPath,
-            MediaType: normalized.MediaType,
-            WidthPx: normalized.WidthPx,
-            HeightPx: normalized.HeightPx,
-            Sha256: normalized.Sha256,
-            EstimatedTokens: normalized.EstimatedTokens,
-            Data: normalized.Bytes));
+        _multimodalAttachmentQueue.Stage(normalized.ToStagedVisualContent(requestedPath, callId));
 
         return VisionConstants.FormatReadImageToolResult(
             requestedPath,

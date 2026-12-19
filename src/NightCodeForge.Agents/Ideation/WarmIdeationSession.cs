@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.Context;
 using NightCodeForge.Agents.Inference;
 using NightCodeForge.Agents.Tools;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;

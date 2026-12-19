@@ -3,6 +3,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Services;
+using Pmad.AI.Vision;
 using Xunit;
 
 namespace NightCodeForge.Core.Tests;

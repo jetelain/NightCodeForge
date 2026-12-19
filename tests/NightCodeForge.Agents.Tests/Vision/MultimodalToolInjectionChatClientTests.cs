@@ -1,7 +1,7 @@
 using Microsoft.Extensions.AI;
 using NightCodeForge.Agents.Inference;
-using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
+using Pmad.AI.Vision;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests.Vision;
@@ -43,7 +43,10 @@ public class MultimodalToolInjectionChatClientTests
 
         var tracer = new ThinkingAndActivityTracingChatClient(innerClient);
         tracer.SetMeasuredUsageCallback(u => recordedSentCount = u.SentMessageCount);
-        using var middleware = new MultimodalToolInjectionChatClient(tracer, queue);
+        using var middleware = new MultimodalToolInjectionChatClient(
+            tracer,
+            queue,
+            VisionConstants.CreateMultimodalToolInjectionOptions());
 
         var turn1History = new List<ChatMessage>
         {
@@ -67,7 +70,8 @@ public class MultimodalToolInjectionChatClientTests
         Assert.Equal(ChatRole.User, call1Msgs[4].Role);
         Assert.Equal(2, call1Msgs[4].Contents.OfType<DataContent>().Count());
         // PropNewlyInjectedInMiddleware is tagged on initial middleware injection so tracer subtracts it from SentMessageCount
-        Assert.True(call1Msgs[4].AdditionalProperties?.ContainsKey(MultimodalToolInjectionChatClient.PropNewlyInjectedInMiddleware) == true);
+        Assert.True(call1Msgs[4].AdditionalProperties?.ContainsKey(VisionDefaults.PropNewlyInjectedInMiddleware) == true);
+        Assert.True(MultimodalToolInjectionChatClient.IsNewlyInjectedInMiddleware(call1Msgs[4]));
 
         // Turn 2: Simulate persisted visual turn followed by a new read tool call; prefix [0..4] must remain byte/instance identical!
         var persistedInjected = call1Msgs[4];
@@ -83,7 +87,8 @@ public class MultimodalToolInjectionChatClientTests
 
         var call2Msgs = capturedCalls[1];
         Assert.Equal(8, call2Msgs.Count);
-        Assert.False(call2Msgs[4].AdditionalProperties?.ContainsKey(MultimodalToolInjectionChatClient.PropNewlyInjectedInMiddleware) == true);
+        Assert.False(call2Msgs[4].AdditionalProperties?.ContainsKey(VisionDefaults.PropNewlyInjectedInMiddleware) == true);
+        Assert.False(MultimodalToolInjectionChatClient.IsNewlyInjectedInMiddleware(call2Msgs[4]));
         for (int i = 0; i < 4; i++)
         {
             Assert.Same(call1Msgs[i], call2Msgs[i]);
@@ -111,7 +116,10 @@ public class MultimodalToolInjectionChatClientTests
             history.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(callId, VisionConstants.FormatReadImageToolResult(path, 800, 600, "image/png", visual.EstimatedTokens))]));
         }
 
-        var transformed = MultimodalToolInjectionChatClient.TransformMessages(history, queue, VisionConstants.MaxImagesInActiveWindow);
+        var transformed = MultimodalToolInjectionChatClient.TransformMessages(
+            history,
+            queue,
+            VisionConstants.CreateMultimodalToolInjectionOptions());
 
         var liveImages = transformed
             .SelectMany(m => m.Contents ?? [])
@@ -168,7 +176,10 @@ public class MultimodalToolInjectionChatClientTests
             taskId: 0,
             stageId: StandardStageIds.Implementation);
 
-        using var middleware = new MultimodalToolInjectionChatClient(tracer, queue);
+        using var middleware = new MultimodalToolInjectionChatClient(
+            tracer,
+            queue,
+            VisionConstants.CreateMultimodalToolInjectionOptions());
 
         var restoredHistoryMsg = new ChatMessage(
             ChatRole.User,

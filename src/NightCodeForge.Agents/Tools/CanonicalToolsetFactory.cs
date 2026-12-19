@@ -5,7 +5,7 @@ using NightCodeForge.Agents.Dispatcher;
 using NightCodeForge.Agents.Mcp;
 using NightCodeForge.Agents.Skills;
 using NightCodeForge.Agents.Tools.EditorConfig;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;

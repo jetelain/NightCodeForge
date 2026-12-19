@@ -16,7 +16,8 @@ using NightCodeForge.Agents.Skills;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Tools.EditorConfig;
 using NightCodeForge.Agents.Transcripts;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
+using Pmad.AI.Vision.ImageSharp;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Inference;
@@ -52,6 +53,8 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
     private const string TaskReviewLegacyStageId = "stage-1";
     private const string ImplementationLegacyStageId = "stage-2";
+
+    private static readonly ImageSharpVisionImageNormalizer ImageNormalizer = new();
 
     private const string UnresolvedImageRefPropertyKey = "vision.unresolved_image_ref";
 
@@ -417,7 +420,10 @@ public partial class CrucibleAgentHarness : IAgentHarness
                 if (multimodalQueue != null)
                 {
                     MultimodalAttachmentQueue.PruneToIncludedMessages(multimodalQueue, compactedMessages);
-                    compactedMessages = MultimodalToolInjectionChatClient.TransformMessages(compactedMessages, multimodalQueue);
+                    compactedMessages = MultimodalToolInjectionChatClient.TransformMessages(
+                        compactedMessages,
+                        multimodalQueue,
+                        VisionConstants.CreateMultimodalToolInjectionOptions());
                 }
 
                 chatHistory.Clear();
@@ -2209,7 +2215,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
         try
         {
             var rawBytes = File.ReadAllBytes(hostPath);
-            var normalized = VisionImageNormalizer.NormalizeBytes(rawBytes, Path.GetExtension(hostPath), sourcePath);
+            var normalized = ImageNormalizer.NormalizeBytes(rawBytes, Path.GetExtension(hostPath), sourcePath);
             if (!string.IsNullOrWhiteSpace(expectedSha256) &&
                 !string.Equals(normalized.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
@@ -2221,9 +2227,9 @@ public partial class CrucibleAgentHarness : IAgentHarness
                 return new TextContent(VisionConstants.FormatMissingImageMarker(sourcePath));
             }
 
-            return VisionImageNormalizer.CreateDataContent(normalized, sourcePath, callId);
+            return normalized.ToDataContent(sourcePath, callId);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AttachmentConversionException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or VisionImageException)
         {
             logger?.LogWarning(ex, "Failed to reload visual attachment '{SourcePath}' from '{HostPath}'.", sourcePath, hostPath);
             return new TextContent(VisionConstants.FormatMissingImageMarker(sourcePath));
@@ -2290,7 +2296,10 @@ public partial class CrucibleAgentHarness : IAgentHarness
             return;
         }
 
-        MultimodalToolInjectionChatClient.EnforceActiveImageWindow(chatHistory, VisionConstants.MaxImagesInActiveWindow);
+        MultimodalToolInjectionChatClient.EnforceActiveImageWindow(
+            chatHistory,
+            VisionConstants.MaxImagesInActiveWindow,
+            VisionConstants.FormatEvictedImageMarker);
     }
 
     public static List<ChatMessage> DeserializeSession(string json, ILogger? logger = null) =>
@@ -2389,7 +2398,10 @@ public partial class CrucibleAgentHarness : IAgentHarness
             logger?.LogWarning(ex, "Failed to deserialize agent session JSON");
         }
 
-        MultimodalToolInjectionChatClient.EnforceActiveImageWindow(result, VisionConstants.MaxImagesInActiveWindow);
+        MultimodalToolInjectionChatClient.EnforceActiveImageWindow(
+            result,
+            VisionConstants.MaxImagesInActiveWindow,
+            VisionConstants.FormatEvictedImageMarker);
         return result;
     }
 

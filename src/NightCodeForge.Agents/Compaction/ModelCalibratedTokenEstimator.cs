@@ -1,10 +1,9 @@
 using System.Text.Json;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
-using NightCodeForge.Agents.Vision;
 using NightCodeForge.Core.Domain;
-using NightCodeForge.Core.Services;
 using Pmad.AI.Tokens;
+using Pmad.AI.Vision;
 
 namespace NightCodeForge.Agents.Compaction;
 
@@ -263,24 +262,8 @@ public static class ModelCalibratedTokenEstimator
     /// Estimates vision tokens for an image <see cref="DataContent"/> using tile-based accounting
     /// (512px tiles -> 85 base + 170 * tiles), falling back to <see cref="VisionConstants.DefaultFallbackImageTokens"/>.
     /// </summary>
-    public static int EstimateImageTokens(DataContent? content)
-    {
-        if (content == null)
-        {
-            return 0;
-        }
-
-        int width = MultimodalToolInjectionChatClient.ResolveDataContentIntProperty(content, VisionConstants.PropWidthPx) ?? 0;
-        int height = MultimodalToolInjectionChatClient.ResolveDataContentIntProperty(content, VisionConstants.PropHeightPx) ?? 0;
-
-        if ((width <= 0 || height <= 0) && !content.Data.IsEmpty && ImageHeaderInspector.TryInspect(content.Data.Span, out var headerInfo))
-        {
-            width = headerInfo.WidthPx;
-            height = headerInfo.HeightPx;
-        }
-
-        return VisionConstants.EstimateVisionTokens(width, height);
-    }
+    public static int EstimateImageTokens(DataContent? content) =>
+        content == null ? 0 : VisionTokenEstimator.EstimateTokens(content);
 
     private static int ComputeActualMessageBytes(IReadOnlyList<ChatMessage> messages)
     {

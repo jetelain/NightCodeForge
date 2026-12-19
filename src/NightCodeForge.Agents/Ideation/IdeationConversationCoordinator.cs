@@ -18,7 +18,8 @@ using NightCodeForge.Agents.Optimizations;
 using NightCodeForge.Agents.Streaming;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Agents.Transcripts;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
+using Pmad.AI.Vision.ImageSharp;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
@@ -45,6 +46,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
     public const int IdeationDefaultContextIntentTokens = IIdeationConversationCoordinator.DefaultContextIntentTokens;
     public static readonly TimeSpan DefaultSessionIdleTimeout = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan DefaultIdleSweepInterval = TimeSpan.FromMinutes(1);
+
+    private static readonly ImageSharpVisionImageNormalizer ImageNormalizer = new();
 
     private const string IdeationAgentId = "ideation-agent";
     private const string IdeationAgentName = "IdeationAgent";
@@ -1338,7 +1341,10 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             if (session.MultimodalAttachmentQueue != null)
             {
                 MultimodalAttachmentQueue.PruneToIncludedMessages(session.MultimodalAttachmentQueue, compactedMessages);
-                compactedMessages = MultimodalToolInjectionChatClient.TransformMessages(compactedMessages, session.MultimodalAttachmentQueue);
+                compactedMessages = MultimodalToolInjectionChatClient.TransformMessages(
+                    compactedMessages,
+                    session.MultimodalAttachmentQueue,
+                    VisionConstants.CreateMultimodalToolInjectionOptions());
             }
 
             lock (session.HistoryGate)
@@ -1761,8 +1767,17 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                     $"Attachment #{att.Id} ('{att.Title}') target does not exist or is unreadable.");
             }
 
-            var normalized = await VisionImageNormalizer.LoadAndNormalizeAsync(hostPath, virtualPath, cancellationToken).ConfigureAwait(false);
-            preparedImages.Add(VisionImageNormalizer.CreateDataContent(normalized, virtualPath));
+            NormalizedVisionImage normalized;
+            try
+            {
+                normalized = await ImageNormalizer.LoadAndNormalizeAsync(hostPath, virtualPath, cancellationToken).ConfigureAwait(false);
+            }
+            catch (VisionImageException ex)
+            {
+                throw new AttachmentConversionException(ex.SourcePath, ex.Message, ex);
+            }
+
+            preparedImages.Add(normalized.ToDataContent(virtualPath));
             imageRefs.Add(new ConversationHistorySerializer.SerializedImageRef(
                 SourcePath: virtualPath,
                 MediaType: normalized.MediaType,
@@ -2001,7 +2016,10 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 session.HydratedMaxTurnIndex = null;
                 userMsgAddedToChatHistory = true;
                 CrucibleAgentHarness.StripAttribution(session.ChatHistory);
-                MultimodalToolInjectionChatClient.EnforceActiveImageWindow(session.ChatHistory, VisionConstants.MaxImagesInActiveWindow);
+                MultimodalToolInjectionChatClient.EnforceActiveImageWindow(
+                    session.ChatHistory,
+                    VisionConstants.MaxImagesInActiveWindow,
+                    VisionConstants.FormatEvictedImageMarker);
                 messagesCopy = session.ChatHistory.ToList();
                 if (!session.SupportsVision)
                 {

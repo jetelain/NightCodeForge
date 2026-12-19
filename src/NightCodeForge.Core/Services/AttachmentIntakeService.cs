@@ -10,6 +10,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using Pmad.AI.Vision;
 using Pmad.Markitdown;
 
 namespace NightCodeForge.Core.Services;
@@ -649,12 +650,19 @@ public partial class AttachmentIntakeService : IAttachmentIntakeService
                     ConvertedMarkdown: null);
 
             case TaskAttachmentContentKind.Image:
-                var imageInfo = ImageHeaderInspector.Inspect(bytes, extension, sourceName);
-                return new PreparedAttachmentContent(
-                    imageInfo.MediaType,
-                    imageInfo.WidthPx,
-                    imageInfo.HeightPx,
-                    ConvertedMarkdown: null);
+                try
+                {
+                    var imageInfo = ImageHeaderInspector.Inspect(bytes, extension, sourceName);
+                    return new PreparedAttachmentContent(
+                        imageInfo.MediaType,
+                        imageInfo.WidthPx,
+                        imageInfo.HeightPx,
+                        ConvertedMarkdown: null);
+                }
+                catch (VisionImageException ex)
+                {
+                    throw new AttachmentConversionException(ex.SourcePath, ex.Message, ex);
+                }
 
             case TaskAttachmentContentKind.RichDocument:
                 if (bytes.Length == 0)

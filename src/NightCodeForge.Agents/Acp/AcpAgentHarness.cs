@@ -7,7 +7,8 @@ using NightCodeForge.Agents.Context;
 using NightCodeForge.Agents.ExternalProcess;
 using NightCodeForge.Agents.Mcp;
 using NightCodeForge.Agents.Memory;
-using NightCodeForge.Agents.Vision;
+using Pmad.AI.Vision;
+using Pmad.AI.Vision.ImageSharp;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
@@ -55,6 +56,8 @@ public readonly record struct AcpNegotiationResult(int ProtocolVersion, bool Sup
 /// </summary>
 public class AcpAgentHarness : ExternalProcessAgentHarnessBase
 {
+    private static readonly ImageSharpVisionImageNormalizer ImageNormalizer = new();
+
     private const int JsonRpcInvalidParams = -32602;
     private const int JsonRpcInvalidRequest = -32600;
     private const int JsonRpcAuthRequired = -32001;
@@ -792,7 +795,16 @@ public class AcpAgentHarness : ExternalProcessAgentHarnessBase
 
             try
             {
-                var normalized = await VisionImageNormalizer.LoadAndNormalizeAsync(hostPath, virtualPath, cancellationToken);
+                NormalizedVisionImage normalized;
+                try
+                {
+                    normalized = await ImageNormalizer.LoadAndNormalizeAsync(hostPath, virtualPath, cancellationToken);
+                }
+                catch (VisionImageException ex)
+                {
+                    throw new AttachmentConversionException(ex.SourcePath, ex.Message, ex);
+                }
+
                 blocks.Add(new
                 {
                     type = "image",
