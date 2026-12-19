@@ -3,9 +3,9 @@
 > **Feature Implementation Step — Deduplicate Multimodal Vision Infrastructure onto Shared `Pmad.AI` Packages**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
 > *Prerequisite / Related Steps:* [Step 12.2D: Multimodal Vision Support, In-Loop Image Inspection & Context Compaction](../archive/phase-12/STEP_12_2D_MULTIMODAL_VISION_AND_IN_LOOP_IMAGE_INSPECTION.md) | [Step 11.43B: `Pmad.AI` `LenientToolDispatcher` & Delegating Chat Client Migration](../archive/phase-11/STEP_11_43B_PMAD_AI_LENIENT_TOOL_DISPATCHER_AND_DELEGATING_CHAT_CLIENT_MIGRATION.md) | [Step 11.43C: `Pmad.AI` Opt-In SLM Delegating Chat Clients](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md)  
-> *External Prerequisite:* Publication of `Pmad.AI` (including `Pmad.AI.Vision` from `PmadAI` branch `feat/multimodal-vision`) and `Pmad.AI.Vision.ImageSharp` NuGet packages.  
-> *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests)  
-> *Status:* Opportunistic (`v0.4+` — blocked on `Pmad.AI.Vision` NuGet publication) | *Target Framework:* .NET 10 (C# 13)
+> *External Prerequisite:* `Pmad.AI` `0.0.8` (`Pmad.AI.Vision` namespace) and `Pmad.AI.Vision.ImageSharp` `0.0.8` NuGet packages.  
+> *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Agents`](../../src/NightCodeForge.Agents), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Agents.Tests`](../../tests/NightCodeForge.Agents.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests)  
+> *Status:* Planned (`v0.1.0` Pre-Release Polish — Ready; `Pmad.AI` `0.0.8`) | *Target Framework:* .NET 10 (C# 13)
 >
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
@@ -25,11 +25,10 @@ This step retires NightCodeForge's duplicated local vision plumbing and switches
 
 ### 2.1 Package Upgrade & Dependency Hygiene
 1. **Upgrade `Pmad.AI` & Reference `Pmad.AI.Vision.ImageSharp`:**
-   - Upgrade `Pmad.AI` in [`NightCodeForge.Agents.csproj`](../../src/NightCodeForge.Agents/NightCodeForge.Agents.csproj) to the release containing `Pmad.AI.Vision`.
-   - Add the `Pmad.AI.Vision.ImageSharp` package reference to `NightCodeForge.Agents.csproj` (keeping `SixLabors.ImageSharp` version-aligned).
-2. **Keep `NightCodeForge.Core` Clean:**
-   - [`NightCodeForge.Core.csproj`](../../src/NightCodeForge.Core/NightCodeForge.Core.csproj) currently has no dependency on `Pmad.AI` or `Microsoft.Extensions.AI`.
-   - Avoid pulling unnecessary `Microsoft.Extensions.AI` coupling into `NightCodeForge.Core` unless explicitly warranted; at the same time, ensure there is **zero duplicated PNG/JPEG/WebP/GIF header-parsing code** across the solution (for instance, `AttachmentIntakeService` and Web UI helpers can consume a thin header-inspection abstraction or `Pmad.AI.Vision.ImageHeaderInspector` via the appropriate layer).
+   - Upgrade `Pmad.AI` to **`0.0.8`** (which ships `Pmad.AI.Vision` and `Pmad.AI.Reasoning`) and add **`Pmad.AI.Vision.ImageSharp` `0.0.8`** in [`NightCodeForge.Agents.csproj`](../../src/NightCodeForge.Agents/NightCodeForge.Agents.csproj) (`SixLabors.ImageSharp` `4.1.3` aligns cleanly with zero NuGet downgrade warnings).
+2. **Clean Layer Boundaries (Aligned with [Step 12.57](STEP_12_57_PMAD_AI_REASONING_AND_OPENAI_EXTRACTOR_MIGRATION.md)):**
+   - Reference **`Pmad.AI` `0.0.8`** (pure `Microsoft.Extensions.AI` abstractions, zero vendor SDK dependencies) directly from [`NightCodeForge.Core.csproj`](../../src/NightCodeForge.Core/NightCodeForge.Core.csproj) so `Core` (`AttachmentIntakeService`, `VisionConstants`, `ConversationHistorySerializer`), `Infrastructure`, `Agents`, and `Web` (`AttachmentPresentationHelper`, `AttachmentUiService`) all share `Pmad.AI.Vision.ImageHeaderInspector` and `Pmad.AI.Vision.VisionDefaults` with **zero duplicated PNG/JPEG/WebP/GIF header-parsing code** across the solution.
+   - Keep `Pmad.AI.Vision.ImageSharp` `0.0.8` (and `SixLabors.ImageSharp`) confined to `NightCodeForge.Agents.csproj` (which `NightCodeForge.Web` already references).
 
 ### 2.2 Retire Duplicated Local Vision Infrastructure
 Following the clean-break policy in [AGENTS.md](../../AGENTS.md), remove NightCodeForge's superseded local implementations rather than maintaining parallel copies:
@@ -37,12 +36,16 @@ Following the clean-break policy in [AGENTS.md](../../AGENTS.md), remove NightCo
    - Replace `NightCodeForge.Agents.Vision.StagedVisualContent`, `IMultimodalAttachmentQueue`, `MultimodalAttachmentQueue`, and `MultimodalToolInjectionChatClient` with their `Pmad.AI.Vision` counterparts (`UseMultimodalToolInjection` / `MultimodalToolInjectionChatClient`).
    - Configure `MultimodalToolInjectionOptions` with NightCodeForge's canonical `read` re-invocation eviction hint (e.g., `re-invoke read("<path>") if needed`) so evicted-image markers remain identical to [Step 12.2D](../archive/phase-12/STEP_12_2D_MULTIMODAL_VISION_AND_IN_LOOP_IMAGE_INSPECTION.md).
 2. **Image Normalization & Thumbnails:**
-   - Replace `NightCodeForge.Agents.Vision.VisionImageNormalizer` with `Pmad.AI.Vision.ImageSharp.ImageSharpVisionImageNormalizer` (implementing `IVisionImageNormalizer`) and its `TryCreateThumbnailBytes` capability.
+   - Replace `NightCodeForge.Agents.Vision.VisionImageNormalizer` with `Pmad.AI.Vision.ImageSharp.ImageSharpVisionImageNormalizer` (an instance class implementing `IVisionImageNormalizer` — not a static helper).
+   - Note that `TryCreateThumbnailBytes` is exposed on the concrete `ImageSharpVisionImageNormalizer` class (always decoding via `Image.Load` with `SingleFrameDecoderOptions` and enforcing `MaxImageBytes`).
+   - Note the `NormalizedVisionImage.Sha256` behavioral improvement: `ImageSharpVisionImageNormalizer.NormalizeBytes` hashes the **normalized output bytes** actually dispatched to the model (rather than the pre-resize raw input bytes); preserve `AttachmentIntakeService`'s raw-file SHA-256 deduplication independently.
+   - Because `AttachmentUiService` is already at the **10-parameter constructor ceiling** (`AGENTS.md`), do **not** add a new constructor parameter to `AttachmentUiService` when switching its thumbnail call to `ImageSharpVisionImageNormalizer`.
 3. **Domain Exception Mapping (Fail-Fast):**
    - Map `Pmad.AI.Vision.VisionImageException` to `NightCodeForge.Core.Exceptions.AttachmentConversionException` at NightCodeForge's domain boundaries (`WorkspaceFileToolModule`, Ideation upfront attachment resolution, `AcpAgentHarness`, and `AttachmentIntakeService`) so callers and tests continue receiving NightCodeForge domain exceptions with zero silent fallbacks.
 4. **Constants, Formatters & Token Estimation:**
    - Delegate shared limits, `vision.*` `AdditionalProperties` keys, message/transcript formatters, and tile-based vision token estimation in `VisionConstants` and `ModelCalibratedTokenEstimator` to `Pmad.AI.Vision.VisionDefaults` and `Pmad.AI.Vision.VisionTokenEstimator`.
-   - Retain only NightCodeForge-specific UI/domain constants (`VisionBadgeLabel`, `MaxClipboardSignalRMessageBytes`, `InLoopVisualInspectionLabel`, `DefaultImageOnlyPrompt`) in [`VisionConstants`](../../src/NightCodeForge.Core/Domain/VisionConstants.cs).
+   - Update callers of `MultimodalToolInjectionChatClient.PropNewlyInjectedInMiddleware` to use `Pmad.AI.Vision.VisionDefaults.PropNewlyInjectedInMiddleware` (and `MultimodalToolInjectionChatClient.IsNewlyInjectedInMiddleware`).
+   - Retain only NightCodeForge-specific UI/domain constants (`VisionBadgeLabel`, `MaxClipboardSignalRMessageBytes`, `InLoopVisualInspectionLabel`, `DefaultImageOnlyPrompt`, `VisionNotSupportedEnvironmentHint`) and the NightCodeForge-specific `read("<path>")` eviction marker wrapper delegating to `VisionDefaults.FormatEvictedImageMarker` in [`VisionConstants`](../../src/NightCodeForge.Core/Domain/VisionConstants.cs).
 
 ### 2.3 Preserved NightCodeForge Invariants (Must Not Regress)
 1. **Minimalist Tool Policy (`AGENTS.md`):**
@@ -63,7 +66,8 @@ Following the clean-break policy in [AGENTS.md](../../AGENTS.md), remove NightCo
 
 ## 3. Verification & Definition of Done
 
-- [ ] `NightCodeForge.Agents` builds against the released `Pmad.AI` (`Pmad.AI.Vision`) and `Pmad.AI.Vision.ImageSharp` packages with zero duplicated local copies of `MultimodalAttachmentQueue`, `MultimodalToolInjectionChatClient`, `VisionImageNormalizer`, or `ImageHeaderInspector`.
+- [ ] `NightCodeForge.Core`, `NightCodeForge.Agents`, and `NightCodeForge.Web` build against `Pmad.AI` `0.0.8` (`Pmad.AI.Vision`) and `Pmad.AI.Vision.ImageSharp` `0.0.8` with zero duplicated local copies of `MultimodalAttachmentQueue`, `MultimodalToolInjectionChatClient`, `VisionImageNormalizer`, or `ImageHeaderInspector`.
 - [ ] Canonical `read` tool schema, `ModelVisionNotSupportedException` / `AttachmentConversionException` / `AttachmentTargetNotFoundException` contracts, and Stage 0 Triage isolation remain unchanged.
+- [ ] All existing vision and multimodal serialization tests pass (`VisionImageNormalizerAndReadToolTests`, `MultimodalToolInjectionChatClientTests`, `MultimodalCompactionAndCheckpointTests`, `IdeationAndAcpMultimodalTests`, `ConversationHistorySerializerMultimodalTests`).
 - [ ] Fast test suite passes (`dotnet test --filter "Category!=Acceptance&Category!=E2E"`).
 - [ ] Full test suite including E2E tests passes upon completion with zero warnings/errors.
