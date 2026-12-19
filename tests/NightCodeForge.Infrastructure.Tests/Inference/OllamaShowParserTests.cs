@@ -1,5 +1,5 @@
 using System.Text.Json;
-using NightCodeForge.Infrastructure.Inference;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Infrastructure.Tests.Inference;
@@ -25,7 +25,6 @@ public class OllamaShowParserTests
         Assert.False(capability.SupportsBooleanOnly);
         Assert.Equal(["low", "medium", "xhigh"], capability.StringLevels);
         Assert.Equal("medium", capability.DefaultLevel);
-        Assert.Equal("🧠 Reasoning: low, medium, xhigh", capability.FormattedBadge);
     }
 
     [Fact]
@@ -47,7 +46,6 @@ public class OllamaShowParserTests
         Assert.True(capability.SupportsBooleanOnly);
         Assert.Empty(capability.StringLevels);
         Assert.Null(capability.DefaultLevel);
-        Assert.Equal("🧠 Reasoning: boolean (on/off)", capability.FormattedBadge);
     }
 
     [Fact]
@@ -66,7 +64,6 @@ public class OllamaShowParserTests
         Assert.True(capability.SupportsBooleanOnly);
         Assert.Empty(capability.StringLevels);
         Assert.Null(capability.DefaultLevel);
-        Assert.Equal("🧠 Reasoning: boolean (on/off)", capability.FormattedBadge);
     }
 
     [Fact]
@@ -85,7 +82,6 @@ public class OllamaShowParserTests
         Assert.False(capability.SupportsBooleanOnly);
         Assert.Empty(capability.StringLevels);
         Assert.Null(capability.DefaultLevel);
-        Assert.Equal(string.Empty, capability.FormattedBadge);
     }
 
     [Fact]

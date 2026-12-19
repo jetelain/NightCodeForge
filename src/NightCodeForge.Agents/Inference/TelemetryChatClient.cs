@@ -14,6 +14,8 @@ using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Workflow;
+using Pmad.AI.OpenAI;
+using Pmad.AI.Reasoning;
 using Pmad.AI.Tokens;
 using StreamingChatCompletionUpdate = OpenAI.Chat.StreamingChatCompletionUpdate;
 using StreamingChatToolCallUpdate = OpenAI.Chat.StreamingChatToolCallUpdate;
@@ -150,15 +152,9 @@ public class TelemetryChatClient : DelegatingChatClient
                     .FirstOrDefault(d => d != null);
 
             var reasoningTokens = extractedReasoningTokens;
-            if (effectiveUsage?.AdditionalCounts != null)
+            if (effectiveUsage.GetEffectiveReasoningTokenCount() is { } usageReasoningTokens && usageReasoningTokens > reasoningTokens)
             {
-                foreach (var (k, v) in effectiveUsage.AdditionalCounts)
-                {
-                    if (k.Contains("reason", StringComparison.OrdinalIgnoreCase) && v > reasoningTokens)
-                    {
-                        reasoningTokens = ClampToNonNegativeInt(v);
-                    }
-                }
+                reasoningTokens = ClampToNonNegativeInt(usageReasoningTokens);
             }
 
             long? rawInputTokens = null;
@@ -516,15 +512,9 @@ public class TelemetryChatClient : DelegatingChatClient
                                         tokenCount = clampedOutput;
                                     }
                                 }
-                                if (uc.Details.AdditionalCounts != null)
+                                if (uc.Details.GetEffectiveReasoningTokenCount() is { } ucReasoningTokens && ucReasoningTokens > reasoningTokens)
                                 {
-                                    foreach (var (k, v) in uc.Details.AdditionalCounts)
-                                    {
-                                        if (k.Contains("reason", StringComparison.OrdinalIgnoreCase) && v > reasoningTokens)
-                                        {
-                                            reasoningTokens = ClampToNonNegativeInt(v);
-                                        }
-                                    }
+                                    reasoningTokens = ClampToNonNegativeInt(ucReasoningTokens);
                                 }
                                 if (tokenCount < reasoningTokens)
                                 {
@@ -1273,42 +1263,6 @@ public class TelemetryChatClient : DelegatingChatClient
         return text.Length <= maxLength ? text : text[..maxLength] + TruncationEllipsis;
     }
 
-    public static string ResolveThinkingEffort(ChatOptions? options)
-    {
-        if (options?.Reasoning?.Effort is { } reasoningEffort)
-        {
-            return reasoningEffort switch
-            {
-                ReasoningEffort.None => "none",
-                ReasoningEffort.Low => "low",
-                ReasoningEffort.Medium => "medium",
-                ReasoningEffort.High => "high",
-                ReasoningEffort.ExtraHigh => "xhigh",
-                _ => "unknown"
-            };
-        }
-
-        if (options?.AdditionalProperties == null)
-        {
-            return "unknown";
-        }
-        
-        // For Ollama from "think" directly (boolean or string for effort)
-        if (options.AdditionalProperties.TryGetValue("think", out var thinkVal))
-        {
-            if (thinkVal is bool enabled)
-            {
-                return enabled ? "default" : "none";
-            }
-            return thinkVal?.ToString() ?? "default";
-        }
-
-        // For OpenAI-compatible endpoints resolve from "reasoning_effort"
-        if (options.AdditionalProperties.TryGetValue("reasoning_effort", out var openAiRe) && openAiRe != null && !string.IsNullOrWhiteSpace(openAiRe.ToString()))
-        {
-            return openAiRe.ToString()!;
-        }
-
-        return "unknown";
-    }
+    public static string ResolveThinkingEffort(ChatOptions? options) =>
+        ReasoningEffortParser.ResolveEffectiveLabel(options);
 }

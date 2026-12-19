@@ -133,7 +133,7 @@ public class OpenAiCapabilityResolverTests
     [InlineData(ThinkingEffort.Low, ReasoningEffort.Low)]
     [InlineData(ThinkingEffort.Medium, ReasoningEffort.Medium)]
     [InlineData(ThinkingEffort.High, ReasoningEffort.High)]
-    [InlineData(ThinkingEffort.CustomBudget, ReasoningEffort.High)]
+    [InlineData(ThinkingEffort.ExtraHigh, ReasoningEffort.High)]
     public void CreateChatOptions_WithVariousThinkingEfforts_MapsToChatOptionsReasoningCorrectly(ThinkingEffort effort, ReasoningEffort expectedEffort)
     {
         var options = new LlmProviderOptions();

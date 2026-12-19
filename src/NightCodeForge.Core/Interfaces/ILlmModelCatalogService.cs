@@ -1,4 +1,5 @@
 using NightCodeForge.Core.Domain;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Core.Interfaces;
 

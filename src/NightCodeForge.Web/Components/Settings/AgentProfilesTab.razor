@@ -660,29 +660,13 @@
                                                         else
                                                         {
                                                             <option value="@ThinkingEffort.None">None (Instant)</option>
-                                                            <option value="@ThinkingEffort.Low">Low (~1k tokens)</option>
-                                                            <option value="@ThinkingEffort.Medium">Medium (~4k tokens)</option>
-                                                            <option value="@ThinkingEffort.High">High (~8k tokens)</option>
-                                                            <option value="@ThinkingEffort.CustomBudget">Custom Token Budget</option>
+                                                            <option value="@ThinkingEffort.Low">Low</option>
+                                                            <option value="@ThinkingEffort.Medium">Medium</option>
+                                                            <option value="@ThinkingEffort.High">High</option>
+                                                            <option value="@ThinkingEffort.ExtraHigh">Extra High</option>
                                                         }
                                                     </select>
                                                 </div>
-
-                                                <!-- Custom Thinking Token Budget -->
-                                                @if (!tier.IsAcp && tier.ThinkingEffort == ThinkingEffort.CustomBudget)
-                                                {
-                                                    <div>
-                                                        <label class="forge-field-label tier-field-label">Custom Thinking Token Budget</label>
-                                                        <input type="number"
-                                                               min="100"
-                                                               max="64000"
-                                                               step="500"
-                                                               class="forge-input font-mono tier-budget-input profile-control-full"
-                                                               value="@tier.ThinkingTokenBudget"
-                                                               @onchange="(e) => OnTierThinkingBudgetChanged(profile, tier.Difficulty, e.Value?.ToString())"
-                                                               placeholder="e.g. 8192" />
-                                                    </div>
-                                                }
 
                                                 <!-- Context Window Override (Crucible only) -->
                                                 @if (!tier.IsAcp)
@@ -842,27 +826,12 @@
                                                 value="@profile.ThinkingEffort"
                                                 @onchange="(e) => OnTierThinkingEffortChanged(profile, TaskDifficulty.Standard, e.Value?.ToString())">
                                             <option value="@ThinkingEffort.None">None (Instant)</option>
-                                            <option value="@ThinkingEffort.Low">Low (~1k tokens)</option>
-                                            <option value="@ThinkingEffort.Medium">Medium (~4k tokens)</option>
-                                            <option value="@ThinkingEffort.High">High (~8k tokens)</option>
-                                            <option value="@ThinkingEffort.CustomBudget">Custom Token Budget</option>
+                                            <option value="@ThinkingEffort.Low">Low</option>
+                                            <option value="@ThinkingEffort.Medium">Medium</option>
+                                            <option value="@ThinkingEffort.High">High</option>
+                                            <option value="@ThinkingEffort.ExtraHigh">Extra High</option>
                                         </select>
                                     </div>
-
-                                    @if (profile.ThinkingEffort == ThinkingEffort.CustomBudget)
-                                    {
-                                        <div>
-                                            <label class="forge-field-label tier-field-label">Custom Thinking Token Budget</label>
-                                            <input type="number"
-                                                   min="100"
-                                                   max="64000"
-                                                   step="500"
-                                                   class="forge-input font-mono tier-budget-input profile-control-full"
-                                                   value="@profile.ThinkingTokenBudget"
-                                                   @onchange="(e) => OnTierThinkingBudgetChanged(profile, TaskDifficulty.Standard, e.Value?.ToString())"
-                                                   placeholder="e.g. 8192" />
-                                        </div>
-                                    }
 
                                     <div>
                                         <div class="profile-model-label-row">
@@ -1136,12 +1105,6 @@
         }
 
         AgentProfileSettingsPresentationHelper.ApplyTierThinkingEffortChange(profile, difficulty, effort, _acpStatus);
-    }
-
-    private void OnTierThinkingBudgetChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawBudget)
-    {
-        var parsed = int.TryParse(rawBudget, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : (int?)null;
-        AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(profile, difficulty, parsed);
     }
 
     private void OnTierRoutingTargetChanged(AgentProfile profile, TaskDifficulty difficulty, string? rawTarget)
@@ -1494,13 +1457,15 @@
             return null;
         }
 
-        if (ContextWindowCache.TryGetThinkingCapability(modelName, out var cached) && !string.IsNullOrWhiteSpace(cached.FormattedBadge))
+        if (ContextWindowCache.TryGetThinkingCapability(modelName, out var cached) &&
+            ModelThinkingCapabilityPresentationHelper.FormatBadge(cached) is { Length: > 0 } cachedBadge)
         {
-            return cached.FormattedBadge;
+            return cachedBadge;
         }
 
         var available = _availableModels.FirstOrDefault(m => string.Equals(m.ModelId, modelName, StringComparison.OrdinalIgnoreCase));
-        return available?.ThinkingCapability?.FormattedBadge;
+        var availableBadge = ModelThinkingCapabilityPresentationHelper.FormatBadge(available?.ThinkingCapability);
+        return string.IsNullOrEmpty(availableBadge) ? null : availableBadge;
     }
 
     private string? GetVisionBadge(string? modelName)

@@ -376,8 +376,7 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
         {
             Config = new BenchmarkCandidateConfigSnapshot
             {
-                ThinkingEffort = ThinkingEffort.High,
-                ThinkingTokenBudget = 8192,
+                ThinkingEffort = ThinkingEffort.ExtraHigh,
                 Temperature = 0.25,
                 MaxTurns = 80,
                 InstanceTimeoutSeconds = 1800,
@@ -430,7 +429,7 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
             Assert.Contains("CodeReview", formatted);
             Assert.Contains("TaskReview", formatted);
             Assert.Contains("Candidate Configuration", formatted);
-            Assert.Contains("High (8,192 tok)", formatted);
+            Assert.Contains("ExtraHigh", formatted);
             Assert.Contains("65,536", formatted);
             Assert.Contains("1800s", formatted);
             Assert.Contains("4/5 (grammar, symbols, cli_filter, priming)", formatted);
@@ -445,8 +444,7 @@ public sealed class BenchmarkReportFormatterTests : IDisposable
             Assert.Equal("task_review", cats[2].GetProperty("category").GetString());
 
             var cfg = doc.RootElement.GetProperty("summaries")[0].GetProperty("config");
-            Assert.Equal("high", cfg.GetProperty("thinking_effort").GetString());
-            Assert.Equal(8192, cfg.GetProperty("thinking_token_budget").GetInt32());
+            Assert.Equal("extra_high", cfg.GetProperty("thinking_effort").GetString());
             Assert.Equal(1800, cfg.GetProperty("instance_timeout_seconds").GetInt32());
             Assert.False(cfg.GetProperty("optimization_flags").GetProperty("jit_model_preload").GetBoolean());
         }

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Agents.Inference;
 

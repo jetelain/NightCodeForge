@@ -34,7 +34,6 @@ public sealed record ProfileTierViewState(
     bool IsAcp,
     string ModelName,
     ThinkingEffort ThinkingEffort,
-    int? ThinkingTokenBudget,
     OllamaRoutingTarget RoutingTarget,
     int? ContextWindowTokens,
     string SummaryText);
@@ -286,7 +285,6 @@ public static class AgentProfileSettingsPresentationHelper
             string effectiveHarness;
             string effectiveModel;
             ThinkingEffort effectiveEffort;
-            int? effectiveBudget;
             OllamaRoutingTarget effectiveRouting;
             int? effectiveContextWindow;
 
@@ -295,7 +293,6 @@ public static class AgentProfileSettingsPresentationHelper
                 effectiveHarness = NormalizeHarnessId(profile.HarnessId);
                 effectiveModel = profile.ModelName ?? string.Empty;
                 effectiveEffort = profile.ThinkingEffort;
-                effectiveBudget = profile.ThinkingTokenBudget;
                 effectiveRouting = profile.RoutingTarget;
                 effectiveContextWindow = profile.ContextWindowTokens;
             }
@@ -305,7 +302,6 @@ public static class AgentProfileSettingsPresentationHelper
                     string.IsNullOrWhiteSpace(explicitOverride.HarnessId) ? profile.HarnessId : explicitOverride.HarnessId);
                 effectiveModel = explicitOverride.ModelName ?? string.Empty;
                 effectiveEffort = explicitOverride.ThinkingEffort;
-                effectiveBudget = explicitOverride.ThinkingTokenBudget;
                 effectiveRouting = explicitOverride.RoutingTarget;
                 effectiveContextWindow = explicitOverride.ContextWindowTokens;
             }
@@ -315,7 +311,6 @@ public static class AgentProfileSettingsPresentationHelper
                 effectiveHarness = NormalizeHarnessId(resolved.HarnessId);
                 effectiveModel = resolved.ModelName ?? string.Empty;
                 effectiveEffort = resolved.ThinkingEffort;
-                effectiveBudget = resolved.ThinkingTokenBudget;
                 effectiveRouting = resolved.RoutingTarget;
                 effectiveContextWindow = resolved.ContextWindowTokens;
             }
@@ -340,7 +335,6 @@ public static class AgentProfileSettingsPresentationHelper
                 isAcp,
                 effectiveModel,
                 effectiveEffort,
-                effectiveBudget,
                 effectiveRouting,
                 providerType);
 
@@ -354,7 +348,6 @@ public static class AgentProfileSettingsPresentationHelper
                 IsAcp: isAcp,
                 ModelName: effectiveModel,
                 ThinkingEffort: effectiveEffort,
-                ThinkingTokenBudget: effectiveBudget,
                 RoutingTarget: effectiveRouting,
                 ContextWindowTokens: effectiveContextWindow,
                 SummaryText: summaryText));
@@ -413,7 +406,6 @@ public static class AgentProfileSettingsPresentationHelper
             ThinkingEffort = isAcp
                 ? AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, resolved.ModelName, resolved.ThinkingEffort)
                 : resolved.ThinkingEffort,
-            ThinkingTokenBudget = isAcp ? null : resolved.ThinkingTokenBudget,
             RoutingTarget = isAcp ? OllamaRoutingTarget.Auto : resolved.RoutingTarget,
             ContextWindowTokens = isAcp ? null : resolved.ContextWindowTokens,
             HarnessConfigurationJson = resolved.HarnessConfigurationJson
@@ -489,7 +481,6 @@ public static class AgentProfileSettingsPresentationHelper
             }
 
             ov.RoutingTarget = OllamaRoutingTarget.Auto;
-            ov.ThinkingTokenBudget = null;
             ov.ContextWindowTokens = null;
             ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, ov.ModelName, ov.ThinkingEffort);
         }
@@ -554,7 +545,6 @@ public static class AgentProfileSettingsPresentationHelper
 
         if (string.Equals(ov.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase))
         {
-            ov.ThinkingTokenBudget = null;
             ov.RoutingTarget = OllamaRoutingTarget.Auto;
             ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, ov.ModelName, ov.ThinkingEffort);
         }
@@ -575,10 +565,6 @@ public static class AgentProfileSettingsPresentationHelper
             profile.ThinkingEffort = AgentProfileAcpPresentationHelper.IsAcpProfile(profile)
                 ? AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, profile.ModelName, effort)
                 : effort;
-            if (AgentProfileAcpPresentationHelper.IsAcpProfile(profile))
-            {
-                profile.ThinkingTokenBudget = null;
-            }
             return;
         }
 
@@ -591,46 +577,10 @@ public static class AgentProfileSettingsPresentationHelper
         if (string.Equals(ov.HarnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase))
         {
             ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(acpStatus, ov.ModelName, effort);
-            ov.ThinkingTokenBudget = null;
         }
         else
         {
             ov.ThinkingEffort = effort;
-        }
-    }
-
-    public static void ApplyTierThinkingBudgetChange(
-        AgentProfile profile,
-        TaskDifficulty difficulty,
-        int? budget)
-    {
-        ArgumentNullException.ThrowIfNull(profile);
-
-        if (difficulty == TaskDifficulty.Standard)
-        {
-            if (AgentProfileAcpPresentationHelper.IsAcpProfile(profile))
-            {
-                return;
-            }
-
-            profile.ThinkingTokenBudget = budget;
-            return;
-        }
-
-        if (!AgentProfileAcpPresentationHelper.IsStageHarnessSelectable(profile.Id))
-        {
-            return;
-        }
-
-        if (profile.DifficultyOverrides != null &&
-            profile.DifficultyOverrides.TryGetValue(difficulty, out var ov) &&
-            ov != null)
-        {
-            var effectiveHarness = string.IsNullOrWhiteSpace(ov.HarnessId) ? profile.HarnessId : ov.HarnessId;
-            if (!string.Equals(effectiveHarness, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase))
-            {
-                ov.ThinkingTokenBudget = budget;
-            }
         }
     }
 
@@ -829,7 +779,6 @@ public static class AgentProfileSettingsPresentationHelper
                 {
                     ov.HarnessId = StandardHarnessIds.Acp;
                     ov.RoutingTarget = OllamaRoutingTarget.Auto;
-                    ov.ThinkingTokenBudget = null;
                     ov.ContextWindowTokens = null;
                     ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(
                         acpStatus,
@@ -898,7 +847,6 @@ public static class AgentProfileSettingsPresentationHelper
 
             if (isAcp)
             {
-                ov.ThinkingTokenBudget = null;
                 ov.ContextWindowTokens = null;
                 ov.ThinkingEffort = AgentProfileAcpPresentationHelper.NormalizeAcpThinkingEffort(
                     acpStatus,
@@ -929,7 +877,6 @@ public static class AgentProfileSettingsPresentationHelper
             HarnessId = source.HarnessId,
             ModelName = source.ModelName,
             ThinkingEffort = source.ThinkingEffort,
-            ThinkingTokenBudget = source.ThinkingTokenBudget,
             Temperature = source.Temperature,
             HarnessConfigurationJson = source.HarnessConfigurationJson,
             OptimizationFlags = source.OptimizationFlags?.Clone(),
@@ -978,9 +925,6 @@ public static class AgentProfileSettingsPresentationHelper
         if (!string.Equals(NormalizeHarnessId(current.HarnessId), NormalizeHarnessId(baseline.HarnessId), StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(NormalizeModel(current.ModelName), NormalizeModel(baseline.ModelName), StringComparison.Ordinal) ||
             current.ThinkingEffort != baseline.ThinkingEffort ||
-            !NullableIntEquals(
-                current.ThinkingEffort == ThinkingEffort.CustomBudget ? current.ThinkingTokenBudget : null,
-                baseline.ThinkingEffort == ThinkingEffort.CustomBudget ? baseline.ThinkingTokenBudget : null) ||
             current.RoutingTarget != baseline.RoutingTarget ||
             !NullableIntEquals(NormalizeContextWindowTokens(current.ContextWindowTokens), NormalizeContextWindowTokens(baseline.ContextWindowTokens)) ||
             current.MaxTurns != baseline.MaxTurns ||
@@ -1071,7 +1015,6 @@ public static class AgentProfileSettingsPresentationHelper
         bool isAcp,
         string modelName,
         ThinkingEffort effort,
-        int? budget,
         OllamaRoutingTarget routingTarget,
         LlmProviderType providerType)
     {
@@ -1083,7 +1026,7 @@ public static class AgentProfileSettingsPresentationHelper
             ThinkingEffort.Low => "Low",
             ThinkingEffort.Medium => "Medium",
             ThinkingEffort.High => "High",
-            ThinkingEffort.CustomBudget => budget is > 0 ? $"Custom ({budget.Value} tok)" : "Custom",
+            ThinkingEffort.ExtraHigh => "Extra High",
             _ => effort.ToString()
         };
 
@@ -1173,9 +1116,6 @@ public static class AgentProfileSettingsPresentationHelper
             if (!string.Equals(harnessA, harnessB, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(NormalizeModel(ovA.ModelName), NormalizeModel(ovB.ModelName), StringComparison.Ordinal) ||
                 ovA.ThinkingEffort != ovB.ThinkingEffort ||
-                !NullableIntEquals(
-                    ovA.ThinkingEffort == ThinkingEffort.CustomBudget ? ovA.ThinkingTokenBudget : null,
-                    ovB.ThinkingEffort == ThinkingEffort.CustomBudget ? ovB.ThinkingTokenBudget : null) ||
                 ovA.RoutingTarget != ovB.RoutingTarget ||
                 !NullableIntEquals(NormalizeContextWindowTokens(ovA.ContextWindowTokens), NormalizeContextWindowTokens(ovB.ContextWindowTokens)))
             {

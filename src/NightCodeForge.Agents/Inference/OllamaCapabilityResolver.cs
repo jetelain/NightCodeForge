@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -196,7 +197,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         {
             if (profile != null)
             {
-                var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(profile.ThinkingEffort, capability);
+                var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(ToReasoningEffort(profile.ThinkingEffort), capability);
                 if (mapped != null)
                 {
                     chatOptions.AdditionalProperties = new AdditionalPropertiesDictionary
@@ -369,12 +370,22 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         return !(capability.SupportsBooleanOnly && capability.StringLevels.Count == 0 && hasStaticEfforts);
     }
 
+    private static ReasoningEffort ToReasoningEffort(ThinkingEffort effort) => effort switch
+    {
+        ThinkingEffort.None => ReasoningEffort.None,
+        ThinkingEffort.Low => ReasoningEffort.Low,
+        ThinkingEffort.Medium => ReasoningEffort.Medium,
+        ThinkingEffort.High => ReasoningEffort.High,
+        ThinkingEffort.ExtraHigh => ReasoningEffort.ExtraHigh,
+        _ => ReasoningEffort.None
+    };
+
     private static string? MapThinkingEffort(ThinkingEffort effort) => effort switch
     {
         ThinkingEffort.Low => "low",
         ThinkingEffort.Medium => "medium",
         ThinkingEffort.High => "high",
-        ThinkingEffort.CustomBudget => "high",
+        ThinkingEffort.ExtraHigh => "xhigh",
         _ => null
     };
 }

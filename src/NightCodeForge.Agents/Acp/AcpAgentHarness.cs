@@ -1251,7 +1251,7 @@ public class AcpAgentHarness : ExternalProcessAgentHarnessBase
     {
         ThinkingEffort.Low => "low",
         ThinkingEffort.Medium => "medium",
-        ThinkingEffort.High or ThinkingEffort.CustomBudget => "high",
+        ThinkingEffort.High or ThinkingEffort.ExtraHigh => "high",
         _ => null
     };
 

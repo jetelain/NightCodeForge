@@ -34,7 +34,6 @@ public static class BenchmarkCandidateConfigLoader
         public string? DisplayName { get; set; }
         public string? ModelName { get; set; }
         public ThinkingEffort? ThinkingEffort { get; set; }
-        public int? ThinkingTokenBudget { get; set; }
         public int? ContextWindowTokens { get; set; }
         public double? Temperature { get; set; }
         public int? MaxTurns { get; set; }
@@ -196,11 +195,6 @@ public static class BenchmarkCandidateConfigLoader
                 throw new BenchmarkException($"Candidate '{candidateId}' in '{fullPath}' has invalid RoutingTarget ({entry.RoutingTarget.Value}).");
             }
 
-            if (entry.ThinkingTokenBudget is <= 0)
-            {
-                throw new BenchmarkException($"Candidate '{candidateId}' in '{fullPath}' has invalid ThinkingTokenBudget ({entry.ThinkingTokenBudget}).");
-            }
-
             if (entry.ContextWindowTokens is <= 0)
             {
                 throw new BenchmarkException($"Candidate '{candidateId}' in '{fullPath}' has invalid ContextWindowTokens ({entry.ContextWindowTokens}).");
@@ -238,7 +232,6 @@ public static class BenchmarkCandidateConfigLoader
                 DisplayName = string.IsNullOrWhiteSpace(entry.DisplayName) ? modelName : entry.DisplayName.Trim(),
                 ModelName = modelName,
                 ThinkingEffort = entry.ThinkingEffort ?? ThinkingEffort.Medium,
-                ThinkingTokenBudget = entry.ThinkingTokenBudget,
                 ContextWindowTokens = entry.ContextWindowTokens,
                 Temperature = entry.Temperature,
                 MaxTurns = maxTurns,

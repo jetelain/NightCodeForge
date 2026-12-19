@@ -947,40 +947,12 @@ public class Step125BDifficultyUiTests : BunitContext
                 pinned, TaskDifficulty.Difficult, "other-model:70b", acpStatus: null);
             AgentProfileSettingsPresentationHelper.ApplyTierThinkingEffortChange(
                 pinned, TaskDifficulty.Expert, ThinkingEffort.High, acpStatus: null);
-            AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(
-                pinned, TaskDifficulty.Difficult, 4096);
             AgentProfileSettingsPresentationHelper.ApplyTierRoutingTargetChange(
                 pinned, TaskDifficulty.Expert, OllamaRoutingTarget.Remote, LlmProviderType.OllamaRouter);
 
             Assert.Null(pinned.DifficultyOverrides);
             Assert.Equal(StandardHarnessIds.Crucible, pinned.HarnessId);
         }
-
-        // ApplyTierThinkingBudgetChange must not assign a token budget onto an ACP baseline or override tier
-        var acpProfile = new AgentProfile
-        {
-            Id = StandardStageIds.Implementation,
-            HarnessId = StandardHarnessIds.Acp,
-            ModelName = "gemini-4-argon",
-            ThinkingEffort = ThinkingEffort.High,
-            ThinkingTokenBudget = null,
-            DifficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>
-            {
-                [TaskDifficulty.Expert] = new()
-                {
-                    HarnessId = string.Empty, // inherits base ACP harness
-                    ModelName = "claude-opus-5-5",
-                    ThinkingEffort = ThinkingEffort.High,
-                    ThinkingTokenBudget = null
-                }
-            }
-        };
-
-        AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(acpProfile, TaskDifficulty.Standard, 8192);
-        AgentProfileSettingsPresentationHelper.ApplyTierThinkingBudgetChange(acpProfile, TaskDifficulty.Expert, 8192);
-
-        Assert.Null(acpProfile.ThinkingTokenBudget);
-        Assert.Null(acpProfile.DifficultyOverrides![TaskDifficulty.Expert].ThinkingTokenBudget);
     }
 
     [Fact]

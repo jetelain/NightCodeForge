@@ -846,4 +846,51 @@ public class LlmConfigurationWriterTests : IDisposable
         Assert.Null(reloaded.ArchitectModelId);
         Assert.Null(reloaded.OpenAiCompatible.OrganizationId);
     }
+
+    [Fact]
+    public async Task HostConfigurationSources_And_LlmConfigurationWriter_MigrateLegacyCustomBudgetToExtraHigh()
+    {
+        var configFilePath = HostConfigurationSources.GetFullPath(_tempDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(configFilePath)!);
+        await File.WriteAllTextAsync(configFilePath, """
+            {
+              "LlmProvider": {
+                "DefaultThinkingEffort": "CustomBudget",
+                "CoderThinkingEffort": "custombudget",
+                "ArchitectThinkingEffort": "High",
+                "OpenAiCompatible": {
+                  "AllowedModels": [
+                    { "ModelId": "o3", "ContextWindowTokens": 200000, "DefaultThinkingEffort": "CustomBudget" }
+                  ]
+                }
+              }
+            }
+            """);
+
+        var configBuilder = new ConfigurationBuilder().SetBasePath(_tempDirectory);
+        var status = HostConfigurationSources.AddUserConfiguration(
+            configBuilder,
+            _tempDirectory,
+            environment: null,
+            logger: null,
+            reloadOnChange: false);
+        Assert.Equal(UserConfigLoadStatus.Loaded, status);
+
+        var config = configBuilder.Build();
+        var bound = config.GetSection(LlmProviderOptions.SectionName).Get<LlmProviderOptions>()!;
+        Assert.Equal(ThinkingEffort.ExtraHigh, bound.DefaultThinkingEffort);
+        Assert.Equal(ThinkingEffort.ExtraHigh, bound.CoderThinkingEffort);
+        Assert.Equal(ThinkingEffort.High, bound.ArchitectThinkingEffort);
+        Assert.Equal(ThinkingEffort.ExtraHigh, Assert.Single(bound.OpenAiCompatible.AllowedModels).DefaultThinkingEffort);
+
+        var writer = new LlmConfigurationWriter(_hostEnvMock.Object, WrapMonitor(new LlmProviderOptions()), NullLogger<LlmConfigurationWriter>.Instance);
+        await writer.SaveProviderConfigurationAsync(_ => { });
+
+        var persistedJson = await File.ReadAllTextAsync(configFilePath);
+        Assert.DoesNotContain("CustomBudget", persistedJson, StringComparison.OrdinalIgnoreCase);
+        var root = JsonNode.Parse(persistedJson) as JsonObject;
+        Assert.Equal("ExtraHigh", root?["LlmProvider"]?["DefaultThinkingEffort"]?.ToString());
+        Assert.Equal("ExtraHigh", root?["LlmProvider"]?["CoderThinkingEffort"]?.ToString());
+        Assert.Equal("ExtraHigh", root?["LlmProvider"]?["OpenAiCompatible"]?["AllowedModels"]?[0]?["DefaultThinkingEffort"]?.ToString());
+    }
 }

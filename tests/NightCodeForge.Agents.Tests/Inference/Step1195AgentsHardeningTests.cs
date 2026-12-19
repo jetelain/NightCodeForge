@@ -17,6 +17,8 @@ using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Inference;
+using Pmad.AI;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests.Inference;
@@ -423,8 +425,8 @@ public sealed class Step1195AgentsHardeningTests
         var qwenToggleCap = new ModelThinkingCapability(true, Array.Empty<string>(), SupportsBooleanOnly: true, DefaultLevel: null, AllowsBooleanFalse: true);
         capCache.SetThinkingCapability("qwen3:8b", qwenToggleCap);
 
-        Assert.Null(OllamaThinkingEffortMapper.MapThinkingEffort(ThinkingEffort.None, gptOssCap));
-        Assert.Equal(false, OllamaThinkingEffortMapper.MapThinkingEffort(ThinkingEffort.None, qwenToggleCap));
+        Assert.Null(OllamaThinkingEffortMapper.MapThinkingEffort(ReasoningEffort.None, gptOssCap));
+        Assert.Equal(false, OllamaThinkingEffortMapper.MapThinkingEffort(ReasoningEffort.None, qwenToggleCap));
 
         var resolver = new OllamaCapabilityResolver(
             new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions { ProviderType = LlmProviderType.Ollama }),
@@ -455,7 +457,7 @@ public sealed class Step1195AgentsHardeningTests
         };
 
         var streamInner = new SequenceStreamChatClient(updates);
-        using var normalizingClient = new ReasoningNormalizationChatClient(streamInner);
+        using var normalizingClient = new ChatClientBuilder(streamInner).UseOpenAiReasoningNormalization().Build();
 
         var telemetryMock = new Mock<IOperationsTelemetryService>();
         LlmCallRecord? recordedStreamRecord = null;

@@ -241,7 +241,6 @@ public sealed class BenchmarkSummaryAggregatorTests
             DisplayName = "Candidate Cfg",
             ModelName = "qwen3.8:27b",
             ThinkingEffort = ThinkingEffort.High,
-            ThinkingTokenBudget = 8192,
             Temperature = 0.2,
             MaxTurns = 60,
             InstanceTimeoutSeconds = 900,
@@ -254,7 +253,6 @@ public sealed class BenchmarkSummaryAggregatorTests
         var emptySummary = BenchmarkSummaryAggregator.AggregateCandidate(candidate, Array.Empty<BenchmarkInstanceResult>());
         Assert.NotNull(emptySummary.Config);
         Assert.Equal(ThinkingEffort.High, emptySummary.Config!.ThinkingEffort);
-        Assert.Equal(8192, emptySummary.Config.ThinkingTokenBudget);
         Assert.Equal(0.2, emptySummary.Config.Temperature);
         Assert.Equal(60, emptySummary.Config.MaxTurns);
         Assert.Equal(900, emptySummary.Config.InstanceTimeoutSeconds);

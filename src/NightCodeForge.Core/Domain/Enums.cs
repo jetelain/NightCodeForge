@@ -36,7 +36,7 @@ public enum ExecutionMode
 }
 
 /// <summary>
-/// Thinking/reasoning depth mode for thinking models (e.g. DeepSeek-R1).
+/// Thinking/reasoning depth mode aligned with <c>Microsoft.Extensions.AI.ReasoningEffort</c>.
 /// </summary>
 public enum ThinkingEffort
 {
@@ -44,7 +44,7 @@ public enum ThinkingEffort
     Low = 1,
     Medium = 2,
     High = 3,
-    CustomBudget = 4
+    ExtraHigh = 4
 }
 
 /// <summary>

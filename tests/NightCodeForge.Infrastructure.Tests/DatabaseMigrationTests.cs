@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Data;
@@ -83,7 +84,7 @@ public class DatabaseMigrationTests : IDisposable
             historyRows.Add((reader.GetString(0), reader.GetString(1)));
         }
 
-        Assert.Equal(18, historyRows.Count);
+        Assert.Equal(19, historyRows.Count);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.InitialCreateMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddAgentProfileContextWindowTokensMigrationId);
@@ -102,9 +103,13 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddWorkspaceUidMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddOpenAiSessionUsageCheckpointsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.DropWorkspaceUseWslForContainersMigrationId);
+        Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId);
 
         using var colCmd = _inMemoryConnection.CreateCommand();
         colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
+        Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
+
+        colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'ThinkingTokenBudget';";
         Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
 
         colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Workspaces') WHERE name = 'UseWslForContainers';";
@@ -272,7 +277,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Null(ex);
 
         var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(18, appliedMigrations.Count);
+        Assert.Equal(19, appliedMigrations.Count);
         Assert.Contains(AppDbContext.InitialCreateMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddAgentProfileContextWindowTokensMigrationId, appliedMigrations);
@@ -400,7 +405,7 @@ public class DatabaseMigrationTests : IDisposable
 
         using (var alterCmd = legacyPreMigrationConn.CreateCommand())
         {
-            alterCmd.CommandText = "ALTER TABLE AgentProfiles ADD COLUMN MaxOutputTokens INTEGER NULL;";
+            alterCmd.CommandText = "ALTER TABLE AgentProfiles ADD COLUMN MaxOutputTokens INTEGER NULL; ALTER TABLE AgentProfiles ADD COLUMN ThinkingTokenBudget INTEGER NULL;";
             await alterCmd.ExecuteNonQueryAsync();
         }
 
@@ -488,6 +493,150 @@ public class DatabaseMigrationTests : IDisposable
             Assert.Equal(StageQueueTier.CodeReview, postReview.QueueTier);
             Assert.Equal(StageQueueTier.TaskReview, triage.QueueTier);
             Assert.Equal(StageQueueTier.Implementation, impl.QueueTier);
+        }
+    }
+
+    [Fact]
+    public async Task RemapThinkingEffortAndDropThinkingTokenBudget_RemapsOrdinalsAndDifficultyOverridesJson_AndDropsColumn()
+    {
+        using var testConn = new SqliteConnection("DataSource=:memory:");
+        await testConn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(testConn)
+            .Options;
+
+        await using (var context = new AppDbContext(options))
+        {
+            var migrator = context.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+            await migrator.MigrateAsync(AppDbContext.DropWorkspaceUseWslForContainersMigrationId);
+
+            // Insert profiles with legacy ThinkingEffort values (0, 1, 2, 3=High, 4=CustomBudget) and DifficultyOverrides JSON
+            using var insertCmd = testConn.CreateCommand();
+            insertCmd.CommandText = @"
+INSERT INTO AgentProfiles (Id, Name, HarnessId, ModelName, ThinkingEffort, ThinkingTokenBudget, Mode, SecurityTier, AllowNoTests, RoutingTarget, DifficultyOverrides)
+VALUES
+  ('p-none', 'None', 'crucible', 'm1', 0, NULL, 1, 0, 0, 0, NULL),
+  ('p-low', 'Low', 'crucible', 'm1', 1, NULL, 1, 0, 0, 0, '{""Difficult"":{""HarnessId"":""crucible"",""ModelName"":""m2"",""ThinkingEffort"":2,""ThinkingTokenBudget"":null,""RoutingTarget"":0,""ContextWindowTokens"":null,""HarnessConfigurationJson"":null}}'),
+  ('p-med', 'Med', 'crucible', 'm1', 2, NULL, 1, 0, 0, 0, '{}'),
+  ('p-high', 'High', 'crucible', 'm1', 3, 4096, 1, 0, 0, 0, '{""Difficult"":{""HarnessId"":""crucible"",""ModelName"":""m2"",""ThinkingEffort"":3,""ThinkingTokenBudget"":8192,""RoutingTarget"":1,""ContextWindowTokens"":65536,""HarnessConfigurationJson"":null},""Expert"":{""HarnessId"":""acp"",""ModelName"":""gemini"",""ThinkingEffort"":4,""ThinkingTokenBudget"":16384,""RoutingTarget"":0,""ContextWindowTokens"":null,""HarnessConfigurationJson"":null}}'),
+  ('p-custom', 'Custom', 'crucible', 'm1', 4, 12000, 1, 0, 0, 0, NULL);";
+            await insertCmd.ExecuteNonQueryAsync();
+
+            await context.EnsureDatabaseCreatedAndWalAsync();
+
+            // Verify ThinkingTokenBudget column dropped
+            using var colCmd = testConn.CreateCommand();
+            colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'ThinkingTokenBudget';";
+            Assert.Equal(0L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
+
+            // Verify profiles read back cleanly through EF Core value converters
+            var profiles = await context.AgentProfiles.ToDictionaryAsync(p => p.Id);
+            Assert.Equal(ThinkingEffort.None, profiles["p-none"].ThinkingEffort);
+            Assert.Equal(ThinkingEffort.Low, profiles["p-low"].ThinkingEffort);
+            Assert.Equal(ThinkingEffort.Medium, profiles["p-med"].ThinkingEffort);
+            Assert.Equal(ThinkingEffort.ExtraHigh, profiles["p-high"].ThinkingEffort);
+            Assert.Equal(ThinkingEffort.ExtraHigh, profiles["p-custom"].ThinkingEffort);
+
+            Assert.Equal(ThinkingEffort.Medium, profiles["p-low"].DifficultyOverrides![TaskDifficulty.Difficult].ThinkingEffort);
+            Assert.Empty(profiles["p-med"].DifficultyOverrides!);
+
+            var highDiff = profiles["p-high"].DifficultyOverrides![TaskDifficulty.Difficult];
+            Assert.Equal(ThinkingEffort.ExtraHigh, highDiff.ThinkingEffort);
+            Assert.Equal(OllamaRoutingTarget.Local, highDiff.RoutingTarget);
+            Assert.Equal(65536, highDiff.ContextWindowTokens);
+
+            var highExp = profiles["p-high"].DifficultyOverrides![TaskDifficulty.Expert];
+            Assert.Equal(ThinkingEffort.ExtraHigh, highExp.ThinkingEffort);
+            Assert.Equal("acp", highExp.HarnessId);
+
+            // Verify raw JSON no longer contains ThinkingTokenBudget and nested entries remain JSON objects (not double-encoded strings)
+            using var rawCmd = testConn.CreateCommand();
+            rawCmd.CommandText = "SELECT DifficultyOverrides, json_type(DifficultyOverrides, '$.Difficult') FROM AgentProfiles WHERE Id = 'p-high';";
+            using var reader = await rawCmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            var rawJson = reader.GetString(0);
+            Assert.DoesNotContain("ThinkingTokenBudget", rawJson);
+            Assert.Equal("object", reader.GetString(1));
+        }
+    }
+
+    [Fact]
+    public async Task RemapThinkingEffortAndDropThinkingTokenBudget_HandlesEdgeCaseJsonAndCleanDownRollback()
+    {
+        using var testConn = new SqliteConnection("DataSource=:memory:");
+        await testConn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(testConn)
+            .Options;
+
+        await using var context = new AppDbContext(options);
+        var migrator = context.Database.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+        await migrator.MigrateAsync(AppDbContext.DropWorkspaceUseWslForContainersMigrationId);
+
+        using (var insertCmd = testConn.CreateCommand())
+        {
+            insertCmd.CommandText = @"
+INSERT INTO AgentProfiles (Id, Name, HarnessId, ModelName, ThinkingEffort, ThinkingTokenBudget, Mode, SecurityTier, AllowNoTests, RoutingTarget, DifficultyOverrides)
+VALUES
+  ('p-edge-ok', 'EdgeOk', 'crucible', 'm1', 3, NULL, 1, 0, 0, 0, '{""Standard"":{""HarnessId"":""crucible"",""ModelName"":""m2"",""ThinkingEffort"":3},""Difficult"":{""HarnessId"":""crucible"",""ModelName"":""m3"",""ThinkingEffort"":null,""ThinkingTokenBudget"":4096},""Expert"":null}'),
+  ('p-edge-malformed', 'Malformed', 'crucible', 'm1', 2, NULL, 1, 0, 0, 0, '{not valid json'),
+  ('p-edge-array', 'Array', 'crucible', 'm1', 1, NULL, 1, 0, 0, 0, '[]');";
+            await insertCmd.ExecuteNonQueryAsync();
+        }
+
+        // Apply Up()
+        await migrator.MigrateAsync(AppDbContext.RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId);
+
+        using (var checkCmd = testConn.CreateCommand())
+        {
+            checkCmd.CommandText = @"
+SELECT Id, ThinkingEffort, DifficultyOverrides
+FROM AgentProfiles
+WHERE Id IN ('p-edge-ok', 'p-edge-malformed', 'p-edge-array')
+ORDER BY Id;";
+            using var reader = await checkCmd.ExecuteReaderAsync();
+            var rows = new Dictionary<string, (int Effort, string Overrides)>();
+            while (await reader.ReadAsync())
+            {
+                rows[reader.GetString(0)] = (reader.GetInt32(1), reader.GetString(2));
+            }
+
+            Assert.Equal(4, rows["p-edge-ok"].Effort);
+            using var okDoc = System.Text.Json.JsonDocument.Parse(rows["p-edge-ok"].Overrides);
+            Assert.Equal(4, okDoc.RootElement.GetProperty("Standard").GetProperty("ThinkingEffort").GetInt32());
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, okDoc.RootElement.GetProperty("Difficult").GetProperty("ThinkingEffort").ValueKind);
+            Assert.False(okDoc.RootElement.GetProperty("Difficult").TryGetProperty("ThinkingTokenBudget", out _));
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, okDoc.RootElement.GetProperty("Expert").ValueKind);
+
+            Assert.Equal(2, rows["p-edge-malformed"].Effort);
+            Assert.Equal("{not valid json", rows["p-edge-malformed"].Overrides);
+            Assert.Equal(1, rows["p-edge-array"].Effort);
+            Assert.Equal("[]", rows["p-edge-array"].Overrides);
+        }
+
+        // Apply Down() and ensure nested objects are NOT double-encoded as JSON strings
+        await migrator.MigrateAsync(AppDbContext.DropWorkspaceUseWslForContainersMigrationId);
+
+        using (var colCmd = testConn.CreateCommand())
+        {
+            colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'ThinkingTokenBudget';";
+            Assert.Equal(1L, Convert.ToInt64(await colCmd.ExecuteScalarAsync()));
+        }
+
+        using (var downCmd = testConn.CreateCommand())
+        {
+            downCmd.CommandText = "SELECT ThinkingEffort, DifficultyOverrides FROM AgentProfiles WHERE Id = 'p-edge-ok';";
+            using var reader = await downCmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(3, reader.GetInt32(0));
+            using var downDoc = System.Text.Json.JsonDocument.Parse(reader.GetString(1));
+            Assert.Equal(System.Text.Json.JsonValueKind.Object, downDoc.RootElement.GetProperty("Standard").ValueKind);
+            Assert.Equal(3, downDoc.RootElement.GetProperty("Standard").GetProperty("ThinkingEffort").GetInt32());
+            Assert.Equal(System.Text.Json.JsonValueKind.Object, downDoc.RootElement.GetProperty("Difficult").ValueKind);
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, downDoc.RootElement.GetProperty("Difficult").GetProperty("ThinkingEffort").ValueKind);
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, downDoc.RootElement.GetProperty("Expert").ValueKind);
         }
     }
 }

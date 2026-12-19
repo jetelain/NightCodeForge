@@ -82,9 +82,6 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Property<int>("ThinkingEffort")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int?>("ThinkingTokenBudget")
-                        .HasColumnType("INTEGER");
-
                     b.Property<int?>("WorkspaceId")
                         .HasColumnType("INTEGER");
 

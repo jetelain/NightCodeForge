@@ -13,6 +13,7 @@ using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Inference;
 using NightCodeForge.Web.Components.Settings;
 using NightCodeForge.Web.Services;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Web.Tests;
@@ -460,5 +461,15 @@ public sealed class AgentProfilesTabTests : BunitContext, IDisposable
         Assert.Null(AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(0));
         Assert.Null(AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(-1024));
         Assert.Equal(65_536, AgentProfileSettingsPresentationHelper.NormalizeContextWindowTokens(65_536));
+    }
+
+    [Fact]
+    public void ModelThinkingCapabilityPresentationHelper_FormatBadge_FormatsExpectedLabels()
+    {
+        Assert.Equal(string.Empty, ModelThinkingCapabilityPresentationHelper.FormatBadge(null));
+        Assert.Equal(string.Empty, ModelThinkingCapabilityPresentationHelper.FormatBadge(ModelThinkingCapability.None));
+        Assert.Equal("🧠 Reasoning: boolean (on/off)", ModelThinkingCapabilityPresentationHelper.FormatBadge(ModelThinkingCapability.BooleanOnly()));
+        Assert.Equal("🧠 Reasoning: low, medium, xhigh", ModelThinkingCapabilityPresentationHelper.FormatBadge(
+            new ModelThinkingCapability(true, ["low", "medium", "xhigh"], false, "medium")));
     }
 }

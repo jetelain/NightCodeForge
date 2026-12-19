@@ -55,8 +55,7 @@ public class DomainEntitiesTests
             Name = "Auditor",
             HarnessId = StandardHarnessIds.Acp,
             ModelName = "deepseek-r1:32b",
-            ThinkingEffort = ThinkingEffort.CustomBudget,
-            ThinkingTokenBudget = 8192,
+            ThinkingEffort = ThinkingEffort.ExtraHigh,
             Temperature = 0.2,
             HarnessConfigurationJson = "{\"strict\": true}",
             SecurityTier = SandboxSecurityTier.RestrictedReadOnly,
@@ -67,8 +66,7 @@ public class DomainEntitiesTests
         Assert.Equal("Auditor", profile.Name);
         Assert.Equal(StandardHarnessIds.Acp, profile.HarnessId);
         Assert.Equal("deepseek-r1:32b", profile.ModelName);
-        Assert.Equal(ThinkingEffort.CustomBudget, profile.ThinkingEffort);
-        Assert.Equal(8192, profile.ThinkingTokenBudget);
+        Assert.Equal(ThinkingEffort.ExtraHigh, profile.ThinkingEffort);
         Assert.Equal(0.2, profile.Temperature);
         Assert.Equal("{\"strict\": true}", profile.HarnessConfigurationJson);
         Assert.Equal(SandboxSecurityTier.RestrictedReadOnly, profile.SecurityTier);
@@ -549,7 +547,7 @@ public class DomainEntitiesTests
     [InlineData("gpt-50", "gpt-5", false)]
     public void ReasoningModelClassifier_IsTokenMatch_HandlesOverlappingNonBoundaryPrefixes(string text, string token, bool expected)
     {
-        Assert.Equal(expected, NightCodeForge.Core.Inference.ReasoningModelClassifier.IsTokenMatch(text, token));
+        Assert.Equal(expected, Pmad.AI.Reasoning.ReasoningModelClassifier.IsTokenMatch(text, token));
     }
 
     [Theory]
@@ -566,7 +564,7 @@ public class DomainEntitiesTests
     [InlineData("scenario4", false)]
     public void ReasoningModelClassifier_IsTemperatureRestrictedModelName_OnlyFlagsOpenAiStrictReasoningFamilies(string modelId, bool expected)
     {
-        Assert.Equal(expected, NightCodeForge.Core.Inference.ReasoningModelClassifier.IsTemperatureRestrictedModelName(modelId));
+        Assert.Equal(expected, Pmad.AI.Reasoning.ReasoningModelClassifier.IsTemperatureRestrictedModelName(modelId));
     }
 }
 

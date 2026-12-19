@@ -1053,9 +1053,7 @@ public static class BenchmarkReportFormatter
     ];
 
     private static string FormatThinking(BenchmarkCandidateConfigSnapshot cfg) =>
-        cfg.ThinkingTokenBudget.HasValue
-            ? $"{cfg.ThinkingEffort} ({cfg.ThinkingTokenBudget.Value.ToString("N0", CultureInfo.InvariantCulture)} tok)"
-            : cfg.ThinkingEffort.ToString();
+        cfg.ThinkingEffort.ToString();
 
     private static string FormatOptimizationFlags(LocalOptimizationFlags? flags)
     {

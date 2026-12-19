@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Caching.Memory;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Infrastructure.Inference;
 

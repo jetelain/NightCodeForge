@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -201,8 +202,7 @@ public sealed class OpenAiCapabilityResolver : ILlmCapabilityResolver
     {
         ThinkingEffort.Low => "low",
         ThinkingEffort.Medium => "medium",
-        ThinkingEffort.High => "high",
-        ThinkingEffort.CustomBudget => "high",
+        ThinkingEffort.High or ThinkingEffort.ExtraHigh => "high",
         _ => null
     };
 }

@@ -14,6 +14,7 @@ using NightCodeForge.Agents.Transcripts;
 using NightCodeForge.Core.Domain;
 using System.Text.Json;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.OpenAI;
 using ChatDoneResponseStream = OllamaSharp.Models.Chat.ChatDoneResponseStream;
 using ChatTokenUsage = OpenAI.Chat.ChatTokenUsage;
 using ChatToolCallKind = OpenAI.Chat.ChatToolCallKind;

@@ -197,7 +197,6 @@ public static partial class ShowcaseScrubber
                         HarnessId = ov.HarnessId,
                         ModelName = ScrubAndTransformText(ov.ModelName, compiledReplacements, normalizePaths),
                         ThinkingEffort = ov.ThinkingEffort,
-                        ThinkingTokenBudget = ov.ThinkingTokenBudget,
                         HarnessConfigurationJson = ScrubOptionalJson(ov.HarnessConfigurationJson, compiledReplacements, normalizePaths),
                         ContextWindowTokens = ov.ContextWindowTokens,
                         RoutingTarget = ov.RoutingTarget

@@ -488,7 +488,6 @@ Please inspect the codebase and review <existing_workspace_tasks> (plus get_task
             HarnessId = profile.HarnessId,
             ModelName = profile.ModelName,
             ThinkingEffort = profile.ThinkingEffort,
-            ThinkingTokenBudget = profile.ThinkingTokenBudget,
             Temperature = profile.Temperature,
             HarnessConfigurationJson = sanitizedConfigJson,
             OptimizationFlags = profile.OptimizationFlags,

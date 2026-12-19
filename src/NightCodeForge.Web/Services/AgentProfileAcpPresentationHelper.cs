@@ -132,7 +132,6 @@ public static class AgentProfileAcpPresentationHelper
 
         profile.RoutingTarget = OllamaRoutingTarget.Auto;
         profile.SecurityTier = SandboxSecurityTier.Standard;
-        profile.ThinkingTokenBudget = null;
         profile.ContextWindowTokens = null;
         profile.ThinkingEffort = NormalizeAcpThinkingEffort(status, profile.ModelName, profile.ThinkingEffort);
     }
@@ -262,7 +261,6 @@ public static class AgentProfileAcpPresentationHelper
             StageDirectives = globalProfile.StageDirectives != null ? new Dictionary<string, string>(globalProfile.StageDirectives) : null,
             Temperature = globalProfile.Temperature,
             ThinkingEffort = globalProfile.ThinkingEffort,
-            ThinkingTokenBudget = globalProfile.ThinkingTokenBudget,
             MaxTurns = globalProfile.MaxTurns,
             AllowNoTests = globalProfile.AllowNoTests,
             OptimizationFlags = globalProfile.OptimizationFlags?.Clone(),
@@ -333,7 +331,6 @@ public static class AgentProfileAcpPresentationHelper
         existing.ModelName = source.ModelName;
         existing.RoutingTarget = source.RoutingTarget;
         existing.ThinkingEffort = source.ThinkingEffort;
-        existing.ThinkingTokenBudget = source.ThinkingTokenBudget;
         existing.Temperature = source.Temperature;
         existing.MaxTurns = source.MaxTurns;
         existing.SecurityTier = source.SecurityTier;

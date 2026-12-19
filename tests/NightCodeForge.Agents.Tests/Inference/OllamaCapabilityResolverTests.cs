@@ -6,6 +6,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Infrastructure.Inference;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests.Inference;
@@ -147,7 +148,7 @@ public class OllamaCapabilityResolverTests
     [Theory]
     [InlineData(ThinkingEffort.Low, "low")]
     [InlineData(ThinkingEffort.Medium, "medium")]
-    [InlineData(ThinkingEffort.CustomBudget, "xhigh")] // CustomBudget -> "high" -> Qwen3.8 maps to "xhigh"
+    [InlineData(ThinkingEffort.ExtraHigh, "xhigh")] // ExtraHigh -> "xhigh"
     public void CreateChatOptions_WithVariousThinkingEfforts_MapsCorrectly(ThinkingEffort effort, string expectedReasoningEffort)
     {
         var resolver = CreateResolver(new LlmProviderOptions());
@@ -181,7 +182,7 @@ public class OllamaCapabilityResolverTests
     }
 
     [Fact]
-    public void CreateChatOptions_WithDynamicallyDiscoveredModel_MapsHighToXhigh()
+    public void CreateChatOptions_WithDynamicallyDiscoveredModel_MapsHighToMediumAndExtraHighToXhigh()
     {
         var cache = new LlmContextWindowCache(new MemoryCache(new MemoryCacheOptions()));
         var dynamicModel = "custom-reasoner:latest";
@@ -193,16 +194,21 @@ public class OllamaCapabilityResolverTests
 
         var resolver = CreateResolver(new LlmProviderOptions(), cache);
 
-        var profile = new AgentProfile
+        var highOptions = resolver.CreateChatOptions(new AgentProfile
         {
             ModelName = dynamicModel,
             ThinkingEffort = ThinkingEffort.High
-        };
+        });
+        Assert.NotNull(highOptions.AdditionalProperties);
+        Assert.Equal("medium", highOptions.AdditionalProperties["think"]);
 
-        var chatOptions = resolver.CreateChatOptions(profile);
-
-        Assert.NotNull(chatOptions.AdditionalProperties);
-        Assert.Equal("xhigh", chatOptions.AdditionalProperties["think"]);
+        var extraHighOptions = resolver.CreateChatOptions(new AgentProfile
+        {
+            ModelName = dynamicModel,
+            ThinkingEffort = ThinkingEffort.ExtraHigh
+        });
+        Assert.NotNull(extraHighOptions.AdditionalProperties);
+        Assert.Equal("xhigh", extraHighOptions.AdditionalProperties["think"]);
     }
 
     [Fact]
@@ -274,7 +280,7 @@ public class OllamaCapabilityResolverTests
         var options = new LlmProviderOptions
         {
             DefaultModelId = dynamicModel,
-            ReasoningEffort = "high"
+            ReasoningEffort = "xhigh"
         };
         var resolver = CreateResolver(options, cache);
 
@@ -283,6 +289,9 @@ public class OllamaCapabilityResolverTests
         Assert.Equal(dynamicModel, chatOptions.ModelId);
         Assert.NotNull(chatOptions.AdditionalProperties);
         Assert.Equal("xhigh", chatOptions.AdditionalProperties["think"]);
+
+        var highResolver = CreateResolver(new LlmProviderOptions { DefaultModelId = dynamicModel, ReasoningEffort = "high" }, cache);
+        Assert.Equal("medium", highResolver.CreateChatOptions(null).AdditionalProperties?["think"]);
     }
 
     [Fact]

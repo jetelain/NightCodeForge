@@ -12,6 +12,7 @@ using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Agents.Tests;
 
@@ -250,7 +251,7 @@ public class HarnessAgentFactoryTests
             NullLogger<HarnessAgentFactory>.Instance);
 
         var setup = await factory.CreateAsync(
-            AgentRequest(new AgentProfile { Id = "p", ModelName = "custom-reasoner:latest", ThinkingEffort = ThinkingEffort.High }),
+            AgentRequest(new AgentProfile { Id = "p", ModelName = "custom-reasoner:latest", ThinkingEffort = ThinkingEffort.ExtraHigh }),
             CancellationToken.None);
 
         gateway.Verify(g => g.ResolveThinkingCapabilityAsync("custom-reasoner:latest", It.IsAny<CancellationToken>()), Times.Once);

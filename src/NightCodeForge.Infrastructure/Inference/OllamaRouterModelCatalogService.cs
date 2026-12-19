@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Infrastructure.Inference;
 

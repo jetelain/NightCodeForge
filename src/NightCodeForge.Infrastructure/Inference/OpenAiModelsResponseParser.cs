@@ -3,6 +3,7 @@ using System.Text.Json;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Infrastructure.Inference;
 

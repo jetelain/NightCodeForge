@@ -159,6 +159,7 @@ public class LlmConfigurationWriter : ILlmConfigurationWriter
             {
                 var baseNode = JsonSerializer.SerializeToNode(baseOptions, UserConfigJsonFile.JsonOptions) as JsonObject ?? new JsonObject();
                 MergeJsonNodes(baseNode, existingLlmNode);
+                NormalizeLegacyThinkingEffortJson(baseNode);
 
                 // Preserve legacy ModelId if DefaultModelId was not explicitly set in config.json
                 if (TryGetPropertyValueIgnoreCase(existingLlmNode, "ModelId", out var legacyModelId) &&
@@ -288,6 +289,44 @@ public class LlmConfigurationWriter : ILlmConfigurationWriter
             {
                 var targetKey = existingKey ?? key;
                 target[targetKey] = value?.DeepClone();
+            }
+        }
+    }
+
+    private const string LegacyCustomBudgetValue = "CustomBudget";
+    private const string ExtraHighEffortValue = "ExtraHigh";
+    private const string ThinkingEffortPropertySuffix = "ThinkingEffort";
+
+    private static void NormalizeLegacyThinkingEffortJson(JsonObject llmNode)
+    {
+        foreach (var key in llmNode.Select(kvp => kvp.Key).ToList())
+        {
+            if (key.EndsWith(ThinkingEffortPropertySuffix, StringComparison.OrdinalIgnoreCase) &&
+                llmNode[key] is JsonValue val &&
+                val.TryGetValue<string>(out var raw) &&
+                string.Equals(raw?.Trim(), LegacyCustomBudgetValue, StringComparison.OrdinalIgnoreCase))
+            {
+                llmNode[key] = ExtraHighEffortValue;
+            }
+        }
+
+        var openAiNode = UserConfigJsonFile.FindAndNormalizeSection(llmNode, nameof(LlmProviderOptions.OpenAiCompatible));
+        if (openAiNode != null &&
+            TryGetPropertyValueIgnoreCase(openAiNode, nameof(OpenAiCompatibleOptions.AllowedModels), out var modelsNode) &&
+            modelsNode is JsonArray modelsArray)
+        {
+            foreach (var item in modelsArray)
+            {
+                if (item is JsonObject modelObj &&
+                    TryGetPropertyValueIgnoreCase(modelObj, nameof(OpenAiAllowedModel.DefaultThinkingEffort), out var effortNode) &&
+                    effortNode is JsonValue effortVal &&
+                    effortVal.TryGetValue<string>(out var rawEffort) &&
+                    string.Equals(rawEffort?.Trim(), LegacyCustomBudgetValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    var matchingKey = FindMatchingKeyIgnoreCase(modelObj, nameof(OpenAiAllowedModel.DefaultThinkingEffort))
+                        ?? nameof(OpenAiAllowedModel.DefaultThinkingEffort);
+                    modelObj[matchingKey] = ExtraHighEffortValue;
+                }
             }
         }
     }

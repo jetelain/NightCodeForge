@@ -494,7 +494,6 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 HarnessId = StandardHarnessIds.Crucible,
                 ModelName = candidate.ModelName,
                 ThinkingEffort = candidate.ThinkingEffort,
-                ThinkingTokenBudget = candidate.ThinkingTokenBudget,
                 ContextWindowTokens = candidate.ContextWindowTokens,
                 Temperature = candidate.Temperature,
                 MaxTurns = candidate.MaxTurns,

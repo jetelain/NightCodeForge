@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using NightCodeForge.Agents.Transcripts;
+using Pmad.AI.OpenAI;
+using Pmad.AI.Reasoning;
 using Pmad.AI.Vision;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Streaming;
@@ -476,18 +478,9 @@ public class ThinkingAndActivityTracingChatClient : DelegatingChatClient
     {
         int inputTokens = details.InputTokenCount.HasValue ? (int)details.InputTokenCount.Value : 0;
         int outputTokens = details.OutputTokenCount.HasValue ? (int)details.OutputTokenCount.Value : 0;
-        int reasoningTokens = 0;
-
-        if (details.AdditionalCounts != null)
-        {
-            foreach (var (k, v) in details.AdditionalCounts)
-            {
-                if (k.Contains("reason", StringComparison.OrdinalIgnoreCase) && v > reasoningTokens)
-                {
-                    reasoningTokens = (int)v;
-                }
-            }
-        }
+        int reasoningTokens = details.GetEffectiveReasoningTokenCount() is { } rt && rt > 0
+            ? (int)Math.Min(int.MaxValue, rt)
+            : 0;
 
         if (outputTokens < reasoningTokens)
         {

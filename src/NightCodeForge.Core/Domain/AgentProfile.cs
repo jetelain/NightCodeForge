@@ -43,7 +43,6 @@ public class AgentProfile
     public string HarnessId { get; set; } = StandardHarnessIds.Crucible;
     public string ModelName { get; set; } = string.Empty;
     public ThinkingEffort ThinkingEffort { get; set; } = ThinkingEffort.None;
-    public int? ThinkingTokenBudget { get; set; }
     public double? Temperature { get; set; }
     public string? HarnessConfigurationJson { get; set; }
     public LocalOptimizationFlags? OptimizationFlags { get; set; }
@@ -146,7 +145,6 @@ public class AgentProfile
                 harnessId: effectiveHarnessId,
                 modelName: ov.ModelName.Trim(),
                 thinkingEffort: ov.ThinkingEffort,
-                thinkingTokenBudget: ov.ThinkingTokenBudget,
                 harnessConfigurationJson: ov.HarnessConfigurationJson ?? (sameHarness ? HarnessConfigurationJson : null),
                 contextWindowTokens: ov.ContextWindowTokens ?? (sameHarness ? ContextWindowTokens : null),
                 routingTarget: ov.RoutingTarget);
@@ -159,7 +157,6 @@ public class AgentProfile
         string harnessId,
         string modelName,
         ThinkingEffort thinkingEffort,
-        int? thinkingTokenBudget,
         string? harnessConfigurationJson,
         int? contextWindowTokens,
         OllamaRoutingTarget routingTarget) => new()
@@ -170,7 +167,6 @@ public class AgentProfile
         HarnessId = harnessId,
         ModelName = modelName,
         ThinkingEffort = thinkingEffort,
-        ThinkingTokenBudget = thinkingTokenBudget,
         Temperature = Temperature,
         HarnessConfigurationJson = harnessConfigurationJson,
         OptimizationFlags = OptimizationFlags?.Clone(),

@@ -7,6 +7,7 @@ using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Security;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Core.Tests;

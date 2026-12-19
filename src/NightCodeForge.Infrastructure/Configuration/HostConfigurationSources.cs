@@ -357,6 +357,7 @@ public static class HostConfigurationSources
             try
             {
                 base.Load(stream);
+                NormalizeLegacyThinkingEffortValues(Data);
                 _hasLoaded = true;
             }
             catch (Exception ex) when (_hasLoaded && ex is FormatException or JsonException or IOException)
@@ -365,6 +366,35 @@ public static class HostConfigurationSources
                 // wipe Data to an empty dictionary on reload failure.
                 Data = previousData;
                 ((ResilientJsonConfigurationSource)Source).OnReloadFailed?.Invoke(ex);
+            }
+        }
+
+        private const string LegacyCustomBudgetValue = "CustomBudget";
+        private const string ExtraHighEffortValue = "ExtraHigh";
+        private const string ThinkingEffortKeySuffix = "ThinkingEffort";
+
+        private static void NormalizeLegacyThinkingEffortValues(IDictionary<string, string?> data)
+        {
+            List<string>? keysToUpdate = null;
+            foreach (var (key, value) in data)
+            {
+                if (key.StartsWith("LlmProvider:", StringComparison.OrdinalIgnoreCase) &&
+                    key.EndsWith(ThinkingEffortKeySuffix, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(value?.Trim(), LegacyCustomBudgetValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    keysToUpdate ??= [];
+                    keysToUpdate.Add(key);
+                }
+            }
+
+            if (keysToUpdate == null)
+            {
+                return;
+            }
+
+            foreach (var key in keysToUpdate)
+            {
+                data[key] = ExtraHighEffortValue;
             }
         }
     }

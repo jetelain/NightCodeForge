@@ -11,6 +11,7 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Infrastructure.Inference;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Infrastructure.Tests.Inference;

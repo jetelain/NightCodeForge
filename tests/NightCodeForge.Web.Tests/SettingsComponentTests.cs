@@ -24,6 +24,7 @@ using NightCodeForge.Web.Services;
 using NightCodeForge.Web.Tailscale;
 using NightCodeForge.Web.Tests.Fixtures;
 using Moq;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Web.Tests;
@@ -2157,13 +2158,12 @@ public class SettingsComponentTests : BunitContext, IDisposable
     }
 
     [Fact]
-    public void AgentProfilesTab_GlobalScope_CustomBudget_PreservedOnSave()
+    public void AgentProfilesTab_GlobalScope_ExtraHigh_PreservedOnSave()
     {
         using (var dbInit = new AppDbContext(_dbOptions))
         {
             var impl = dbInit.AgentProfiles.First(p => p.WorkspaceId == null && p.Id == StandardStageIds.Implementation);
-            impl.ThinkingEffort = ThinkingEffort.CustomBudget;
-            impl.ThinkingTokenBudget = 9999;
+            impl.ThinkingEffort = ThinkingEffort.ExtraHigh;
             dbInit.SaveChanges();
         }
 
@@ -2174,8 +2174,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         using var db = new AppDbContext(_dbOptions);
         var implAfter = db.AgentProfiles.First(p => p.WorkspaceId == null && p.Id == StandardStageIds.Implementation);
-        Assert.Equal(ThinkingEffort.CustomBudget, implAfter.ThinkingEffort);
-        Assert.Equal(9999, implAfter.ThinkingTokenBudget);
+        Assert.Equal(ThinkingEffort.ExtraHigh, implAfter.ThinkingEffort);
     }
 
     [Fact]

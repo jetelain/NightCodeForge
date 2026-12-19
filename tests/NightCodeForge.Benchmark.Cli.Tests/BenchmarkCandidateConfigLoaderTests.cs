@@ -68,7 +68,6 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
             "displayName": "Qwen 3.8 (xhigh)",
             "modelName": "Qwen3.8-27B:latest",
             "thinkingEffort": "High",
-            "thinkingTokenBudget": 4096,
             "contextWindowTokens": 65536,
             "maxOutputTokens": 8192,
             "temperature": 0.15,
@@ -98,7 +97,6 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
         Assert.Equal("Qwen 3.8 (xhigh)", c.DisplayName);
         Assert.Equal("Qwen3.8-27B:latest", c.ModelName);
         Assert.Equal(ThinkingEffort.High, c.ThinkingEffort);
-        Assert.Equal(4096, c.ThinkingTokenBudget);
         Assert.Equal(65536, c.ContextWindowTokens);
         Assert.Equal(0.15, c.Temperature);
         Assert.Equal(60, c.MaxTurns);
@@ -207,8 +205,6 @@ public sealed class BenchmarkCandidateConfigLoaderTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""[{ "modelName": "m1", "thinkingTokenBudget": 0 }]""", null)]
-    [InlineData("""[{ "modelName": "m1", "thinkingTokenBudget": -10 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "contextWindowTokens": 0 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "temperature": -0.1 }]""", null)]
     [InlineData("""[{ "modelName": "m1", "temperature": 2.5 }]""", null)]

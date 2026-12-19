@@ -1625,7 +1625,6 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 OptimizationFlags = baseProfile.OptimizationFlags,
                 Temperature = baseProfile.Temperature,
                 ThinkingEffort = baseProfile.ThinkingEffort,
-                ThinkingTokenBudget = baseProfile.ThinkingTokenBudget,
                 MaxTurns = baseProfile.MaxTurns,
                 ContextWindowTokens = baseProfile.ContextWindowTokens,
                 SystemPrompt = baseProfile.SystemPrompt,

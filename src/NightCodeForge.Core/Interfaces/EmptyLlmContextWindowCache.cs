@@ -1,3 +1,5 @@
+using Pmad.AI.Reasoning;
+
 namespace NightCodeForge.Core.Interfaces;
 
 /// <summary>

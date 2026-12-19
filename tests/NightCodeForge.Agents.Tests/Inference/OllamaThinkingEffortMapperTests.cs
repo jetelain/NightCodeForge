@@ -1,6 +1,5 @@
-using NightCodeForge.Agents.Inference;
-using NightCodeForge.Core.Domain;
-using NightCodeForge.Core.Interfaces;
+using Microsoft.Extensions.AI;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests.Inference;
@@ -34,12 +33,12 @@ public class OllamaThinkingEffortMapperTests
     private static readonly ModelThinkingCapability NonThinkingCapability = ModelThinkingCapability.None;
 
     [Theory]
-    [InlineData(ThinkingEffort.None, false)]
-    [InlineData(ThinkingEffort.Low, "low")]
-    [InlineData(ThinkingEffort.Medium, "medium")]
-    [InlineData(ThinkingEffort.High, "xhigh")]
-    [InlineData(ThinkingEffort.CustomBudget, "xhigh")]
-    public void MapThinkingEffort_ForQwen38_ResolvesAccurately(ThinkingEffort effort, object expected)
+    [InlineData(ReasoningEffort.None, false)]
+    [InlineData(ReasoningEffort.Low, "low")]
+    [InlineData(ReasoningEffort.Medium, "medium")]
+    [InlineData(ReasoningEffort.High, "medium")]
+    [InlineData(ReasoningEffort.ExtraHigh, "xhigh")]
+    public void MapThinkingEffort_ForQwen38_UsesConservativeTieBreaking(ReasoningEffort effort, object expected)
     {
         var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(effort, Qwen38Capability);
         Assert.Equal(expected, mapped);
@@ -48,43 +47,43 @@ public class OllamaThinkingEffortMapperTests
     [Fact]
     public void MapThinkingEffort_ForStandardModel_MapsHighToHigh()
     {
-        var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(ThinkingEffort.High, StandardLevelsCapability);
+        var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(ReasoningEffort.High, StandardLevelsCapability);
         Assert.Equal("high", mapped);
     }
 
     [Fact]
     public void MapThinkingEffort_ForTwoLevelModelWithDefaultLow_MapsMediumToDefaultLow()
     {
-        var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(ThinkingEffort.Medium, TwoLevelCapability);
+        var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(ReasoningEffort.Medium, TwoLevelCapability);
         Assert.Equal("low", mapped);
     }
 
     [Theory]
-    [InlineData(ThinkingEffort.None, false)]
-    [InlineData(ThinkingEffort.Low, true)]
-    [InlineData(ThinkingEffort.Medium, true)]
-    [InlineData(ThinkingEffort.High, true)]
-    [InlineData(ThinkingEffort.CustomBudget, true)]
-    public void MapThinkingEffort_ForBooleanOnlyModel_EmitsBooleans(ThinkingEffort effort, bool expected)
+    [InlineData(ReasoningEffort.None, false)]
+    [InlineData(ReasoningEffort.Low, true)]
+    [InlineData(ReasoningEffort.Medium, true)]
+    [InlineData(ReasoningEffort.High, true)]
+    [InlineData(ReasoningEffort.ExtraHigh, true)]
+    public void MapThinkingEffort_ForBooleanOnlyModel_EmitsBooleans(ReasoningEffort effort, bool expected)
     {
         var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(effort, BooleanOnlyCapability);
         Assert.Equal(expected, mapped);
     }
 
     [Theory]
-    [InlineData(ThinkingEffort.None)]
-    [InlineData(ThinkingEffort.Low)]
-    [InlineData(ThinkingEffort.Medium)]
-    [InlineData(ThinkingEffort.High)]
-    [InlineData(ThinkingEffort.CustomBudget)]
-    public void MapThinkingEffort_ForConfirmedNonThinkingModel_AlwaysReturnsNull(ThinkingEffort effort)
+    [InlineData(ReasoningEffort.None)]
+    [InlineData(ReasoningEffort.Low)]
+    [InlineData(ReasoningEffort.Medium)]
+    [InlineData(ReasoningEffort.High)]
+    [InlineData(ReasoningEffort.ExtraHigh)]
+    public void MapThinkingEffort_ForConfirmedNonThinkingModel_AlwaysReturnsNull(ReasoningEffort effort)
     {
         var mapped = OllamaThinkingEffortMapper.MapThinkingEffort(effort, NonThinkingCapability);
         Assert.Null(mapped);
     }
 
     [Theory]
-    [InlineData("high", "xhigh")]
+    [InlineData("high", "medium")]
     [InlineData("xhigh", "xhigh")]
     [InlineData("maximum", "xhigh")]
     [InlineData("low", "low")]
@@ -120,7 +119,7 @@ public class OllamaThinkingEffortMapperTests
     }
 
     [Fact]
-    public void ResolveReasoningEffort_WhenHighAndXhighBothSupported_MapsHighToXhighAsHighestRank()
+    public void ResolveReasoningEffort_WhenHighAndXhighBothSupported_MapsHighToHighAndExtraHighToXhigh()
     {
         var fullRangeCapability = new ModelThinkingCapability(
             SupportsThinking: true,
@@ -128,8 +127,10 @@ public class OllamaThinkingEffortMapperTests
             SupportsBooleanOnly: false,
             DefaultLevel: "medium");
 
-        Assert.Equal("xhigh", OllamaThinkingEffortMapper.MapThinkingEffort(ThinkingEffort.High, fullRangeCapability));
-        Assert.Equal("xhigh", OllamaThinkingEffortMapper.ResolveReasoningEffort("high", fullRangeCapability));
+        Assert.Equal("high", OllamaThinkingEffortMapper.MapThinkingEffort(ReasoningEffort.High, fullRangeCapability));
+        Assert.Equal("xhigh", OllamaThinkingEffortMapper.MapThinkingEffort(ReasoningEffort.ExtraHigh, fullRangeCapability));
+        Assert.Equal("high", OllamaThinkingEffortMapper.ResolveReasoningEffort("high", fullRangeCapability));
+        Assert.Equal("xhigh", OllamaThinkingEffortMapper.ResolveReasoningEffort("xhigh", fullRangeCapability));
     }
 
     [Fact]

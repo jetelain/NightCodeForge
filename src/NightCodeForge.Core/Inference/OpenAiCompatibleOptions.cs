@@ -30,7 +30,7 @@ public class OpenAiAllowedModel
     public bool? SupportsReasoning { get; set; }
 
     /// <summary>
-    /// Default thinking effort level if reasoning is enabled (Low, Medium, High).
+    /// Default thinking effort level if reasoning is enabled (Low, Medium, High, ExtraHigh).
     /// </summary>
     public ThinkingEffort DefaultThinkingEffort { get; set; } = ThinkingEffort.Medium;
 

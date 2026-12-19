@@ -5,6 +5,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Showcase;
+using Pmad.AI.Reasoning;
 
 namespace NightCodeForge.Infrastructure.Showcase;
 

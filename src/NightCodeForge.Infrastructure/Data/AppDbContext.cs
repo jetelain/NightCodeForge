@@ -650,6 +650,12 @@ public class AppDbContext : DbContext
     public const string DropWorkspaceUseWslForContainersMigrationId = "20261217111529_DropWorkspaceUseWslForContainers";
 
     /// <summary>
+    /// Migration identifier remapping ThinkingEffort ordinals (3 -> 4), updating DifficultyOverrides JSON,
+    /// and dropping obsolete AgentProfiles.ThinkingTokenBudget column (Step 12.57).
+    /// </summary>
+    public const string RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId = "20261219231755_RemapThinkingEffortAndDropThinkingTokenBudget";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>
@@ -899,6 +905,28 @@ VALUES ('" + AddOpenAiSessionUsageCheckpointsMigrationId + @"', '10.0.12');";
                     cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
 VALUES ('" + DropWorkspaceUseWslForContainersMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'ThinkingTokenBudget';";
+                var hasThinkingTokenBudgetColumn = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken)) > 0;
+
+                if (!hasThinkingTokenBudgetColumn)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+
+                    if (!hasMaxOutputTokensColumn)
+                    {
+                        cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddAgentProfileMaxOutputTokensMigrationId + @"', '10.0.12');";
+                        await cmd.ExecuteNonQueryAsync(cancellationToken);
+
+                        cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + DropAgentProfileMaxOutputTokensMigrationId + @"', '10.0.12');";
+                        await cmd.ExecuteNonQueryAsync(cancellationToken);
+                    }
                 }
             }
         }

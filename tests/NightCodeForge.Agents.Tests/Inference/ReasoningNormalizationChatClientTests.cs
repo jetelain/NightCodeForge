@@ -10,6 +10,8 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Workflow;
+using Pmad.AI;
+using Pmad.AI.Reasoning;
 using Xunit;
 using ChatCompletion = OpenAI.Chat.ChatCompletion;
 using StreamingChatCompletionUpdate = OpenAI.Chat.StreamingChatCompletionUpdate;
@@ -56,7 +58,7 @@ public class ReasoningNormalizationChatClientTests
                 Contents = [new TextContent("Final answer.")]
             });
 
-        using var client = new ReasoningNormalizationChatClient(inner);
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
 
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
@@ -92,7 +94,7 @@ public class ReasoningNormalizationChatClientTests
                 RawRepresentation = raw
             });
 
-        using var client = new ReasoningNormalizationChatClient(inner);
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
         var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
 
         var contents = response.Messages.Single().Contents;
@@ -110,7 +112,7 @@ public class ReasoningNormalizationChatClientTests
             {
                 RawRepresentation = rawDup
             });
-        using var clientDup = new ReasoningNormalizationChatClient(innerDup);
+        using var clientDup = new ChatClientBuilder(innerDup).UseOpenAiReasoningNormalization().Build();
         var responseDup = await clientDup.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
         Assert.Single(responseDup.Messages.Single().Contents.OfType<TextReasoningContent>());
     }
@@ -124,7 +126,7 @@ public class ReasoningNormalizationChatClientTests
             new ChatResponseUpdate(ChatRole.Assistant, "thought</th"),
             new ChatResponseUpdate(ChatRole.Assistant, "ink> After <thi"));
 
-        using var normalizing = new ReasoningNormalizationChatClient(inner);
+        using var normalizing = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
         var tracing = new ThinkingAndActivityTracingChatClient(normalizing);
         var projector = new AgentStreamProjector();
 
@@ -175,7 +177,7 @@ public class ReasoningNormalizationChatClientTests
                 It.IsAny<CancellationToken>()))
             .Returns((IEnumerable<ChatMessage> _, ChatOptions? _, CancellationToken ct) => DelayedStream(ct));
 
-        using var normalizing = new ReasoningNormalizationChatClient(innerMock.Object);
+        using var normalizing = new ChatClientBuilder(innerMock.Object).UseOpenAiReasoningNormalization().Build();
         using var telemetry = new TelemetryChatClient(
             normalizing,
             telemetryMock.Object,
@@ -258,7 +260,7 @@ public class ReasoningNormalizationChatClientTests
                 Contents = [toolCall]
             });
 
-        using var client = new ReasoningNormalizationChatClient(inner);
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
         {
@@ -287,7 +289,7 @@ public class ReasoningNormalizationChatClientTests
                 Contents = [new TextContent("Answer <thi")]
             });
 
-        using var client = new ReasoningNormalizationChatClient(inner);
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
         {
@@ -312,7 +314,7 @@ public class ReasoningNormalizationChatClientTests
             },
             new ChatResponseUpdate(ChatRole.Assistant, "Done"));
 
-        using var client = new ReasoningNormalizationChatClient(inner);
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
         var updates = new List<ChatResponseUpdate>();
         await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
         {
@@ -338,7 +340,7 @@ public class ReasoningNormalizationChatClientTests
         };
         var inner = new StubResponseChatClient(new ChatResponse(message));
 
-        using var client = new ReasoningNormalizationChatClient(inner);
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
         var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
 
         var contents = response.Messages.Single().Contents;

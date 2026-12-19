@@ -2,6 +2,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Internal;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Infrastructure.Inference;
+using Pmad.AI.Reasoning;
 using Xunit;
 
 namespace NightCodeForge.Infrastructure.Tests.Inference;
