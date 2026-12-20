@@ -15,7 +15,7 @@
 | :--- | :--- | :--- |
 | `DevQueue` | `DevQueueBoard`, `TaskCard`, `CreateTaskModal` | Real-time Kanban board displaying tasks across execution states with drag-and-drop and action controls. |
 | `Review` | `TaskReviewView`, `DiffViewer`, `ReviewCommentList` | Split-view git diff inspector with inline comments and change-request loopback triggers. |
-| `Monitoring` | `LiveActivityFeed`, `ThinkingTraceCard`, `StageTimeline` | Streaming console displaying real-time `<think>` deltas, tool executions, and duration counters. |
+| `Monitoring` | `LiveActivityFeed`, `ThinkingTraceCard`, `StageTimeline` | Streaming console displaying real-time reasoning deltas, tool executions, and duration counters. |
 | `Inbox` | `HumanQuestionModal`, `QuestionCard` | Prompt dialog allowing developers to answer agent `ask` interruptions and resume paused tasks. |
 | `Workspaces` | `WorkspaceSelector`, `ProvisionWorkspaceModal` | Manages active workspace switching, Git clone discovery, and environment configuration. |
 | `Ideation` | `IdeationChatModal`, `TaskProposalCard` | Interactive dialogue interface for exploring architecture and drafting backlog tasks. |

@@ -448,7 +448,7 @@ public sealed class Step1195AgentsHardeningTests
     [Fact]
     public async Task ReasoningNormalizationAndTelemetry_PreserveLiteralThinkTagsWhenStructuredReasoningIsActive()
     {
-        // Streaming: partial "<th" buffered BEFORE structured TextReasoningContent arrives mid-stream
+        // Streaming: partial "<th" passes through BEFORE structured TextReasoningContent arrives mid-stream
         var updates = new List<ChatResponseUpdate>
         {
             new() { Role = ChatRole.Assistant, Contents = [new TextContent("Example: <th")] },

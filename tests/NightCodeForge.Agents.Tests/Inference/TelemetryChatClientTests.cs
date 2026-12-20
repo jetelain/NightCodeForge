@@ -209,9 +209,9 @@ public class TelemetryChatClientTests
     }
 
     [Fact]
-    public async Task GetStreamingResponseAsync_WithThinkTagsInText_ExtractsReasoningTokens()
+    public async Task GetStreamingResponseAsync_WithLiteralThinkTagsInText_TreatsAsVisibleTextNotReasoning()
     {
-        var messages = new List<ChatMessage> { new(ChatRole.User, "DeepSeek style prompt") };
+        var messages = new List<ChatMessage> { new(ChatRole.User, "Literal think tag prompt") };
 
         async IAsyncEnumerable<ChatResponseUpdate> FakeThinkTagStream()
         {
@@ -232,12 +232,34 @@ public class TelemetryChatClientTests
         await foreach (var _ in _client.GetStreamingResponseAsync(messages)) { }
 
         Assert.NotNull(completedRecord);
-        Assert.True(completedRecord.ReasoningTokens > 0, "ReasoningTokens from <think> tags should be > 0");
-        Assert.True(completedRecord.CompletionTokens > completedRecord.ReasoningTokens, "CompletionTokens must include both think and final text");
-        Assert.Contains("[Reasoning]", completedRecord.CompletionPreview);
-        Assert.Contains("Carefully checking edge cases", completedRecord.CompletionPreview);
-        Assert.Contains("[Response]", completedRecord.CompletionPreview);
-        Assert.Contains("Here is the clean code", completedRecord.CompletionPreview);
+        Assert.Equal(0, completedRecord.ReasoningTokens);
+        Assert.True(completedRecord.CompletionTokens > 0);
+        Assert.DoesNotContain("[Reasoning]", completedRecord.CompletionPreview);
+        Assert.Contains("<think>Carefully checking edge cases. Done thinking.</think>Here is the clean code.", completedRecord.CompletionPreview);
+    }
+
+    [Fact]
+    public async Task GetResponseAsync_WithLiteralThinkTagsInText_TreatsAsVisibleTextNotReasoning()
+    {
+        var messages = new List<ChatMessage> { new(ChatRole.User, "Literal think tag non-streaming prompt") };
+        var assistantMsg = new ChatMessage(ChatRole.Assistant, [new TextContent("<think>Literal example</think>Final answer.")]);
+
+        _innerClient
+            .Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(assistantMsg));
+
+        LlmCallRecord? completedRecord = null;
+        _telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecord = r);
+
+        await _client.GetResponseAsync(messages);
+
+        Assert.NotNull(completedRecord);
+        Assert.Equal(0, completedRecord.ReasoningTokens);
+        Assert.True(completedRecord.CompletionTokens > 0);
+        Assert.DoesNotContain("[Reasoning]", completedRecord.CompletionPreview);
+        Assert.Contains("<think>Literal example</think>Final answer.", completedRecord.CompletionPreview);
     }
 
     [Fact]

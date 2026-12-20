@@ -12,6 +12,7 @@ using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Streaming;
+using Pmad.AI.OpenAI;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests;
@@ -137,6 +138,18 @@ public class LlmChatClientFactoryRoutingTests
     {
         using var factory = StandaloneFactory();
         Assert.NotNull(factory.CreateClient("m:1", OllamaRoutingTarget.Cloud, "s1"));
+    }
+
+    [Fact]
+    public void OllamaFactories_DoNotWrapWithOpenAiReasoningNormalization()
+    {
+        using var routerFactory = RouterFactory();
+        using var standaloneFactory = StandaloneFactory();
+
+        Assert.Null(routerFactory.CreateClient("m:1").GetService<OpenAiReasoningNormalizationChatClient>());
+        Assert.Null(routerFactory.CreateClient("m:1", OllamaRoutingTarget.Auto, "s1").GetService<OpenAiReasoningNormalizationChatClient>());
+        Assert.Null(standaloneFactory.CreateClient("m:1").GetService<OpenAiReasoningNormalizationChatClient>());
+        Assert.Null(standaloneFactory.CreateClient("m:1", OllamaRoutingTarget.Auto, "s1").GetService<OpenAiReasoningNormalizationChatClient>());
     }
 
     [Fact]

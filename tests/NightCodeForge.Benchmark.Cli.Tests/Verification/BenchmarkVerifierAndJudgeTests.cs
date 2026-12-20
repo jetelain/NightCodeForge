@@ -762,22 +762,18 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
     }
 
     [Fact]
-    public void LlmJudge_ParseJudgeResponse_StripsThinkTagContainingBraces()
+    public void LlmJudge_ParseJudgeResponse_PreservesLiteralThinkTagsInRationale()
     {
-        const string responseWithThink = """
-            <think>
-            Drafting score: {"score": 0.1, "rationale": "incomplete draft"}
-            Wait, let me reconsider carefully.
-            </think>
+        const string responseWithLiteralThink = """
             ```json
-            {"score": 0.85, "rationale": "Accurate review."}
+            {"score": 0.85, "rationale": "Spec documents `<think>...</think>` handling accurately."}
             ```
             """;
 
-        var parsed = BenchmarkLlmJudge.ParseJudgeResponse(responseWithThink, "inst-think");
+        var parsed = BenchmarkLlmJudge.ParseJudgeResponse(responseWithLiteralThink, "inst-think");
 
         Assert.Equal(0.85, parsed.Score, 3);
-        Assert.Equal("Accurate review.", parsed.Rationale);
+        Assert.Equal("Spec documents `<think>...</think>` handling accurately.", parsed.Rationale);
     }
 
     [Fact]

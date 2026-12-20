@@ -2,7 +2,6 @@ using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Benchmark.Cli.Cli;
@@ -120,11 +119,8 @@ public sealed class DefaultBenchmarkJudgeClientFactory : IBenchmarkJudgeClientFa
 /// <summary>
 /// Optional qualitative LLM-as-judge evaluator for Code Review and ForgeTask Review benchmark runs.
 /// </summary>
-public sealed partial class BenchmarkLlmJudge : IBenchmarkLlmJudge
+public sealed class BenchmarkLlmJudge : IBenchmarkLlmJudge
 {
-    [GeneratedRegex(@"<think>.*?</think>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
-    private static partial Regex ThinkTagRegex();
-
     private readonly IBenchmarkJudgeClientFactory _clientFactory;
     private readonly ILogger<BenchmarkLlmJudge> _logger;
 
@@ -267,8 +263,7 @@ public sealed partial class BenchmarkLlmJudge : IBenchmarkLlmJudge
 
     private static string ExtractJsonObject(string raw)
     {
-        var withoutThink = ThinkTagRegex().Replace(raw, string.Empty);
-        var trimmed = withoutThink.Trim();
+        var trimmed = raw.Trim();
         if (trimmed.StartsWith("```", StringComparison.Ordinal))
         {
             var firstNewline = trimmed.IndexOf('\n');

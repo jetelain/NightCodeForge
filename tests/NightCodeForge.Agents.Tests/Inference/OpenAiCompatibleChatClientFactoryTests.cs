@@ -16,8 +16,10 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
+using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.Inference;
+using Pmad.AI.OpenAI;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests.Inference;
@@ -1143,6 +1145,70 @@ public class OpenAiCompatibleChatClientFactoryTests
             cts.Cancel();
             listener.Stop();
             await serverTask;
+        }
+    }
+
+    [Fact]
+    public async Task CreateClient_WrapsWithOpenAiReasoningNormalization_AndExtractsDeltaReasoningAndTokens()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync(cts.Token);
+            using var stream = client.GetStream();
+            _ = await ReadHttpRequestHeadersAsync(stream, cts.Token);
+            const string sseBody =
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"deepseek-r1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning\":\"Step 1: think\"},\"finish_reason\":null}]}\n\n" +
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"deepseek-r1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Final answer\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                "data: [DONE]\n\n";
+            var resp = $"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {Encoding.UTF8.GetByteCount(sseBody)}\r\nConnection: close\r\n\r\n{sseBody}";
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(resp), cts.Token);
+            await stream.FlushAsync(cts.Token);
+        });
+
+        LlmCallRecord? completed = null;
+        _telemetryMock.Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completed = r);
+
+        try
+        {
+            var cache = new OpenAiModelAllowlistCache();
+            cache.SetDiscoveredModels([new AvailableModelInfo("deepseek-r1", "DeepSeek R1")]);
+            var options = new LlmProviderOptions
+            {
+                ProviderType = LlmProviderType.OpenAiCompatible,
+                OpenAiCompatible = new OpenAiCompatibleOptions { Endpoint = $"http://127.0.0.1:{port}/v1" }
+            };
+            using var factory = CreateFactory(options, cache);
+            var chatClient = factory.CreateClient("deepseek-r1", OllamaRoutingTarget.Auto, "ncf-task99-impl");
+
+            Assert.NotNull(chatClient.GetService<OpenAiReasoningNormalizationChatClient>());
+
+            var reasoning = new StringBuilder();
+            var text = new StringBuilder();
+            await foreach (var update in chatClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")], cancellationToken: cts.Token))
+            {
+                foreach (var content in update.Contents)
+                {
+                    if (content is TextReasoningContent trc) reasoning.Append(trc.Text);
+                    else if (content is TextContent tc) text.Append(tc.Text);
+                }
+            }
+            await serverTask;
+
+            Assert.Equal("Step 1: think", reasoning.ToString());
+            Assert.Equal("Final answer", text.ToString());
+            Assert.NotNull(completed);
+            Assert.True(completed.ReasoningTokens > 0);
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
         }
     }
 }

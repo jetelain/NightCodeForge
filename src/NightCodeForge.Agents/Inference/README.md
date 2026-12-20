@@ -7,7 +7,7 @@
 
 ## 1. Core Responsibility
 
-`NightCodeForge.Agents.Inference` encapsulates communication with local language model runtimes (Ollama). It implements `Microsoft.Extensions.AI.IChatClient` adapters, wraps clients with pipeline middleware (such as `ThinkingAndActivityTracingChatClient` for extracting `<think>` reasoning traces and `LenientToolCallChatClient` for forgiving syntax errors), and resolves model capabilities based on model families.
+`NightCodeForge.Agents.Inference` encapsulates communication with local and OpenAI-compatible language model runtimes. It implements `Microsoft.Extensions.AI.IChatClient` adapters, wraps clients with pipeline middleware (such as `ThinkingAndActivityTracingChatClient` for capturing structured `TextReasoningContent` traces and `LenientToolCallChatClient` for forgiving syntax errors), and resolves model capabilities based on model families.
 
 ## 2. Key Types & Contracts
 
@@ -15,7 +15,7 @@
 | :--- | :--- | :--- |
 | `ILlmChatClientFactory` | Interface | Factory contract for generating configured `IChatClient` instances for target models. |
 | `OllamaChatClientFactory` | Class | Factory instantiating `OllamaApiClient` instances configured with normalized endpoint URIs and retry handlers. |
-| `ReasoningNormalizationChatClient` | Class | Middleware normalizing provider `delta.reasoning`/`message.reasoning` patches and cross-chunk `<think>` tags into `TextReasoningContent`. |
+| `OpenAiReasoningNormalizationChatClient` | Class | `Pmad.AI.OpenAI` middleware wired exclusively for `OpenAiCompatibleChatClientFactory` to normalize provider `delta.reasoning`/`message.reasoning`/`reasoning_content` patches into `TextReasoningContent` without interpreting inline thinking tags. |
 | `ThinkingAndActivityTracingChatClient` | Class | Middleware capturing thinking traces and emitting agent activity events. |
 | `LenientToolCallChatClient` | Class | Middleware detecting and repairing unstructured tool calls emitted in standard message content. |
 | `ModelCapabilityResolver` | Class | Detects model features (native tool calling, context window sizes, optimal temperature). |
@@ -29,7 +29,7 @@
 ## 4. Invariants & Architectural Rules
 
 - **Rule 1 (Streaming Integrity):** All chat calls must stream incremental chunks to avoid blocking threads on long generational responses.
-- **Rule 2 (Reasoning Trace Separation):** Thought tokens (`<think>`) must be extracted and published as thoughts, not passed as final conversational output.
+- **Rule 2 (Reasoning Trace Separation):** Structured reasoning content (`TextReasoningContent` parsed by the provider or OpenAI patch extractor) must be published separately from final conversational output; literal `<think>` tags in assistant text are preserved verbatim.
 - **Rule 3 (Fail Fast on Missing Endpoint):** If the inference endpoint is unreachable, fail fast rather than hanging indefinitely.
 
 ## 5. Usage Example

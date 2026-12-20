@@ -35,9 +35,6 @@ public partial class TranscriptBrowserService : ITranscriptBrowserService
     [GeneratedRegex(@"(?:\d{4}-\d{2}-\d{2}-)?task-(?<taskId>\d+)-(?<stage>[A-Za-z0-9_\-]+)-(?<status>[A-Za-z0-9_\-]+)\.md", RegexOptions.IgnoreCase)]
     private static partial Regex FilenameRegex();
 
-    [GeneratedRegex(@"(?s)<think>(?<thought>.*?)</think>")]
-    private static partial Regex ThinkTagRegex();
-
     [GeneratedRegex(@"\*\*Tool Invocation:\*\*\s*`(?<name>[^`]+)`")]
     private static partial Regex ToolInvocationRegex();
 
@@ -790,15 +787,6 @@ public partial class TranscriptBrowserService : ITranscriptBrowserService
             if (role.Equals("THINKING", StringComparison.OrdinalIgnoreCase))
             {
                 thinking = turnContent;
-            }
-            else
-            {
-                var thinkMatch = ThinkTagRegex().Match(turnContent);
-                if (thinkMatch.Success)
-                {
-                    thinking = thinkMatch.Groups["thought"].Value.Trim();
-                    turnContent = turnContent.Replace(thinkMatch.Value, "").Trim();
-                }
             }
 
             // Check tool invocation

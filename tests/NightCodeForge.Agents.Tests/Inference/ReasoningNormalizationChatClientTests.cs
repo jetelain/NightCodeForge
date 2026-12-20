@@ -11,7 +11,6 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Workflow;
 using Pmad.AI;
-using Pmad.AI.Reasoning;
 using Xunit;
 using ChatCompletion = OpenAI.Chat.ChatCompletion;
 using StreamingChatCompletionUpdate = OpenAI.Chat.StreamingChatCompletionUpdate;
@@ -118,7 +117,7 @@ public class ReasoningNormalizationChatClientTests
     }
 
     [Fact]
-    public async Task Streaming_BuffersSplitThinkTagsAcrossChunks_AndRoutesToTracingAndProjector()
+    public async Task Streaming_PreservesLiteralThinkTagsAcrossChunks_AndRoutesAllAsAssistantTextToTracingAndProjector()
     {
         var inner = new StubStreamChatClient(
             new ChatResponseUpdate(ChatRole.Assistant, "Before <th"),
@@ -140,10 +139,10 @@ public class ReasoningNormalizationChatClientTests
         var thinkingText = string.Concat(projected.Where(p => p.Kind == IdeationStreamUpdateKind.ThinkingDelta).Select(p => p.TextDelta));
         var messageText = string.Concat(projected.Where(p => p.Kind == IdeationStreamUpdateKind.MessageDelta).Select(p => p.TextDelta));
 
-        Assert.Equal("hidden thought", thinkingText);
-        Assert.Equal("Before  After <thi", messageText);
-        Assert.Contains(tracing.CapturedEntries, e => e.Role == "THINKING" && e.Content == "hidden thought");
-        Assert.Contains(tracing.CapturedEntries, e => e.Role == "ASSISTANT" && e.Content == "Before  After <thi");
+        Assert.Equal(string.Empty, thinkingText);
+        Assert.Equal("Before <think>hidden thought</think> After <thi", messageText);
+        Assert.DoesNotContain(tracing.CapturedEntries, e => e.Role == "THINKING");
+        Assert.Contains(tracing.CapturedEntries, e => e.Role == "ASSISTANT" && e.Content == "Before <think>hidden thought</think> After <thi");
     }
 
     [Fact]
@@ -212,7 +211,7 @@ public class ReasoningNormalizationChatClientTests
     }
 
     [Fact]
-    public async Task TelemetryChatClient_Standalone_CountsCrossChunkSplitThinkTagsAsReasoningTokens()
+    public async Task TelemetryChatClient_Standalone_PreservesCrossChunkThinkTagsAsVisibleText()
     {
         var telemetryMock = new Mock<IOperationsTelemetryService>();
         LlmCallRecord? completed = null;
@@ -242,13 +241,13 @@ public class ReasoningNormalizationChatClientTests
         }
 
         Assert.NotNull(completed);
-        Assert.True(completed.ReasoningTokens > 0);
-        Assert.Contains("[Reasoning]\nReasoning words here", completed.CompletionPreview);
-        Assert.Contains("[Response]\nFinal", completed.CompletionPreview);
+        Assert.Equal(0, completed.ReasoningTokens);
+        Assert.DoesNotContain("[Reasoning]", completed.CompletionPreview);
+        Assert.Contains("<think>Reasoning words here</think>Final", completed.CompletionPreview);
     }
 
     [Fact]
-    public async Task Streaming_FlushesPartialThinkPrefixBeforeFunctionCallContent()
+    public async Task Streaming_DoesNotBufferPartialThinkPrefixBeforeFunctionCallContent()
     {
         var toolCall = new FunctionCallContent("call_1", "get_weather");
         var inner = new StubStreamChatClient(
@@ -268,18 +267,74 @@ public class ReasoningNormalizationChatClientTests
         }
 
         Assert.Equal(2, updates.Count);
-        Assert.Equal("Check if x ", Assert.Single(updates[0].Contents.OfType<TextContent>()).Text);
+        Assert.Equal("Check if x <", Assert.Single(updates[0].Contents.OfType<TextContent>()).Text);
 
         Assert.Equal(ChatFinishReason.ToolCalls, updates[1].FinishReason);
-        Assert.Equal(2, updates[1].Contents.Count);
-        var flushedText = Assert.IsType<TextContent>(updates[1].Contents[0]);
-        Assert.Equal("<", flushedText.Text);
-        var emittedCall = Assert.IsType<FunctionCallContent>(updates[1].Contents[1]);
+        var emittedCall = Assert.IsType<FunctionCallContent>(Assert.Single(updates[1].Contents));
         Assert.Same(toolCall, emittedCall);
     }
 
     [Fact]
-    public async Task Streaming_FlushesPartialThinkPrefixWithinFinishReasonUpdate()
+    public async Task NonStreaming_PreservesLiteralThinkTagsVerbatim_WhenNoStructuredReasoning()
+    {
+        const string text = "Spec mentions `<think>...</think>` tags.";
+        var inner = new StubResponseChatClient(
+            new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent(text)])));
+
+        using var client = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
+        var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+
+        var contents = response.Messages.Single().Contents;
+        Assert.Empty(contents.OfType<TextReasoningContent>());
+        Assert.Equal(text, Assert.Single(contents.OfType<TextContent>()).Text);
+    }
+
+    [Fact]
+    public async Task Streaming_FullNightCodeForgePipeline_PreservesLiteralThinkTagsWithoutStructuredReasoning()
+    {
+        var inner = new StubStreamChatClient(
+            new ChatResponseUpdate(ChatRole.Assistant, "Docs say `<think>...</think>` "),
+            new ChatResponseUpdate(ChatRole.Assistant, "and <think>inner</think> literally."));
+
+        using var normalizing = new ChatClientBuilder(inner).UseOpenAiReasoningNormalization().Build();
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+        LlmCallRecord? completed = null;
+        telemetryMock.Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completed = r);
+
+        using var telemetry = new TelemetryChatClient(
+            normalizing,
+            telemetryMock.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            TimeProvider.System,
+            new TelemetryChatClientSettings(
+                DefaultModel: "qwen3-thinking",
+                DefaultTarget: "OpenAI Compatible",
+                Endpoint: "https://openrouter.ai/api/v1",
+                SessionId: "ncf-task32-task-review",
+                FirstTokenTimeout: TimeSpan.FromMinutes(1),
+                StreamIdleTimeout: TimeSpan.FromMinutes(1),
+                ProviderType: LlmProviderType.OpenAiCompatible));
+
+        var tracing = new ThinkingAndActivityTracingChatClient(telemetry);
+
+        var receivedUpdates = new List<ChatResponseUpdate>();
+        await foreach (var u in tracing.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+        {
+            receivedUpdates.Add(u);
+        }
+
+        Assert.Empty(receivedUpdates.SelectMany(u => u.Contents).OfType<TextReasoningContent>());
+        Assert.NotNull(completed);
+        Assert.Equal(0, completed.ReasoningTokens);
+        Assert.DoesNotContain("[Reasoning]", completed.CompletionPreview);
+        Assert.Contains("Docs say `<think>...</think>` and <think>inner</think> literally.", completed.CompletionPreview);
+        Assert.DoesNotContain(tracing.CapturedEntries, e => e.Role == "THINKING");
+        Assert.Contains(tracing.CapturedEntries, e => e.Role == "ASSISTANT" && e.Content == "Docs say `<think>...</think>` and <think>inner</think> literally.");
+    }
+
+    [Fact]
+    public async Task Streaming_PreservesPartialThinkPrefixWithinFinishReasonUpdate()
     {
         var inner = new StubStreamChatClient(
             new ChatResponseUpdate

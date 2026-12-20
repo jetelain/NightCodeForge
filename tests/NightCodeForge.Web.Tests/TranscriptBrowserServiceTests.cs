@@ -264,14 +264,67 @@ Done refactoring.
         Assert.Contains("Foo.cs", detail.Turns[2].ToolArguments);
         Assert.Contains("public class Foo {}", detail.Turns[2].ToolResult);
 
-        // Turn 3: Assistant with think tag
+        // Turn 3: Assistant preserves literal think tags verbatim
         Assert.Equal("ASSISTANT", detail.Turns[3].Role);
-        Assert.Equal("Now edit Foo.cs to record.", detail.Turns[3].ThinkingTrace);
+        Assert.Null(detail.Turns[3].ThinkingTrace);
+        Assert.Contains("<think>", detail.Turns[3].Content);
+        Assert.Contains("Now edit Foo.cs to record.", detail.Turns[3].Content);
+        Assert.Contains("</think>", detail.Turns[3].Content);
         Assert.Contains("Done refactoring.", detail.Turns[3].Content);
 
         // Model calls
         Assert.NotNull(detail.ModelCallsMarkdown);
         Assert.Contains("Call 1", detail.ModelCallsMarkdown);
+    }
+
+    [Fact]
+    public void ParseDetail_PreservesLiteralThinkTagsInNonThinkingTurns()
+    {
+        var summary = new TranscriptSummary(
+            FileName: "literal-think.md",
+            FilePath: "literal-think.md",
+            TaskId: 32,
+            StageId: "task-review",
+            ModelName: "qwen4",
+            Timestamp: DateTime.UtcNow,
+            PromptTokens: 100,
+            CompletionTokens: 50,
+            DurationMs: 1200,
+            Status: "Completed");
+
+        var content = @"---
+task_id: 32
+stage_id: task-review
+status: Completed
+---
+
+### [ 00:00 ] 🧑 USER
+Check `<think>...</think>` handling.
+
+### [ 00:01 ] 🔧 TOOL
+**Tool Invocation:** `ReadFile`
+````json
+{ ""path"": ""Parser.cs"" }
+````
+**Tool Output:**
+````
+// parses <think>...</think>
+````
+
+### [ 00:02 ] 🤖 ASSISTANT
+The parser handles `<think>...</think>` literally.
+";
+
+        var detail = TranscriptBrowserService.ParseDetail(summary, content);
+
+        Assert.NotNull(detail);
+        Assert.Equal(3, detail.Turns.Count);
+        Assert.Null(detail.Turns[0].ThinkingTrace);
+        Assert.Contains("<think>...</think>", detail.Turns[0].Content);
+        Assert.Null(detail.Turns[1].ThinkingTrace);
+        Assert.Contains("<think>...</think>", detail.Turns[1].ToolResult);
+        Assert.Null(detail.Turns[2].ThinkingTrace);
+        Assert.Contains("<think>...</think>", detail.Turns[2].Content);
     }
 
     [Fact]

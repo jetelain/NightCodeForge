@@ -13,6 +13,7 @@ using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
 using OpenAI;
 using OpenAI.Chat;
+using Pmad.AI;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -268,7 +269,10 @@ public sealed class OpenAiCompatibleChatClientFactory : LlmChatClientFactoryBase
         clientOptions.Transport = new HttpClientPipelineTransport(httpClient);
 
         var openAiClient = new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions);
-        return openAiClient.GetChatClient(effectiveModel).AsIChatClient();
+        var rawChatClient = openAiClient.GetChatClient(effectiveModel).AsIChatClient();
+        return new ChatClientBuilder(rawChatClient)
+            .UseOpenAiReasoningNormalization()
+            .Build();
     }
 
     internal static bool ShouldAttachCorrelationHeaders(string? normalizedEndpoint) =>

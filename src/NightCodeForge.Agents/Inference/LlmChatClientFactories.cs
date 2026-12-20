@@ -10,7 +10,6 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
-using Pmad.AI;
 
 namespace NightCodeForge.Agents.Inference;
 
@@ -142,9 +141,6 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
     private IChatClient BuildClient(LlmProviderOptions options, string effectiveModel, OllamaRoutingTarget routingTarget, string? sessionId)
     {
         var rawClient = CreateRawChatClient(options, effectiveModel, routingTarget, sessionId, _sharedSocketsHandler);
-        var normalizedClient = new ChatClientBuilder(rawClient)
-            .UseOpenAiReasoningNormalization()
-            .Build();
         var targetLabel = options.ProviderType == LlmProviderType.OpenAiCompatible ? "OpenAI Compatible" : routingTarget.ToString();
         var timeoutMinutes = Math.Max(1, options.RequestTimeoutMinutes);
         var firstTokenTimeout = _retryOptions.Value.PerAttemptTimeout ?? TimeSpan.FromMinutes(timeoutMinutes);
@@ -153,7 +149,7 @@ public abstract class LlmChatClientFactoryBase : ILlmChatClientFactory, IDisposa
             : TimeSpan.FromMinutes(options.StreamIdleTimeoutMinutes > 0 ? options.StreamIdleTimeoutMinutes : LlmProviderOptions.DefaultStreamIdleTimeoutMinutes);
 
         var telemetryClient = new TelemetryChatClient(
-            normalizedClient,
+            rawClient,
             _telemetryService,
             _loggerFactory.CreateLogger<TelemetryChatClient>(),
             _timeProvider,

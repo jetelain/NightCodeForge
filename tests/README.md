@@ -15,7 +15,7 @@ The NightCodeForge test suite validates correctness across all architectural lay
 | :--- | :--- | :--- |
 | `NightCodeForge.Core.Tests` | Unit Tests | Dependency resolution DAGs, cycle detection, workflow state machine, prompt rendering, cancellation coordination. |
 | `NightCodeForge.Infrastructure.Tests` | Integration Tests | EF Core schema migrations, SQLite WAL concurrency, native Git CLI worktrees, process runner buffering, Hangfire queues. |
-| `NightCodeForge.Agents.Tests` | Unit & Integration | Crucible agent loops, tool dispatch repair, circuit breaking, `<think>` compaction, ACP/PiRpc protocol serialization. |
+| `NightCodeForge.Agents.Tests` | Unit & Integration | Crucible agent loops, tool dispatch repair, circuit breaking, thinking-trace compaction, ACP/PiRpc protocol serialization. |
 | `NightCodeForge.Web.Tests` | Component & E2E | Bunit Razor component rendering, SignalR hub client synchronization, Playwright browser E2E acceptance tests. |
 
 ## 3. Test Categories & Execution Filters
