@@ -17,6 +17,8 @@
                            TaskId="@singleQ.TaskId"
                            TaskTitle="@(singleQ.ForgeTask?.Title ?? $"Task #{singleQ.TaskId}")"
                            WorkspaceName="@singleQ.ForgeTask?.Workspace?.Name"
+                           WorkspaceId="@ResolveWorkspaceId(singleQ)"
+                           LinkContext="@BuildLinkContext(singleQ)"
                            StageId="@singleQ.StageId"
                            AgentProfileId="@singleQ.AgentProfileId"
                            AskedAt="@singleQ.AskedAt"
@@ -38,6 +40,8 @@ else if (EffectiveQuestions.Count > 1)
                            TaskId="@firstQ.TaskId"
                            TaskTitle="@(firstQ.ForgeTask?.Title ?? $"Task #{firstQ.TaskId}")"
                            WorkspaceName="@firstQ.ForgeTask?.Workspace?.Name"
+                           WorkspaceId="@ResolveWorkspaceId(firstQ)"
+                           LinkContext="@BuildLinkContext(firstQ)"
                            StageId="@firstQ.StageId"
                            AgentProfileId="@firstQ.AgentProfileId"
                            AskedAt="@firstQ.AskedAt"
@@ -63,6 +67,28 @@ else if (EffectiveQuestions.Count > 1)
     }
 
     private bool IsSingleQuestion => EffectiveQuestions.Count == 1;
+
+    private static int? ResolveWorkspaceId(Question question)
+    {
+        var task = question.ForgeTask;
+        if (task == null)
+        {
+            return null;
+        }
+
+        if (task.WorkspaceId > 0)
+        {
+            return task.WorkspaceId;
+        }
+
+        return task.Workspace?.Id > 0 ? task.Workspace.Id : null;
+    }
+
+    private static MarkdownLinkContext? BuildLinkContext(Question question)
+    {
+        var task = question.ForgeTask;
+        return task == null ? null : MarkdownLinkContext.ForTask(task, task.Workspace);
+    }
 
     private async Task SubmitSingleAnswerAsync(Question q, string answer)
     {

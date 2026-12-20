@@ -29,6 +29,8 @@
                                    BatchIdentifier="@pendingQuestions[0].BatchId"
                                    TaskId="@Task!.Id"
                                    TaskTitle="@Task.Title"
+                                   WorkspaceId="@StageLinkContext.WorkspaceId"
+                                   LinkContext="@StageLinkContext"
                                    StageId="@pendingQuestions[0].StageId"
                                    AgentProfileId="@pendingQuestions[0].AgentProfileId"
                                    AskedAt="@pendingQuestions[0].AskedAt"
@@ -291,6 +293,8 @@
                                         <AgentQuestionTurnCard Questions="@questions"
                                                                Answer="@answer"
                                                                MetadataJson="@metadataJson"
+                                                               WorkspaceId="@StageLinkContext.WorkspaceId"
+                                                               LinkContext="@StageLinkContext"
                                                                IsWaitingForAnswer="@isWaiting"
                                                                OnBatchAnswersSubmitted="HandleBatchAnswersSubmittedAsync" />
                                     </div>

@@ -726,7 +726,7 @@ else
                                 <div class="tool-ask-options">
                                     @foreach (var opt in q.Options)
                                     {
-                                        <span class="badge-tag tool-meta-pill">@opt</span>
+                                        <span class="badge-tag tool-meta-pill tool-ask-option">@QuestionPresentationHelper.FormatOptionMarkup(opt)</span>
                                     }
                                 </div>
                             }

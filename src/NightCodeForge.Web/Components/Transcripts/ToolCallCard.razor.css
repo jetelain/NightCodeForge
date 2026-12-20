@@ -506,6 +506,8 @@
     background: var(--bg-input);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
+    min-width: 0;
+    overflow: hidden;
 }
 
 .tool-ask-index {
@@ -516,6 +518,7 @@
 }
 
 .tool-ask-body {
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
@@ -527,6 +530,40 @@
     font-size: 0.78rem;
 }
 
+.tool-ask-prompt ::deep p,
+.tool-ask-rationale ::deep p {
+    margin-bottom: 0.35rem;
+}
+
+.tool-ask-rationale ::deep p {
+    color: var(--text-secondary);
+}
+
+.tool-ask-prompt ::deep p:last-child,
+.tool-ask-rationale ::deep p:last-child {
+    margin-bottom: 0;
+}
+
+.tool-ask-prompt ::deep ul,
+.tool-ask-prompt ::deep ol,
+.tool-ask-rationale ::deep ul,
+.tool-ask-rationale ::deep ol {
+    margin: 0.25rem 0 0.35rem 1.15rem;
+}
+
+.tool-ask-prompt ::deep pre,
+.tool-ask-rationale ::deep pre {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.tool-ask-prompt ::deep table,
+.tool-ask-rationale ::deep table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
 .tool-ask-rationale {
     color: var(--text-secondary);
     font-size: 0.74rem;
@@ -536,6 +573,28 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.3rem;
+}
+
+.tool-ask-option {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.tool-ask-option ::deep code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    background: var(--bg-surface);
+    color: var(--text-blue-soft);
+    padding: 0.05rem 0.28rem;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-subtle);
+}
+
+.tool-ask-option ::deep del {
+    text-decoration: line-through;
+    opacity: 0.85;
 }
 
 /* Propose tasks preview */

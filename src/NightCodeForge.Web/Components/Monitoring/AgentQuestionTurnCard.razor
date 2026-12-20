@@ -1,6 +1,7 @@
 @namespace NightCodeForge.Web.Components.Monitoring
 @using System.Text.Json
 @using NightCodeForge.Core.Domain
+@using NightCodeForge.Web.Components.Common
 @using NightCodeForge.Web.Services
 
 @{
@@ -24,7 +25,7 @@
                 }
                 @if (TaskId.HasValue)
                 {
-                    <a href="/inspector/@TaskId.Value" class="task-link" id="task-link-@(QuestionId ?? TaskId.Value)">
+                    <a href="@QuestionPresentationHelper.BuildTaskInspectorUrl(EffectiveWorkspaceId, TaskId.Value)" class="task-link" id="task-link-@(QuestionId ?? TaskId.Value)">
                         ForgeTask #@TaskId.Value: @(TaskTitle ?? $"Task #{TaskId.Value}")
                     </a>
                 }
@@ -78,18 +79,23 @@
             : (QuestionId.HasValue ? (isMulti ? $"{QuestionId.Value}-{index + 1}" : QuestionId.Value.ToString()) : (index + 1).ToString());
 
         <div class="agent-question-item-card" id="batch-question-@curQId">
-            <div class="prompt-title agent-question-prompt d-flex align-items-center mb-1">
+            <div class="prompt-title agent-question-prompt">
                 @if (isMulti)
                 {
-                    <span class="agent-question-badge-num">Q@(index + 1)</span>                    
+                    <span class="agent-question-badge-num">Q@(index + 1)</span>
                 }
-                <span>@q.Prompt</span>
+                <div class="agent-question-prompt-body">
+                    <MarkdownRenderer Content="@q.Prompt" Context="@LinkContext" />
+                </div>
             </div>
 
             @if (!string.IsNullOrWhiteSpace(q.Rationale))
             {
                 <div class="rationale-text agent-question-rationale">
-                    <span>💡 <strong>Context / Rationale:</strong> @q.Rationale</span>
+                    <span class="agent-question-rationale-label">💡 Context / Rationale:</span>
+                    <div class="agent-question-rationale-body">
+                        <MarkdownRenderer Content="@q.Rationale" Context="@LinkContext" />
+                    </div>
                 </div>
             }
 
@@ -104,13 +110,14 @@
                             var optionText = q.Options[optIdx];
                             var isSelected = string.Equals(_selectedOptions.GetValueOrDefault(index), optionText, StringComparison.OrdinalIgnoreCase);
                             var isAnsweredSelected = !IsWaitingForAnswer && IsOptionSelected(index, optionIndex, optionText);
+                            var optionLayoutClass = QuestionPresentationHelper.GetOptionLayoutCssClass(optionText);
 
                             <button type="button"
                                     id="btn-option-@curQId-@optionIndex"
-                                    class="agent-option-chip option-btn @(isSelected ? "selected active" : "") @(isAnsweredSelected ? "answered-selected" : "")"
+                                    class="agent-option-chip option-btn @optionLayoutClass @(isSelected ? "selected active" : "") @(isAnsweredSelected ? "answered-selected" : "")"
                                     disabled="@(!IsWaitingForAnswer)"
                                     @onclick="() => SelectOption(index, optionText)">
-                                @optionText
+                                @QuestionPresentationHelper.FormatOptionMarkup(optionText)
                             </button>
                         }
                     </div>
@@ -148,7 +155,7 @@
                 <span>User Response</span>
             </div>
             <div class="agent-question-answer-content">
-                @Answer
+                <MarkdownRenderer Content="@Answer" Context="@LinkContext" />
             </div>
         </div>
     }
@@ -226,6 +233,10 @@
     [Parameter] public string? SubmitButtonText { get; set; }
     [Parameter] public string? HelperText { get; set; }
     [Parameter] public bool RequireAllAnswers { get; set; }
+    [Parameter] public MarkdownLinkContext? LinkContext { get; set; }
+    [Parameter] public int? WorkspaceId { get; set; }
+
+    private int? EffectiveWorkspaceId => WorkspaceId ?? LinkContext?.WorkspaceId;
 
     private bool HasExternalTaskContext =>
         TaskId.HasValue || !string.IsNullOrWhiteSpace(TaskTitle) || !string.IsNullOrWhiteSpace(StageId) || !string.IsNullOrWhiteSpace(WorkspaceName);

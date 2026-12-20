@@ -3,6 +3,8 @@ using System.Net;
 using System.Text;
 using Markdig;
 using Markdig.Extensions.GenericAttributes;
+using Markdig.Extensions.Mathematics;
+using Markdig.Extensions.TaskLists;
 using Markdig.Renderers;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -19,6 +21,9 @@ public static class MarkdownHelper
     private const string HttpScheme = "http";
     private const string HttpsScheme = "https";
     private const string MailtoScheme = "mailto";
+    private const int MaxInlineAstDepth = 64;
+    private const string InlineLineBreakHtml = "<br />";
+    private const string InlineParagraphBreakHtml = "<br /><br />";
 
     private static readonly MarkdownPipeline ParsePipeline = BuildParsePipeline();
 
@@ -59,6 +64,230 @@ public static class MarkdownHelper
     /// </summary>
     public static MarkupString ToMarkupString(string? markdown, MarkdownLinkContext? context) =>
         new(ToHtml(markdown, context));
+
+    /// <summary>
+    /// Converts markdown text into button-safe inline HTML (<c>code</c>, <c>strong</c>, <c>em</c>, <c>br</c>)
+    /// while strictly forbidding block <c>&lt;p&gt;</c> wrappers and interactive <c>&lt;a&gt;</c>/<c>&lt;img&gt;</c> tags.
+    /// </summary>
+    public static string ToSafeInlineHtml(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return string.Empty;
+        }
+
+        var document = Markdown.Parse(markdown, ParsePipeline);
+        var sb = new StringBuilder(markdown.Length + 16);
+        WriteSafeInlineBlocks(document, sb, InlineParagraphBreakHtml, depth: 0);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Converts markdown text into a button-safe inline Blazor <see cref="MarkupString"/>.
+    /// </summary>
+    public static MarkupString ToSafeInlineMarkupString(string? markdown) => new(ToSafeInlineHtml(markdown));
+
+    private static void WriteSafeInlineBlocks(ContainerBlock container, StringBuilder sb, string blockSeparator, int depth)
+    {
+        if (depth >= MaxInlineAstDepth)
+        {
+            return;
+        }
+
+        var wroteAny = false;
+        foreach (var block in container)
+        {
+            var blockSb = new StringBuilder();
+            WriteSafeInlineBlock(block, blockSb, depth + 1);
+            if (blockSb.Length == 0)
+            {
+                continue;
+            }
+
+            if (wroteAny)
+            {
+                sb.Append(blockSeparator);
+            }
+
+            sb.Append(blockSb);
+            wroteAny = true;
+        }
+    }
+
+    private static void WriteSafeInlineBlock(Block block, StringBuilder sb, int depth)
+    {
+        if (depth >= MaxInlineAstDepth)
+        {
+            return;
+        }
+
+        switch (block)
+        {
+            case HeadingBlock heading:
+                if (heading.Inline != null)
+                {
+                    sb.Append("<strong>");
+                    WriteSafeInlines(heading.Inline, sb, depth + 1);
+                    sb.Append("</strong>");
+                }
+                break;
+
+            case ParagraphBlock paragraph:
+                if (paragraph.Inline != null)
+                {
+                    WriteSafeInlines(paragraph.Inline, sb, depth + 1);
+                }
+                break;
+
+            case CodeBlock codeBlock:
+                var trimmedCode = codeBlock.Lines.ToString().TrimEnd('\r', '\n');
+                if (!string.IsNullOrEmpty(trimmedCode))
+                {
+                    sb.Append("<code>");
+                    AppendEncodedLinesWithBreaks(trimmedCode, sb);
+                    sb.Append("</code>");
+                }
+                break;
+
+            case HtmlBlock htmlBlock:
+                var rawHtml = htmlBlock.Lines.ToString().TrimEnd('\r', '\n');
+                if (!string.IsNullOrEmpty(rawHtml))
+                {
+                    AppendEncodedLinesWithBreaks(rawHtml, sb);
+                }
+                break;
+
+            case ContainerBlock childContainer:
+                WriteSafeInlineBlocks(childContainer, sb, InlineLineBreakHtml, depth + 1);
+                break;
+
+            case LeafBlock leaf:
+                if (leaf.Inline != null)
+                {
+                    WriteSafeInlines(leaf.Inline, sb, depth + 1);
+                }
+                else
+                {
+                    var leafText = leaf.Lines.ToString().TrimEnd('\r', '\n');
+                    if (!string.IsNullOrEmpty(leafText))
+                    {
+                        AppendEncodedLinesWithBreaks(leafText, sb);
+                    }
+                }
+                break;
+        }
+    }
+
+    private static void AppendEncodedLinesWithBreaks(string text, StringBuilder sb)
+    {
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(InlineLineBreakHtml);
+            }
+
+            sb.Append(WebUtility.HtmlEncode(lines[i]));
+        }
+    }
+
+    private static void WriteSafeInlines(ContainerInline container, StringBuilder sb, int depth)
+    {
+        if (depth >= MaxInlineAstDepth)
+        {
+            return;
+        }
+
+        foreach (var inline in container)
+        {
+            switch (inline)
+            {
+                case LiteralInline literal:
+                    sb.Append(WebUtility.HtmlEncode(literal.Content.ToString()));
+                    break;
+
+                case CodeInline code:
+                    sb.Append("<code>");
+                    sb.Append(WebUtility.HtmlEncode(code.Content));
+                    sb.Append("</code>");
+                    break;
+
+                case LineBreakInline:
+                    sb.Append(InlineLineBreakHtml);
+                    break;
+
+                case EmphasisInline emphasis:
+                    WriteSafeEmphasis(emphasis, sb, depth + 1);
+                    break;
+
+                case LinkInline link:
+                    // Never emit interactive <a> or <img> inside <button>; unwrap to child text.
+                    WriteSafeInlines(link, sb, depth + 1);
+                    break;
+
+                case AutolinkInline autolink:
+                    sb.Append(WebUtility.HtmlEncode(autolink.Url));
+                    break;
+
+                case HtmlInline htmlInline:
+                    sb.Append(WebUtility.HtmlEncode(htmlInline.Tag));
+                    break;
+
+                case HtmlEntityInline entity:
+                    sb.Append(WebUtility.HtmlEncode(entity.Transcoded.ToString()));
+                    break;
+
+                case TaskList taskList:
+                    sb.Append(taskList.Checked ? "[x]" : "[ ]");
+                    break;
+
+                case MathInline math:
+                    var mathDelim = new string('$', Math.Max(1, math.DelimiterCount));
+                    sb.Append(mathDelim);
+                    sb.Append(WebUtility.HtmlEncode(math.Content.ToString()));
+                    sb.Append(mathDelim);
+                    break;
+
+                case ContainerInline childContainer:
+                    WriteSafeInlines(childContainer, sb, depth + 1);
+                    break;
+            }
+        }
+    }
+
+    private static void WriteSafeEmphasis(EmphasisInline emphasis, StringBuilder sb, int depth)
+    {
+        if (emphasis.DelimiterChar is '*' or '_')
+        {
+            if (emphasis.DelimiterCount == 3)
+            {
+                sb.Append("<strong><em>");
+                WriteSafeInlines(emphasis, sb, depth);
+                sb.Append("</em></strong>");
+                return;
+            }
+
+            var tag = emphasis.DelimiterCount >= 2 ? "strong" : "em";
+            sb.Append('<').Append(tag).Append('>');
+            WriteSafeInlines(emphasis, sb, depth);
+            sb.Append("</").Append(tag).Append('>');
+            return;
+        }
+
+        if (emphasis.DelimiterChar == '~' && emphasis.DelimiterCount == 2)
+        {
+            sb.Append("<del>");
+            WriteSafeInlines(emphasis, sb, depth);
+            sb.Append("</del>");
+            return;
+        }
+
+        var marker = WebUtility.HtmlEncode(new string(emphasis.DelimiterChar, Math.Max(1, emphasis.DelimiterCount)));
+        sb.Append(marker);
+        WriteSafeInlines(emphasis, sb, depth);
+        sb.Append(marker);
+    }
 
     private static MarkdownPipeline BuildParsePipeline()
     {
