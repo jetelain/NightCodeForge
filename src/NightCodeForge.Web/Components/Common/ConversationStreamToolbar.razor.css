@@ -1,0 +1,116 @@
+.stream-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.45rem 0.65rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    margin-bottom: 0.75rem;
+    flex-shrink: 0;
+}
+
+.stream-toolbar-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.stream-toolbar-spacer {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.stream-toolbar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.55rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: 0.74rem;
+    font-weight: 500;
+    font-family: inherit;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.stream-toolbar-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-indigo);
+    background: var(--tint-indigo-xs);
+}
+
+.stream-toolbar-btn.active {
+    background: var(--tint-indigo-sm);
+    border-color: var(--border-indigo);
+    color: var(--text-indigo-soft);
+}
+
+.stream-toolbar-btn-error.active {
+    background: var(--tint-crimson-sm);
+    border-color: var(--border-crimson);
+    color: var(--text-crimson-soft);
+}
+
+.stream-toolbar-jump-btn {
+    border-color: var(--border-teal);
+    color: var(--text-teal);
+}
+
+.stream-toolbar-jump-btn:hover {
+    background: var(--tint-teal-sm);
+    border-color: var(--accent-teal);
+    color: var(--text-primary);
+}
+
+.stream-count {
+    font-size: 0.7rem;
+    opacity: 0.85;
+}
+
+.stream-filter-indicator {
+    font-size: 0.7rem;
+    color: var(--text-crimson-soft);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    border-radius: var(--radius-full);
+    padding: 0.15rem 0.5rem;
+    white-space: nowrap;
+}
+
+@media (max-width: 1024px) {
+    .stream-toolbar {
+        gap: 0.35rem;
+        padding: 0.4rem 0.55rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .stream-toolbar-spacer {
+        display: none;
+    }
+
+    .stream-toolbar-btn {
+        min-height: 36px;
+        font-size: 0.76rem;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .stream-toolbar {
+        gap: 0.3rem;
+        padding: 0.35rem 0.45rem;
+    }
+
+    .stream-toolbar-btn {
+        padding: 0.25rem 0.45rem;
+        font-size: 0.72rem;
+    }
+}

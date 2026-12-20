@@ -1,0 +1,154 @@
+.ti-page-header {
+    margin-bottom: 1.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.ti-header-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.ti-header-icon {
+    font-size: 1.75rem;
+}
+
+.ti-header-title {
+    margin: 0;
+    font-size: 1.5rem;
+}
+
+.ti-header-subtitle {
+    margin: 0.25rem 0 0 0;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+}
+
+.ti-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.ti-nav-link {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.8rem;
+    text-decoration: none;
+}
+
+.ti-workspace-badge {
+    font-size: 0.78rem;
+}
+
+.ti-toolbar {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 1.25rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+}
+
+.ti-selector-group {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.ti-selector-icon {
+    font-size: 1.15rem;
+}
+
+.ti-selector-label {
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: var(--text-primary);
+}
+
+.ti-task-select {
+    min-width: 280px;
+    width: auto;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.84rem;
+}
+
+.ti-running-links {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.ti-running-btn {
+    padding: 0.25rem 0.65rem;
+    font-size: 0.78rem;
+}
+
+.ti-empty-state {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 3rem 1.5rem;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.ti-empty-icon {
+    font-size: 2.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.ti-empty-title {
+    font-size: 1.1rem;
+    color: var(--text-primary);
+    margin-bottom: 0.5rem;
+}
+
+.ti-empty-desc {
+    font-size: 0.85rem;
+    margin: 0 auto 1.25rem auto;
+    max-width: 480px;
+}
+
+.ti-empty-cta {
+    padding: 0.4rem 0.9rem;
+    font-size: 0.82rem;
+    text-decoration: none;
+}
+
+@media (max-width: 1024px) {
+    .ti-toolbar {
+        padding: 0.75rem 1rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .ti-selector-group {
+        width: 100%;
+    }
+
+    .ti-task-select {
+        min-width: 0;
+        width: 100%;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .ti-header-title {
+        font-size: 1.25rem;
+    }
+
+    .ti-empty-state {
+        padding: 2rem 1rem;
+    }
+}

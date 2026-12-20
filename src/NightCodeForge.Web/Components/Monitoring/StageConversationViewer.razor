@@ -4,6 +4,8 @@
 @using NightCodeForge.Core.Repositories
 @using NightCodeForge.Core.Security
 @using NightCodeForge.Core.Workflow
+@using NightCodeForge.Web.Components.Common
+@using NightCodeForge.Web.Components.Ideation
 @using NightCodeForge.Web.Components.Review
 @using NightCodeForge.Web.Components.Transcripts
 @using NightCodeForge.Web.Services
@@ -133,12 +135,28 @@
         </div>
 
         <!-- Turns Stream -->
+        var turns = Conversation?.Turns?.OrderBy(t => t.TurnIndex).ToList() ?? new List<ConversationTurn>();
+        var (mergedResults, hiddenResults) = StageConversationParser.PairToolResults(turns);
+        var taskSecurityReport = Task != null ? TaskSecurityReportExtractor.Extract(Task) : null;
+        var hasLiveThinking = IsActiveStage && (Conversation == null || Conversation.Status == StageExecutionStatus.Running) && !string.IsNullOrEmpty(LiveStreamingThinking);
+        var hasLiveMessage = IsActiveStage && (Conversation == null || Conversation.Status == StageExecutionStatus.Running) && !string.IsNullOrEmpty(LiveStreamingMessage);
+        var hasLiveRunningTool = IsActiveStage &&
+                                 (Conversation == null || Conversation.Status == StageExecutionStatus.Running) &&
+                                 !string.IsNullOrWhiteSpace(LiveRunningToolName) &&
+                                 !turns.Any(t => t.Role == StageTurnRole.Tool && string.Equals(t.ToolName, LiveRunningToolName, StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(t.ToolResult));
+        var streamCounts = ConversationStreamFilterHelper.CountStageTurns(turns, mergedResults, hiddenResults, hasLiveThinking, hasLiveRunningTool);
+        var visibleTurnCount = 0;
+
+        <ConversationStreamToolbar State="_filterState"
+                                   Counts="streamCounts"
+                                   OnExpandAll="HandleExpandAll"
+                                   OnCollapseAll="HandleCollapseAll"
+                                   OnToggleThinking="HandleToggleThinking"
+                                   OnToggleTools="HandleToggleTools"
+                                   OnToggleErrorsOnly="HandleToggleErrorsOnly"
+                                   OnJumpToLatest="() => HandleJumpToLatestAsync(turns, mergedResults, hiddenResults, hasLiveMessage)" />
+
         <div class="conversation-turns-list chat-messages-container">
-            @{
-                var turns = Conversation?.Turns?.OrderBy(t => t.TurnIndex).ToList() ?? new List<ConversationTurn>();
-                var (mergedResults, hiddenResults) = StageConversationParser.PairToolResults(turns);
-                var taskSecurityReport = Task != null ? TaskSecurityReportExtractor.Extract(Task) : null;
-            }
 
             @if (!turns.Any() && !IsActiveStage && Conversation != null && string.IsNullOrEmpty(LiveStreamingThinking) && string.IsNullOrEmpty(LiveStreamingMessage))
             {
@@ -153,7 +171,26 @@
                 {
                     continue;
                 }
-                <div class="turn-item">
+
+                if (turn.Role == StageTurnRole.ToolResult && string.Equals(turn.ToolName, CanonicalToolNames.Ask, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Orphan / rogue ask tool result turn: do not render as raw tool card
+                    continue;
+                }
+
+                var pairedResultForFilter = (turn.Role is StageTurnRole.Tool or StageTurnRole.ToolResult && mergedResults.TryGetValue(turn.Id, out var rf)) ? rf : null;
+                var isAskErrorForFilter = turn.Role is StageTurnRole.Tool or StageTurnRole.ToolResult && StageConversationParser.IsAskError(turn, pairedResultForFilter);
+                var isAskCardForFilter = turn.Role is StageTurnRole.Tool or StageTurnRole.ToolResult && StageConversationParser.IsAskToolTurn(turn) && !isAskErrorForFilter;
+
+                if (!ConversationStreamFilterHelper.ShouldShowStageTurn(turn, pairedResultForFilter, isAskCardForFilter, isAskErrorForFilter, _filterState))
+                {
+                    continue;
+                }
+
+                visibleTurnCount++;
+                <div @key="@($"{turn.Id}-{turn.TurnIndex}")"
+                     class="turn-item"
+                     id="@ConversationStreamFilterHelper.GetStageTurnElementId(turn.Id)">
                     @switch (turn.Role)
                     {
                         case StageTurnRole.User:
@@ -181,13 +218,17 @@
                                         <div class="visual-image-refs-strip">
                                             @foreach (var imgRef in visualMeta.ImageRefs)
                                             {
-                                                <span class="forge-chip font-mono visual-image-ref-chip">
-                                                    <span>🖼️ @(string.IsNullOrWhiteSpace(imgRef.SourcePath) ? imgRef.MediaType : imgRef.SourcePath)</span>
+                                                <button type="button"
+                                                        class="forge-chip font-mono visual-image-ref-chip visual-image-ref-btn"
+                                                        data-testid="visual-image-ref-chip"
+                                                        title="Click to inspect image details"
+                                                        @onclick="() => HandleVisualImageClickAsync(imgRef)">
+                                                    <span>🖼️ @ConversationStreamFilterHelper.FormatVisualChipLabel(imgRef)</span>
                                                     @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
                                                     {
                                                         <span class="text-muted">(@(imgRef.WidthPx)x@(imgRef.HeightPx), @imgRef.MediaType)</span>
                                                     }
-                                                </span>
+                                                </button>
                                             }
                                         </div>
                                     }
@@ -209,7 +250,9 @@
                                             @turn.Timestamp.ToLocalTime().ToString("HH:mm:ss")
                                         </span>
                                     </div>
-                                    <details class="think-trace" open="true">
+                                    <details @key="@($"think-turn-{turn.Id}-{_filterState.ExpandGeneration}")"
+                                             class="think-trace"
+                                             open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: false)">
                                         <summary>
                                             <span>🧠 Reasoning Trace</span>
                                             <span class="font-mono text-muted scv-chars-count">(@(thinkText?.Length ?? 0) chars)</span>
@@ -222,12 +265,6 @@
 
                         case StageTurnRole.Tool:
                         case StageTurnRole.ToolResult:
-                            if (turn.Role == StageTurnRole.ToolResult && string.Equals(turn.ToolName, CanonicalToolNames.Ask, StringComparison.OrdinalIgnoreCase))
-                            {
-                                // Orphan / rogue ask tool result turn: do not render as raw tool card
-                                break;
-                            }
-
                             var pairedResult = mergedResults.TryGetValue(turn.Id, out var resultTurn) ? resultTurn : null;
                             var effectiveDuration = pairedResult?.DurationMs ?? turn.DurationMs;
                             var isAskError = StageConversationParser.IsAskError(turn, pairedResult);
@@ -290,6 +327,8 @@
                                                       Result="@liveResult"
                                                       IsRunning="@isRunning"
                                                       IsError="@isToolError"
+                                                      ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                                      ExpandGeneration="@_filterState.ExpandGeneration"
                                                       Offset="@(effectiveDuration.HasValue ? $"{effectiveDuration.Value}ms" : null)"
                                                       LinkContext="@StageLinkContext"
                                                       BadgeText="@primingBadge"
@@ -358,12 +397,14 @@
                                         </span>
                                     </div>
 
-                                    @if (!string.IsNullOrWhiteSpace(turn.ThinkingTrace))
+                                    @if (ConversationStreamFilterHelper.ShouldShowStageInlineThinking(!string.IsNullOrWhiteSpace(turn.ThinkingTrace), _filterState))
                                     {
-                                        <details class="think-trace">
+                                        <details @key="@($"think-asst-{turn.Id}-{_filterState.ExpandGeneration}")"
+                                                 class="think-trace"
+                                                 open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: false)">
                                             <summary>
                                                 <span>🧠 Reasoning Trace</span>
-                                                <span class="font-mono text-muted scv-chars-count">(@turn.ThinkingTrace.Length chars)</span>
+                                                <span class="font-mono text-muted scv-chars-count">(@turn.ThinkingTrace!.Length chars)</span>
                                             </summary>
                                             <div class="think-content font-mono">@turn.ThinkingTrace</div>
                                         </details>
@@ -379,11 +420,9 @@
                 </div>
             }
 
-            @if (IsActiveStage &&
-                 (Conversation == null || Conversation.Status == StageExecutionStatus.Running) &&
-                 !string.IsNullOrWhiteSpace(LiveRunningToolName) &&
-                 !turns.Any(t => t.Role == StageTurnRole.Tool && string.Equals(t.ToolName, LiveRunningToolName, StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(t.ToolResult)))
+            @if (hasLiveRunningTool && _filterState.ShowTools && !_filterState.ErrorsOnly)
             {
+                visibleTurnCount++;
                 <div class="chat-bubble assistant turn-tool">
                     <div class="chat-avatar">⚙️</div>
                     <div class="chat-bubble-body scv-full-width-body">
@@ -391,13 +430,16 @@
                                       Arguments="@LiveRunningToolArguments"
                                       Result="@LiveRunningToolOutput"
                                       LinkContext="@StageLinkContext"
+                                      ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                      ExpandGeneration="@_filterState.ExpandGeneration"
                                       IsRunning="true" />
                     </div>
                 </div>
             }
 
-            @if (IsActiveStage && (Conversation == null || Conversation.Status == StageExecutionStatus.Running) && !string.IsNullOrEmpty(LiveStreamingThinking))
+            @if (hasLiveThinking && _filterState.ShowThinking && !_filterState.ErrorsOnly)
             {
+                visibleTurnCount++;
                 <div class="chat-bubble assistant turn-live-thinking">
                     <div class="chat-avatar">🧠</div>
                     <div class="chat-bubble-body scv-full-width-body">
@@ -408,7 +450,9 @@
                                 <span class="cursor-blink">▊</span>
                             </span>
                         </div>
-                        <details class="think-trace" open="true">
+                        <details @key="@($"think-live-{_filterState.ExpandGeneration}")"
+                                 class="think-trace"
+                                 open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: true)">
                             <summary>
                                 <span>🧠 Reasoning Trace</span>
                                 <span class="cursor-blink">▊</span>
@@ -419,9 +463,10 @@
                 </div>
             }
 
-            @if (IsActiveStage && (Conversation == null || Conversation.Status == StageExecutionStatus.Running) && !string.IsNullOrEmpty(LiveStreamingMessage))
+            @if (hasLiveMessage && !_filterState.ErrorsOnly)
             {
-                <div class="chat-bubble assistant streaming turn-live-message">
+                visibleTurnCount++;
+                <div class="chat-bubble assistant streaming turn-live-message" id="@ConversationStreamFilterHelper.StageLiveMessageElementId">
                     <div class="chat-avatar">🤖</div>
                     <div class="chat-bubble-body">
                         <div class="chat-bubble-header">
@@ -435,8 +480,33 @@
                     </div>
                 </div>
             }
+
+            @if ((turns.Any() || hasLiveThinking || hasLiveMessage || hasLiveRunningTool) && visibleTurnCount == 0 && _filterState.HasActiveFilter)
+            {
+                <div class="scv-no-turns" data-testid="scv-filter-empty">
+                    @if (_filterState.ErrorsOnly)
+                    {
+                        @(!_filterState.ShowTools && streamCounts.ErrorCount > 0
+                            ? "Errored tool calls are hidden because the Tools filter is off."
+                            : "No errored tool calls recorded for this stage run.")
+                    }
+                    else
+                    {
+                        <text>All turns are hidden by the current stream filters.</text>
+                    }
+                </div>
+            }
         </div>
     }
+
+    @if (_previewAttachmentId.HasValue)
+    {
+        <AttachmentPreviewDrawer IsOpen="true"
+                                 AttachmentId="_previewAttachmentId"
+                                 OnClose="CloseAttachmentPreview" />
+    }
+
+    <VisualImageLightboxModal ImageRef="_lightboxImageRef" OnClose="CloseLightbox" />
 
     <!-- Follow-Trail Floating Action Button -->
     <button id="@ChatPresentationHelper.StageConversationScrollBtnId"
@@ -476,6 +546,68 @@
 
     private int? _previousConversationId;
     private bool _shouldResetAutoScrollAfterRender;
+    private readonly ConversationStreamFilterState _filterState = new();
+    private int? _previewAttachmentId;
+    private ConversationHistorySerializer.SerializedImageRef? _lightboxImageRef;
+
+    private void HandleExpandAll() => _filterState.ExpandAll();
+
+    private void HandleCollapseAll() => _filterState.CollapseAll();
+
+    private void HandleToggleThinking() => _filterState.ToggleThinking();
+
+    private void HandleToggleTools() => _filterState.ToggleTools();
+
+    private void HandleToggleErrorsOnly() => _filterState.ToggleErrorsOnly();
+
+    private async Task HandleJumpToLatestAsync(
+        IReadOnlyList<ConversationTurn> turns,
+        IReadOnlyDictionary<int, ConversationTurn> mergedResults,
+        IReadOnlySet<int> hiddenResults,
+        bool hasLiveMessage)
+    {
+        var targetId = ConversationStreamFilterHelper.FindLatestAssistantStageTurnElementId(
+            turns,
+            mergedResults,
+            hiddenResults,
+            _filterState,
+            hasLiveMessage);
+
+        try
+        {
+            await JSRuntime.InvokeVoidAsync(
+                "NightCodeForge.jumpToElementOrBottom",
+                targetId,
+                ChatPresentationHelper.StageConversationContainerId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // Non-interactive or test rendering resilience per AGENTS.md
+        }
+    }
+
+    private async Task HandleVisualImageClickAsync(ConversationHistorySerializer.SerializedImageRef imgRef)
+    {
+        var attachmentUiService = ServiceProvider.GetService<IAttachmentUiService>();
+        if (attachmentUiService != null && Task?.WorkspaceId > 0)
+        {
+            var attachments = await attachmentUiService.LoadWorkspaceAttachmentsAsync(Task.WorkspaceId);
+            var matched = ConversationStreamFilterHelper.TryMatchAttachment(imgRef, attachments);
+            if (matched != null)
+            {
+                _lightboxImageRef = null;
+                _previewAttachmentId = matched.Id;
+                return;
+            }
+        }
+
+        _previewAttachmentId = null;
+        _lightboxImageRef = imgRef;
+    }
+
+    private void CloseAttachmentPreview() => _previewAttachmentId = null;
+
+    private void CloseLightbox() => _lightboxImageRef = null;
 
     private bool IsStageWaitingForAnswer => StageConversationParser.IsStageWaitingForAnswer(Conversation, Task);
 
@@ -488,6 +620,8 @@
         {
             _previousConversationId = Conversation?.Id;
             _shouldResetAutoScrollAfterRender = true;
+            _previewAttachmentId = null;
+            _lightboxImageRef = null;
         }
         else if (_previousConversationId == null && Conversation?.Id != null)
         {

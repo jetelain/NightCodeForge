@@ -152,6 +152,15 @@
     cursor: not-allowed;
 }
 
+.ideation-stream-toolbar-wrap {
+    padding: 0.45rem 0.85rem 0;
+    flex-shrink: 0;
+}
+
+.ideation-stream-toolbar-wrap ::deep .stream-toolbar {
+    margin-bottom: 0;
+}
+
 .chat-messages-wrapper {
     position: relative;
     flex: 1;
@@ -613,6 +622,19 @@
 
 .visual-image-ref-chip {
     font-size: 0.76rem;
+}
+
+.visual-image-ref-btn {
+    cursor: pointer;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.visual-image-ref-btn:hover {
+    border-color: var(--accent-teal);
+    background: var(--tint-teal-sm);
 }
 
 .transcript-modal-icon {

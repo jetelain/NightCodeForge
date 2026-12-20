@@ -192,12 +192,63 @@ code, kbd, samp, pre {
 }
 
 .forge-markdown pre {
+    position: relative;
     background: var(--bg-input);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     padding: 0.85rem 1rem;
     overflow-x: auto;
     margin: 0.75rem 0;
+}
+
+.forge-code-toolbar {
+    position: sticky;
+    left: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin: -0.85rem -1rem 0.65rem -1rem;
+    padding: 0.3rem 0.65rem;
+    background: var(--surface-slate-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    user-select: none;
+    font-family: var(--font-sans);
+}
+
+.forge-code-lang {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: lowercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted);
+}
+
+.forge-code-copy-btn {
+    padding: 0.14rem 0.5rem;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    font-weight: 500;
+    font-family: var(--font-sans);
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.forge-code-copy-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-indigo);
+    background: var(--tint-indigo-xs);
+}
+
+.forge-code-copy-btn.copied {
+    color: var(--text-emerald-soft);
+    border-color: var(--border-emerald);
+    background: var(--tint-emerald-sm);
 }
 
 .forge-markdown pre code {

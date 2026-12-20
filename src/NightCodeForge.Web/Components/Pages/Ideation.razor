@@ -231,6 +231,24 @@
             </div>
 
             <!-- Scrollable Message Transcript -->
+            @{
+                var ideationCounts = ConversationStreamFilterHelper.CountIdeationMessages(
+                    Session.Messages,
+                    Session.CurrentParts,
+                    Session.IsGenerating);
+                var visibleIdeationMsgCount = 0;
+            }
+            <div class="ideation-stream-toolbar-wrap">
+                <ConversationStreamToolbar State="_filterState"
+                                           Counts="ideationCounts"
+                                           OnExpandAll="HandleExpandAll"
+                                           OnCollapseAll="HandleCollapseAll"
+                                           OnToggleThinking="HandleToggleThinking"
+                                           OnToggleTools="HandleToggleTools"
+                                           OnToggleErrorsOnly="HandleToggleErrorsOnly"
+                                           OnJumpToLatest="HandleJumpToLatestAsync" />
+            </div>
+
             <div class="chat-messages-wrapper">
                 <div id="@ChatPresentationHelper.ChatMessagesContainerId" class="chat-messages-container">
                 @if (Session.Messages.Count == 0 && !Session.IsGenerating)
@@ -245,9 +263,16 @@
                     </div>
                 }
 
-                @foreach (var msg in Session.Messages)
+                @for (var msgIdx = 0; msgIdx < Session.Messages.Count; msgIdx++)
                 {
-                    <div class="chat-bubble @(msg.Role.ToLowerInvariant())">
+                    var msg = Session.Messages[msgIdx];
+                    if (!ConversationStreamFilterHelper.ShouldShowIdeationMessage(msg, _filterState))
+                    {
+                        continue;
+                    }
+
+                    visibleIdeationMsgCount++;
+                    <div @key="msgIdx" class="chat-bubble @(msg.Role.ToLowerInvariant())" id="@ConversationStreamFilterHelper.GetIdeationMessageElementId(msgIdx)">
                         <div class="chat-avatar">
                             @(msg.Role.Equals("user", StringComparison.OrdinalIgnoreCase) ? "👤" : "💡")
                         </div>
@@ -262,11 +287,19 @@
 
                             @if (msg.Parts != null && msg.Parts.Count > 0)
                             {
-                                @foreach (var part in msg.Parts)
+                                @for (var partIdx = 0; partIdx < msg.Parts.Count; partIdx++)
                                 {
+                                    var part = msg.Parts[partIdx];
+                                    if (!ConversationStreamFilterHelper.ShouldShowIdeationPart(part, _filterState))
+                                    {
+                                        continue;
+                                    }
+
                                     if (part is ThinkingContentPart thinkPart && !string.IsNullOrWhiteSpace(thinkPart.Thinking))
                                     {
-                                        <details class="think-trace">
+                                        <details @key="@($"ideation-think-{msgIdx}-{partIdx}-{_filterState.ExpandGeneration}")"
+                                                 class="think-trace"
+                                                 open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: false)">
                                             <summary>
                                                 <span>🧠 Reasoning Trace</span>
                                                 <span class="font-mono text-muted">(@thinkPart.Thinking.Length chars)</span>
@@ -282,6 +315,8 @@
                                                       Arguments="@tool.Arguments"
                                                       Result="@tool.Result"
                                                       IsError="@tool.IsError"
+                                                      ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                                      ExpandGeneration="@_filterState.ExpandGeneration"
                                                       Offset="@($"{tool.DurationMs}ms")"
                                                       LinkContext="@IdeationLinkContext"
                                                       MemoryBadgeText="@memoryTarget?.BadgeText"
@@ -314,13 +349,17 @@
                                             <span class="forge-badge badge-teal visual-inspection-badge">@VisionConstants.VisionBadgeLabel Inspection</span>
                                             @foreach (var imgRef in visualPart.Images)
                                             {
-                                                <span class="forge-chip font-mono visual-image-ref-chip">
-                                                    <span>🖼️ @(string.IsNullOrWhiteSpace(imgRef.SourcePath) ? imgRef.MediaType : imgRef.SourcePath)</span>
+                                                <button type="button"
+                                                        class="forge-chip font-mono visual-image-ref-chip visual-image-ref-btn"
+                                                        data-testid="visual-image-ref-chip"
+                                                        title="Click to inspect image details"
+                                                        @onclick="() => HandleVisualImageClick(imgRef)">
+                                                    <span>🖼️ @ConversationStreamFilterHelper.FormatVisualChipLabel(imgRef)</span>
                                                     @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
                                                     {
                                                         <span class="text-muted">(@(imgRef.WidthPx)x@(imgRef.HeightPx), @imgRef.MediaType)</span>
                                                     }
-                                                </span>
+                                                </button>
                                             }
                                             @if (!string.IsNullOrWhiteSpace(visualPart.Summary))
                                             {
@@ -338,9 +377,11 @@
                             }
                             else
                             {
-                                @if (!string.IsNullOrEmpty(msg.ThinkingTrace))
+                                @if (!string.IsNullOrEmpty(msg.ThinkingTrace) && _filterState.ShowThinking && !_filterState.ErrorsOnly)
                                 {
-                                    <details class="think-trace">
+                                    <details @key="@($"ideation-think-legacy-{msgIdx}-{_filterState.ExpandGeneration}")"
+                                             class="think-trace"
+                                             open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: false)">
                                         <summary>
                                             <span>🧠 Reasoning Trace</span>
                                             <span class="font-mono text-muted">(@msg.ThinkingTrace.Length chars)</span>
@@ -349,26 +390,34 @@
                                     </details>
                                 }
 
-                                @if (msg.ToolCalls != null && msg.ToolCalls.Count > 0)
+                                @if (msg.ToolCalls != null && msg.ToolCalls.Count > 0 && _filterState.ShowTools)
                                 {
-                                    <div class="tool-calls-list">
-                                        @foreach (var tool in msg.ToolCalls)
-                                        {
-                                            var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                            <ToolCallCard ToolName="@tool.ToolName"
-                                                          Arguments="@tool.Arguments"
-                                                          Result="@tool.Result"
-                                                          IsError="@tool.IsError"
-                                                          Offset="@($"{tool.DurationMs}ms")"
-                                                          LinkContext="@IdeationLinkContext"
-                                                          MemoryBadgeText="@memoryTarget?.BadgeText"
-                                                          MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
-                                                          OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
-                                        }
-                                    </div>
+                                    var visibleLegacyTools = _filterState.ErrorsOnly
+                                        ? msg.ToolCalls.Where(t => t.IsError).ToList()
+                                        : msg.ToolCalls.ToList();
+                                    @if (visibleLegacyTools.Count > 0)
+                                    {
+                                        <div class="tool-calls-list">
+                                            @foreach (var tool in visibleLegacyTools)
+                                            {
+                                                var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
+                                                <ToolCallCard ToolName="@tool.ToolName"
+                                                              Arguments="@tool.Arguments"
+                                                              Result="@tool.Result"
+                                                              IsError="@tool.IsError"
+                                                              ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                                              ExpandGeneration="@_filterState.ExpandGeneration"
+                                                              Offset="@($"{tool.DurationMs}ms")"
+                                                              LinkContext="@IdeationLinkContext"
+                                                              MemoryBadgeText="@memoryTarget?.BadgeText"
+                                                              MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
+                                                              OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
+                                            }
+                                        </div>
+                                    }
                                 }
 
-                                @if (!string.IsNullOrEmpty(msg.Content))
+                                @if (!string.IsNullOrEmpty(msg.Content) && !_filterState.ErrorsOnly)
                                 {
                                     <div class="chat-content-wrap">
                                         <MarkdownRenderer Content="@msg.Content" Context="@IdeationLinkContext" />
@@ -376,7 +425,7 @@
                                 }
                             }
 
-                            @if (msg.AttachmentChips is { Count: > 0 })
+                            @if (msg.AttachmentChips is { Count: > 0 } && !_filterState.ErrorsOnly)
                             {
                                 <div class="message-attachment-chips">
                                     @foreach (var chip in msg.AttachmentChips)
@@ -409,106 +458,146 @@
                 <!-- Active Live Streaming Bubble -->
                 @if (Session.IsGenerating)
                 {
-                    <div class="chat-bubble assistant streaming">
-                        <div class="chat-avatar">💡</div>
-                        <div class="chat-bubble-body">
-                            <div class="chat-bubble-header">
-                                <span class="chat-author">Architect Agent</span>
-                                <span class="forge-badge badge-indigo live-badge">Streaming</span>
-                            </div>
+                    var liveHasVisibleParts = Session.CurrentParts.Count == 0
+                        ? !_filterState.ErrorsOnly
+                        : Session.CurrentParts.Any(p => ConversationStreamFilterHelper.ShouldShowIdeationPart(p, _filterState));
+                    @if (liveHasVisibleParts)
+                    {
+                        visibleIdeationMsgCount++;
+                        <div class="chat-bubble assistant streaming" id="@ConversationStreamFilterHelper.IdeationLiveMessageElementId">
+                            <div class="chat-avatar">💡</div>
+                            <div class="chat-bubble-body">
+                                <div class="chat-bubble-header">
+                                    <span class="chat-author">Architect Agent</span>
+                                    <span class="forge-badge badge-indigo live-badge">Streaming</span>
+                                </div>
 
-                            @if (Session.CurrentParts.Count > 0)
-                            {
-                                @foreach (var part in Session.CurrentParts)
+                                @if (Session.CurrentParts.Count > 0)
                                 {
-                                    if (part is ThinkingContentPart thinkPart && !string.IsNullOrWhiteSpace(thinkPart.Thinking))
+                                    @for (var liveIdx = 0; liveIdx < Session.CurrentParts.Count; liveIdx++)
                                     {
-                                        <details class="think-trace" open>
-                                            <summary>
-                                                <span>🧠 Reasoning Trace</span>
+                                        var part = Session.CurrentParts[liveIdx];
+                                        if (!ConversationStreamFilterHelper.ShouldShowIdeationPart(part, _filterState))
+                                        {
+                                            continue;
+                                        }
+
+                                        if (part is ThinkingContentPart thinkPart && !string.IsNullOrWhiteSpace(thinkPart.Thinking))
+                                        {
+                                            <details @key="@($"ideation-live-think-{liveIdx}-{_filterState.ExpandGeneration}")"
+                                                     class="think-trace"
+                                                     open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: true)">
+                                                <summary>
+                                                    <span>🧠 Reasoning Trace</span>
+                                                    @if (part == Session.CurrentParts.LastOrDefault())
+                                                    {
+                                                        <span class="status-dot running think-trace-dot"></span>
+                                                    }
+                                                </summary>
+                                                <div class="think-content font-mono">@thinkPart.Thinking @(part == Session.CurrentParts.LastOrDefault() ? "▌" : "")</div>
+                                            </details>
+                                        }
+                                        else if (part is ToolCallContentPart toolPart)
+                                        {
+                                            var tool = toolPart.ToolCall;
+                                            var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
+                                            <ToolCallCard ToolName="@tool.ToolName"
+                                                          Arguments="@tool.Arguments"
+                                                          Result="@tool.Result"
+                                                          IsError="@tool.IsError"
+                                                          IsRunning="@(!tool.IsCompleted)"
+                                                          ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                                          ExpandGeneration="@_filterState.ExpandGeneration"
+                                                          Offset="@($"{tool.DurationMs}ms")"
+                                                          LinkContext="@IdeationLinkContext"
+                                                          MemoryBadgeText="@memoryTarget?.BadgeText"
+                                                          MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
+                                                          OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
+                                        }
+                                        else if (part is QuestionContentPart qp)
+                                        {
+                                            <div class="turn-ask-tool">
+                                                <AgentQuestionTurnCard Questions="@qp.EffectiveQuestions"
+                                                                       Answer="@qp.Answer"
+                                                                       MetadataJson="@qp.MetadataJson"
+                                                                       IsWaitingForAnswer="@(!qp.IsAnswered)"
+                                                                       RequireAllAnswers="true"
+                                                                       SubmitButtonText="@IdeationPresentationHelper.GetSubmitButtonLabel(qp.EffectiveQuestions.Count)"
+                                                                       HelperText="⚡ Submitting will resume architect agent deliberation."
+                                                                       OnBatchAnswersSubmitted="@(ans => HandleQuestionGroupAnswersSubmittedAsync(qp, ans))"
+                                                                       OnAnswerSubmitted="@(ans => HandleQuestionGroupSingleAnswerSubmittedAsync(qp, ans))" />
+                                            </div>
+                                        }
+                                        else if (part is OptimizationContentPart optPart)
+                                        {
+                                            <div class="compaction-notice-part text-muted font-mono">
+                                                <span>🗜️ @optPart.Summary</span>
+                                            </div>
+                                        }
+                                        else if (part is VisualInspectionContentPart visualPart)
+                                        {
+                                            <div class="visual-inspection-part">
+                                                <span class="forge-badge badge-teal visual-inspection-badge">@VisionConstants.VisionBadgeLabel Inspection</span>
+                                                @foreach (var imgRef in visualPart.Images)
+                                                {
+                                                    <button type="button"
+                                                            class="forge-chip font-mono visual-image-ref-chip visual-image-ref-btn"
+                                                            data-testid="visual-image-ref-chip"
+                                                            title="Click to inspect image details"
+                                                            @onclick="() => HandleVisualImageClick(imgRef)">
+                                                        <span>🖼️ @ConversationStreamFilterHelper.FormatVisualChipLabel(imgRef)</span>
+                                                        @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
+                                                        {
+                                                            <span class="text-muted">(@(imgRef.WidthPx)x@(imgRef.HeightPx), @imgRef.MediaType)</span>
+                                                        }
+                                                    </button>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(visualPart.Summary))
+                                                {
+                                                    <span class="text-secondary">@visualPart.Summary</span>
+                                                }
+                                            </div>
+                                        }
+                                        else if (part is TextContentPart textPart && !string.IsNullOrWhiteSpace(textPart.Text))
+                                        {
+                                            <div class="chat-content-wrap">
+                                                <MarkdownRenderer Content="@textPart.Text" Context="@IdeationLinkContext" />
                                                 @if (part == Session.CurrentParts.LastOrDefault())
                                                 {
-                                                    <span class="status-dot running think-trace-dot"></span>
+                                                    <span class="cursor-blink">▌</span>
                                                 }
-                                            </summary>
-                                            <div class="think-content font-mono">@thinkPart.Thinking @(part == Session.CurrentParts.LastOrDefault() ? "▌" : "")</div>
-                                        </details>
-                                    }
-                                    else if (part is ToolCallContentPart toolPart)
-                                    {
-                                        var tool = toolPart.ToolCall;
-                                        var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                        <ToolCallCard ToolName="@tool.ToolName"
-                                                      Arguments="@tool.Arguments"
-                                                      Result="@tool.Result"
-                                                      IsError="@tool.IsError"
-                                                      IsRunning="@(!tool.IsCompleted)"
-                                                      Offset="@($"{tool.DurationMs}ms")"
-                                                      LinkContext="@IdeationLinkContext"
-                                                      MemoryBadgeText="@memoryTarget?.BadgeText"
-                                                      MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
-                                                      OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
-                                    }
-                                    else if (part is QuestionContentPart qp)
-                                    {
-                                        <div class="turn-ask-tool">
-                                            <AgentQuestionTurnCard Questions="@qp.EffectiveQuestions"
-                                                                   Answer="@qp.Answer"
-                                                                   MetadataJson="@qp.MetadataJson"
-                                                                   IsWaitingForAnswer="@(!qp.IsAnswered)"
-                                                                   RequireAllAnswers="true"
-                                                                   SubmitButtonText="@IdeationPresentationHelper.GetSubmitButtonLabel(qp.EffectiveQuestions.Count)"
-                                                                   HelperText="⚡ Submitting will resume architect agent deliberation."
-                                                                   OnBatchAnswersSubmitted="@(ans => HandleQuestionGroupAnswersSubmittedAsync(qp, ans))"
-                                                                   OnAnswerSubmitted="@(ans => HandleQuestionGroupSingleAnswerSubmittedAsync(qp, ans))" />
-                                        </div>
-                                    }
-                                    else if (part is OptimizationContentPart optPart)
-                                    {
-                                        <div class="compaction-notice-part text-muted font-mono">
-                                            <span>🗜️ @optPart.Summary</span>
-                                        </div>
-                                    }
-                                    else if (part is VisualInspectionContentPart visualPart)
-                                    {
-                                        <div class="visual-inspection-part">
-                                            <span class="forge-badge badge-teal visual-inspection-badge">@VisionConstants.VisionBadgeLabel Inspection</span>
-                                            @foreach (var imgRef in visualPart.Images)
-                                            {
-                                                <span class="forge-chip font-mono visual-image-ref-chip">
-                                                    <span>🖼️ @(string.IsNullOrWhiteSpace(imgRef.SourcePath) ? imgRef.MediaType : imgRef.SourcePath)</span>
-                                                    @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
-                                                    {
-                                                        <span class="text-muted">(@(imgRef.WidthPx)x@(imgRef.HeightPx), @imgRef.MediaType)</span>
-                                                    }
-                                                </span>
-                                            }
-                                            @if (!string.IsNullOrWhiteSpace(visualPart.Summary))
-                                            {
-                                                <span class="text-secondary">@visualPart.Summary</span>
-                                            }
-                                        </div>
-                                    }
-                                    else if (part is TextContentPart textPart && !string.IsNullOrWhiteSpace(textPart.Text))
-                                    {
-                                        <div class="chat-content-wrap">
-                                            <MarkdownRenderer Content="@textPart.Text" Context="@IdeationLinkContext" />
-                                            @if (part == Session.CurrentParts.LastOrDefault())
-                                            {
-                                                <span class="cursor-blink">▌</span>
-                                            }
-                                        </div>
+                                            </div>
+                                        }
                                     }
                                 }
+                                else
+                                {
+                                    <div class="generating-wait-box">
+                                        <span class="status-dot running"></span>
+                                        <span>Agent is inspecting codebase files and deliberating...</span>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+
+                @if ((Session.Messages.Count > 0 || Session.IsGenerating) && visibleIdeationMsgCount == 0 && _filterState.HasActiveFilter)
+                {
+                    <div class="chat-empty-state ideation-filter-empty" data-testid="ideation-filter-empty">
+                        <div class="chat-empty-title">@(_filterState.ErrorsOnly && (_filterState.ShowTools || ideationCounts.ErrorCount == 0) ? "No Errored Tool Calls" : "Messages Hidden by Filter")</div>
+                        <p class="chat-empty-desc">
+                            @if (_filterState.ErrorsOnly)
+                            {
+                                @(!_filterState.ShowTools && ideationCounts.ErrorCount > 0
+                                    ? "Errored tool calls are hidden because the Tools filter is off."
+                                    : "No errored tool calls were found in this session.")
                             }
                             else
                             {
-                                <div class="generating-wait-box">
-                                    <span class="status-dot running"></span>
-                                    <span>Agent is inspecting codebase files and deliberating...</span>
-                                </div>
+                                <text>All messages are currently hidden by the active stream filters.</text>
                             }
-                        </div>
+                        </p>
                     </div>
                 }
             </div>
@@ -831,6 +920,8 @@
                              OnClose="CloseAttachmentPreview"
                              OnDeleted="HandleAttachmentDeletedAsync"
                              OnCiteInChat="CiteAttachmentInChat" />
+
+    <VisualImageLightboxModal ImageRef="_lightboxImageRef" OnClose="CloseLightbox" />
     }
 </div>
 
@@ -900,6 +991,8 @@
     private int? _previewAttachmentId;
     private bool _previewStartInDelete;
     private bool _showTranscriptModal;
+    private readonly ConversationStreamFilterState _filterState = new();
+    private NightCodeForge.Core.Workflow.ConversationHistorySerializer.SerializedImageRef? _lightboxImageRef;
     private const string ComposerTextareaElementId = "ideation-chat-textarea";
     private DotNetObjectReference<Ideation>? _dotNetRef;
     private bool _composerJsInitialized;
@@ -1324,6 +1417,55 @@
     {
         _previewAttachmentId = null;
         _previewStartInDelete = false;
+    }
+
+    private void CloseLightbox()
+    {
+        _lightboxImageRef = null;
+    }
+
+    private void HandleVisualImageClick(NightCodeForge.Core.Workflow.ConversationHistorySerializer.SerializedImageRef imgRef)
+    {
+        var matched = ConversationStreamFilterHelper.TryMatchAttachment(imgRef, Session.WorkspaceAttachments);
+        if (matched != null)
+        {
+            _lightboxImageRef = null;
+            OpenAttachmentPreview(matched.Id);
+            return;
+        }
+
+        _previewAttachmentId = null;
+        _lightboxImageRef = imgRef;
+    }
+
+    private void HandleExpandAll() => _filterState.ExpandAll();
+
+    private void HandleCollapseAll() => _filterState.CollapseAll();
+
+    private void HandleToggleThinking() => _filterState.ToggleThinking();
+
+    private void HandleToggleTools() => _filterState.ToggleTools();
+
+    private void HandleToggleErrorsOnly() => _filterState.ToggleErrorsOnly();
+
+    private async Task HandleJumpToLatestAsync()
+    {
+        var targetId = ConversationStreamFilterHelper.FindLatestAssistantIdeationMessageElementId(
+            Session.Messages,
+            _filterState,
+            Session.IsGenerating);
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "NightCodeForge.jumpToElementOrBottom",
+                targetId,
+                ChatPresentationHelper.ChatMessagesContainerId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // Suppress JS error if in non-interactive or testing environment
+        }
     }
 
     private async Task HandleAttachmentDeletedAsync(int deletedAttachmentId)

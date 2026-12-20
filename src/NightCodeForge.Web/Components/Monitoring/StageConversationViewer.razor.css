@@ -167,6 +167,19 @@
     font-size: 0.76rem;
 }
 
+.visual-image-ref-btn {
+    cursor: pointer;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.visual-image-ref-btn:hover {
+    border-color: var(--accent-teal);
+    background: var(--tint-teal-sm);
+}
+
 .scv-user-markdown {
     font-size: 0.86rem;
     line-height: 1.55;

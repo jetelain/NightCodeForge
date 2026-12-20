@@ -1,0 +1,113 @@
+@namespace NightCodeForge.Web.Components.Common
+@using Microsoft.JSInterop
+@using NightCodeForge.Core.Workflow
+
+@if (ImageRef != null)
+{
+    <div class="forge-modal-backdrop lightbox-backdrop"
+         data-testid="visual-image-lightbox"
+         tabindex="-1"
+         @ref="_backdropRef"
+         @onkeydown="HandleKeyDownAsync"
+         @onclick="CloseAsync">
+        <div class="forge-modal lightbox-dialog"
+             role="dialog"
+             aria-modal="true"
+             aria-label="Visual inspection image metadata"
+             @onclick:stopPropagation="true">
+            <div class="modal-header lightbox-header">
+                <div class="lightbox-title-wrap">
+                    <span class="lightbox-icon" aria-hidden="true">🖼️</span>
+                    <h3 class="lightbox-title">Visual Inspection Image</h3>
+                </div>
+                <button type="button"
+                        class="forge-btn-close"
+                        data-testid="lightbox-close-btn"
+                        aria-label="Close image preview"
+                        @onclick="CloseAsync">
+                    ✕
+                </button>
+            </div>
+            <div class="modal-body lightbox-body">
+                <div class="lightbox-notice">
+                    This image reference is not linked to a workspace attachment record. Showing structured inspection metadata.
+                </div>
+
+                <div class="task-metadata-grid lightbox-meta-grid">
+                    <div class="meta-item lightbox-meta-span">
+                        <span class="meta-label">Source Path</span>
+                        <span class="meta-val font-mono lightbox-break">@(string.IsNullOrWhiteSpace(ImageRef.SourcePath) ? "Unknown" : ImageRef.SourcePath)</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Media Type</span>
+                        <span class="meta-val font-mono">@(string.IsNullOrWhiteSpace(ImageRef.MediaType) ? "Unknown" : ImageRef.MediaType)</span>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Dimensions</span>
+                        <span class="meta-val font-mono">
+                            @if (ImageRef.WidthPx is > 0 && ImageRef.HeightPx is > 0)
+                            {
+                                @($"{ImageRef.WidthPx}×{ImageRef.HeightPx} px")
+                            }
+                            else
+                            {
+                                <text>Unknown</text>
+                            }
+                        </span>
+                    </div>
+                    <div class="meta-item lightbox-meta-span">
+                        <span class="meta-label">SHA-256</span>
+                        <span class="meta-val font-mono lightbox-break" title="@ImageRef.Sha256">
+                            @(string.IsNullOrWhiteSpace(ImageRef.Sha256) ? "Unavailable" : ImageRef.Sha256)
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(ImageRef.CallId))
+                    {
+                        <div class="meta-item lightbox-meta-span">
+                            <span class="meta-label">Tool Call ID</span>
+                            <span class="meta-val font-mono">@ImageRef.CallId</span>
+                        </div>
+                    }
+                </div>
+            </div>
+            <div class="modal-footer lightbox-footer">
+                <button type="button" class="forge-btn forge-btn-secondary forge-btn-sm" @onclick="CloseAsync">
+                    Close
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public ConversationHistorySerializer.SerializedImageRef? ImageRef { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _backdropRef;
+    private ConversationHistorySerializer.SerializedImageRef? _previousImageRef;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (ImageRef != null && !ReferenceEquals(ImageRef, _previousImageRef))
+        {
+            _previousImageRef = ImageRef;
+            try
+            {
+                await _backdropRef.FocusAsync();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JSException or JSDisconnectedException or TaskCanceledException)
+            {
+                // Ignore focus failures in headless, disconnected, or non-interactive test renders.
+            }
+        }
+        else if (ImageRef == null)
+        {
+            _previousImageRef = null;
+        }
+    }
+
+    private Task HandleKeyDownAsync(KeyboardEventArgs e) =>
+        string.Equals(e.Key, "Escape", StringComparison.Ordinal) ? CloseAsync() : Task.CompletedTask;
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+}

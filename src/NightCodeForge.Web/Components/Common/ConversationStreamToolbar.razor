@@ -1,0 +1,76 @@
+@namespace NightCodeForge.Web.Components.Common
+@using NightCodeForge.Web.Services
+
+<div class="stream-toolbar" role="toolbar" aria-label="Conversation stream controls" data-testid="conversation-stream-toolbar">
+    <div class="stream-toolbar-group">
+        <button type="button"
+                class="stream-toolbar-btn"
+                data-testid="stream-expand-all"
+                title="Expand all reasoning traces and tool cards"
+                @onclick="OnExpandAll">
+            ▾ Expand All
+        </button>
+        <button type="button"
+                class="stream-toolbar-btn"
+                data-testid="stream-collapse-all"
+                title="Collapse all reasoning traces and tool cards"
+                @onclick="OnCollapseAll">
+            ▸ Collapse All
+        </button>
+    </div>
+
+    <div class="stream-toolbar-group">
+        <button type="button"
+                class="stream-toolbar-btn @(State.ShowThinking ? "active" : "")"
+                data-testid="stream-toggle-thinking"
+                aria-pressed="@(State.ShowThinking ? "true" : "false")"
+                title="@(State.ShowThinking ? "Hide reasoning traces" : "Show reasoning traces")"
+                @onclick="OnToggleThinking">
+            🧠 Thinking <span class="stream-count font-mono">(@Counts.ThinkingCount)</span>
+        </button>
+        <button type="button"
+                class="stream-toolbar-btn @(State.ShowTools ? "active" : "")"
+                data-testid="stream-toggle-tools"
+                aria-pressed="@(State.ShowTools ? "true" : "false")"
+                title="@(State.ShowTools ? "Hide tool calls" : "Show tool calls")"
+                @onclick="OnToggleTools">
+            ⚙️ Tools <span class="stream-count font-mono">(@Counts.ToolCount)</span>
+        </button>
+        <button type="button"
+                class="stream-toolbar-btn stream-toolbar-btn-error @(State.ErrorsOnly ? "active" : "")"
+                data-testid="stream-toggle-errors"
+                aria-pressed="@(State.ErrorsOnly ? "true" : "false")"
+                title="Show only errored tool calls and failures"
+                @onclick="OnToggleErrorsOnly">
+            ⚠️ Errors Only <span class="stream-count font-mono">(@Counts.ErrorCount)</span>
+        </button>
+    </div>
+
+    <div class="stream-toolbar-spacer"></div>
+
+    @if (State.ErrorsOnly)
+    {
+        <span class="stream-filter-indicator font-mono" data-testid="stream-errors-indicator">
+            Filter: @Counts.ErrorCount @(Counts.ErrorCount == 1 ? "error" : "errors")
+        </span>
+    }
+
+    <button type="button"
+            class="stream-toolbar-btn stream-toolbar-jump-btn"
+            data-testid="stream-jump-latest"
+            title="Jump to final response or latest message"
+            @onclick="OnJumpToLatest">
+        ↓ Latest
+    </button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ConversationStreamFilterState State { get; set; } = default!;
+    [Parameter] public ConversationStreamCounts Counts { get; set; }
+    [Parameter] public EventCallback OnExpandAll { get; set; }
+    [Parameter] public EventCallback OnCollapseAll { get; set; }
+    [Parameter] public EventCallback OnToggleThinking { get; set; }
+    [Parameter] public EventCallback OnToggleTools { get; set; }
+    [Parameter] public EventCallback OnToggleErrorsOnly { get; set; }
+    [Parameter] public EventCallback OnJumpToLatest { get; set; }
+}

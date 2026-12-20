@@ -211,7 +211,7 @@
                         @if (_selectedTranscriptDetail.Turns.Count == 0)
                         {
                             <!-- Fallback to rendered HTML from raw markdown if turn markers weren't present -->
-                            <div class="card-surface p-4 font-sans tr-fallback-markdown">
+                            <div class="card-surface p-4 font-sans forge-markdown tr-fallback-markdown">
                                 @MarkdownHelper.ToMarkupString(_selectedTranscriptDetail.RawMarkdown, TranscriptLinkContext)
                             </div>
                         }
@@ -312,7 +312,7 @@
                         <p class="text-muted tr-panel-subdesc">
                             Inspects delta changes across successive requests, rewritten history, and tool declarations.
                         </p>
-                        <div class="model-calls-content">
+                        <div class="forge-markdown model-calls-content">
                             @MarkdownHelper.ToMarkupString(_selectedTranscriptDetail.ModelCallsMarkdown, TranscriptLinkContext)
                         </div>
                     </div>

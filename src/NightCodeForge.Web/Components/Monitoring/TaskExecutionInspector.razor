@@ -131,6 +131,16 @@
                     </button>
                 }
 
+                @if (TaskInspectorPresentationHelper.ShouldShowOpenInReviewCta(_task))
+                {
+                    <a href="@TaskInspectorPresentationHelper.BuildReviewRoomPath(_task!)"
+                       class="forge-btn forge-btn-primary tei-action-btn"
+                       data-testid="inspector-open-review-btn"
+                       title="Open this task in the Review Room">
+                        🔀 Open in Review Room
+                    </a>
+                }
+
                 <button type="button"
                         class="forge-btn forge-btn-secondary tei-action-btn"
                         disabled="@_isActionInProgress"

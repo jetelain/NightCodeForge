@@ -1,0 +1,74 @@
+.lightbox-backdrop {
+    outline: none;
+}
+
+.lightbox-dialog {
+    max-width: 600px;
+}
+
+.lightbox-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.lightbox-icon {
+    font-size: 1.2rem;
+}
+
+.lightbox-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.lightbox-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.lightbox-notice {
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius-sm);
+    background: var(--tint-indigo-xs);
+    border: 1px solid var(--border-indigo);
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.lightbox-meta-grid {
+    gap: 0.85rem;
+}
+
+.lightbox-meta-span {
+    grid-column: span 2;
+}
+
+.lightbox-break {
+    word-break: break-all;
+}
+
+@media (max-width: 767.98px) {
+    .lightbox-dialog {
+        max-width: 95vw;
+    }
+
+    .lightbox-meta-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .lightbox-meta-span {
+        grid-column: span 1;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .lightbox-header,
+    .lightbox-body,
+    .lightbox-footer {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+}

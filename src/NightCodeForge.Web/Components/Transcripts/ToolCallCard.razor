@@ -96,7 +96,8 @@
 }
 else
 {
-    <details class="tool-trace @(GetStateCssClass()) @(GetPreviewKindCssClass())"
+    <details @key="@ExpandGeneration"
+             class="tool-trace @(GetStateCssClass()) @(GetPreviewKindCssClass())"
              data-tool="@ToolName"
              data-preview-kind="@_model.PreviewKind.ToString().ToLowerInvariant()"
              open="@IsExpanded">
@@ -254,6 +255,8 @@ else
     [Parameter] public bool IsError { get; set; }
     [Parameter] public bool IsRunning { get; set; }
     [Parameter] public bool InitiallyExpanded { get; set; }
+    [Parameter] public bool? ExpandedOverride { get; set; }
+    [Parameter] public int ExpandGeneration { get; set; }
     [Parameter] public string? BadgeText { get; set; }
     [Parameter] public string? BadgeTooltip { get; set; }
     [Parameter] public string? MemoryBadgeText { get; set; }
@@ -278,6 +281,7 @@ else
     private bool _copiedResult;
     private bool _showRaw;
     private bool _forceOpen;
+    private int _lastExpandGeneration;
 
     private int? EffectiveWorkspaceId => WorkspaceId ?? LinkContext?.WorkspaceId;
 
@@ -300,10 +304,23 @@ else
         }
     }
 
-    private bool IsExpanded => _model.IsError || _model.IsRunning || InitiallyExpanded || _forceOpen;
+    private bool IsExpanded => _effectiveExpandedOverride ?? (_model.IsError || _model.IsRunning || InitiallyExpanded || _forceOpen);
+
+    private bool? _effectiveExpandedOverride;
 
     protected override void OnParametersSet()
     {
+        if (ExpandGeneration != _lastExpandGeneration)
+        {
+            _lastExpandGeneration = ExpandGeneration;
+            _effectiveExpandedOverride = ExpandedOverride;
+            _forceOpen = false;
+        }
+        else if (!ExpandedOverride.HasValue)
+        {
+            _effectiveExpandedOverride = null;
+        }
+
         var effectiveLinkContext = EffectiveLinkContext;
         if (_hasParsed &&
             string.Equals(_lastToolName, ToolName, StringComparison.Ordinal) &&
@@ -339,6 +356,7 @@ else
         _showRaw = !_showRaw;
         if (_showRaw)
         {
+            _effectiveExpandedOverride = true;
             _forceOpen = true;
         }
     }

@@ -29,6 +29,34 @@ public static class TaskInspectorPresentationHelper
     public static bool ShouldShowBranchAndMergeMetadata(ForgeTask? task) =>
         task != null && !IsTriageSession(task);
 
+    public static bool ShouldShowOpenInReviewCta(ForgeTask? task)
+    {
+        if (task == null || IsTriageSession(task))
+        {
+            return false;
+        }
+
+        if (task.Status == TaskOverallStatus.Ready)
+        {
+            return true;
+        }
+
+        if (task.Status == TaskOverallStatus.Closed)
+        {
+            return task.HasExecutionRun ||
+                   !string.IsNullOrWhiteSpace(task.SquashCommitSha) ||
+                   !string.IsNullOrWhiteSpace(task.FeatureBranch);
+        }
+
+        return false;
+    }
+
+    public static string BuildReviewRoomPath(ForgeTask task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        return WorkspaceUrlHelper.BuildPath(task.WorkspaceId, $"review/{task.Id}");
+    }
+
     public static string GetDescriptionHeading(ForgeTask? task) =>
         IsTriageSession(task) ? "Full Initial Intake Report" : "Full Task Description";
 

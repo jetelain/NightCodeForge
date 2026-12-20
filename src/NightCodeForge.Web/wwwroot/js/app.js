@@ -527,6 +527,182 @@ window.NightCodeForge = window.NightCodeForge || {};
     };
 
     /**
+     * Scrolls the specified target element into view (smoothly unless reduced motion is preferred),
+     * falling back to scrolling the container to its bottom when the target is not present.
+     * @param {string|null} targetElementId
+     * @param {string} containerElementId
+     */
+    window.NightCodeForge.jumpToElementOrBottom = function (targetElementId, containerElementId) {
+        const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const behavior = prefersReducedMotion ? 'auto' : 'smooth';
+
+        if (targetElementId) {
+            const target = document.getElementById(targetElementId);
+            if (target && typeof target.scrollIntoView === 'function') {
+                target.scrollIntoView({ behavior: behavior, block: 'center' });
+                return;
+            }
+        }
+
+        if (containerElementId) {
+            window.NightCodeForge.scrollToBottom(containerElementId, true, !prefersReducedMotion);
+        }
+    };
+
+    const CODE_ENHANCED_ATTR = 'data-ncf-code-enhanced';
+    const CODE_COPY_RESET_MS = 1800;
+    const CODE_COPY_LABEL = 'Copy';
+    const CODE_COPIED_LABEL = '✓ Copied';
+    const CODE_COPY_FAILED_LABEL = 'Copy failed';
+    const LANG_CLASS_PREFIX = 'language-';
+
+    /**
+     * Extracts a safe language label from a code element's language-* CSS class.
+     * @param {Element} codeEl
+     * @returns {string}
+     */
+    function extractCodeLanguageLabel(codeEl) {
+        if (!codeEl || !codeEl.classList) return '';
+        for (let i = 0; i < codeEl.classList.length; i++) {
+            const cls = codeEl.classList[i];
+            if (cls && cls.startsWith(LANG_CLASS_PREFIX) && cls.length > LANG_CLASS_PREFIX.length) {
+                return cls.slice(LANG_CLASS_PREFIX.length);
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Idempotently enhances a single .forge-markdown <pre> block without reparenting it
+     * or altering its <code> node so live-streaming MarkupString updates never fight Blazor diffing.
+     * @param {Element} preEl
+     */
+    function enhanceMarkdownCodeBlock(preEl) {
+        if (!preEl || preEl.getAttribute(CODE_ENHANCED_ATTR) === 'true') return;
+        const codeEl = preEl.querySelector('code');
+        if (!codeEl) return;
+
+        preEl.setAttribute(CODE_ENHANCED_ATTR, 'true');
+
+        if (preEl.querySelector(':scope > .forge-code-toolbar')) return;
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'forge-code-toolbar';
+        toolbar.setAttribute('contenteditable', 'false');
+
+        const langSpan = document.createElement('span');
+        langSpan.className = 'forge-code-lang font-mono';
+        langSpan.textContent = extractCodeLanguageLabel(codeEl);
+        toolbar.appendChild(langSpan);
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'forge-code-copy-btn';
+        copyBtn.setAttribute('data-ncf-copy-code', 'true');
+        copyBtn.setAttribute('aria-label', 'Copy code block to clipboard');
+        copyBtn.textContent = CODE_COPY_LABEL;
+        toolbar.appendChild(copyBtn);
+
+        preEl.insertBefore(toolbar, preEl.firstChild);
+    }
+
+    /**
+     * Enhances all unenhanced .forge-markdown <pre> blocks within the given root node.
+     * @param {ParentNode} [root=document]
+     */
+    window.NightCodeForge.enhanceMarkdownCodeBlocks = function (root) {
+        const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+        if (!scope || typeof scope.querySelectorAll !== 'function') return;
+
+        if (scope.matches && scope.matches('.forge-markdown pre')) {
+            enhanceMarkdownCodeBlock(scope);
+        }
+
+        const blocks = scope.querySelectorAll('.forge-markdown pre');
+        for (let i = 0; i < blocks.length; i++) {
+            enhanceMarkdownCodeBlock(blocks[i]);
+        }
+    };
+
+    let codeCopyEnhancerInitialized = false;
+    let codeEnhanceRafPending = false;
+
+    function scheduleCodeBlockEnhancement() {
+        if (codeEnhanceRafPending) return;
+        codeEnhanceRafPending = true;
+        const run = function () {
+            codeEnhanceRafPending = false;
+            window.NightCodeForge.enhanceMarkdownCodeBlocks(document);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(run);
+        } else {
+            run();
+        }
+    }
+
+    function initMarkdownCodeCopyEnhancer() {
+        if (codeCopyEnhancerInitialized || typeof document === 'undefined') return;
+        codeCopyEnhancerInitialized = true;
+
+        document.addEventListener('click', function (e) {
+            const target = e.target;
+            if (!target || typeof target.closest !== 'function') return;
+            const btn = target.closest('.forge-code-copy-btn[data-ncf-copy-code="true"]');
+            if (!btn) return;
+
+            const preEl = btn.closest('pre');
+            const codeEl = preEl ? preEl.querySelector('code') : null;
+            if (!codeEl) return;
+
+            const text = codeEl.textContent || '';
+            window.NightCodeForge.copyTextToClipboard(text).then(function (ok) {
+                btn.textContent = ok ? CODE_COPIED_LABEL : CODE_COPY_FAILED_LABEL;
+                btn.classList.toggle('copied', ok);
+                if (btn._ncfCopyTimer) {
+                    clearTimeout(btn._ncfCopyTimer);
+                }
+                btn._ncfCopyTimer = setTimeout(function () {
+                    btn.textContent = CODE_COPY_LABEL;
+                    btn.classList.remove('copied');
+                    btn._ncfCopyTimer = null;
+                }, CODE_COPY_RESET_MS);
+            });
+        });
+
+        window.NightCodeForge.enhanceMarkdownCodeBlocks(document);
+
+        if (typeof MutationObserver !== 'undefined' && document.body) {
+            const observer = new MutationObserver(function (mutations) {
+                for (let i = 0; i < mutations.length; i++) {
+                    const added = mutations[i].addedNodes;
+                    if (!added || added.length === 0) continue;
+                    for (let j = 0; j < added.length; j++) {
+                        const node = added[j];
+                        if (!node || node.nodeType !== 1) continue;
+                        if (node.classList && node.classList.contains('forge-code-toolbar')) continue;
+                        if (node.tagName === 'PRE' ||
+                            node.tagName === 'CODE' ||
+                            (typeof node.querySelector === 'function' && node.querySelector('pre'))) {
+                            scheduleCodeBlockEnhancement();
+                            return;
+                        }
+                    }
+                }
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+        }
+    }
+
+    if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initMarkdownCodeCopyEnhancer);
+        } else {
+            initMarkdownCodeCopyEnhancer();
+        }
+    }
+
+    /**
      * Registers the PWA service worker when supported and running in a secure context or loopback.
      */
     window.NightCodeForge.registerServiceWorker = function () {
