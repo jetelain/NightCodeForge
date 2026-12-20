@@ -120,6 +120,7 @@ try
     builder.Services.AddScoped<IWorkspaceIntakeUiService, WorkspaceIntakeUiService>();
     builder.Services.AddScoped<IWorkspaceTemplateUiService, WorkspaceTemplateUiService>();
     builder.Services.AddScoped<ReviewCommentStateService>();
+    builder.Services.AddScoped<ReviewViewedStateService>();
     builder.Services.AddScoped<ITaskReviewService, TaskReviewService>();
     builder.Services.AddSingleton<ITranscriptAnalysisService, TranscriptAnalysisService>();
     builder.Services.AddScoped<ITranscriptBrowserService, TranscriptBrowserService>();

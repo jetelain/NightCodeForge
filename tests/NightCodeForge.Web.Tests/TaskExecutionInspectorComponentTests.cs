@@ -23,6 +23,7 @@ public class TaskExecutionInspectorComponentTests : BunitContext
     public TaskExecutionInspectorComponentTests()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton<ReviewViewedStateService>();
 
         _taskRepository = new InMemoryTaskRepository();
         _workflowRepository = new InMemoryWorkflowRepository(new[] { TestWorkflowFixtures.CreateStandardWorkflow() });

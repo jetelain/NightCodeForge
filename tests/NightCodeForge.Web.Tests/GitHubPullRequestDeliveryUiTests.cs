@@ -34,6 +34,7 @@ public class GitHubPullRequestDeliveryUiTests : BunitContext
 
     public GitHubPullRequestDeliveryUiTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _taskRepository = new InMemoryTaskRepository();
         _workspaceRepository = new InMemoryWorkspaceRepository();
         _depStore = new InMemoryTaskDependencyStore();

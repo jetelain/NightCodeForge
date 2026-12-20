@@ -29,6 +29,7 @@ public class TaskDetailPageTests : BunitContext
 
     public TaskDetailPageTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _taskRepository = new InMemoryTaskRepository();
         _workspaceRepository = new InMemoryWorkspaceRepository();
         _depStore = new InMemoryTaskDependencyStore();

@@ -2,6 +2,112 @@
     width: 100%;
 }
 
+.diff-controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.diff-file-header-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.diff-file-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--text-indigo);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    border-radius: var(--radius-xs);
+    padding: 0.1rem 0.25rem;
+    transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.diff-file-link:hover {
+    color: var(--text-indigo-soft);
+    background: var(--tint-indigo-xs);
+    text-decoration: underline;
+}
+
+.diff-file-link code,
+.diff-file-static code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.diff-file-static {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.diff-file-link-icon {
+    font-size: 0.78rem;
+    flex-shrink: 0;
+}
+
+.diff-copy-path-btn {
+    padding: 0.15rem 0.45rem;
+    min-width: 1.75rem;
+    flex-shrink: 0;
+}
+
+.diff-copy-path-btn.copied {
+    color: var(--text-emerald);
+    border-color: var(--border-emerald);
+    background: var(--tint-emerald-sm);
+}
+
+.diff-controls-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.diff-hunk-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.15rem 0.35rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+}
+
+.diff-hunk-btn {
+    padding: 0.15rem 0.45rem;
+    font-size: 0.72rem;
+}
+
+.diff-hunk-indicator {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    padding: 0 0.25rem;
+}
+
+.diff-row.diff-hunk-start {
+    scroll-margin-top: 5rem;
+    scroll-margin-bottom: 6rem;
+}
+
+.diff-row.diff-hunk-active {
+    box-shadow: inset 3px 0 0 var(--accent-indigo);
+}
+
 .diff-table {
     width: 100%;
     border-collapse: collapse;
@@ -105,4 +211,52 @@
 .comment-input-box textarea {
     width: 100%;
     resize: vertical;
+}
+
+@media (max-width: 1024px) {
+    .diff-controls {
+        gap: 0.4rem;
+    }
+
+    .diff-hunk-nav {
+        gap: 0.25rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .diff-controls {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .diff-file-header-group {
+        width: 100%;
+    }
+
+    .diff-controls-actions {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .diff-hunk-btn,
+    .diff-copy-path-btn {
+        min-height: 36px;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .diff-controls-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .diff-hunk-nav {
+        justify-content: space-between;
+        width: 100%;
+    }
+
+    .diff-hunk-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
 }

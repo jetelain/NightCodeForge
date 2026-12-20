@@ -28,7 +28,6 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **12.60** | [🔍 Step 12.60: Review Room Diff Ergonomics, Viewed Tracking & Sticky Actions](STEP_12_60_REVIEW_ROOM_DIFF_ERGONOMICS_AND_NAVIGATION.md) | Fingerprint-keyed per-file **Viewed** tracking (`X / N viewed`, auto-invalidation on changed diff), `Prev`/`Next File` buttons + guarded `Alt+ArrowUp`/`Alt+ArrowDown` shortcuts, clickable `/files` deep link + Copy Path + `Prev`/`Next Hunk` in `DiffViewer`, and sticky Review Room action bar across all 4 responsive breakpoints. | Planned (`v0.1.0` — Priority 4) |
 | **12.61** | [⌘ Step 12.61: Global Command Palette (`Ctrl+K` / `Cmd+K`)](STEP_12_61_GLOBAL_COMMAND_PALETTE.md) | Additive keyboard-first modal overlay in `MainLayout` (+ `TopNavBar` trigger pill) searching all 17 sidebar pages, Switch Workspace, Tasks (`#id` priority & smart routing via `WorkerStateService.ActiveTaskIds`), and Global Actions (`Pause/Resume` guarded by `IInstanceOwnershipStore.IsStandby`, shared `Quick Note` trigger, `New Task`, `Setup New Workspace`) with ARIA listbox semantics and `service-worker.js` cache bump. | Planned (`v0.1.0` — Priority 5) |
 
 ---
@@ -126,11 +125,12 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 * **12.58B:** Conversation Stream Ergonomics, Markdown Code Copy (`ncf-cache-v5`), Inspector-to-Review CTA, Visual Image Lightbox & `TaskInspector.razor.css`.
 * **12.62:** Rich Markdown & Multiline Rendering for `ask` Tool Cards & Question Inbox with safe inline option chips and `MarkdownLinkContext` routing.
 * **12.59:** Ideation Model Catalog Override Picker, Session Rename/Delete Management & Per-Session Draft Persistence (`ncf-cache-v6`).
+* **12.60:** Review Room Diff Ergonomics, Fingerprint-Keyed Viewed Tracking, File/Hunk Navigation & Sticky Actions (`ncf-cache-v7`).
 
 ---
 
 ## 3. Completed Features Archive
 
-Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`, `12.56`, `12.57`, `12.58A`, `12.58B`, `12.59`, `12.62`) are archived in:
+Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`, `12.56`, `12.57`, `12.58A`, `12.58B`, `12.59`, `12.60`, `12.62`) are archived in:
 - **Summary & DoD Record:** [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-12/`](../archive/phase-12/)

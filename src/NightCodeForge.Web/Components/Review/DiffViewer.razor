@@ -4,18 +4,85 @@
 @using NightCodeForge.Web.Services
 @inject ReviewCommentStateService CommentState
 @inject ISyntaxHighlightingService SyntaxHighlighter
+@inject IJSRuntime JSRuntime
 @implements IDisposable
 
+@{
+    var fullFileUrl = ReviewDiffNavigationHelper.BuildFullFileUrl(WorkspaceId, TaskId, FeatureBranch, BaseBranch, File);
+    var targetBranch = ReviewDiffNavigationHelper.ResolveTargetBranch(FeatureBranch, BaseBranch, File?.ChangeType ?? FileChangeType.Modified);
+    var activeHunks = ActiveHunks;
+    var activeHunkIndex = activeHunks.Count > 0 ? Math.Clamp(_activeHunkIndex, 0, activeHunks.Count - 1) : -1;
+}
+
 <div class="diff-pane font-mono">
-    <div class="diff-controls mb-2 d-flex justify-content-between align-items-center">
-        <span class="text-secondary"><code>@File.Path</code></span>
-        <div class="forge-btn-group">
-            <button class="forge-btn forge-btn-sm @(_isSideBySide ? "forge-btn-primary" : "forge-btn-secondary")" @onclick="() => _isSideBySide = true" id="btn-diff-side-by-side">
-                Side-by-Side
-            </button>
-            <button class="forge-btn forge-btn-sm @(!_isSideBySide ? "forge-btn-primary" : "forge-btn-secondary")" @onclick="() => _isSideBySide = false" id="btn-diff-unified">
-                Unified
-            </button>
+    <div class="diff-controls mb-2">
+        <div class="diff-file-header-group">
+            @if (!string.IsNullOrEmpty(fullFileUrl) && File != null)
+            {
+                <a href="@fullFileUrl"
+                   class="diff-file-link"
+                   id="diff-open-full-file"
+                   title="@($"Open full file on {targetBranch}")">
+                    <code>@File.Path</code>
+                    <span class="diff-file-link-icon" aria-hidden="true">↗</span>
+                </a>
+            }
+            else
+            {
+                <span class="diff-file-static text-secondary"><code>@File?.Path</code></span>
+            }
+            @if (!string.IsNullOrEmpty(File?.Path))
+            {
+                <button type="button"
+                        class="forge-btn forge-btn-sm forge-btn-secondary diff-copy-path-btn @(_copiedPath ? "copied" : "")"
+                        id="btn-diff-copy-path"
+                        title="@(_copiedPath ? "Path copied" : "Copy file path")"
+                        aria-label="Copy file path"
+                        @onclick="CopyPathAsync">
+                    @(_copiedPath ? "✓" : "📋")
+                </button>
+            }
+        </div>
+
+        <div class="diff-controls-actions">
+            @if (activeHunks.Count > 1)
+            {
+                <div class="diff-hunk-nav" id="diff-hunk-nav" role="group" aria-label="Changed hunk navigation">
+                    <button type="button"
+                            class="forge-btn forge-btn-sm forge-btn-secondary diff-hunk-btn"
+                            id="btn-diff-prev-hunk"
+                            title="Previous changed hunk"
+                            disabled="@(activeHunkIndex <= 0)"
+                            @onclick="() => StepHunkAsync(-1)">
+                        ↑ Prev Hunk
+                    </button>
+                    <span class="diff-hunk-indicator" id="diff-hunk-indicator">
+                        Hunk @(activeHunkIndex + 1) / @activeHunks.Count
+                    </span>
+                    <button type="button"
+                            class="forge-btn forge-btn-sm forge-btn-secondary diff-hunk-btn"
+                            id="btn-diff-next-hunk"
+                            title="Next changed hunk"
+                            disabled="@(activeHunkIndex >= activeHunks.Count - 1)"
+                            @onclick="() => StepHunkAsync(1)">
+                        ↓ Next Hunk
+                    </button>
+                </div>
+            }
+
+            @if (ExtraControls != null)
+            {
+                @ExtraControls
+            }
+
+            <div class="forge-btn-group">
+                <button type="button" class="forge-btn forge-btn-sm @(_isSideBySide ? "forge-btn-primary" : "forge-btn-secondary")" @onclick="() => SetViewMode(true)" id="btn-diff-side-by-side">
+                    Side-by-Side
+                </button>
+                <button type="button" class="forge-btn forge-btn-sm @(!_isSideBySide ? "forge-btn-primary" : "forge-btn-secondary")" @onclick="() => SetViewMode(false)" id="btn-diff-unified">
+                    Unified
+                </button>
+            </div>
         </div>
     </div>
 
@@ -41,13 +108,17 @@
                         var lineNum = newLine?.Position ?? oldLine?.Position ?? (i + 1);
                         var lineText = newLine?.Text ?? oldLine?.Text ?? string.Empty;
                         var commentsOnLine = CommentState.Comments
-                            .Where(c => c.FilePath == File.Path && c.LineNumber == lineNum)
+                            .Where(c => c.FilePath == File?.Path && c.LineNumber == lineNum)
                             .ToList();
+                        var hasHunkAnchor = _sbsHunkStarts.TryGetValue(i, out var hunkAnchor);
+                        var hunkCss = hasHunkAnchor
+                            ? (hunkAnchor!.Index == activeHunkIndex ? "diff-hunk-start diff-hunk-active" : "diff-hunk-start")
+                            : string.Empty;
 
-                        <tr class="diff-row">
+                        <tr class="diff-row @hunkCss" id="@(hasHunkAnchor ? hunkAnchor!.ElementId : null)">
                             <!-- Left: Old Side -->
                             <td class="diff-num old-num @GetLineTypeClass(oldLine?.Type)">@(oldLine?.Position?.ToString() ?? "")</td>
-                            <td class="diff-text old-text @GetLineTypeClass(oldLine?.Type)">@((MarkupString)SyntaxHighlighter.HighlightLine(oldLine?.Text ?? "", File.Path))</td>
+                            <td class="diff-text old-text @GetLineTypeClass(oldLine?.Type)">@((MarkupString)SyntaxHighlighter.HighlightLine(oldLine?.Text ?? "", File?.Path ?? ""))</td>
 
                             <!-- Right: New Side with comment action -->
                             <td class="diff-action-cell">
@@ -57,7 +128,7 @@
                                 </button>
                             </td>
                             <td class="diff-num new-num @GetLineTypeClass(newLine?.Type)">@(newLine?.Position?.ToString() ?? "")</td>
-                            <td class="diff-text new-text @GetLineTypeClass(newLine?.Type)">@((MarkupString)SyntaxHighlighter.HighlightLine(newLine?.Text ?? "", File.Path))</td>
+                            <td class="diff-text new-text @GetLineTypeClass(newLine?.Type)">@((MarkupString)SyntaxHighlighter.HighlightLine(newLine?.Text ?? "", File?.Path ?? ""))</td>
                         </tr>
 
                         @if (commentsOnLine.Any() || _activeInputLine == lineNum)
@@ -106,14 +177,19 @@
             <tbody>
                 @if (_unifiedLines != null)
                 {
-                    @foreach (var line in _unifiedLines)
+                    for (int i = 0; i < _unifiedLines.Count; i++)
                     {
+                        var line = _unifiedLines[i];
                         var lineNum = line.NewLineNumber ?? line.OldLineNumber ?? 0;
                         var commentsOnLine = CommentState.Comments
-                            .Where(c => c.FilePath == File.Path && c.LineNumber == lineNum)
+                            .Where(c => c.FilePath == File?.Path && c.LineNumber == lineNum)
                             .ToList();
+                        var hasHunkAnchor = _unifiedHunkStarts.TryGetValue(i, out var hunkAnchor);
+                        var hunkCss = hasHunkAnchor
+                            ? (hunkAnchor!.Index == activeHunkIndex ? "diff-hunk-start diff-hunk-active" : "diff-hunk-start")
+                            : string.Empty;
 
-                        <tr class="diff-row @GetLineTypeClass(line.Type)">
+                        <tr class="diff-row @GetLineTypeClass(line.Type) @hunkCss" id="@(hasHunkAnchor ? hunkAnchor!.ElementId : null)">
                             <!-- Add Comment Action -->
                             <td class="diff-action-cell">
                                 <button class="btn-add-comment" title="Add review comment on line @lineNum"
@@ -124,7 +200,7 @@
                             <td class="diff-num old-num">@(line.OldLineNumber?.ToString() ?? "")</td>
                             <td class="diff-num new-num">@(line.NewLineNumber?.ToString() ?? "")</td>
                             <td class="diff-prefix">@GetDiffPrefix(line.Type)</td>
-                            <td class="diff-text">@((MarkupString)SyntaxHighlighter.HighlightLine(line.Text, File.Path))</td>
+                            <td class="diff-text">@((MarkupString)SyntaxHighlighter.HighlightLine(line.Text, File?.Path ?? ""))</td>
                         </tr>
 
                         @if (commentsOnLine.Any() || _activeInputLine == lineNum)
@@ -169,13 +245,31 @@
 </div>
 
 @code {
+    private const int CopyFeedbackDurationMs = 1800;
+
     [Parameter] public FileDiffSummary File { get; set; } = null!;
+    [Parameter] public int? WorkspaceId { get; set; }
+    [Parameter] public int? TaskId { get; set; }
+    [Parameter] public string? FeatureBranch { get; set; }
+    [Parameter] public string? BaseBranch { get; set; }
+    [Parameter] public RenderFragment? ExtraControls { get; set; }
 
     private bool _isSideBySide = true;
     private SideBySideDiffModel? _sbsModel;
     private List<UnifiedLine>? _unifiedLines;
+    private IReadOnlyList<DiffHunkAnchor> _sbsHunks = Array.Empty<DiffHunkAnchor>();
+    private IReadOnlyList<DiffHunkAnchor> _unifiedHunks = Array.Empty<DiffHunkAnchor>();
+    private Dictionary<int, DiffHunkAnchor> _sbsHunkStarts = new();
+    private Dictionary<int, DiffHunkAnchor> _unifiedHunkStarts = new();
+    private int _activeHunkIndex;
+    private string? _lastDiffKey;
     private int? _activeInputLine;
     private string _newCommentText = string.Empty;
+    private bool _copiedPath;
+    private bool _disposed;
+    private CancellationTokenSource? _copyFeedbackCts;
+
+    private IReadOnlyList<DiffHunkAnchor> ActiveHunks => _isSideBySide ? _sbsHunks : _unifiedHunks;
 
     protected override void OnInitialized()
     {
@@ -184,11 +278,27 @@
 
     protected override void OnParametersSet()
     {
+        var diffKey = File != null
+            ? $"{File.Path}|{ReviewViewedStateService.ComputeFingerprint(File)}"
+            : null;
+        if (string.Equals(_lastDiffKey, diffKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastDiffKey = diffKey;
+        _activeHunkIndex = 0;
+        _activeInputLine = null;
+        _newCommentText = string.Empty;
+        ResetCopyFeedback();
+
         try
         {
             var differ = new Differ();
             var sbsBuilder = new SideBySideDiffBuilder(differ);
             _sbsModel = sbsBuilder.BuildDiffModel(File?.OldContent ?? string.Empty, File?.NewContent ?? string.Empty);
+            _sbsHunks = ReviewDiffNavigationHelper.ComputeSideBySideHunks(_sbsModel);
+            _sbsHunkStarts = ReviewDiffNavigationHelper.BuildHunkStartMap(_sbsHunks);
 
             var inlineBuilder = new InlineDiffBuilder(differ);
             var inlineModel = inlineBuilder.BuildDiffModel(File?.OldContent ?? string.Empty, File?.NewContent ?? string.Empty);
@@ -222,11 +332,121 @@
 
                 _unifiedLines.Add(new UnifiedLine(oldNum, newNum, piece.Type, piece.Text ?? string.Empty));
             }
+
+            _unifiedHunks = ReviewDiffNavigationHelper.ComputeUnifiedHunks(_unifiedLines.Select(l => l.Type));
+            _unifiedHunkStarts = ReviewDiffNavigationHelper.BuildHunkStartMap(_unifiedHunks);
         }
         catch (Exception)
         {
             _sbsModel = null;
             _unifiedLines = new List<UnifiedLine>();
+            _sbsHunks = Array.Empty<DiffHunkAnchor>();
+            _unifiedHunks = Array.Empty<DiffHunkAnchor>();
+            _sbsHunkStarts = new Dictionary<int, DiffHunkAnchor>();
+            _unifiedHunkStarts = new Dictionary<int, DiffHunkAnchor>();
+        }
+    }
+
+    private void SetViewMode(bool sideBySide)
+    {
+        if (_isSideBySide == sideBySide)
+        {
+            return;
+        }
+
+        _isSideBySide = sideBySide;
+        _activeHunkIndex = 0;
+    }
+
+    private async Task StepHunkAsync(int delta)
+    {
+        var activeHunks = ActiveHunks;
+        if (activeHunks.Count <= 1)
+        {
+            return;
+        }
+
+        var nextIndex = ReviewDiffNavigationHelper.StepHunkIndex(_activeHunkIndex, activeHunks.Count, delta);
+        if (nextIndex < 0)
+        {
+            return;
+        }
+
+        _activeHunkIndex = nextIndex;
+        var targetAnchor = activeHunks[nextIndex];
+        try
+        {
+            await JSRuntime.InvokeVoidAsync(FilesUiConstants.ScrollToLineJsFunction, targetAnchor.ElementId);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            // Blazor circuit disconnected before scroll completed.
+        }
+    }
+
+    private async Task CopyPathAsync()
+    {
+        if (string.IsNullOrEmpty(File?.Path))
+        {
+            return;
+        }
+
+        bool copied;
+        try
+        {
+            copied = await JSRuntime.InvokeAsync<bool>(FilesUiConstants.CopyTextToClipboardJsFunction, File.Path);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (!copied || _disposed)
+        {
+            return;
+        }
+
+        ResetCopyFeedback();
+        _copiedPath = true;
+        _copyFeedbackCts = new CancellationTokenSource();
+        var token = _copyFeedbackCts.Token;
+
+        StateHasChanged();
+
+        _ = ClearCopyFeedbackLaterAsync(token);
+    }
+
+    private async Task ClearCopyFeedbackLaterAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(CopyFeedbackDurationMs, token);
+            if (!_disposed && !token.IsCancellationRequested)
+            {
+                await InvokeAsync(() =>
+                {
+                    if (!_disposed && !token.IsCancellationRequested)
+                    {
+                        _copiedPath = false;
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another copy or component disposal.
+        }
+    }
+
+    private void ResetCopyFeedback()
+    {
+        _copiedPath = false;
+        if (_copyFeedbackCts != null)
+        {
+            _copyFeedbackCts.Cancel();
+            _copyFeedbackCts.Dispose();
+            _copyFeedbackCts = null;
         }
     }
 
@@ -262,6 +482,8 @@
 
     public void Dispose()
     {
+        _disposed = true;
+        ResetCopyFeedback();
         CommentState.OnCommentsChanged -= StateHasChanged;
     }
 

@@ -28,6 +28,7 @@ public class ReviewSecurityUiTests : BunitContext
 
     public ReviewSecurityUiTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _taskRepository = new InMemoryTaskRepository();
         _workspaceRepository = new InMemoryWorkspaceRepository();
         _securitySettings = new InMemorySecuritySettingsService();

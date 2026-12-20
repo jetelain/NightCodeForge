@@ -27,6 +27,7 @@ public class ReviewPageConflictBannerTests : BunitContext
 
     public ReviewPageConflictBannerTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _taskRepository = new InMemoryTaskRepository();
         _workspaceRepository = new InMemoryWorkspaceRepository();
         _orchestrator = new MockTaskOrchestrator();

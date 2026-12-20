@@ -12,6 +12,7 @@ public class DiffWorkspaceTests : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<ReviewCommentStateService>();
+        Services.AddSingleton<ReviewViewedStateService>();
         Services.AddSingleton<ISyntaxHighlightingService>(new SimpleSyntaxHighlighter());
     }
 
@@ -113,5 +114,120 @@ public class DiffWorkspaceTests : BunitContext
         cut.Render(p => p.Add(x => x.SelectedFile, null));
 
         Assert.Contains("Select a file on the left to inspect diff and add inline comments.", cut.Find("#diff-viewer-panel").TextContent);
+    }
+
+    [Fact]
+    public void DiffWorkspace_WhenTaskIdOmitted_HidesViewedControlsAndProgressPill()
+    {
+        var files = new List<FileDiffSummary>
+        {
+            new("src/Core/App.cs", FileChangeType.Modified, 2, 1, "old", "new")
+        };
+
+        var cut = Render<DiffWorkspace>(p => p.Add(x => x.Files, files));
+
+        Assert.Empty(cut.FindAll("#diff-viewed-progress"));
+        Assert.Empty(cut.FindAll("#checkbox-diff-file-viewed"));
+        Assert.Empty(cut.FindAll("#diff-file-nav-bar"));
+    }
+
+    [Fact]
+    public async Task DiffWorkspace_TracksViewedProgress_TreeIndicator_AndInvalidatesOnDiffChange()
+    {
+        var files = new List<FileDiffSummary>
+        {
+            new("src/Core/App.cs", FileChangeType.Modified, 2, 1, "old", "new"),
+            new("src/Core/Config.cs", FileChangeType.Added, 5, 0, "", "config")
+        };
+
+        var cut = Render<DiffWorkspace>(p => p
+            .Add(x => x.Files, files)
+            .Add(x => x.TaskId, 101));
+
+        Assert.Equal("0 / 2 viewed", cut.Find("#diff-viewed-progress").TextContent.Trim());
+        Assert.DoesNotContain("all-viewed", cut.Find("#diff-viewed-progress").ClassName);
+
+        // Mark first file viewed
+        cut.Find("#checkbox-diff-file-viewed").Change(true);
+        Assert.Equal("1 / 2 viewed", cut.Find("#diff-viewed-progress").TextContent.Trim());
+        Assert.Single(cut.FindAll(".file-viewed-indicator"));
+
+        // Step to second file via Next File button and mark viewed
+        cut.Find("#btn-diff-next-file").Click();
+        Assert.Contains("src/Core/Config.cs", cut.Find("#diff-viewer-panel").TextContent);
+        cut.Find("#checkbox-diff-file-viewed").Change(true);
+
+        Assert.Equal("2 / 2 viewed", cut.Find("#diff-viewed-progress").TextContent.Trim());
+        Assert.Contains("all-viewed", cut.Find("#diff-viewed-progress").ClassName);
+        Assert.Equal(2, cut.FindAll(".file-viewed-indicator").Count);
+
+        // Step back via shortcut callback
+        await cut.InvokeAsync(() => cut.Instance.OnDiffFileShortcutAsync(ReviewDiffNavigationHelper.ShortcutDirectionPrev));
+        Assert.Contains("src/Core/App.cs", cut.Find("#diff-viewer-panel").TextContent);
+
+        // Re-render with changed diff content for App.cs -> stale viewed flag auto-invalidates
+        var updatedFiles = new List<FileDiffSummary>
+        {
+            new("src/Core/App.cs", FileChangeType.Modified, 3, 1, "old", "new\nmore"),
+            new("src/Core/Config.cs", FileChangeType.Added, 5, 0, "", "config")
+        };
+        cut.Render(p => p
+            .Add(x => x.Files, updatedFiles)
+            .Add(x => x.TaskId, 101));
+
+        Assert.Equal("1 / 2 viewed", cut.Find("#diff-viewed-progress").TextContent.Trim());
+        Assert.DoesNotContain("all-viewed", cut.Find("#diff-viewed-progress").ClassName);
+        Assert.Single(cut.FindAll(".file-viewed-indicator"));
+    }
+
+    [Fact]
+    public void DiffWorkspace_PrevNextFileButtons_AreBoundedAndRespectCollapsedDirectories()
+    {
+        var files = new List<FileDiffSummary>
+        {
+            new("src/A/One.cs", FileChangeType.Modified, 1, 0, "", "1"),
+            new("src/B/Two.cs", FileChangeType.Modified, 1, 0, "", "2"),
+            new("README.md", FileChangeType.Modified, 1, 0, "", "readme")
+        };
+
+        var cut = Render<DiffWorkspace>(p => p.Add(x => x.Files, files));
+
+        Assert.True(cut.Find("#btn-diff-prev-file").HasAttribute("disabled"));
+        Assert.False(cut.Find("#btn-diff-next-file").HasAttribute("disabled"));
+        Assert.Contains("File 1 / 3", cut.Find("#diff-file-position").TextContent);
+
+        // Navigate forward to second file
+        cut.Find("#btn-diff-next-file").Click();
+        Assert.Contains("src/B/Two.cs", cut.Find("#diff-viewer-panel").TextContent);
+        Assert.Contains("File 2 / 3", cut.Find("#diff-file-position").TextContent);
+        Assert.False(cut.Find("#btn-diff-prev-file").HasAttribute("disabled"));
+        Assert.False(cut.Find("#btn-diff-next-file").HasAttribute("disabled"));
+
+        // Navigate to last file (README.md)
+        cut.Find("#btn-diff-next-file").Click();
+        Assert.Contains("README.md", cut.Find("#diff-viewer-panel").TextContent);
+        Assert.True(cut.Find("#btn-diff-next-file").HasAttribute("disabled"));
+
+        // Collapse src directory so only README.md is visible
+        cut.Find(".review-dir-header").Click();
+        Assert.Contains("File 1 / 1", cut.Find("#diff-file-position").TextContent);
+        Assert.True(cut.Find("#btn-diff-prev-file").HasAttribute("disabled"));
+        Assert.True(cut.Find("#btn-diff-next-file").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void DiffWorkspace_WhenShowViewedControlsTrueButTaskIdMissing_HidesViewedControls()
+    {
+        var files = new List<FileDiffSummary>
+        {
+            new("src/Core/App.cs", FileChangeType.Modified, 1, 0, "old", "new")
+        };
+
+        var cut = Render<DiffWorkspace>(p => p
+            .Add(x => x.Files, files)
+            .Add(x => x.ShowViewedControls, true));
+
+        Assert.Empty(cut.FindAll("#diff-viewed-progress"));
+        Assert.Empty(cut.FindAll("#checkbox-diff-file-viewed"));
     }
 }

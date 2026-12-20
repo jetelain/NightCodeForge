@@ -826,5 +826,120 @@ window.NightCodeForge = window.NightCodeForge || {};
             window.location.assign(targetUrl || '/');
         })();
     };
+
+    const activeDiffShortcutHandlers = new Map();
+
+    /**
+     * Checks whether an event target or active element is an editable form control
+     * where keyboard navigation shortcuts must be suppressed.
+     * @param {EventTarget|null|undefined} target
+     * @returns {boolean}
+     */
+    function isEditableElement(target) {
+        const candidates = [target, document.activeElement];
+        for (let i = 0; i < candidates.length; i++) {
+            let el = candidates[i];
+            if (!el) continue;
+            if (el.nodeType === 3) {
+                el = el.parentElement;
+            }
+            if (!el || el.nodeType !== 1) continue;
+            const tag = el.tagName ? el.tagName.toUpperCase() : '';
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                return true;
+            }
+            if (typeof el.isContentEditable === 'boolean') {
+                if (el.isContentEditable) {
+                    return true;
+                }
+            } else if (typeof el.closest === 'function' &&
+                el.closest('[contenteditable]:not([contenteditable="false"])')) {
+                return true;
+            }
+            if (typeof el.closest === 'function' && el.closest('input, textarea, select')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Registers guarded Alt+ArrowUp / Alt+ArrowDown shortcuts for stepping between diff files.
+     * Strictly ignores keystrokes whenever focus is inside input, textarea, select, or [contenteditable].
+     * @param {string} instanceId - Unique component instance key for clean disposal.
+     * @param {object} dotNetRef - DotNetObjectReference exposing OnDiffFileShortcutAsync(direction).
+     */
+    window.NightCodeForge.registerDiffFileShortcuts = function (instanceId, dotNetRef) {
+        if (!instanceId || !dotNetRef || typeof document === 'undefined') return;
+        window.NightCodeForge.disposeDiffFileShortcuts(instanceId);
+
+        const handler = function (e) {
+            if (!e || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            if (isEditableElement(e.target)) return;
+
+            e.preventDefault();
+            const direction = e.key === 'ArrowUp' ? 'prev' : 'next';
+            dotNetRef.invokeMethodAsync('OnDiffFileShortcutAsync', direction).catch(function (err) {
+                console.warn('NightCodeForge: diff file shortcut dispatch failed', err);
+            });
+        };
+
+        document.addEventListener('keydown', handler);
+        activeDiffShortcutHandlers.set(instanceId, handler);
+    };
+
+    /**
+     * Disposes the Alt+ArrowUp / Alt+ArrowDown keyboard shortcut listener for the given component instance.
+     * @param {string} instanceId
+     */
+    window.NightCodeForge.disposeDiffFileShortcuts = function (instanceId) {
+        if (!instanceId || typeof document === 'undefined') return;
+        const handler = activeDiffShortcutHandlers.get(instanceId);
+        if (handler) {
+            document.removeEventListener('keydown', handler);
+            activeDiffShortcutHandlers.delete(instanceId);
+        }
+    };
+
+    /**
+     * Saves a string value in localStorage with graceful fallback when storage is unavailable.
+     * @param {string} key
+     * @param {string|null|undefined} value
+     * @returns {boolean}
+     */
+    window.NightCodeForge.saveLocalStorageItem = function (key, value) {
+        if (!key || typeof window.localStorage === 'undefined') {
+            return false;
+        }
+        try {
+            if (value === null || value === undefined) {
+                window.localStorage.removeItem(key);
+            } else {
+                window.localStorage.setItem(key, String(value));
+            }
+            return true;
+        } catch (err) {
+            console.warn('NightCodeForge: unable to save localStorage item', err);
+            return false;
+        }
+    };
+
+    /**
+     * Loads a string value from localStorage, returning null when absent or unavailable.
+     * @param {string} key
+     * @returns {string|null}
+     */
+    window.NightCodeForge.loadLocalStorageItem = function (key) {
+        if (!key || typeof window.localStorage === 'undefined') {
+            return null;
+        }
+        try {
+            return window.localStorage.getItem(key);
+        } catch (err) {
+            console.warn('NightCodeForge: unable to load localStorage item', err);
+            return null;
+        }
+    };
 })();
 

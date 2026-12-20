@@ -224,6 +224,7 @@ public static class TestServices
             sp.GetRequiredService<IOptions<SecurityOptions>>(),
             NullLogger<TaskCreationUiService>.Instance));
         services.TryAddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
+        services.TryAddSingleton<ReviewViewedStateService>();
     }
 
     public static IdeationSessionState CreateIdeationSessionState(

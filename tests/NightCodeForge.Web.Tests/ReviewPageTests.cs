@@ -26,6 +26,7 @@ public class ReviewPageTests : BunitContext
 
     public ReviewPageTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _taskRepository = new InMemoryTaskRepository();
         _workspaceRepository = new InMemoryWorkspaceRepository();
         _orchestrator = new MockTaskOrchestrator();
@@ -129,9 +130,46 @@ public class ReviewPageTests : BunitContext
         Assert.NotNull(cut.Find("#diff-viewer-panel"));
         Assert.Contains("src/Core/Parser.cs", cut.Find("#diff-viewer-panel").InnerHtml);
 
-        // Action buttons check
-        Assert.NotNull(cut.Find("#btn-request-changes"));
-        Assert.NotNull(cut.Find("#btn-approve-merge"));
+        // Sticky Review Action Bar check (single instance of primary action buttons)
+        var stickyBar = cut.Find("#review-sticky-action-bar");
+        Assert.NotNull(stickyBar.QuerySelector("#btn-request-changes"));
+        Assert.NotNull(stickyBar.QuerySelector("#btn-approve-merge"));
+        Assert.Single(cut.FindAll("#btn-request-changes"));
+        Assert.Single(cut.FindAll("#btn-approve-merge"));
+    }
+
+    [Fact]
+    public async Task ReviewRoom_StickyActionBar_ShowsDraftedCommentBadge_AndLinksFullFileInWorkspace()
+    {
+        var bag = new PipelineDataBag();
+        bag.Set(PipelineDataBagKeys.ReviewFiles, new List<FileDiffSummary>
+        {
+            new("src/Core/Parser.cs", FileChangeType.Modified, 2, 1, "old", "new")
+        });
+
+        await _taskRepository.CreateAsync(new ForgeTask
+        {
+            Id = 58,
+            WorkspaceId = 3,
+            Title = "Sticky Bar Test",
+            Status = TaskOverallStatus.Ready,
+            HasExecutionRun = true,
+            MergeMode = MergeMode.ManualReviewRequired,
+            BaseBranch = "main",
+            FeatureBranch = "feature/task-58",
+            PipelineDataJson = bag.ToJson()
+        });
+
+        _commentState.AddComment("src/Core/Parser.cs", 1, "old", "Tighten null check");
+
+        var cut = Render<Review>(p => p.Add(r => r.TaskId, 58));
+
+        var stickyBar = cut.Find("#review-sticky-action-bar");
+        Assert.Contains("1 drafted", stickyBar.QuerySelector("#sticky-comment-badge")!.TextContent);
+        Assert.Contains("(1)", stickyBar.QuerySelector("#btn-request-changes")!.TextContent);
+
+        var fullFileLink = cut.Find("#diff-open-full-file");
+        Assert.Equal("/w/3/files?ref=feature%2Ftask-58&path=src%2FCore%2FParser.cs&taskId=58", fullFileLink.GetAttribute("href"));
     }
 
     [Fact]

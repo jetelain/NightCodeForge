@@ -1,5 +1,17 @@
 @namespace NightCodeForge.Web.Components.Review
 @using NightCodeForge.Web.Services
+@inject ReviewViewedStateService ViewedState
+@inject IJSRuntime JSRuntime
+@implements IAsyncDisposable
+
+@{
+    var viewedCount = IsViewedTrackingEnabled ? ViewedState.CountViewed(EffectiveTaskId, _filesList) : 0;
+    var activeFileIndex = ReviewDiffNavigationHelper.GetFileIndex(_orderedVisibleFiles, _activeFile?.Path);
+    var canStepPrev = activeFileIndex > 0;
+    var canStepNext = activeFileIndex >= 0 && activeFileIndex < _orderedVisibleFiles.Count - 1;
+    var isActiveFileViewed = IsViewedTrackingEnabled && _activeFile != null && ViewedState.IsViewed(EffectiveTaskId, _activeFile);
+    var allViewed = _filesList.Count > 0 && viewedCount == _filesList.Count;
+}
 
 <div class="diff-workspace-grid" id="diff-workspace-grid">
     <div class="file-tree card-surface @(_isFilePickerOpen ? "file-picker-open" : "")">
@@ -11,7 +23,17 @@
             <span>📂 @(_activeFile?.Path ?? $"Changed Files ({_filesList.Count})")</span>
             <span aria-hidden="true">@(_isFilePickerOpen ? "▲" : "▼")</span>
         </button>
-        <h4>Changed Files (@(_filesList.Count))</h4>
+        <div class="file-tree-header">
+            <h4>Changed Files (@(_filesList.Count))</h4>
+            @if (IsViewedTrackingEnabled && _filesList.Count > 0)
+            {
+                <span class="viewed-progress-pill @(allViewed ? "all-viewed" : "")"
+                      id="diff-viewed-progress"
+                      title="Files marked as viewed for the current diff">
+                    @viewedCount / @_filesList.Count viewed
+                </span>
+            }
+        </div>
         @if (_filesList.Count == 0)
         {
             <p class="text-muted small">@EmptyMessage</p>
@@ -28,9 +50,62 @@
     </div>
 
     <div class="diff-viewer-panel card-surface" id="diff-viewer-panel">
+        @if (_filesList.Count > 1)
+        {
+            <div class="diff-file-nav-bar" id="diff-file-nav-bar">
+                <div class="diff-file-nav-buttons" role="group" aria-label="Changed file navigation">
+                    <button type="button"
+                            class="forge-btn forge-btn-sm forge-btn-secondary diff-file-step-btn"
+                            id="btn-diff-prev-file"
+                            title="Previous file (Alt+ArrowUp)"
+                            disabled="@(!canStepPrev)"
+                            @onclick="() => StepFileAsync(-1)">
+                        ↑ Prev File
+                    </button>
+                    <button type="button"
+                            class="forge-btn forge-btn-sm forge-btn-secondary diff-file-step-btn"
+                            id="btn-diff-next-file"
+                            title="Next file (Alt+ArrowDown)"
+                            disabled="@(!canStepNext)"
+                            @onclick="() => StepFileAsync(1)">
+                        ↓ Next File
+                    </button>
+                </div>
+                <span class="diff-file-position" id="diff-file-position">
+                    @if (activeFileIndex >= 0)
+                    {
+                        <span>File @(activeFileIndex + 1) / @_orderedVisibleFiles.Count</span>
+                    }
+                    else
+                    {
+                        <span>@_orderedVisibleFiles.Count visible @(_orderedVisibleFiles.Count == 1 ? "file" : "files")</span>
+                    }
+                    <span class="diff-shortcut-hint">Alt+↑ / ↓</span>
+                </span>
+            </div>
+        }
+
         @if (_activeFile != null)
         {
-            <DiffViewer File="_activeFile" />
+            <DiffViewer File="_activeFile"
+                        WorkspaceId="WorkspaceId"
+                        TaskId="TaskId"
+                        FeatureBranch="@FeatureBranch"
+                        BaseBranch="@BaseBranch">
+                <ExtraControls>
+                    @if (IsViewedTrackingEnabled)
+                    {
+                        <label class="diff-viewed-toggle @(isActiveFileViewed ? "is-viewed" : "")"
+                               title="Mark this file as viewed (auto-resets if its diff changes)">
+                            <input type="checkbox"
+                                   id="checkbox-diff-file-viewed"
+                                   checked="@isActiveFileViewed"
+                                   @onchange="HandleViewedToggleAsync" />
+                            <span>Viewed</span>
+                        </label>
+                    }
+                </ExtraControls>
+            </DiffViewer>
         }
         else
         {
@@ -48,9 +123,22 @@
     [Parameter] public IReadOnlyDictionary<string, int>? SecurityFindingCountsByFile { get; set; }
     [Parameter] public string EmptyMessage { get; set; } = "No file modifications recorded in diff.";
     [Parameter] public string NoFileSelectedMessage { get; set; } = "Select a file on the left to inspect diff and add inline comments.";
+    [Parameter] public int? WorkspaceId { get; set; }
+    [Parameter] public int? TaskId { get; set; }
+    [Parameter] public string? FeatureBranch { get; set; }
+    [Parameter] public string? BaseBranch { get; set; }
+    [Parameter] public bool? ShowViewedControls { get; set; }
+    [Parameter] public EventCallback<(FileDiffSummary File, bool IsViewed)> ViewedStateChanged { get; set; }
 
+    private readonly string _shortcutInstanceId = $"diff-ws-{Guid.NewGuid():N}";
+    private DotNetObjectReference<DiffWorkspace>? _dotNetRef;
+    private bool _shortcutsRegistered;
+    private bool _disposed;
     private bool _isFilePickerOpen;
+    private int _lastHydratedTaskId;
+    private int _lastObservedTaskId;
     private List<ReviewFileTreeNode> _treeNodes = new();
+    private IReadOnlyList<FileDiffSummary> _orderedVisibleFiles = Array.Empty<FileDiffSummary>();
     private FileDiffSummary? _activeFile;
     private FileDiffSummary? _lastPassedSelectedFile;
     private IEnumerable<FileDiffSummary>? _lastFiles;
@@ -58,6 +146,14 @@
     private IReadOnlyList<FileDiffSummary> _filesList = Array.Empty<FileDiffSummary>();
     private readonly HashSet<string> _collapsedDirectories = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, int> _normalizedSecurityCounts = new(StringComparer.OrdinalIgnoreCase);
+
+    private int EffectiveTaskId => TaskId ?? 0;
+    private bool IsViewedTrackingEnabled => (ShowViewedControls ?? true) && TaskId is > 0;
+
+    protected override void OnInitialized()
+    {
+        ViewedState.OnViewedStateChanged += HandleViewedStateChanged;
+    }
 
     protected override void OnParametersSet()
     {
@@ -71,12 +167,22 @@
             _normalizedSecurityCounts = SecurityPresentationHelper.NormalizeFileFindingCounts(SecurityFindingCountsByFile);
         }
 
-        if (!ReferenceEquals(_lastFiles, Files) || (_treeNodes.Count == 0 && _filesList.Count > 0))
+        var filesChanged = !ReferenceEquals(_lastFiles, Files) || (_treeNodes.Count == 0 && _filesList.Count > 0);
+        var taskChanged = _lastObservedTaskId != EffectiveTaskId;
+        if (filesChanged)
         {
             _treeNodes = ReviewFileTreeBuilder.BuildTree(_filesList);
             ApplyCollapsedState(_treeNodes);
+            RebuildOrderedVisibleFiles();
             _lastFiles = Files;
         }
+
+        if ((filesChanged || taskChanged) && IsViewedTrackingEnabled)
+        {
+            ViewedState.InvalidateStaleEntries(EffectiveTaskId, _filesList);
+        }
+
+        _lastObservedTaskId = EffectiveTaskId;
 
         // Handle SelectedFile synchronization
         if (SelectedFile != null && _filesList.Any(f => f.Path == SelectedFile.Path))
@@ -102,6 +208,161 @@
         _lastPassedSelectedFile = SelectedFile;
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_shortcutsRegistered)
+        {
+            _shortcutsRegistered = true;
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+            try
+            {
+                await JSRuntime.InvokeVoidAsync(
+                    ReviewDiffNavigationHelper.RegisterShortcutsJsFunction,
+                    _shortcutInstanceId,
+                    _dotNetRef);
+                if (_disposed)
+                {
+                    await JSRuntime.InvokeVoidAsync(
+                        ReviewDiffNavigationHelper.DisposeShortcutsJsFunction,
+                        _shortcutInstanceId);
+                    _shortcutsRegistered = false;
+                }
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+                _shortcutsRegistered = false;
+            }
+        }
+
+        if (IsViewedTrackingEnabled && EffectiveTaskId != _lastHydratedTaskId)
+        {
+            _lastHydratedTaskId = EffectiveTaskId;
+            if (!ViewedState.IsTaskHydrated(EffectiveTaskId))
+            {
+                ViewedState.MarkTaskHydrated(EffectiveTaskId);
+                try
+                {
+                    var storedJson = await JSRuntime.InvokeAsync<string?>(
+                        ReviewDiffNavigationHelper.LoadLocalStorageJsFunction,
+                        ReviewViewedStateService.BuildStorageKey(EffectiveTaskId));
+                    if (ViewedState.ImportTaskStateJson(EffectiveTaskId, storedJson))
+                    {
+                        var invalidatedCount = ViewedState.InvalidateStaleEntries(EffectiveTaskId, _filesList);
+                        if (invalidatedCount > 0)
+                        {
+                            await PersistViewedStateAsync();
+                        }
+
+                        if (!_disposed)
+                        {
+                            StateHasChanged();
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // Storage unavailable in prerender or disconnected circuit; fall back to in-memory scoped state.
+                }
+            }
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnDiffFileShortcutAsync(string direction)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (string.Equals(direction, ReviewDiffNavigationHelper.ShortcutDirectionPrev, StringComparison.Ordinal))
+        {
+            await StepFileAsync(-1);
+            StateHasChanged();
+        }
+        else if (string.Equals(direction, ReviewDiffNavigationHelper.ShortcutDirectionNext, StringComparison.Ordinal))
+        {
+            await StepFileAsync(1);
+            StateHasChanged();
+        }
+    }
+
+    private void HandleViewedStateChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        });
+    }
+
+    private async Task HandleViewedToggleAsync(ChangeEventArgs e)
+    {
+        if (!IsViewedTrackingEnabled || _activeFile == null)
+        {
+            return;
+        }
+
+        var nextViewed = e.Value switch
+        {
+            bool b => b,
+            string s => string.Equals(s, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(s, "on", StringComparison.OrdinalIgnoreCase),
+            _ => !ViewedState.IsViewed(EffectiveTaskId, _activeFile)
+        };
+
+        ViewedState.SetViewed(EffectiveTaskId, _activeFile, nextViewed);
+        await PersistViewedStateAsync();
+
+        if (ViewedStateChanged.HasDelegate)
+        {
+            await ViewedStateChanged.InvokeAsync((_activeFile, nextViewed));
+        }
+    }
+
+    private async Task PersistViewedStateAsync()
+    {
+        if (!IsViewedTrackingEnabled)
+        {
+            return;
+        }
+
+        try
+        {
+            var payload = ViewedState.HasViewedEntries(EffectiveTaskId)
+                ? ViewedState.ExportTaskStateJson(EffectiveTaskId)
+                : null;
+            await JSRuntime.InvokeVoidAsync(
+                ReviewDiffNavigationHelper.SaveLocalStorageJsFunction,
+                ReviewViewedStateService.BuildStorageKey(EffectiveTaskId),
+                payload);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Browser storage unavailable; scoped in-memory state remains authoritative for this circuit.
+        }
+    }
+
+    private async Task StepFileAsync(int delta)
+    {
+        var targetFile = ReviewDiffNavigationHelper.GetAdjacentFile(_orderedVisibleFiles, _activeFile?.Path, delta);
+        if (targetFile != null)
+        {
+            await SelectFileAsync(targetFile);
+        }
+    }
+
     private void ToggleDirectory(ReviewFileTreeNode node)
     {
         node.IsExpanded = !node.IsExpanded;
@@ -113,6 +374,8 @@
         {
             _collapsedDirectories.Add(node.FullPath);
         }
+
+        RebuildOrderedVisibleFiles();
     }
 
     private void ApplyCollapsedState(IEnumerable<ReviewFileTreeNode> nodes)
@@ -128,6 +391,11 @@
                 ApplyCollapsedState(node.Children);
             }
         }
+    }
+
+    private void RebuildOrderedVisibleFiles()
+    {
+        _orderedVisibleFiles = ReviewDiffNavigationHelper.FlattenFiles(_treeNodes, respectExpandedState: true);
     }
 
     private async Task SelectFileAsync(FileDiffSummary file)
@@ -169,6 +437,7 @@
         else
         {
             var isSelected = _activeFile?.Path == node.File?.Path;
+            var isViewed = IsViewedTrackingEnabled && node.File != null && ViewedState.IsViewed(EffectiveTaskId, node.File);
             var changeType = node.File?.ChangeType.ToString() ?? string.Empty;
             var changeTypeClass = changeType.ToLowerInvariant();
             var changeTypeInitial = changeType.Length > 0 ? changeType[0].ToString() : string.Empty;
@@ -176,9 +445,13 @@
             var securityCount = !string.IsNullOrEmpty(normalizedPath) && _normalizedSecurityCounts.TryGetValue(normalizedPath, out var count)
                 ? count
                 : 0;
-            <div class="review-file-node file-item @(isSelected ? "active" : "")" @onclick="() => SelectFileAsync(node.File!)">
+            <div class="review-file-node file-item @(isSelected ? "active" : "") @(isViewed ? "viewed" : "")" @onclick="() => SelectFileAsync(node.File!)">
                 <span class="file-type badge-@changeTypeClass">@changeTypeInitial</span>
                 <span class="review-file-name file-path" title="@node.File?.Path">@node.Name</span>
+                @if (isViewed)
+                {
+                    <span class="file-viewed-indicator" title="Viewed" aria-label="Viewed">✓</span>
+                }
                 @if (securityCount > 0)
                 {
                     <span class="file-security-badge" title="@($"{securityCount} security finding(s)")">🛡️ @securityCount</span>
@@ -187,4 +460,33 @@
             </div>
         }
     };
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        ViewedState.OnViewedStateChanged -= HandleViewedStateChanged;
+
+        if (_shortcutsRegistered)
+        {
+            _shortcutsRegistered = false;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync(
+                    ReviewDiffNavigationHelper.DisposeShortcutsJsFunction,
+                    _shortcutInstanceId);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Circuit already torn down; nothing left to unregister.
+            }
+        }
+
+        _dotNetRef?.Dispose();
+        _dotNetRef = null;
+    }
 }
