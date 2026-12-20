@@ -125,6 +125,19 @@
             </span>
         }
 
+        <!-- Global Command Palette Trigger -->
+        <button type="button"
+                class="forge-btn forge-btn-secondary forge-btn-sm nav-command-palette-btn"
+                id="nav-btn-command-palette"
+                title="Open Command Palette (Ctrl+K)"
+                aria-label="Open Command Palette"
+                aria-keyshortcuts="Control+K Meta+K"
+                @onclick="() => WorkspaceState.RequestToggleCommandPalette()">
+            <span class="command-palette-trigger-icon" aria-hidden="true">🔍</span>
+            <span class="command-palette-trigger-label">Jump...</span>
+            <kbd class="command-palette-trigger-kbd">Ctrl+K</kbd>
+        </button>
+
         <!-- Global Quick Note Button -->
         <button type="button"
                 class="forge-btn forge-btn-secondary forge-btn-sm nav-quick-note-btn"
@@ -313,6 +326,7 @@
     protected override async Task OnInitializedAsync()
     {
         WorkspaceState.OnWorkspaceChanged += HandleStateChanged;
+        WorkspaceState.OnOpenQuickNoteRequested += HandleOpenQuickNoteRequested;
         WorkerState.OnWorkerStateChanged += HandleStateChanged;
         Navigation.LocationChanged += HandleLocationChanged;
         OperationsControl.OnOperationsStateChanged += HandleOperationsStateChanged;
@@ -328,6 +342,17 @@
         if (_disposed) return;
         await RefreshDeferredCountAsync();
         _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleOpenQuickNoteRequested()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            OpenQuickNoteModal();
+            StateHasChanged();
+        });
     }
 
     private void HandleOwnershipChanged(NightCodeForge.Core.Handoff.InstanceOwnershipRecord record)
@@ -522,6 +547,7 @@
     {
         _disposed = true;
         WorkspaceState.OnWorkspaceChanged -= HandleStateChanged;
+        WorkspaceState.OnOpenQuickNoteRequested -= HandleOpenQuickNoteRequested;
         WorkerState.OnWorkerStateChanged -= HandleStateChanged;
         Navigation.LocationChanged -= HandleLocationChanged;
         OperationsControl.OnOperationsStateChanged -= HandleOperationsStateChanged;

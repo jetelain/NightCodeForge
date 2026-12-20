@@ -225,6 +225,14 @@ public static class TestServices
             NullLogger<TaskCreationUiService>.Instance));
         services.TryAddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
         services.TryAddSingleton<ReviewViewedStateService>();
+        services.TryAddSingleton<ICommandPaletteService>(sp => new CommandPaletteService(
+            sp.GetRequiredService<WorkspaceStateService>(),
+            sp.GetRequiredService<WorkerStateService>(),
+            sp.GetRequiredService<IWorkspaceRepository>(),
+            sp.GetRequiredService<ITaskRepository>(),
+            sp.GetService<IOperationsControlService>() ?? CreateOperationsControlService(),
+            sp.GetRequiredService<IInstanceOwnershipStore>(),
+            NullLogger<CommandPaletteService>.Instance));
     }
 
     public static IdeationSessionState CreateIdeationSessionState(

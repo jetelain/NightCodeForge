@@ -419,5 +419,8 @@ public class WorkspaceUrlRoutingTests : BunitContext
         Services.AddSingleton(NullLogger<TopNavBar>.Instance);
         Services.AddSingleton(NullLogger<NightCodeForge.Web.Components.Handoff.PostImportReadinessPanel>.Instance);
         Services.AddSingleton(NullLogger<NightCodeForge.Web.Components.Handoff.StandbyModeBanner>.Instance);
+        Services.AddSingleton(NullLogger<CommandPaletteService>.Instance);
+        Services.AddSingleton(NullLogger<CommandPaletteModal>.Instance);
+        Services.AddSingleton<ICommandPaletteService, CommandPaletteService>();
     }
 }

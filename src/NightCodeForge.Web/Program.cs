@@ -112,6 +112,7 @@ try
     builder.Services.AddScoped<WorkspaceStateService>();
     builder.Services.AddSingleton<WorkerStateService>();
     builder.Services.AddScoped<ToastService>();
+    builder.Services.AddScoped<ICommandPaletteService, CommandPaletteService>();
     builder.Services.AddScoped<IIdeationProposalService, IdeationProposalService>();
     builder.Services.AddScoped<IIdeationBacklogService, IdeationBacklogService>();
     builder.Services.AddScoped<IdeationSessionState>();

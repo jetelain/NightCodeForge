@@ -394,6 +394,8 @@ public class Step1184ResiliencyAndHygieneTests : BunitContext
         Services.AddSingleton(Mock.Of<IWorkspaceIntakeUiService>());
         Services.AddSingleton<MemoryUpdateTracker>();
         Services.AddSingleton(NullLogger<TopNavBar>.Instance);
+        Services.AddSingleton(NullLogger<CommandPaletteService>.Instance);
+        Services.AddSingleton(NullLogger<CommandPaletteModal>.Instance);
         TestServices.AddDefaultWebUiServices(Services);
 
         var cut = Render<MainLayout>();

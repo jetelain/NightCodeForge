@@ -1,0 +1,482 @@
+@inject ICommandPaletteService PaletteService
+@inject WorkspaceStateService WorkspaceState
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<CommandPaletteModal> Logger
+@implements IAsyncDisposable
+
+@if (_isOpen)
+{
+    <div class="forge-modal-backdrop cmd-palette-backdrop"
+         id="command-palette-backdrop"
+         @onclick="CloseAsync">
+        <div class="forge-modal cmd-palette-modal"
+             id="@CommandPaletteConstants.ModalElementId"
+             role="dialog"
+             aria-modal="true"
+             aria-label="Global Command Palette"
+             @onclick:stopPropagation="true"
+             @onkeydown="HandleKeyDownAsync">
+            <div class="cmd-palette-search-row">
+                <span class="cmd-palette-search-icon" aria-hidden="true">🔍</span>
+                <input id="@CommandPaletteConstants.SearchInputElementId"
+                       type="text"
+                       class="cmd-palette-input"
+                       role="combobox"
+                       aria-label="Search pages, workspaces, tasks, and actions"
+                       aria-expanded="true"
+                       aria-controls="@CommandPaletteConstants.ListboxElementId"
+                       aria-autocomplete="list"
+                       aria-activedescendant="@ActiveItemId"
+                       autocomplete="off"
+                       spellcheck="false"
+                       placeholder="Jump to page, workspace, #task id, or action..."
+                       value="@_query"
+                       @oninput="HandleSearchInput" />
+                <button type="button"
+                        class="forge-btn-icon cmd-palette-close-btn"
+                        id="command-palette-close-btn"
+                        aria-label="Close command palette"
+                        @onclick="CloseAsync">
+                    ✕
+                </button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <div class="cmd-palette-error" id="command-palette-error" role="alert">
+                    <span aria-hidden="true">⚠️</span>
+                    <span>@_errorMessage</span>
+                </div>
+            }
+
+            <div class="cmd-palette-results"
+                 id="@CommandPaletteConstants.ListboxElementId"
+                 role="listbox"
+                 aria-label="Command palette results">
+                @if (_isLoading)
+                {
+                    <div class="cmd-palette-empty" role="status">
+                        <span class="forge-spinner forge-spinner-sm" aria-hidden="true"></span>
+                        <span>Loading commands...</span>
+                    </div>
+                }
+                else if (_queryResult.FlatItems.Count == 0)
+                {
+                    <div class="cmd-palette-empty" id="command-palette-empty" role="status">
+                        <span>No matching pages, workspaces, tasks, or actions for &ldquo;@_query&rdquo;.</span>
+                    </div>
+                }
+                else
+                {
+                    var flatIndex = 0;
+                    foreach (var group in _queryResult.Groups)
+                    {
+                        var groupHeaderId = $"cmd-palette-group-{group.Category}";
+                        <div class="cmd-palette-group"
+                             @key="group.Category"
+                             role="group"
+                             aria-labelledby="@groupHeaderId">
+                            <div class="cmd-palette-group-label" id="@groupHeaderId">
+                                @group.Title
+                            </div>
+
+                            @foreach (var item in group.Items)
+                            {
+                                var currentIndex = flatIndex;
+                                var isActive = currentIndex == _activeIndex;
+                                <div id="@item.Id"
+                                     @key="item.Id"
+                                     role="option"
+                                     aria-selected="@(isActive ? "true" : "false")"
+                                     aria-disabled="@(item.IsDisabled ? "true" : "false")"
+                                     data-command-id="@item.Id"
+                                     data-command-category="@item.Category"
+                                     class="cmd-palette-item @(isActive ? "is-active" : "") @(item.IsDisabled ? "is-disabled" : "")"
+                                     @onmouseenter="() => SetActiveIndex(currentIndex)"
+                                     @onclick="() => ExecuteItemAsync(item)">
+                                    <span class="cmd-palette-item-leading" aria-hidden="true">
+                                        @if (!string.IsNullOrEmpty(item.AccentColor))
+                                        {
+                                            <span class="cmd-palette-accent-dot" style="--ws-accent: @item.AccentColor;"></span>
+                                        }
+                                        @if (!string.IsNullOrEmpty(item.Icon))
+                                        {
+                                            <span class="cmd-palette-item-icon">@item.Icon</span>
+                                        }
+                                    </span>
+
+                                    <span class="cmd-palette-item-body">
+                                        <span class="cmd-palette-item-label">@item.Label</span>
+                                        @if (!string.IsNullOrWhiteSpace(item.Subtitle))
+                                        {
+                                            <span class="cmd-palette-item-subtitle">@item.Subtitle</span>
+                                        }
+                                    </span>
+
+                                    @if (!string.IsNullOrWhiteSpace(item.BadgeText))
+                                    {
+                                        <span class="forge-badge cmd-palette-badge @(item.BadgeCssClass ?? CommandPaletteConstants.BadgeClassMuted)">
+                                            @item.BadgeText
+                                        </span>
+                                    }
+                                </div>
+                                flatIndex++;
+                            }
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="cmd-palette-footer">
+                <div class="cmd-palette-hints">
+                    <span class="cmd-palette-hint"><kbd>↑↓</kbd> Navigate</span>
+                    <span class="cmd-palette-hint"><kbd>Enter</kbd> Run</span>
+                    <span class="cmd-palette-hint"><kbd>Esc</kbd> Close</span>
+                </div>
+                @if (!_isLoading && _queryResult.TotalMatchCount > _queryResult.FlatItems.Count)
+                {
+                    <span class="cmd-palette-count">
+                        Showing @_queryResult.FlatItems.Count of @_queryResult.TotalMatchCount
+                    </span>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private DotNetObjectReference<CommandPaletteModal>? _selfRef;
+    private IReadOnlyList<CommandPaletteItem> _allItems = Array.Empty<CommandPaletteItem>();
+    private CommandPaletteQueryResult _queryResult = new(
+        Array.Empty<CommandPaletteGroup>(),
+        Array.Empty<CommandPaletteItem>(),
+        0);
+
+    private bool _isOpen;
+    private bool _isLoading;
+    private bool _isExecuting;
+    private bool _disposed;
+    private bool _pendingOpenFocus;
+    private bool _pendingCloseFocus;
+    private bool _pendingScrollActive;
+    private string _query = string.Empty;
+    private string? _errorMessage;
+    private int _activeIndex = -1;
+    private int _openVersion;
+
+    private string? ActiveItemId =>
+        _activeIndex >= 0 && _activeIndex < _queryResult.FlatItems.Count
+            ? _queryResult.FlatItems[_activeIndex].Id
+            : null;
+
+    protected override void OnInitialized()
+    {
+        WorkspaceState.OnToggleCommandPaletteRequested += HandleToggleRequested;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync(CommandPaletteConstants.JsRegisterFunction, _selfRef);
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit disconnected before listener registration completed.
+            }
+        }
+
+        if (_pendingOpenFocus && _isOpen)
+        {
+            _pendingOpenFocus = false;
+            try
+            {
+                await JS.InvokeVoidAsync(
+                    CommandPaletteConstants.JsOpenFocusFunction,
+                    CommandPaletteConstants.ModalElementId,
+                    CommandPaletteConstants.SearchInputElementId);
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit disconnected during focus transfer.
+            }
+        }
+
+        if (_pendingCloseFocus && !_isOpen)
+        {
+            _pendingCloseFocus = false;
+            try
+            {
+                await JS.InvokeVoidAsync(CommandPaletteConstants.JsCloseFocusFunction);
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit disconnected during focus restoration.
+            }
+        }
+
+        if (_pendingScrollActive && _isOpen && !string.IsNullOrEmpty(ActiveItemId))
+        {
+            _pendingScrollActive = false;
+            try
+            {
+                await JS.InvokeVoidAsync(CommandPaletteConstants.JsScrollActiveIntoViewFunction, ActiveItemId);
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit disconnected during scroll sync.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Invoked from <c>wwwroot/js/app.js</c> when the global Ctrl+K / Cmd+K shortcut fires.
+    /// </summary>
+    [JSInvokable]
+    public Task ToggleCommandPaletteFromJs()
+    {
+        if (_disposed)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ToggleAsync();
+    }
+
+    private void HandleToggleRequested()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(ToggleAsync);
+    }
+
+    private async Task ToggleAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_isOpen)
+        {
+            await CloseAsync();
+        }
+        else
+        {
+            await OpenAsync();
+        }
+    }
+
+    private async Task OpenAsync()
+    {
+        var sessionVersion = ++_openVersion;
+        _isOpen = true;
+        _isLoading = true;
+        _query = string.Empty;
+        _errorMessage = null;
+        _activeIndex = -1;
+        _allItems = Array.Empty<CommandPaletteItem>();
+        _queryResult = new CommandPaletteQueryResult(
+            Array.Empty<CommandPaletteGroup>(),
+            Array.Empty<CommandPaletteItem>(),
+            0);
+        _pendingOpenFocus = true;
+        _pendingCloseFocus = false;
+        _pendingScrollActive = false;
+        StateHasChanged();
+
+        try
+        {
+            var items = await PaletteService.BuildItemsAsync();
+            if (_disposed || !_isOpen || sessionVersion != _openVersion)
+            {
+                return;
+            }
+
+            _allItems = items;
+            ApplyFilter();
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on cancellation during circuit shutdown.
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || !_isOpen || sessionVersion != _openVersion)
+            {
+                return;
+            }
+
+            Logger.LogError(ex, "Failed to load Command Palette items.");
+            _allItems = Array.Empty<CommandPaletteItem>();
+            _queryResult = new CommandPaletteQueryResult(
+                Array.Empty<CommandPaletteGroup>(),
+                Array.Empty<CommandPaletteItem>(),
+                0);
+            _activeIndex = -1;
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            if (sessionVersion == _openVersion)
+            {
+                _isLoading = false;
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            }
+        }
+    }
+
+    private Task CloseAsync()
+    {
+        if (!_isOpen)
+        {
+            return Task.CompletedTask;
+        }
+
+        _openVersion++;
+        _isOpen = false;
+        _isLoading = false;
+        _isExecuting = false;
+        _errorMessage = null;
+        _query = string.Empty;
+        _activeIndex = -1;
+        _allItems = Array.Empty<CommandPaletteItem>();
+        _queryResult = new CommandPaletteQueryResult(
+            Array.Empty<CommandPaletteGroup>(),
+            Array.Empty<CommandPaletteItem>(),
+            0);
+        _pendingOpenFocus = false;
+        _pendingCloseFocus = true;
+        _pendingScrollActive = false;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private void HandleSearchInput(ChangeEventArgs e)
+    {
+        _query = e.Value?.ToString() ?? string.Empty;
+        _errorMessage = null;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        _queryResult = CommandPaletteQueryHelper.FilterAndRank(_allItems, _query);
+        _activeIndex = _queryResult.FlatItems.Count > 0 ? 0 : -1;
+        _pendingScrollActive = _activeIndex >= 0;
+    }
+
+    private void SetActiveIndex(int index)
+    {
+        if (index >= 0 && index < _queryResult.FlatItems.Count && _activeIndex != index)
+        {
+            _activeIndex = index;
+        }
+    }
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (!_isOpen)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case "Escape":
+                await CloseAsync();
+                break;
+
+            case "ArrowDown":
+                if (_queryResult.FlatItems.Count > 0)
+                {
+                    _activeIndex = (_activeIndex + 1) % _queryResult.FlatItems.Count;
+                    _pendingScrollActive = true;
+                }
+                break;
+
+            case "ArrowUp":
+                if (_queryResult.FlatItems.Count > 0)
+                {
+                    _activeIndex = _activeIndex <= 0
+                        ? _queryResult.FlatItems.Count - 1
+                        : _activeIndex - 1;
+                    _pendingScrollActive = true;
+                }
+                break;
+
+            case "Enter":
+                if (_activeIndex >= 0 && _activeIndex < _queryResult.FlatItems.Count)
+                {
+                    await ExecuteItemAsync(_queryResult.FlatItems[_activeIndex]);
+                }
+                break;
+        }
+    }
+
+    private async Task ExecuteItemAsync(CommandPaletteItem item)
+    {
+        if (_isExecuting)
+        {
+            return;
+        }
+
+        _isExecuting = true;
+        _errorMessage = null;
+
+        try
+        {
+            var result = await PaletteService.ExecuteAsync(
+                item,
+                Navigation.Uri,
+                targetUrl => Navigation.NavigateTo(targetUrl));
+
+            if (result.ShouldClose)
+            {
+                await CloseAsync();
+            }
+            else if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+            {
+                _errorMessage = result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            _isExecuting = false;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        WorkspaceState.OnToggleCommandPaletteRequested -= HandleToggleRequested;
+
+        if (_selfRef != null)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync(CommandPaletteConstants.JsUnregisterFunction);
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit already gone: nothing left to unregister client-side.
+            }
+            _selfRef.Dispose();
+            _selfRef = null;
+        }
+    }
+}

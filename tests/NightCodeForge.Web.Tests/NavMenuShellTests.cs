@@ -92,8 +92,16 @@ public class NavMenuShellTests : BunitContext
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<TopNavBar>.Instance);
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Web.Components.Handoff.PostImportReadinessPanel>.Instance);
         Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<NightCodeForge.Web.Components.Handoff.StandbyModeBanner>.Instance);
+        Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandPaletteService>.Instance);
+        Services.AddSingleton(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandPaletteModal>.Instance);
+        Services.AddSingleton<ICommandPaletteService, CommandPaletteService>();
         JSInterop.SetupVoid(MainLayoutForegroundRegisterFunction, _ => true);
         JSInterop.SetupVoid(MainLayoutForegroundUnregisterFunction);
+        JSInterop.SetupVoid(CommandPaletteConstants.JsRegisterFunction, _ => true);
+        JSInterop.SetupVoid(CommandPaletteConstants.JsUnregisterFunction);
+        JSInterop.SetupVoid(CommandPaletteConstants.JsOpenFocusFunction, _ => true);
+        JSInterop.SetupVoid(CommandPaletteConstants.JsCloseFocusFunction);
+        JSInterop.SetupVoid(CommandPaletteConstants.JsScrollActiveIntoViewFunction, _ => true);
     }
 
     private const string MainLayoutForegroundRegisterFunction = "NightCodeForge.registerForegroundSync";

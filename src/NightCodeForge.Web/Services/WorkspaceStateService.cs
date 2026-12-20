@@ -17,11 +17,23 @@ public class WorkspaceStateService
 
     public event Action? OnWorkspaceChanged;
     public event Action? OnOpenWizardRequested;
+    public event Action? OnOpenQuickNoteRequested;
+    public event Action? OnToggleCommandPaletteRequested;
     public event Action<int>? OnWorkspaceTasksChanged;
 
     public void RequestOpenWizard()
     {
         OnOpenWizardRequested?.Invoke();
+    }
+
+    public void RequestOpenQuickNote()
+    {
+        OnOpenQuickNoteRequested?.Invoke();
+    }
+
+    public void RequestToggleCommandPalette()
+    {
+        OnToggleCommandPaletteRequested?.Invoke();
     }
 
     public void NotifyWorkspaceTasksChanged(int workspaceId)

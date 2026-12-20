@@ -941,5 +941,168 @@ window.NightCodeForge = window.NightCodeForge || {};
             return null;
         }
     };
+
+    let commandPaletteKeyHandler = null;
+    let commandPaletteFocusTrapHandler = null;
+    let commandPaletteLastFocused = null;
+    let commandPaletteModalEl = null;
+
+    function getFocusableElements(container) {
+        if (!container || typeof container.querySelectorAll !== 'function') {
+            return [];
+        }
+        const nodes = container.querySelectorAll(
+            'input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+        );
+        const focusable = [];
+        for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (el && el.offsetParent !== null) {
+                focusable.push(el);
+            }
+        }
+        return focusable;
+    }
+
+    /**
+     * Registers the global Ctrl+K / Cmd+K shortcut to toggle the Command Palette.
+     * @param {object} dotNetRef - DotNetObjectReference exposing ToggleCommandPaletteFromJs().
+     */
+    window.NightCodeForge.registerCommandPalette = function (dotNetRef) {
+        window.NightCodeForge.unregisterCommandPalette();
+        if (!dotNetRef || typeof document === 'undefined') {
+            return;
+        }
+
+        commandPaletteKeyHandler = function (e) {
+            if (!e || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) {
+                return;
+            }
+            if (!e.key || e.key.toLowerCase() !== 'k') {
+                return;
+            }
+
+            e.preventDefault();
+            dotNetRef.invokeMethodAsync('ToggleCommandPaletteFromJs').catch(function (err) {
+                console.warn('NightCodeForge: command palette toggle failed', err);
+            });
+        };
+
+        document.addEventListener('keydown', commandPaletteKeyHandler);
+    };
+
+    /**
+     * Unregisters the global Ctrl+K / Cmd+K shortcut and tears down any active focus trap.
+     */
+    window.NightCodeForge.unregisterCommandPalette = function () {
+        if (commandPaletteKeyHandler && typeof document !== 'undefined') {
+            document.removeEventListener('keydown', commandPaletteKeyHandler);
+        }
+        commandPaletteKeyHandler = null;
+        window.NightCodeForge.closeCommandPaletteFocus();
+    };
+
+    /**
+     * Captures the previously focused element, focuses the palette search input,
+     * and traps Tab navigation inside the dialog while it remains open.
+     * @param {string} modalId
+     * @param {string} inputId
+     */
+    window.NightCodeForge.openCommandPaletteFocus = function (modalId, inputId) {
+        if (typeof document === 'undefined') {
+            return;
+        }
+
+        if (!commandPaletteLastFocused && document.activeElement && document.activeElement !== document.body) {
+            commandPaletteLastFocused = document.activeElement;
+        }
+
+        if (commandPaletteFocusTrapHandler && commandPaletteModalEl) {
+            commandPaletteModalEl.removeEventListener('keydown', commandPaletteFocusTrapHandler);
+        }
+
+        commandPaletteModalEl = modalId ? document.getElementById(modalId) : null;
+
+        if (commandPaletteModalEl) {
+            commandPaletteFocusTrapHandler = function (e) {
+                if (!e) {
+                    return;
+                }
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    return;
+                }
+                if (e.key !== 'Tab') {
+                    return;
+                }
+
+                const focusable = getFocusableElements(commandPaletteModalEl);
+                if (focusable.length === 0) {
+                    e.preventDefault();
+                    return;
+                }
+
+                const first = focusable[0];
+                const last = focusable[focusable.length - 1];
+                const active = document.activeElement;
+
+                if (e.shiftKey) {
+                    if (active === first || !commandPaletteModalEl.contains(active)) {
+                        e.preventDefault();
+                        last.focus();
+                    }
+                } else {
+                    if (active === last || !commandPaletteModalEl.contains(active)) {
+                        e.preventDefault();
+                        first.focus();
+                    }
+                }
+            };
+            commandPaletteModalEl.addEventListener('keydown', commandPaletteFocusTrapHandler);
+        }
+
+        const input = inputId ? document.getElementById(inputId) : null;
+        if (input && typeof input.focus === 'function') {
+            input.focus();
+        } else if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function () {
+                const deferredInput = inputId ? document.getElementById(inputId) : null;
+                if (deferredInput && typeof deferredInput.focus === 'function') {
+                    deferredInput.focus();
+                }
+            });
+        }
+    };
+
+    /**
+     * Releases the Command Palette focus trap and restores focus to the element active before opening.
+     */
+    window.NightCodeForge.closeCommandPaletteFocus = function () {
+        if (commandPaletteFocusTrapHandler && commandPaletteModalEl) {
+            commandPaletteModalEl.removeEventListener('keydown', commandPaletteFocusTrapHandler);
+        }
+        commandPaletteFocusTrapHandler = null;
+        commandPaletteModalEl = null;
+
+        const target = commandPaletteLastFocused;
+        commandPaletteLastFocused = null;
+        if (target && target.isConnected && typeof target.focus === 'function') {
+            target.focus();
+        }
+    };
+
+    /**
+     * Scrolls the highlighted Command Palette option into view without shifting the outer page.
+     * @param {string} itemId
+     */
+    window.NightCodeForge.scrollActiveCommandItemIntoView = function (itemId) {
+        if (!itemId || typeof document === 'undefined') {
+            return;
+        }
+        const el = document.getElementById(itemId);
+        if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'nearest' });
+        }
+    };
 })();
 

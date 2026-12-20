@@ -16,19 +16,11 @@ Once a feature step is implemented and verified, its specification document is m
 
 ## 2. Roadmap by Release
 
-### ✅ `v0.1.0` Baseline — Completed
+### ✅ `v0.1.0` — Completed
 
-All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tailscale Status (`12.1A`, `12.13A`, `12.13B`, `12.24`, `12.16A`, `12.8A`), Common Trunk (`12.31`, `12.2D`, `12.39`, `11.54`), Native AOT Installer (`12.18A/B/C`), Standalone Crucible Benchmark (`12.23A/B/C`), and `v0.1.0` Features (`12.4`, `12.7A/B/C`, `12.22A/B`, `12.32A/B`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A/B`, `12.47`, `12.48`, `12.50`, `12.51A/B`, `12.52A/B`)—are completed and archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md) (`docs/archive/phase-12/`).
+All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tailscale Status (`12.1A`, `12.13A`, `12.13B`, `12.24`, `12.16A`, `12.8A`), Common Trunk (`12.31`, `12.2D`, `12.39`, `11.54`), Native AOT Installer (`12.18A/B/C`), Standalone Crucible Benchmark (`12.23A/B/C`), `v0.1.0` Features (`12.4`, `12.7A/B/C`, `12.22A/B`, `12.32A/B`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A/B`, `12.47`, `12.48`, `12.50`, `12.51A/B`, `12.52A/B`), and Pre-Release UX Polish & `Pmad.AI` Integration (`12.56`, `12.57`, `12.58A/B`, `12.59`, `12.60`, `12.61`, `12.62`)—are completed and archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md) (`docs/archive/phase-12/`).
 
----
-
-### ✨ `v0.1.0` — Pre-Release UX Polish & `Pmad.AI` Integration
-
-*(Targeted, churn-safe UX polish and upstream `Pmad.AI` deduplication scheduled inside the `v0.1.0` pre-release window; zero overlap with `v0.2` container/security or `v0.3` Epics/NightWatch surfaces. Optional opportunistic fixes [`11.43C`](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) and [`11.49B`](../fixes/STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md) remain available if desired.)*
-
-| Step | Specification | Focus & Key Deliverables | Status |
-| :--- | :--- | :--- | :--- |
-| **12.61** | [⌘ Step 12.61: Global Command Palette (`Ctrl+K` / `Cmd+K`)](STEP_12_61_GLOBAL_COMMAND_PALETTE.md) | Additive keyboard-first modal overlay in `MainLayout` (+ `TopNavBar` trigger pill) searching all 17 sidebar pages, Switch Workspace, Tasks (`#id` priority & smart routing via `WorkerStateService.ActiveTaskIds`), and Global Actions (`Pause/Resume` guarded by `IInstanceOwnershipStore.IsStandby`, shared `Quick Note` trigger, `New Task`, `Setup New Workspace`) with ARIA listbox semantics and `service-worker.js` cache bump. | Planned (`v0.1.0` — Priority 5) |
+*(Optional opportunistic fixes [`11.43C`](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) and [`11.49B`](../fixes/STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md) remain available if desired.)*
 
 ---
 
@@ -126,11 +118,12 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 * **12.62:** Rich Markdown & Multiline Rendering for `ask` Tool Cards & Question Inbox with safe inline option chips and `MarkdownLinkContext` routing.
 * **12.59:** Ideation Model Catalog Override Picker, Session Rename/Delete Management & Per-Session Draft Persistence (`ncf-cache-v6`).
 * **12.60:** Review Room Diff Ergonomics, Fingerprint-Keyed Viewed Tracking, File/Hunk Navigation & Sticky Actions (`ncf-cache-v7`).
+* **12.61:** Global Command Palette (`Ctrl+K` / `Cmd+K`) with ARIA listbox navigation, workspace switching, smart task routing, and Standby-safe global actions (`ncf-cache-v8`).
 
 ---
 
 ## 3. Completed Features Archive
 
-Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`, `12.56`, `12.57`, `12.58A`, `12.58B`, `12.59`, `12.60`, `12.62`) are archived in:
+Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`, `12.56`, `12.57`, `12.58A`, `12.58B`, `12.59`, `12.60`, `12.61`, `12.62`) are archived in:
 - **Summary & DoD Record:** [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-12/`](../archive/phase-12/)
