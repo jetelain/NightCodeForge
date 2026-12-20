@@ -36,6 +36,8 @@
 .session-dropdown-container {
     display: flex;
     align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
 }
 
 .session-select {
@@ -43,12 +45,149 @@
     min-height: 32px;
     padding: 0.2rem 0.6rem;
     font-size: 0.8rem;
-    max-width: 250px;
+    max-width: 320px;
     border-radius: var(--radius-sm);
     background: var(--bg-surface);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
     cursor: pointer;
+}
+
+.session-action-btn {
+    min-height: 32px;
+    white-space: nowrap;
+}
+
+.session-rename-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    padding: 0.6rem 0.85rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-indigo);
+    border-radius: var(--radius-md);
+    flex-shrink: 0;
+    animation: fade-in 150ms ease-out;
+}
+
+.session-rename-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-indigo);
+    white-space: nowrap;
+}
+
+.session-rename-input {
+    flex: 1;
+    min-width: 200px;
+    min-height: 34px;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.85rem;
+}
+
+.session-rename-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.session-rename-error {
+    width: 100%;
+    font-size: 0.78rem;
+    color: var(--text-crimson-soft);
+}
+
+.session-delete-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--bg-scrim-soft);
+    backdrop-filter: var(--glass-backdrop-sm);
+    z-index: var(--z-modal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    animation: fade-in 150ms ease-out;
+}
+
+.session-delete-modal-dialog {
+    background: var(--bg-card);
+    border: 1px solid var(--border-crimson);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-xl);
+    width: 100%;
+    max-width: 460px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.session-delete-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.85rem 1.15rem;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+}
+
+.session-delete-modal-header h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.session-delete-modal-body {
+    padding: 1rem 1.15rem;
+}
+
+.session-delete-modal-text {
+    margin: 0;
+    font-size: 0.86rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.session-delete-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1.15rem;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+}
+
+.ideation-model-override-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    flex: 1;
+    min-width: 280px;
+    max-width: 520px;
+}
+
+.ideation-model-override-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.ideation-model-override-controls .ideation-config-control {
+    flex: 1;
+    min-width: 220px;
+}
+
+.ideation-model-fallback-hint {
+    font-size: 0.76rem;
+    color: var(--text-amber-soft);
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-sm);
+    padding: 0.35rem 0.6rem;
 }
 
 .badge-agentic {
@@ -805,6 +944,21 @@
     .prompt-chip {
         min-height: 44px;
     }
+
+    .session-action-btn {
+        min-height: 44px;
+    }
+
+    .session-select {
+        min-height: 44px;
+        max-width: 100%;
+    }
+
+    .ideation-model-override-panel {
+        min-width: 0;
+        max-width: none;
+        width: 100%;
+    }
 }
 
 @media (max-width: 479.98px) {
@@ -815,5 +969,23 @@
     .ideation-switch-btn {
         font-size: 0.76rem;
         padding: 0.35rem 0.5rem;
+    }
+
+    .session-dropdown-container {
+        width: 100%;
+    }
+
+    .session-select {
+        width: 100%;
+    }
+
+    .session-rename-input {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .ideation-model-override-controls .ideation-config-control {
+        min-width: 0;
+        width: 100%;
     }
 }

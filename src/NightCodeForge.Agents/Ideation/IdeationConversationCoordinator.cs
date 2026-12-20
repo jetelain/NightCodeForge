@@ -143,6 +143,101 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         return await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+        return await taskRepo.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<Conversation> RenameConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string newTitle,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        var normalizedTitle = Conversation.ValidateAndNormalizeTitle(newTitle);
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+        return await taskRepo.RenameIdeationConversationAsync(workspaceId, conversationId, normalizedTitle, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DeleteConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+
+        WarmIdeationSession? lockedSession = null;
+        if (_sessions.TryGetValue(conversationId, out var existingSession)
+            && existingSession.WorkspaceId == workspaceId)
+        {
+            if (!await existingSession.TurnLock.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException(
+                    $"Cannot delete ideation session #{conversationId} while a turn is actively generating.");
+            }
+
+            lockedSession = existingSession;
+        }
+
+        try
+        {
+            if (lockedSession != null)
+            {
+                lock (lockedSession.StateGate)
+                {
+                    if (lockedSession.IsGenerating || lockedSession.WaitingOrActiveTurns > 0)
+                    {
+                        throw new InvalidOperationException(
+                            $"Cannot delete ideation session #{conversationId} while a turn is actively generating.");
+                    }
+                }
+            }
+
+            await using (var scope = _scopeFactory.CreateAsyncScope())
+            {
+                var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+                await taskRepo.DeleteIdeationConversationAsync(workspaceId, conversationId, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (lockedSession != null)
+            {
+                await EvictAndDisposeSessionAsync(
+                    lockedSession,
+                    cancellationToken,
+                    force: true,
+                    preserveSubscribers: false,
+                    allowWhileActive: true).ConfigureAwait(false);
+            }
+            else
+            {
+                await ReleaseConversationSessionAsync(
+                    workspaceId,
+                    conversationId,
+                    cancelIfActive: false,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            lock (_registryGate)
+            {
+                _pendingSubscribers.TryRemove(conversationId, out _);
+            }
+        }
+        finally
+        {
+            if (lockedSession != null)
+            {
+                ReleaseSemaphoreSafe(lockedSession.TurnLock);
+            }
+        }
+    }
+
     public async Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,

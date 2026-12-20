@@ -968,6 +968,61 @@ public class EfCoreTaskRepository : ITaskRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<int, int>> GetIdeationConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Conversations
+            .AsNoTracking()
+            .Where(c => c.WorkspaceId == workspaceId && c.ConversationType == ConversationType.Ideation)
+            .Select(c => new { c.Id, TurnCount = c.Turns.Count })
+            .ToDictionaryAsync(x => x.Id, x => x.TurnCount, cancellationToken);
+    }
+
+    public async Task<Conversation> RenameIdeationConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string title,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedTitle = Conversation.ValidateAndNormalizeTitle(title);
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var conversation = await context.Conversations
+            .FirstOrDefaultAsync(
+                c => c.Id == conversationId
+                  && c.WorkspaceId == workspaceId
+                  && c.ConversationType == ConversationType.Ideation,
+                cancellationToken)
+            ?? throw new ConversationNotFoundException(
+                conversationId,
+                $"Ideation conversation #{conversationId} was not found in workspace #{workspaceId}.");
+
+        conversation.Title = normalizedTitle;
+        await context.SaveChangesAsync(cancellationToken);
+        return conversation;
+    }
+
+    public async Task DeleteIdeationConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var conversation = await context.Conversations
+            .FirstOrDefaultAsync(
+                c => c.Id == conversationId
+                  && c.WorkspaceId == workspaceId
+                  && c.ConversationType == ConversationType.Ideation,
+                cancellationToken)
+            ?? throw new ConversationNotFoundException(
+                conversationId,
+                $"Ideation conversation #{conversationId} was not found in workspace #{workspaceId}.");
+
+        context.Conversations.Remove(conversation);
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
     private void RedactTaskMutablePayloads(ForgeTask task)
     {
         if (!string.IsNullOrEmpty(task.PipelineDataJson))

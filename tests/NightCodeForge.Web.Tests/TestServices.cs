@@ -144,6 +144,7 @@ public static class TestServices
             sp.GetRequiredService<IdeationRefinementService>(),
             sp.GetRequiredService<ICompanionTriageDraftStore>(),
             sp.GetRequiredService<IAttachmentUiService>(),
+            sp.GetRequiredService<ILlmModelCatalogService>(),
             NullLogger<IdeationSessionState>.Instance));
         services.TryAddSingleton<IAcpHarnessCatalogService>(_ =>
         {
@@ -236,7 +237,8 @@ public static class TestServices
         ITaskDependencyStore? dependencyStore = null,
         ITaskOrchestrator? taskOrchestrator = null,
         IBacklogMergeModeValidator? mergeModeValidator = null,
-        IGitHubTaskMirrorService? gitHubTaskMirrorService = null)
+        IGitHubTaskMirrorService? gitHubTaskMirrorService = null,
+        ILlmModelCatalogService? modelCatalogService = null)
     {
         var tasks = taskRepository ?? new InMemoryTaskRepository();
         var effectiveCoordinator = coordinator ?? new MockIdeationConversationCoordinator(tasks);
@@ -276,13 +278,23 @@ public static class TestServices
             effectiveAttachmentUi = mock.Object;
         }
 
+        var effectiveModelCatalog = modelCatalogService ?? CreateEmptyModelCatalogService();
         return new IdeationSessionState(
             effectiveCoordinator,
             proposalService,
             new IdeationRefinementService(tasks),
             companionDraftStore ?? new CompanionTriageDraftStore(TimeProvider.System),
             effectiveAttachmentUi,
+            effectiveModelCatalog,
             NullLogger<IdeationSessionState>.Instance);
+    }
+
+    public static ILlmModelCatalogService CreateEmptyModelCatalogService()
+    {
+        var mock = new Mock<ILlmModelCatalogService>();
+        mock.Setup(m => m.GetAvailableModelsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<AvailableModelInfo>());
+        return mock.Object;
     }
 }
 

@@ -69,6 +69,43 @@ public class MockIdeationConversationCoordinator : IIdeationConversationCoordina
         CancellationToken cancellationToken = default) =>
         _taskRepository.GetIdeationConversationsAsync(workspaceId, cancellationToken);
 
+    public Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default) =>
+        _taskRepository.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken);
+
+    public Task<Conversation> RenameConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string newTitle,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedTitle = Conversation.ValidateAndNormalizeTitle(newTitle);
+        return _taskRepository.RenameIdeationConversationAsync(workspaceId, conversationId, normalizedTitle, cancellationToken);
+    }
+
+    public async Task DeleteConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsConversationGenerating(conversationId))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete ideation session #{conversationId} while a turn is actively generating.");
+        }
+
+        await _taskRepository.DeleteIdeationConversationAsync(workspaceId, conversationId, cancellationToken).ConfigureAwait(false);
+        await ReleaseConversationSessionAsync(workspaceId, conversationId, cancelIfActive: false, cancellationToken).ConfigureAwait(false);
+
+        lock (_gate)
+        {
+            _sessionOptions.Remove(conversationId);
+            _transcripts.Remove(conversationId);
+            _subscribers.Remove(conversationId);
+        }
+    }
+
     public async Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,

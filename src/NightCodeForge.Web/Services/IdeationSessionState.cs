@@ -467,7 +467,9 @@ public class IdeationSessionState : IDisposable
     private readonly IdeationRefinementService _refinementService;
     private readonly ICompanionTriageDraftStore _companionDraftStore;
     private readonly IAttachmentUiService _attachmentUiService;
+    private readonly ILlmModelCatalogService _modelCatalogService;
     private readonly ILogger<IdeationSessionState> _logger;
+    private readonly Dictionary<string, string> _composerDrafts = new(StringComparer.Ordinal);
 
     private IdeationStreamSubscription? _streamSubscription;
     private Channel<IdeationStreamUpdate>? _streamChannel;
@@ -487,6 +489,7 @@ public class IdeationSessionState : IDisposable
         IdeationRefinementService refinementService,
         ICompanionTriageDraftStore companionDraftStore,
         IAttachmentUiService attachmentUiService,
+        ILlmModelCatalogService modelCatalogService,
         ILogger<IdeationSessionState> logger)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
@@ -494,6 +497,7 @@ public class IdeationSessionState : IDisposable
         _refinementService = refinementService ?? throw new ArgumentNullException(nameof(refinementService));
         _companionDraftStore = companionDraftStore ?? throw new ArgumentNullException(nameof(companionDraftStore));
         _attachmentUiService = attachmentUiService ?? throw new ArgumentNullException(nameof(attachmentUiService));
+        _modelCatalogService = modelCatalogService ?? throw new ArgumentNullException(nameof(modelCatalogService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -505,7 +509,18 @@ public class IdeationSessionState : IDisposable
     public List<ConversationAttachmentChipViewModel> PendingComposerChips { get; } = new();
     public IReadOnlyList<ForgeTask> WorkspaceTasks { get; private set; } = Array.Empty<ForgeTask>();
     public IReadOnlyList<Conversation> WorkspaceSessions { get; private set; } = Array.Empty<Conversation>();
+    public IReadOnlyDictionary<int, int> SessionTurnCounts { get; private set; } = new Dictionary<int, int>();
     public IReadOnlyList<TaskAttachment> WorkspaceAttachments { get; private set; } = Array.Empty<TaskAttachment>();
+    public IReadOnlyList<AvailableModelInfo> AvailableModels { get; private set; } = Array.Empty<AvailableModelInfo>();
+    public bool ModelCatalogLoadFailed { get; private set; }
+    public bool ModelCatalogLoaded { get; private set; }
+    public bool UseCustomModelOverride { get; set; }
+    public ModelCatalogFilterState ModelCatalogFilter { get; } = new();
+    public AgentProfileModelCatalogViewState ModelCatalogViewState => ModelCatalogFilter.BuildViewState(AvailableModels);
+    public bool UseManualModelOverrideInput => IdeationSessionManagementHelper.ShouldUseManualModelInput(
+        AvailableModels,
+        ModelCatalogLoadFailed,
+        UseCustomModelOverride);
 
     public bool IsGenerating { get; set; }
     public string CurrentThinkingBuffer { get; set; } = string.Empty;
@@ -519,18 +534,19 @@ public class IdeationSessionState : IDisposable
     public TaskCostSummary ActiveSessionCost { get; set; } = TaskCostSummary.Empty;
     public OllamaRoutingTarget SelectedRoutingTarget { get; set; } = OllamaRoutingTarget.Auto;
     public string? SelectedModelOverride { get; set; }
+    public string? NormalizedModelOverride => IdeationSessionManagementHelper.NormalizeModelOverride(SelectedModelOverride);
     public VisionCapabilityStatus? ActiveVisionStatus { get; private set; }
     public bool HasPendingImageChips => PendingComposerChips.Any(c => c.IsImage);
     public string? VisionWarningMessage => AttachmentPresentationHelper.BuildTextOnlyImageWarning(ActiveVisionStatus, HasPendingImageChips);
 
     public IdeationSessionOptions CurrentOptions => new(
         SelectedRoutingTarget,
-        SelectedModelOverride,
+        NormalizedModelOverride,
         CustomSystemPrompt);
 
     private IdeationSessionOptions? NonDefaultOptionsOrNull =>
         SelectedRoutingTarget == OllamaRoutingTarget.Auto &&
-        string.IsNullOrWhiteSpace(SelectedModelOverride) &&
+        NormalizedModelOverride is null &&
         string.IsNullOrWhiteSpace(CustomSystemPrompt)
             ? null
             : CurrentOptions;
@@ -744,6 +760,7 @@ public class IdeationSessionState : IDisposable
             await ReleaseBoundSessionOnWorkspaceSwitchAsync(null, null, cancellationToken);
             WorkspaceTasks = Array.Empty<ForgeTask>();
             WorkspaceSessions = Array.Empty<Conversation>();
+            SessionTurnCounts = new Dictionary<int, int>();
             WorkspaceAttachments = Array.Empty<TaskAttachment>();
             PendingComposerChips.Clear();
             ActiveVisionStatus = null;
@@ -772,8 +789,12 @@ public class IdeationSessionState : IDisposable
             }
 
             WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(activeWorkspace.Id, cancellationToken) ?? Array.Empty<ForgeTask>();
-            WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(activeWorkspace.Id, cancellationToken) ?? Array.Empty<Conversation>();
+            await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
             WorkspaceAttachments = await _attachmentUiService.LoadWorkspaceAttachmentsAsync(activeWorkspace.Id, cancellationToken) ?? Array.Empty<TaskAttachment>();
+            if (!ModelCatalogLoaded)
+            {
+                await LoadModelCatalogAsync(forceRefresh: false, cancellationToken);
+            }
 
             if (taskId.HasValue)
             {
@@ -815,7 +836,7 @@ public class IdeationSessionState : IDisposable
             {
                 await ReleaseBoundSessionOnWorkspaceSwitchAsync(BoundWorkspaceId, ActiveConversationId, cancellationToken);
                 var handle = await _coordinator.GetOrCreateActiveConversationAsync(activeWorkspace.Id, NonDefaultOptionsOrNull, cancellationToken);
-                WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(activeWorkspace.Id, cancellationToken);
+                await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
                 await AttachAndHydrateConversationAsync(activeWorkspace.Id, handle.Conversation.Id, cancellationToken);
             }
             else if (!ActiveConversationId.HasValue)
@@ -823,7 +844,7 @@ public class IdeationSessionState : IDisposable
                 if (!IsGenerating)
                 {
                     var handle = await _coordinator.GetOrCreateActiveConversationAsync(activeWorkspace.Id, NonDefaultOptionsOrNull, cancellationToken);
-                    WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(activeWorkspace.Id, cancellationToken);
+                    await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
                     await AttachAndHydrateConversationAsync(activeWorkspace.Id, handle.Conversation.Id, cancellationToken);
                 }
             }
@@ -836,6 +857,7 @@ public class IdeationSessionState : IDisposable
         {
             WorkspaceTasks = Array.Empty<ForgeTask>();
             WorkspaceSessions = Array.Empty<Conversation>();
+            SessionTurnCounts = new Dictionary<int, int>();
             WorkspaceAttachments = Array.Empty<TaskAttachment>();
             OnNotification?.Invoke("Workspace Context Error", ex.Message, ToastLevel.Error);
         }
@@ -857,7 +879,7 @@ public class IdeationSessionState : IDisposable
         try
         {
             var refinement = await _refinementService.InitializeTaskRefinementAsync(workspaceId, taskId, cancellationToken);
-            WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(workspaceId, cancellationToken);
+            await RefreshWorkspaceSessionsAsync(workspaceId, cancellationToken);
 
             await ReleaseConversationAffinityIfChangedAsync(
                 BoundWorkspaceId ?? workspaceId,
@@ -908,7 +930,7 @@ public class IdeationSessionState : IDisposable
             cancellationToken: cancellationToken);
 
         await ReleaseConversationAffinityIfChangedAsync(oldWsId, oldConvId, handle.Conversation.Id, cancellationToken);
-        WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(workspaceId, cancellationToken);
+        await RefreshWorkspaceSessionsAsync(workspaceId, cancellationToken);
         await AttachAndHydrateConversationAsync(workspaceId, handle.Conversation.Id, cancellationToken);
 
         var seed = IdeationRefinementHelper.BuildCompanionSeedPrompt(draft);
@@ -970,7 +992,7 @@ public class IdeationSessionState : IDisposable
                 cancellationToken: cancellationToken);
 
             await ReleaseConversationAffinityIfChangedAsync(oldWsId, oldConvId, handle.Conversation.Id, cancellationToken);
-            WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(workspaceId, cancellationToken);
+            await RefreshWorkspaceSessionsAsync(workspaceId, cancellationToken);
             await AttachAndHydrateConversationAsync(workspaceId, handle.Conversation.Id, cancellationToken);
         }
         catch
@@ -1044,7 +1066,7 @@ public class IdeationSessionState : IDisposable
         if (hasImagePending || hasCitedImage)
         {
             var visionStatus = ActiveVisionStatus
-                ?? await _attachmentUiService.EvaluateIdeationVisionAsync(workspace.Id, SelectedModelOverride, cancellationToken);
+                ?? await _attachmentUiService.EvaluateIdeationVisionAsync(workspace.Id, NormalizedModelOverride, cancellationToken);
             if (visionStatus != null)
             {
                 ActiveVisionStatus = visionStatus;
@@ -1109,7 +1131,7 @@ public class IdeationSessionState : IDisposable
                 BoundWorkspaceId = workspace.Id;
                 ActiveConversationId = handle.Conversation.Id;
                 ActiveConversationTitle = handle.Conversation.Title;
-                WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(workspace.Id, cancellationToken);
+                await RefreshWorkspaceSessionsAsync(workspace.Id, cancellationToken);
             }
 
             EnsureSubscribedToConversation(ActiveConversationId.Value);
@@ -1243,7 +1265,7 @@ public class IdeationSessionState : IDisposable
                 BoundWorkspaceId = activeWorkspace.Id;
                 ActiveConversationId = handle.Conversation.Id;
                 ActiveConversationTitle = handle.Conversation.Title;
-                WorkspaceSessions = await _coordinator.GetWorkspaceConversationsAsync(activeWorkspace.Id, cancellationToken);
+                await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
                 EnsureSubscribedToConversation(handle.Conversation.Id);
                 await RefreshVisionStatusAsync(activeWorkspace.Id, cancellationToken);
                 OnNotification?.Invoke("New Session Started", "Previous session archived and fresh chat initialized.", ToastLevel.Info);
@@ -1266,6 +1288,7 @@ public class IdeationSessionState : IDisposable
 
     public async Task ApplyConfigChangeAsync(CancellationToken cancellationToken = default)
     {
+        SelectedModelOverride = IdeationSessionManagementHelper.NormalizeModelOverride(SelectedModelOverride);
         NotifyStateChanged();
         if (BoundWorkspaceId.HasValue)
         {
@@ -1290,12 +1313,234 @@ public class IdeationSessionState : IDisposable
         }
     }
 
+    public async Task SetModelOverrideAsync(string? rawModelOverride, CancellationToken cancellationToken = default)
+    {
+        SelectedModelOverride = IdeationSessionManagementHelper.NormalizeModelOverride(rawModelOverride);
+        await ApplyConfigChangeAsync(cancellationToken);
+    }
+
+    public async Task LoadModelCatalogAsync(bool forceRefresh = false, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (forceRefresh)
+            {
+                await _modelCatalogService.RefreshAsync(cancellationToken);
+            }
+
+            var models = await _modelCatalogService.GetAvailableModelsAsync(cancellationToken);
+            AvailableModels = models ?? Array.Empty<AvailableModelInfo>();
+            ModelCatalogLoadFailed = false;
+            ModelCatalogLoaded = true;
+            ModelCatalogFilter.NormalizeCategory(AvailableModels);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed loading model catalog for Ideation model override picker.");
+            AvailableModels = Array.Empty<AvailableModelInfo>();
+            ModelCatalogLoadFailed = true;
+            ModelCatalogLoaded = true;
+        }
+
+        NotifyStateChanged();
+    }
+
+    public void ToggleCustomModelOverride()
+    {
+        UseCustomModelOverride = !UseCustomModelOverride;
+        NotifyStateChanged();
+    }
+
+    public void SetShowOnlyCompatibleModels(bool showOnlyCompatible)
+    {
+        ModelCatalogFilter.SetShowOnlyCompatibleModels(showOnlyCompatible, AvailableModels);
+        NotifyStateChanged();
+    }
+
+    public void SetSelectedModelCategoryKey(string? categoryKey)
+    {
+        ModelCatalogFilter.SetSelectedCategoryKey(categoryKey);
+        NotifyStateChanged();
+    }
+
+    public int GetSessionTurnCount(int conversationId) =>
+        SessionTurnCounts.TryGetValue(conversationId, out var count) ? count : 0;
+
+    public string FormatSessionOptionLabel(Conversation conversation) =>
+        IdeationSessionManagementHelper.FormatSessionOptionLabel(conversation, GetSessionTurnCount(conversation.Id));
+
+    public void SetDraftText(int workspaceId, int? conversationId, string? text)
+    {
+        var key = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, conversationId);
+        if (string.IsNullOrEmpty(text))
+        {
+            _composerDrafts.Remove(key);
+        }
+        else
+        {
+            _composerDrafts[key] = text;
+        }
+    }
+
+    public string GetDraftText(int workspaceId, int? conversationId)
+    {
+        var key = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, conversationId);
+        return _composerDrafts.TryGetValue(key, out var draft) ? draft : string.Empty;
+    }
+
+    public void ClearDraftText(int workspaceId, int? conversationId)
+    {
+        var key = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, conversationId);
+        _composerDrafts.Remove(key);
+    }
+
+    public async Task<bool> RenameSessionAsync(
+        int workspaceId,
+        int conversationId,
+        string? newTitle,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsGenerating || _coordinator.IsConversationGenerating(conversationId))
+        {
+            OnNotification?.Invoke(
+                "Ideation Busy",
+                "Wait for the active turn to finish before renaming this session.",
+                ToastLevel.Warning);
+            return false;
+        }
+
+        if (!IdeationSessionManagementHelper.TryValidateSessionTitle(newTitle, out var normalizedTitle, out var errorMessage))
+        {
+            OnNotification?.Invoke(
+                "Invalid Session Title",
+                errorMessage ?? "Session title is invalid.",
+                ToastLevel.Warning);
+            return false;
+        }
+
+        try
+        {
+            var updated = await _coordinator.RenameConversationAsync(
+                workspaceId,
+                conversationId,
+                normalizedTitle,
+                cancellationToken);
+
+            if (ActiveConversationId == conversationId)
+            {
+                ActiveConversationTitle = updated.Title;
+            }
+
+            await RefreshWorkspaceSessionsAsync(workspaceId, cancellationToken);
+            OnNotification?.Invoke("Session Renamed", $"Session renamed to '{updated.Title}'.", ToastLevel.Success);
+            NotifyStateChanged();
+            return true;
+        }
+        catch (ConversationNotFoundException ex)
+        {
+            _logger.LogWarning(ex, "Cannot rename missing ideation session #{ConversationId} in workspace #{WorkspaceId}.", conversationId, workspaceId);
+            OnNotification?.Invoke("Session Not Found", ex.Message, ToastLevel.Error);
+            NotifyStateChanged();
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed renaming ideation session #{ConversationId} in workspace #{WorkspaceId}.", conversationId, workspaceId);
+            OnNotification?.Invoke("Rename Failed", ex.Message, ToastLevel.Error);
+            NotifyStateChanged();
+            return false;
+        }
+    }
+
+    public async Task<(bool Deleted, int? NextConversationId)> DeleteSessionAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsGenerating || _coordinator.IsConversationGenerating(conversationId))
+        {
+            OnNotification?.Invoke(
+                "Ideation Busy",
+                "Wait for the active turn to finish before deleting this session.",
+                ToastLevel.Warning);
+            return (false, ActiveConversationId);
+        }
+
+        var wasActive = ActiveConversationId == conversationId;
+        if (wasActive)
+        {
+            DetachStreamSubscription();
+        }
+
+        try
+        {
+            await _coordinator.DeleteConversationAsync(workspaceId, conversationId, cancellationToken);
+            ClearDraftText(workspaceId, conversationId);
+
+            WorkspaceSessions = WorkspaceSessions.Where(s => s.Id != conversationId).ToList();
+            if (SessionTurnCounts.ContainsKey(conversationId))
+            {
+                SessionTurnCounts = SessionTurnCounts
+                    .Where(kv => kv.Key != conversationId)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
+            }
+
+            if (wasActive)
+            {
+                var nextSession = WorkspaceSessions.FirstOrDefault();
+                if (nextSession != null)
+                {
+                    await AttachAndHydrateConversationAsync(workspaceId, nextSession.Id, cancellationToken);
+                }
+                else
+                {
+                    Reset();
+                    BoundWorkspaceId = workspaceId;
+                    await RefreshVisionStatusAsync(workspaceId, cancellationToken);
+                }
+            }
+
+            OnNotification?.Invoke("Session Deleted", $"Ideation session #{conversationId} deleted.", ToastLevel.Info);
+            OnScrollRequested?.Invoke(true);
+            NotifyStateChanged();
+            return (true, ActiveConversationId);
+        }
+        catch (ConversationNotFoundException ex)
+        {
+            _logger.LogWarning(ex, "Cannot delete missing ideation session #{ConversationId} in workspace #{WorkspaceId}.", conversationId, workspaceId);
+            OnNotification?.Invoke("Session Not Found", ex.Message, ToastLevel.Error);
+            NotifyStateChanged();
+            return (false, ActiveConversationId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (wasActive && ActiveConversationId == conversationId)
+            {
+                EnsureSubscribedToConversation(conversationId);
+            }
+
+            _logger.LogWarning(ex, "Failed deleting ideation session #{ConversationId} in workspace #{WorkspaceId}.", conversationId, workspaceId);
+            OnNotification?.Invoke("Delete Failed", ex.Message, ToastLevel.Error);
+            NotifyStateChanged();
+            return (false, ActiveConversationId);
+        }
+    }
+
+    private async Task RefreshWorkspaceSessionsAsync(int workspaceId, CancellationToken cancellationToken)
+    {
+        var sessions = await _coordinator.GetWorkspaceConversationsAsync(workspaceId, cancellationToken) ?? Array.Empty<Conversation>();
+        var counts = await _coordinator.GetWorkspaceConversationTurnCountsAsync(workspaceId, cancellationToken)
+            ?? new Dictionary<int, int>();
+        WorkspaceSessions = sessions;
+        SessionTurnCounts = counts;
+    }
+
     public async Task RefreshVisionStatusAsync(int workspaceId, CancellationToken cancellationToken = default)
     {
         try
         {
             ActiveVisionStatus = await _attachmentUiService
-                .EvaluateIdeationVisionAsync(workspaceId, SelectedModelOverride, cancellationToken);
+                .EvaluateIdeationVisionAsync(workspaceId, NormalizedModelOverride, cancellationToken);
             NotifyStateChanged();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1685,7 +1930,9 @@ public class IdeationSessionState : IDisposable
         ActiveConversationId = conv.Id;
         ActiveConversationTitle = conv.Title;
         SelectedRoutingTarget = resolvedOptions?.RoutingTarget ?? (switchingConversation ? OllamaRoutingTarget.Auto : preservedTarget);
-        SelectedModelOverride = resolvedOptions != null ? resolvedOptions.ModelOverride : (switchingConversation ? null : preservedModel);
+        SelectedModelOverride = resolvedOptions != null
+            ? IdeationSessionManagementHelper.NormalizeModelOverride(resolvedOptions.ModelOverride)
+            : (switchingConversation ? null : IdeationSessionManagementHelper.NormalizeModelOverride(preservedModel));
         CustomSystemPrompt = resolvedOptions != null ? resolvedOptions.CustomSystemPrompt : (switchingConversation ? null : preservedPrompt);
 
         var computedCost = TaskCostPresentationHelper.ComputeConversationCost(conv);
@@ -2194,6 +2441,19 @@ public class IdeationSessionState : IDisposable
         if (!result.IsCancelled)
         {
             ReconcileProposedTasks(result.ProposedTasks, WorkspaceTasks, removeMissing: wsId.HasValue);
+        }
+
+        if (wsId.HasValue && ActiveConversationId.HasValue)
+        {
+            try
+            {
+                SessionTurnCounts = await _coordinator.GetWorkspaceConversationTurnCountsAsync(wsId.Value)
+                    ?? SessionTurnCounts;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "Failed refreshing session turn counts for workspace #{WorkspaceId}.", wsId.Value);
+            }
         }
 
         _inFlightOptimisticUserMessage = null;

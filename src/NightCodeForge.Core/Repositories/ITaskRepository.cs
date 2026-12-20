@@ -132,6 +132,21 @@ public interface ITaskRepository
     Task<Conversation?> GetActiveIdeationConversationAsync(
         int workspaceId,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<int, int>> GetIdeationConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default);
+
+    Task<Conversation> RenameIdeationConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string title,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteIdeationConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -988,6 +1003,69 @@ public class InMemoryTaskRepository : ITaskRepository
             }
 
             return Task.FromResult<Conversation?>(null);
+        }
+    }
+
+    public Task<IReadOnlyDictionary<int, int>> GetIdeationConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_lock)
+        {
+            var counts = _conversations.Values
+                .Where(c => c.WorkspaceId == workspaceId && c.ConversationType == ConversationType.Ideation)
+                .ToDictionary(
+                    c => c.Id,
+                    c => _turns.Count(t => t.ConversationId == c.Id));
+            return Task.FromResult<IReadOnlyDictionary<int, int>>(counts);
+        }
+    }
+
+    public Task<Conversation> RenameIdeationConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string title,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var normalizedTitle = Conversation.ValidateAndNormalizeTitle(title);
+        lock (_lock)
+        {
+            if (!_conversations.TryGetValue(conversationId, out var conversation)
+                || conversation.WorkspaceId != workspaceId
+                || conversation.ConversationType != ConversationType.Ideation)
+            {
+                throw new ConversationNotFoundException(
+                    conversationId,
+                    $"Ideation conversation #{conversationId} was not found in workspace #{workspaceId}.");
+            }
+
+            conversation.Title = normalizedTitle;
+            return Task.FromResult(conversation);
+        }
+    }
+
+    public Task DeleteIdeationConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_lock)
+        {
+            if (!_conversations.TryGetValue(conversationId, out var conversation)
+                || conversation.WorkspaceId != workspaceId
+                || conversation.ConversationType != ConversationType.Ideation)
+            {
+                throw new ConversationNotFoundException(
+                    conversationId,
+                    $"Ideation conversation #{conversationId} was not found in workspace #{workspaceId}.");
+            }
+
+            _conversations.Remove(conversationId);
+            _turns.RemoveAll(t => t.ConversationId == conversationId);
+            return Task.CompletedTask;
         }
     }
 

@@ -10,6 +10,7 @@
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Core.Memory
+@using NightCodeForge.Web.Components.Common
 @using NightCodeForge.Web.Components.Transcripts
 @using NightCodeForge.Web.Services
 @implements IDisposable
@@ -45,10 +46,28 @@
                         @foreach (var s in Session.WorkspaceSessions)
                         {
                             <option value="@s.Id">
-                                @(s.Status == StageExecutionStatus.Running ? "🟢" : "📁") @(string.IsNullOrWhiteSpace(s.Title) ? $"Session #{s.Id}" : s.Title) (@s.StartedAt.ToLocalTime().ToString("MMM d, HH:mm"))
+                                @Session.FormatSessionOptionLabel(s)
                             </option>
                         }
                     </select>
+                    <button id="ideation-rename-session-btn"
+                            type="button"
+                            class="forge-btn forge-btn-secondary forge-btn-xs session-action-btn"
+                            @onclick="BeginRenameSession"
+                            disabled="@(Session.IsGenerating || !Session.ActiveConversationId.HasValue)"
+                            title="Rename Active Session"
+                            aria-label="Rename Active Session">
+                        ✏️ Rename
+                    </button>
+                    <button id="ideation-delete-session-btn"
+                            type="button"
+                            class="forge-btn forge-btn-danger forge-btn-xs session-action-btn"
+                            @onclick="RequestDeleteActiveSessionAsync"
+                            disabled="@(Session.IsGenerating || !Session.ActiveConversationId.HasValue)"
+                            title="Delete Active Session"
+                            aria-label="Delete Active Session">
+                        🗑️ Delete
+                    </button>
                 </div>
             }
 
@@ -96,6 +115,74 @@
     </div>
 
     <GatewayOfflineWarningBanner />
+
+    @if (_isRenamingSession && Session.ActiveConversationId.HasValue)
+    {
+        <div class="session-rename-bar" role="region" aria-label="Rename ideation session">
+            <label class="session-rename-label" for="ideation-rename-session-input">Session Title</label>
+            <input id="ideation-rename-session-input"
+                   type="text"
+                   class="forge-input session-rename-input"
+                   maxlength="@Conversation.MaxTitleLength"
+                   @bind="_renameTitleInput"
+                   @bind:event="oninput"
+                   @onkeydown="HandleRenameKeyDownAsync"
+                   disabled="@Session.IsGenerating"
+                   placeholder="Enter session title..."
+                   aria-label="Session Title" />
+            <div class="session-rename-actions">
+                <button id="ideation-rename-session-save-btn"
+                        type="button"
+                        class="forge-btn forge-btn-primary forge-btn-xs"
+                        @onclick="SubmitRenameSessionAsync"
+                        disabled="@Session.IsGenerating">
+                    Save
+                </button>
+                <button id="ideation-rename-session-cancel-btn"
+                        type="button"
+                        class="forge-btn forge-btn-secondary forge-btn-xs"
+                        @onclick="CancelRenameSession">
+                    Cancel
+                </button>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(_renameErrorMessage))
+            {
+                <div id="ideation-rename-session-error" class="session-rename-error" role="alert">@_renameErrorMessage</div>
+            }
+        </div>
+    }
+
+    @if (_showDeleteSessionConfirm && _pendingDeleteConversationId.HasValue)
+    {
+        <div class="session-delete-modal-overlay" tabindex="-1" @onclick="CancelDeleteSessionConfirm" @onkeydown="HandleDeleteModalKeyDown">
+            <div class="session-delete-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="session-delete-modal-title" @onclick:stopPropagation="true">
+                <div class="session-delete-modal-header">
+                    <h3 id="session-delete-modal-title">Delete Ideation Session?</h3>
+                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="CancelDeleteSessionConfirm" aria-label="Close">✕</button>
+                </div>
+                <div class="session-delete-modal-body">
+                    <p class="session-delete-modal-text">
+                        This permanently deletes <strong>@_pendingDeleteTitle</strong> (@IdeationSessionManagementHelper.FormatTurnCount(_pendingDeleteTurnCount)) and all of its conversation turns.
+                    </p>
+                </div>
+                <div class="session-delete-modal-footer">
+                    <button id="ideation-delete-session-cancel-btn"
+                            type="button"
+                            class="forge-btn forge-btn-secondary forge-btn-sm"
+                            @onclick="CancelDeleteSessionConfirm">
+                        Cancel
+                    </button>
+                    <button id="ideation-delete-session-confirm-btn"
+                            type="button"
+                            class="forge-btn forge-btn-danger forge-btn-sm"
+                            @onclick="ConfirmDeleteSessionAsync"
+                            disabled="@Session.IsGenerating">
+                        🗑️ Delete Session
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
 
     @if (_showTranscriptModal)
     {
@@ -178,16 +265,80 @@
                         <strong class="ideation-config-title">Model Override (Optional)</strong>
                     </div>
                     <p class="ideation-config-desc">
-                        Override the workspace's configured Ideation model for this session (leave blank for workspace profile default).
+                        Override the workspace's configured Ideation model for this session (select <strong>@IdeationSessionManagementHelper.DefaultModelOptionLabel</strong> to clear).
                     </p>
                 </div>
-                <input id="ideation-model-override-input"
-                       type="text"
-                       class="forge-input font-mono ideation-config-control"
-                       @bind="Session.SelectedModelOverride"
-                       @bind:after="HandleConfigChangedAsync"
-                       placeholder="Workspace profile default"
-                       aria-label="Ideation Model Override" />
+                <div class="ideation-model-override-panel">
+                    @{
+                        var catalogView = Session.ModelCatalogViewState;
+                        var normalizedOverride = Session.NormalizedModelOverride;
+                        var useManualInput = Session.UseManualModelOverrideInput;
+                    }
+                    @if (!useManualInput)
+                    {
+                        <ModelCatalogFilterBar ViewState="catalogView"
+                                               IdPrefix="@IdeationSessionManagementHelper.ModelCatalogFilterIdPrefix"
+                                               ShowCompatibleCount="true"
+                                               InlineDivider="false"
+                                               ShowOnlyCompatibleModelsChanged="HandleCompatibleModelsFilterChanged"
+                                               SelectedCategoryKeyChanged="HandleModelCategoryFilterChanged" />
+                        <div class="ideation-model-override-controls">
+                            <select id="@IdeationSessionManagementHelper.ModelOverrideInputId"
+                                    class="forge-input font-mono ideation-config-control"
+                                    value="@(normalizedOverride ?? IdeationSessionManagementHelper.DefaultModelOptionValue)"
+                                    @onchange="HandleModelOverrideChangedAsync"
+                                    aria-label="Ideation Model Override">
+                                <option value="@IdeationSessionManagementHelper.DefaultModelOptionValue">@IdeationSessionManagementHelper.DefaultModelOptionLabel</option>
+                                <ModelCatalogOptions ViewState="catalogView" ConfiguredModelId="@normalizedOverride" />
+                            </select>
+                            <button id="ideation-model-override-mode-btn"
+                                    type="button"
+                                    class="forge-btn forge-btn-secondary forge-btn-xs"
+                                    @onclick="HandleToggleCustomModelOverride"
+                                    title="Enter a custom model identifier manually">
+                                ✏️ Custom
+                            </button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="ideation-model-override-controls">
+                            <input id="@IdeationSessionManagementHelper.ModelOverrideInputId"
+                                   type="text"
+                                   class="forge-input font-mono ideation-config-control"
+                                   value="@(normalizedOverride ?? string.Empty)"
+                                   @onchange="HandleModelOverrideChangedAsync"
+                                   placeholder="@IdeationSessionManagementHelper.BuildModelOverridePlaceholder(Session.ModelCatalogLoadFailed, Session.AvailableModels.Count)"
+                                   aria-label="Ideation Model Override" />
+                            @if (Session.AvailableModels.Count > 0 && !Session.ModelCatalogLoadFailed)
+                            {
+                                <button id="ideation-model-override-mode-btn"
+                                        type="button"
+                                        class="forge-btn forge-btn-secondary forge-btn-xs"
+                                        @onclick="HandleToggleCustomModelOverride"
+                                        title="Return to discovered model catalog">
+                                    📋 Catalog
+                                </button>
+                            }
+                            else
+                            {
+                                <button id="ideation-model-override-retry-btn"
+                                        type="button"
+                                        class="forge-btn forge-btn-secondary forge-btn-xs"
+                                        @onclick="HandleRetryModelCatalogAsync"
+                                        title="Retry loading discovered model catalog">
+                                    🔄 Retry
+                                </button>
+                            }
+                        </div>
+                        @if (Session.ModelCatalogLoadFailed || Session.AvailableModels.Count == 0)
+                        {
+                            <div id="ideation-model-override-fallback-hint" class="ideation-model-fallback-hint">
+                                @IdeationSessionManagementHelper.CatalogUnavailableHint
+                            </div>
+                        }
+                    }
+                </div>
             </div>
         </div>
     }
@@ -706,8 +857,8 @@
                 <textarea id="@ComposerTextareaElementId"
                           class="forge-input chat-textarea" 
                           rows="3" 
-                          @bind="_userInput" 
-                          @bind:event="oninput" 
+                          value="@_userInput"
+                          @oninput="HandleComposerInputAsync"
                           @onkeydown="HandleKeyDownAsync"
                           placeholder="Ask the Architect agent or describe requirements... (Press Enter to send, Shift+Enter for new line)"
                           disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)"
@@ -995,6 +1146,14 @@
     private int? _previewAttachmentId;
     private bool _previewStartInDelete;
     private bool _showTranscriptModal;
+    private bool _isRenamingSession;
+    private string _renameTitleInput = string.Empty;
+    private string? _renameErrorMessage;
+    private bool _showDeleteSessionConfirm;
+    private int? _pendingDeleteConversationId;
+    private string _pendingDeleteTitle = string.Empty;
+    private int _pendingDeleteTurnCount;
+    private string? _hydratedDraftKey;
     private readonly ConversationStreamFilterState _filterState = new();
     private NightCodeForge.Core.Workflow.ConversationHistorySerializer.SerializedImageRef? _lightboxImageRef;
     private const string ComposerTextareaElementId = "ideation-chat-textarea";
@@ -1025,6 +1184,17 @@
         if (!string.IsNullOrEmpty(result.SeedPrompt))
         {
             _userInput = result.SeedPrompt;
+            if (WorkspaceState.ActiveWorkspace != null)
+            {
+                Session.SetDraftText(WorkspaceState.ActiveWorkspace.Id, Session.ActiveConversationId, _userInput);
+                _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(
+                    WorkspaceState.ActiveWorkspace.Id,
+                    Session.ActiveConversationId);
+            }
+        }
+        else if (WorkspaceState.ActiveWorkspace != null)
+        {
+            _userInput = Session.GetDraftText(WorkspaceState.ActiveWorkspace.Id, Session.ActiveConversationId);
         }
     }
 
@@ -1062,7 +1232,7 @@
             var (handled, seedPrompt) = await Session.TryInitializeTaskRefinementAsync(WorkspaceState.ActiveWorkspace.Id, TaskId.Value);
             if (handled)
             {
-                _userInput = seedPrompt ?? string.Empty;
+                await SetComposerInputAndSaveDraftAsync(seedPrompt ?? string.Empty);
             }
         }
 
@@ -1071,7 +1241,7 @@
             var (handled, seedPrompt) = await Session.TryInitializeCompanionDraftAsync(WorkspaceState.ActiveWorkspace.Id, DraftId);
             if (handled && !string.IsNullOrEmpty(seedPrompt))
             {
-                _userInput = seedPrompt;
+                await SetComposerInputAndSaveDraftAsync(seedPrompt);
             }
         }
 
@@ -1084,7 +1254,7 @@
                 MemoryPath);
             if (handled && !string.IsNullOrEmpty(seedPrompt))
             {
-                _userInput = seedPrompt;
+                await SetComposerInputAndSaveDraftAsync(seedPrompt);
             }
         }
     }
@@ -1116,7 +1286,28 @@
             }
             catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
             {
-                // In non-interactive or test rendering
+                Logger.LogDebug(ex, "Skipping ideation JS initialization in non-interactive or test context.");
+            }
+        }
+
+        var currentWorkspace = WorkspaceState.ActiveWorkspace;
+        if (currentWorkspace != null)
+        {
+            var expectedKey = IdeationSessionManagementHelper.BuildDraftStorageKey(
+                currentWorkspace.Id,
+                Session.ActiveConversationId);
+            if (!string.Equals(_hydratedDraftKey, expectedKey, StringComparison.Ordinal))
+            {
+                _hydratedDraftKey = expectedKey;
+                if (string.IsNullOrEmpty(_userInput))
+                {
+                    var restored = await LoadDraftFromStorageAsync(currentWorkspace.Id, Session.ActiveConversationId);
+                    if (!string.IsNullOrEmpty(restored) && string.IsNullOrEmpty(_userInput))
+                    {
+                        _userInput = restored;
+                        StateHasChanged();
+                    }
+                }
             }
         }
     }
@@ -1125,14 +1316,153 @@
     {
         if (int.TryParse(e.Value?.ToString(), out var selectedId) && WorkspaceState.ActiveWorkspace != null)
         {
-            await Session.SelectSessionAsync(WorkspaceState.ActiveWorkspace.Id, selectedId);
+            var wsId = WorkspaceState.ActiveWorkspace.Id;
+            var previousConvId = Session.ActiveConversationId;
+            CancelRenameSession();
+            CancelDeleteSessionConfirm();
+            await SaveDraftToStorageAsync(wsId, previousConvId, _userInput);
+
+            await Session.SelectSessionAsync(wsId, selectedId);
+            var restored = await LoadDraftFromStorageAsync(wsId, Session.ActiveConversationId);
+            _userInput = restored;
+            _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(wsId, Session.ActiveConversationId);
         }
+    }
+
+    private void BeginRenameSession()
+    {
+        if (Session.IsGenerating || !Session.ActiveConversationId.HasValue)
+        {
+            return;
+        }
+
+        var currentSession = Session.WorkspaceSessions.FirstOrDefault(s => s.Id == Session.ActiveConversationId.Value);
+        _renameTitleInput = currentSession?.Title ?? Session.ActiveConversationTitle ?? string.Empty;
+        _renameErrorMessage = null;
+        _isRenamingSession = true;
+    }
+
+    private void CancelRenameSession()
+    {
+        _isRenamingSession = false;
+        _renameTitleInput = string.Empty;
+        _renameErrorMessage = null;
+    }
+
+    private async Task HandleRenameKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await SubmitRenameSessionAsync();
+        }
+        else if (e.Key == "Escape")
+        {
+            CancelRenameSession();
+        }
+    }
+
+    private async Task SubmitRenameSessionAsync()
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (ws == null || !Session.ActiveConversationId.HasValue)
+        {
+            return;
+        }
+
+        if (!IdeationSessionManagementHelper.TryValidateSessionTitle(_renameTitleInput, out var normalizedTitle, out var errorMessage))
+        {
+            _renameErrorMessage = errorMessage;
+            return;
+        }
+
+        _renameErrorMessage = null;
+        if (await Session.RenameSessionAsync(ws.Id, Session.ActiveConversationId.Value, normalizedTitle))
+        {
+            CancelRenameSession();
+        }
+    }
+
+    private async Task RequestDeleteActiveSessionAsync()
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (ws == null || Session.IsGenerating || !Session.ActiveConversationId.HasValue)
+        {
+            return;
+        }
+
+        var convId = Session.ActiveConversationId.Value;
+        var turnCount = Session.GetSessionTurnCount(convId);
+        if (IdeationSessionManagementHelper.RequiresDeleteConfirmation(turnCount, Session.Messages.Count))
+        {
+            var currentSession = Session.WorkspaceSessions.FirstOrDefault(s => s.Id == convId);
+            _pendingDeleteConversationId = convId;
+            _pendingDeleteTitle = string.IsNullOrWhiteSpace(currentSession?.Title)
+                ? $"Session #{convId}"
+                : currentSession.Title;
+            _pendingDeleteTurnCount = Math.Max(turnCount, Session.Messages.Count);
+            _showDeleteSessionConfirm = true;
+            return;
+        }
+
+        await ExecuteDeleteSessionAsync(ws.Id, convId);
+    }
+
+    private void CancelDeleteSessionConfirm()
+    {
+        _showDeleteSessionConfirm = false;
+        _pendingDeleteConversationId = null;
+        _pendingDeleteTitle = string.Empty;
+        _pendingDeleteTurnCount = 0;
+    }
+
+    private void HandleDeleteModalKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CancelDeleteSessionConfirm();
+        }
+    }
+
+    private async Task ConfirmDeleteSessionAsync()
+    {
+        var ws = WorkspaceState.ActiveWorkspace;
+        var targetConvId = _pendingDeleteConversationId;
+        CancelDeleteSessionConfirm();
+        if (ws == null || !targetConvId.HasValue)
+        {
+            return;
+        }
+
+        await ExecuteDeleteSessionAsync(ws.Id, targetConvId.Value);
+    }
+
+    private async Task ExecuteDeleteSessionAsync(int workspaceId, int conversationId)
+    {
+        CancelRenameSession();
+        var (deleted, nextConvId) = await Session.DeleteSessionAsync(workspaceId, conversationId);
+        if (!deleted)
+        {
+            return;
+        }
+
+        await RemoveDraftFromStorageAsync(workspaceId, conversationId);
+        _userInput = await LoadDraftFromStorageAsync(workspaceId, nextConvId);
+        _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, nextConvId);
     }
 
     private void HandleWorkspaceChanged()
     {
         _ = InvokeAsync(async () =>
         {
+            CancelRenameSession();
+            CancelDeleteSessionConfirm();
+            var previousWsId = Session.BoundWorkspaceId;
+            var previousConvId = Session.ActiveConversationId;
+            if (previousWsId.HasValue)
+            {
+                await SaveDraftToStorageAsync(previousWsId.Value, previousConvId, _userInput);
+            }
+
             var result = await Session.ReloadWorkspaceContextAsync(
                 WorkspaceState.ActiveWorkspace,
                 TaskId,
@@ -1141,7 +1471,18 @@
             _handledRefinementTaskId = result.HandledTaskId;
             if (!string.IsNullOrEmpty(result.SeedPrompt))
             {
-                _userInput = result.SeedPrompt;
+                await SetComposerInputAndSaveDraftAsync(result.SeedPrompt);
+            }
+            else if (WorkspaceState.ActiveWorkspace != null)
+            {
+                var wsId = WorkspaceState.ActiveWorkspace.Id;
+                _userInput = await LoadDraftFromStorageAsync(wsId, Session.ActiveConversationId);
+                _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(wsId, Session.ActiveConversationId);
+            }
+            else
+            {
+                _userInput = string.Empty;
+                _hydratedDraftKey = null;
             }
 
             StateHasChanged();
@@ -1163,9 +1504,82 @@
         _ = InvokeAsync(() => ScrollChatToBottomAsync(force));
     }
 
-    private void ApplyPresetPrompt(string promptText)
+    private async Task HandleComposerInputAsync(ChangeEventArgs e)
     {
-        _userInput = promptText;
+        var updated = e.Value?.ToString() ?? string.Empty;
+        await SetComposerInputAndSaveDraftAsync(updated);
+    }
+
+    private async Task ApplyPresetPrompt(string promptText)
+    {
+        await SetComposerInputAndSaveDraftAsync(promptText);
+    }
+
+    private async Task SetComposerInputAndSaveDraftAsync(string value)
+    {
+        _userInput = value;
+        if (WorkspaceState.ActiveWorkspace != null)
+        {
+            await SaveDraftToStorageAsync(WorkspaceState.ActiveWorkspace.Id, Session.ActiveConversationId, value);
+            _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(
+                WorkspaceState.ActiveWorkspace.Id,
+                Session.ActiveConversationId);
+        }
+    }
+
+    private async Task SaveDraftToStorageAsync(int workspaceId, int? conversationId, string? text)
+    {
+        Session.SetDraftText(workspaceId, conversationId, text);
+        var key = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, conversationId);
+        try
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                await JS.InvokeAsync<bool>(IdeationSessionManagementHelper.RemoveDraftJsFunction, key);
+            }
+            else
+            {
+                await JS.InvokeAsync<bool>(IdeationSessionManagementHelper.SaveDraftJsFunction, key, text);
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "SessionStorage draft save unavailable; retaining in-memory draft for key '{DraftKey}'.", key);
+        }
+    }
+
+    private async Task<string> LoadDraftFromStorageAsync(int workspaceId, int? conversationId)
+    {
+        var key = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, conversationId);
+        try
+        {
+            var stored = await JS.InvokeAsync<string?>(IdeationSessionManagementHelper.LoadDraftJsFunction, key);
+            if (!string.IsNullOrEmpty(stored))
+            {
+                Session.SetDraftText(workspaceId, conversationId, stored);
+                return stored;
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "SessionStorage draft load unavailable; falling back to in-memory draft for key '{DraftKey}'.", key);
+        }
+
+        return Session.GetDraftText(workspaceId, conversationId);
+    }
+
+    private async Task RemoveDraftFromStorageAsync(int workspaceId, int? conversationId)
+    {
+        Session.ClearDraftText(workspaceId, conversationId);
+        var key = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, conversationId);
+        try
+        {
+            await JS.InvokeAsync<bool>(IdeationSessionManagementHelper.RemoveDraftJsFunction, key);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "SessionStorage draft removal unavailable for key '{DraftKey}'.", key);
+        }
     }
 
     private async Task HandleKeyDownAsync(KeyboardEventArgs e)
@@ -1224,28 +1638,90 @@
 
     private async Task SendMessageAsync()
     {
+        var ws = WorkspaceState.ActiveWorkspace;
         if (!AttachmentPresentationHelper.CanSubmitIdeationComposer(
                 _userInput,
                 Session.PendingComposerChips,
-                WorkspaceState.ActiveWorkspace != null,
+                ws != null,
                 Session.IsGenerating))
         {
             return;
         }
 
         var prompt = _userInput;
+        var draftConversationIdBeforeSend = Session.ActiveConversationId;
         _userInput = string.Empty;
-        if (!await Session.SendMessageAsync(WorkspaceState.ActiveWorkspace, prompt))
+        if (!await Session.SendMessageAsync(ws, prompt))
         {
             _userInput = prompt;
+            if (ws != null)
+            {
+                if (Session.ActiveConversationId != draftConversationIdBeforeSend)
+                {
+                    await RemoveDraftFromStorageAsync(ws.Id, draftConversationIdBeforeSend);
+                    await SaveDraftToStorageAsync(ws.Id, Session.ActiveConversationId, prompt);
+                }
+                else
+                {
+                    await SaveDraftToStorageAsync(ws.Id, draftConversationIdBeforeSend, prompt);
+                }
+                _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(ws.Id, Session.ActiveConversationId);
+            }
+            return;
+        }
+
+        if (ws != null)
+        {
+            await RemoveDraftFromStorageAsync(ws.Id, draftConversationIdBeforeSend);
+            if (Session.ActiveConversationId != draftConversationIdBeforeSend)
+            {
+                await RemoveDraftFromStorageAsync(ws.Id, Session.ActiveConversationId);
+            }
+            _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(ws.Id, Session.ActiveConversationId);
         }
     }
 
     private Task CancelGenerationAsync() => Session.CancelGenerationAsync();
 
-    private Task ResetSession() => Session.ResetSessionAsync(WorkspaceState.ActiveWorkspace);
+    private async Task ResetSession()
+    {
+        CancelRenameSession();
+        CancelDeleteSessionConfirm();
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (ws != null)
+        {
+            await SaveDraftToStorageAsync(ws.Id, Session.ActiveConversationId, _userInput);
+        }
+
+        await Session.ResetSessionAsync(ws);
+        if (ws != null)
+        {
+            _userInput = await LoadDraftFromStorageAsync(ws.Id, Session.ActiveConversationId);
+            _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(ws.Id, Session.ActiveConversationId);
+        }
+        else
+        {
+            _userInput = string.Empty;
+            _hydratedDraftKey = null;
+        }
+    }
 
     private Task HandleConfigChangedAsync() => Session.ApplyConfigChangeAsync();
+
+    private Task HandleModelOverrideChangedAsync(ChangeEventArgs e) =>
+        Session.SetModelOverrideAsync(e.Value?.ToString());
+
+    private void HandleToggleCustomModelOverride() =>
+        Session.ToggleCustomModelOverride();
+
+    private void HandleCompatibleModelsFilterChanged(bool showOnlyCompatible) =>
+        Session.SetShowOnlyCompatibleModels(showOnlyCompatible);
+
+    private void HandleModelCategoryFilterChanged(string categoryKey) =>
+        Session.SetSelectedModelCategoryKey(categoryKey);
+
+    private Task HandleRetryModelCatalogAsync() =>
+        Session.LoadModelCatalogAsync(forceRefresh: true);
 
     private async Task ApproveAndQueueProposalAsync(IdeationProposalViewModel proposal)
     {
@@ -1310,7 +1786,7 @@
         var (handled, seedPrompt) = await Session.TryInitializeTaskRefinementAsync(task.WorkspaceId, task.Id);
         if (handled)
         {
-            _userInput = seedPrompt ?? string.Empty;
+            await SetComposerInputAndSaveDraftAsync(seedPrompt ?? string.Empty);
         }
 
         Navigation.NavigateTo(IdeationRefinementHelper.BuildRefineUrl(task));
@@ -1391,9 +1867,10 @@
         }
     }
 
-    private void CiteAttachmentInChat(TaskAttachment attachment)
+    private async Task CiteAttachmentInChat(TaskAttachment attachment)
     {
-        _userInput = AttachmentPresentationHelper.AppendCitationToPrompt(_userInput, attachment);
+        var updated = AttachmentPresentationHelper.AppendCitationToPrompt(_userInput, attachment);
+        await SetComposerInputAndSaveDraftAsync(updated);
         _mobilePane = IdeationMobilePane.Chat;
     }
 
@@ -1474,10 +1951,11 @@
 
     private async Task HandleAttachmentDeletedAsync(int deletedAttachmentId)
     {
-        _userInput = await Session.HandleAttachmentDeletedAsync(
+        var updated = await Session.HandleAttachmentDeletedAsync(
             WorkspaceState.ActiveWorkspace,
             deletedAttachmentId,
             _userInput);
+        await SetComposerInputAndSaveDraftAsync(updated);
     }
 
     private async Task ScrollChatToBottomAsync(bool force = true)

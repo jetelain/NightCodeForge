@@ -6,6 +6,33 @@ namespace NightCodeForge.Core.Domain;
 /// </summary>
 public class Conversation
 {
+    /// <summary>
+    /// Maximum persisted length of <see cref="Title"/>, matching the EF Core column schema.
+    /// </summary>
+    public const int MaxTitleLength = 256;
+
+    /// <summary>
+    /// Validates and trims a conversation title against schema constraints.
+    /// </summary>
+    /// <exception cref="ArgumentException">Thrown when the title is empty/whitespace or exceeds <see cref="MaxTitleLength"/> characters.</exception>
+    public static string ValidateAndNormalizeTitle(string? rawTitle)
+    {
+        var trimmed = rawTitle?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            throw new ArgumentException("Session title cannot be empty.", nameof(rawTitle));
+        }
+
+        if (trimmed.Length > MaxTitleLength)
+        {
+            throw new ArgumentException(
+                $"Session title must be {MaxTitleLength} characters or fewer.",
+                nameof(rawTitle));
+        }
+
+        return trimmed;
+    }
+
     public int Id { get; set; }
 
     /// <summary>

@@ -457,6 +457,65 @@ window.NightCodeForge = window.NightCodeForge || {};
         }
     };
 
+    /**
+     * Persists an unsent composer draft in sessionStorage. Empty or null values remove the entry.
+     * Gracefully returns false when sessionStorage is unavailable (e.g. privacy mode or quota exceeded).
+     * @param {string} key
+     * @param {string|null|undefined} value
+     * @returns {boolean}
+     */
+    window.NightCodeForge.saveSessionDraft = function (key, value) {
+        if (!key || typeof window.sessionStorage === 'undefined') {
+            return false;
+        }
+        try {
+            if (!value) {
+                window.sessionStorage.removeItem(key);
+            } else {
+                window.sessionStorage.setItem(key, String(value));
+            }
+            return true;
+        } catch (err) {
+            console.warn('NightCodeForge: unable to save session draft', err);
+            return false;
+        }
+    };
+
+    /**
+     * Loads an unsent composer draft from sessionStorage, or returns null when absent or unavailable.
+     * @param {string} key
+     * @returns {string|null}
+     */
+    window.NightCodeForge.loadSessionDraft = function (key) {
+        if (!key || typeof window.sessionStorage === 'undefined') {
+            return null;
+        }
+        try {
+            return window.sessionStorage.getItem(key);
+        } catch (err) {
+            console.warn('NightCodeForge: unable to load session draft', err);
+            return null;
+        }
+    };
+
+    /**
+     * Removes an unsent composer draft from sessionStorage.
+     * @param {string} key
+     * @returns {boolean}
+     */
+    window.NightCodeForge.removeSessionDraft = function (key) {
+        if (!key || typeof window.sessionStorage === 'undefined') {
+            return false;
+        }
+        try {
+            window.sessionStorage.removeItem(key);
+            return true;
+        } catch (err) {
+            console.warn('NightCodeForge: unable to remove session draft', err);
+            return false;
+        }
+    };
+
     const activePasteHandlers = new Map();
 
     /**

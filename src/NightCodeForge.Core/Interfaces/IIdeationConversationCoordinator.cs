@@ -203,6 +203,21 @@ public interface IIdeationConversationCoordinator : IAsyncDisposable
         int workspaceId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default);
+
+    Task<Conversation> RenameConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string newTitle,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default);
+
     Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,

@@ -40,6 +40,34 @@ public sealed class ShowcaseIdeationConversationCoordinator : IIdeationConversat
         return await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+        return await taskRepo.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<Conversation> RenameConversationAsync(
+        int workspaceId,
+        int conversationId,
+        string newTitle,
+        CancellationToken cancellationToken = default)
+    {
+        _logger.LogWarning("Blocked RenameConversationAsync for Workspace #{WorkspaceId} Conversation #{ConversationId} in showcase mode.", workspaceId, conversationId);
+        throw new ShowcaseReadOnlyOperationException("Renaming ideation conversations is disabled in showcase mode.");
+    }
+
+    public Task DeleteConversationAsync(
+        int workspaceId,
+        int conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        _logger.LogWarning("Blocked DeleteConversationAsync for Workspace #{WorkspaceId} Conversation #{ConversationId} in showcase mode.", workspaceId, conversationId);
+        throw new ShowcaseReadOnlyOperationException("Deleting ideation conversations is disabled in showcase mode.");
+    }
+
     public async Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,
