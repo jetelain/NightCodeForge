@@ -875,6 +875,7 @@ window.NightCodeForge = window.NightCodeForge || {};
 
         const handler = function (e) {
             if (!e || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            if (commandPaletteModalEl) return;
             if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
             if (isEditableElement(e.target)) return;
 
@@ -975,7 +976,7 @@ window.NightCodeForge = window.NightCodeForge || {};
         }
 
         commandPaletteKeyHandler = function (e) {
-            if (!e || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) {
+            if (!e || e.repeat || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) {
                 return;
             }
             if (!e.key || e.key.toLowerCase() !== 'k') {

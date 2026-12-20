@@ -154,7 +154,7 @@
 
     @if (_showDeleteSessionConfirm && _pendingDeleteConversationId.HasValue)
     {
-        <div class="session-delete-modal-overlay" tabindex="-1" @onclick="CancelDeleteSessionConfirm" @onkeydown="HandleDeleteModalKeyDown">
+        <div class="session-delete-modal-overlay" tabindex="-1" @ref="_deleteSessionModalRef" @onclick="CancelDeleteSessionConfirm" @onkeydown="HandleDeleteModalKeyDown">
             <div class="session-delete-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="session-delete-modal-title" @onclick:stopPropagation="true">
                 <div class="session-delete-modal-header">
                     <h3 id="session-delete-modal-title">Delete Ideation Session?</h3>
@@ -1150,6 +1150,8 @@
     private string _renameTitleInput = string.Empty;
     private string? _renameErrorMessage;
     private bool _showDeleteSessionConfirm;
+    private bool _pendingDeleteModalFocus;
+    private ElementReference _deleteSessionModalRef;
     private int? _pendingDeleteConversationId;
     private string _pendingDeleteTitle = string.Empty;
     private int _pendingDeleteTurnCount;
@@ -1290,6 +1292,19 @@
             }
         }
 
+        if (_pendingDeleteModalFocus && _showDeleteSessionConfirm)
+        {
+            _pendingDeleteModalFocus = false;
+            try
+            {
+                await _deleteSessionModalRef.FocusAsync();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JSException or JSDisconnectedException or TaskCanceledException)
+            {
+                Logger.LogDebug(ex, "Skipping delete confirmation modal focus in non-interactive or test context.");
+            }
+        }
+
         var currentWorkspace = WorkspaceState.ActiveWorkspace;
         if (currentWorkspace != null)
         {
@@ -1401,6 +1416,7 @@
                 : currentSession.Title;
             _pendingDeleteTurnCount = Math.Max(turnCount, Session.Messages.Count);
             _showDeleteSessionConfirm = true;
+            _pendingDeleteModalFocus = true;
             return;
         }
 
@@ -1410,6 +1426,7 @@
     private void CancelDeleteSessionConfirm()
     {
         _showDeleteSessionConfirm = false;
+        _pendingDeleteModalFocus = false;
         _pendingDeleteConversationId = null;
         _pendingDeleteTitle = string.Empty;
         _pendingDeleteTurnCount = 0;
@@ -1452,8 +1469,18 @@
 
     private void HandleWorkspaceChanged()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _ = InvokeAsync(async () =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             CancelRenameSession();
             CancelDeleteSessionConfirm();
             var previousWsId = Session.BoundWorkspaceId;

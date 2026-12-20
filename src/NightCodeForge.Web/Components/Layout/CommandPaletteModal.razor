@@ -398,6 +398,10 @@
                 break;
 
             case "ArrowDown":
+                if (e.AltKey || e.CtrlKey || e.MetaKey)
+                {
+                    return;
+                }
                 if (_queryResult.FlatItems.Count > 0)
                 {
                     _activeIndex = (_activeIndex + 1) % _queryResult.FlatItems.Count;
@@ -406,6 +410,10 @@
                 break;
 
             case "ArrowUp":
+                if (e.AltKey || e.CtrlKey || e.MetaKey)
+                {
+                    return;
+                }
                 if (_queryResult.FlatItems.Count > 0)
                 {
                     _activeIndex = _activeIndex <= 0
@@ -416,6 +424,10 @@
                 break;
 
             case "Enter":
+                if (e.AltKey || e.CtrlKey || e.MetaKey)
+                {
+                    return;
+                }
                 if (_activeIndex >= 0 && _activeIndex < _queryResult.FlatItems.Count)
                 {
                     await ExecuteItemAsync(_queryResult.FlatItems[_activeIndex]);
