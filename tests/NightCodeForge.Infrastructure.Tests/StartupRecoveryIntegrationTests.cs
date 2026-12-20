@@ -54,14 +54,19 @@ public class StartupRecoveryIntegrationTests : IDisposable
             taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            taskRepo,
+            CreatePipelineProvider(),
+            jobQueue,
+            mockOps.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         return new(
             workspaceRepo,
             taskRepo,
             gitRecovery,
-            CreatePipelineProvider(),
-            jobQueue,
+            activeTaskRecovery,
             new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-            mockOps.Object,
             NullLogger<StartupRecoveryService>.Instance);
     }
 

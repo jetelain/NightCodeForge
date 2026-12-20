@@ -379,6 +379,7 @@ try
             await NightCodeForge.Infrastructure.GitHub.GitHubIssueSyncService.SynchronizeAllRecurringJobsAsync(recurringJobManager, workspaces);
             await NightCodeForge.Infrastructure.GitHub.GitHubTaskMirrorService.SynchronizeAllPrMergeRecurringJobsAsync(recurringJobManager, workspaces);
             IdeationDraftPruningService.RegisterRecurringJob(recurringJobManager);
+            RuntimeOrphanTaskReconciliationService.RegisterRecurringJob(recurringJobManager);
         }
     }
 

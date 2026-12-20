@@ -50,7 +50,8 @@ public record HomeScheduledTaskItem(
     string TaskDetailUrl,
     string WorkspaceEmoji = WorkspacePresentationHelper.DefaultEmoji,
     bool IsPaused = false,
-    string? RunningDurationFormatted = null);
+    string? RunningDurationFormatted = null,
+    bool IsUnqueuedFallback = false);
 
 public record HomeRecentTerminalTaskItem(
     int TaskId,
@@ -86,7 +87,7 @@ public static class HomeDashboardBuilder
     private const string UnknownWorkspaceName = "Unknown Workspace";
     private const string RunningQueueLabel = "Running";
     private const string DefaultStageLabel = "Pending";
-    private const string QueuedStageLabel = "Queued";
+    private const string AwaitingQueueLabel = "Awaiting Queue";
 
     public static async Task<HomeDashboardSnapshot> BuildSnapshotAsync(
         IWorkspaceRepository workspaceRepository,
@@ -414,11 +415,11 @@ public static class HomeDashboardBuilder
             }
         }
 
-        // 4. Fallback to in-progress / open ready tasks from repository if queue snapshot had fewer items
+        // 4. Fallback to unblocked runnable tasks from repository if queue snapshot had fewer items
         if (results.Count < MaxScheduledTasks)
         {
             var openTasks = tasksById.Values
-                .Where(t => t.IsRunnable() && !seenTaskIds.Contains(t.Id))
+                .Where(t => t.IsRunnable() && !seenTaskIds.Contains(t.Id) && !HasUnclosedPrerequisites(t, tasksById))
                 .OrderBy(t => t.Priority)
                 .ThenBy(t => t.CreatedAt);
 
@@ -429,7 +430,14 @@ public static class HomeDashboardBuilder
                     continue;
                 }
 
-                results.Add(CreateScheduledItemFromTask(task, isRunning: false, QueuedStageLabel, workspacesById, queueSnapshot, now));
+                results.Add(CreateScheduledItemFromTask(
+                    task,
+                    isRunning: false,
+                    AwaitingQueueLabel,
+                    workspacesById,
+                    queueSnapshot,
+                    now,
+                    isUnqueuedFallback: true));
                 if (results.Count >= MaxScheduledTasks)
                 {
                     break;
@@ -518,7 +526,8 @@ public static class HomeDashboardBuilder
         string queueLabel,
         IReadOnlyDictionary<int, Workspace> workspacesById,
         DevQueueSnapshot? queueSnapshot = null,
-        DateTime? utcNow = null)
+        DateTime? utcNow = null,
+        bool isUnqueuedFallback = false)
     {
         var now = utcNow ?? DateTime.UtcNow;
         var ws = workspacesById.TryGetValue(task.WorkspaceId, out var w) ? w : null;
@@ -554,7 +563,34 @@ public static class HomeDashboardBuilder
             TaskDetailUrl: WorkspaceUrlHelper.BuildPath(task.WorkspaceId > 0 ? task.WorkspaceId : null, $"tasks/{task.Id}"),
             WorkspaceEmoji: wsEmoji,
             IsPaused: isPaused,
-            RunningDurationFormatted: runningDurationFormatted);
+            RunningDurationFormatted: runningDurationFormatted,
+            IsUnqueuedFallback: isUnqueuedFallback);
+    }
+
+    private static bool HasUnclosedPrerequisites(
+        ForgeTask task,
+        IReadOnlyDictionary<int, ForgeTask> tasksById)
+    {
+        if (task.Status != TaskOverallStatus.Open || task.Dependencies == null || task.Dependencies.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var dep in task.Dependencies)
+        {
+            if (dep.DependsOnTaskId <= 0)
+            {
+                continue;
+            }
+
+            if (!tasksById.TryGetValue(dep.DependsOnTaskId, out var prerequisite) ||
+                prerequisite.Status != TaskOverallStatus.Closed)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsValidProcessingTaskForJob(ForgeTask task, string? jobId)

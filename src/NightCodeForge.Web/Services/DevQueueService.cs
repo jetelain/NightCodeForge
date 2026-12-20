@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -91,7 +92,7 @@ public class DevQueueService : IDevQueueService
             var taskLookup = await LoadTasksAsync(taskIds, cancellationToken);
 
             mapped = DevQueueMappingHelper.MapEnqueuedAndFailedJobs(raw, taskLookup);
-            processingJobs.AddRange(MapProcessing(raw.Processing, taskLookup, activeServerIds));
+            processingJobs.AddRange(await MapProcessingAsync(raw.Processing, taskLookup, activeServerIds, cancellationToken));
 
             // Clean up any skipped jobs that are no longer present in Hangfire queues
             _skippedJobRegistry.PruneActiveJobIds(DevQueueMappingHelper.CollectEnqueuedJobIds(raw));
@@ -781,14 +782,16 @@ public class DevQueueService : IDevQueueService
         DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawProcessing, procTaskIds);
         var procTasks = await LoadTasksAsync(procTaskIds, cancellationToken);
         var activeServerIds = GetActiveServerIds(monitoring);
-        _ = MapProcessing(rawProcessing, procTasks, activeServerIds).ToList();
+        _ = await MapProcessingAsync(rawProcessing, procTasks, activeServerIds, cancellationToken);
     }
 
-    private IEnumerable<QueuedJobItem> MapProcessing(
+    private async Task<List<QueuedJobItem>> MapProcessingAsync(
         JobList<ProcessingJobDto> jobs,
         IReadOnlyDictionary<int, ForgeTask> tasks,
-        IReadOnlySet<string> activeServerIds)
+        IReadOnlySet<string> activeServerIds,
+        CancellationToken cancellationToken)
     {
+        var result = new List<QueuedJobItem>();
         var seenTaskIds = new HashSet<int>();
         foreach (var (key, dto) in jobs)
         {
@@ -804,7 +807,7 @@ public class DevQueueService : IDevQueueService
 
             if (isServerDead)
             {
-                TryDeleteStaleProcessingJob(key, taskId, $"Dead Hangfire server '{dto.ServerId}'");
+                await HandleDeadServerProcessingJobAsync(key, taskId, dto.ServerId, tasks, cancellationToken);
                 continue;
             }
 
@@ -863,7 +866,7 @@ public class DevQueueService : IDevQueueService
                 priority = task.Priority;
             }
 
-            yield return new QueuedJobItem(
+            result.Add(new QueuedJobItem(
                 key,
                 ProcessingQueueName,
                 taskId,
@@ -871,7 +874,160 @@ public class DevQueueService : IDevQueueService
                 stage,
                 dto.StartedAt ?? DateTime.UtcNow,
                 RunningJobStatus,
-                priority);
+                priority));
+        }
+
+        return result;
+    }
+
+    private async Task HandleDeadServerProcessingJobAsync(
+        string jobId,
+        int taskId,
+        string? serverId,
+        IReadOnlyDictionary<int, ForgeTask> tasks,
+        CancellationToken cancellationToken)
+    {
+        var deadServerReason = $"Dead Hangfire server '{serverId}'";
+
+        if (taskId <= 0 || !tasks.TryGetValue(taskId, out var task) || task == null)
+        {
+            TryDeleteStaleProcessingJob(jobId, taskId, $"{deadServerReason} (task not found in repository)");
+            return;
+        }
+
+        if (!task.IsRunnable())
+        {
+            TryDeleteStaleProcessingJob(
+                jobId,
+                taskId,
+                $"{deadServerReason} (task not runnable: Status={task.Status}, WaitingForHuman={task.IsWaitingForHuman}, DeferredByPause={task.IsDeferredByPause})");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId)
+            && !string.IsNullOrWhiteSpace(jobId)
+            && !string.Equals(task.LastHangfireJobId, jobId, StringComparison.Ordinal))
+        {
+            TryDeleteStaleProcessingJob(
+                jobId,
+                taskId,
+                $"{deadServerReason} (superseded by newer Hangfire job '{task.LastHangfireJobId}')");
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var ownershipStore = scope.ServiceProvider.GetRequiredService<IInstanceOwnershipStore>();
+        if (ownershipStore.IsStandby)
+        {
+            _logger.LogDebug(
+                "Skipping dead-server processing job {JobId} recovery for Task #{TaskId}: instance is in Standby mode.",
+                jobId,
+                taskId);
+            return;
+        }
+
+        if (!_lockProvider.TryAcquireTaskLock(task.WorkspaceId, task.Id, out var lockReleaser))
+        {
+            _logger.LogDebug(
+                "Skipping dead-server processing job {JobId} recovery for Task #{TaskId}: task lock is currently held.",
+                jobId,
+                taskId);
+            return;
+        }
+
+        using (lockReleaser)
+        {
+            if (ownershipStore.IsStandby)
+            {
+                return;
+            }
+
+            var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+            var freshTask = await taskRepo.GetByIdAsync(task.Id, cancellationToken);
+            if (freshTask == null)
+            {
+                TryDeleteStaleProcessingJob(jobId, taskId, $"{deadServerReason} (task no longer exists)");
+                return;
+            }
+
+            if (!freshTask.IsRunnable())
+            {
+                TryDeleteStaleProcessingJob(
+                    jobId,
+                    taskId,
+                    $"{deadServerReason} (task no longer runnable: Status={freshTask.Status}, WaitingForHuman={freshTask.IsWaitingForHuman}, DeferredByPause={freshTask.IsDeferredByPause})");
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(freshTask.LastHangfireJobId)
+                && !string.IsNullOrWhiteSpace(jobId)
+                && !string.Equals(freshTask.LastHangfireJobId, jobId, StringComparison.Ordinal))
+            {
+                TryDeleteStaleProcessingJob(
+                    jobId,
+                    taskId,
+                    $"{deadServerReason} (superseded by newer Hangfire job '{freshTask.LastHangfireJobId}')");
+                return;
+            }
+
+            var recoveryService = scope.ServiceProvider.GetRequiredService<IActiveTaskRecoveryService>();
+            ActiveTaskRecoveryResult recoveryResult;
+            try
+            {
+                recoveryResult = await recoveryService.RecoverSingleTaskAsync(
+                    freshTask,
+                    new ActiveTaskRecoveryOptions(
+                        RecoverySource: $"Dead-server recovery ({serverId})",
+                        StaleJobIdToDelete: jobId,
+                        DeleteExistingLastHangfireJobId: false,
+                        DeleteStaleJobViaQueue: false),
+                    cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Failed to recover runnable Task #{TaskId} from dead Hangfire server job {JobId}; leaving job untouched to avoid orphaning.",
+                    taskId,
+                    jobId);
+                return;
+            }
+
+            switch (recoveryResult.Outcome)
+            {
+                case ActiveTaskRecoveryOutcome.ReEnqueued:
+                    if (!string.Equals(jobId, recoveryResult.NewJobId, StringComparison.Ordinal))
+                    {
+                        TryDeleteStaleProcessingJob(
+                            jobId,
+                            taskId,
+                            $"{deadServerReason} (recovered and re-enqueued as job '{recoveryResult.NewJobId}')");
+                    }
+                    break;
+                case ActiveTaskRecoveryOutcome.DeferredByPause:
+                    TryDeleteStaleProcessingJob(
+                        jobId,
+                        taskId,
+                        $"{deadServerReason} (operations paused; task deferred)");
+                    break;
+                case ActiveTaskRecoveryOutcome.BlockedByPrerequisites:
+                    TryDeleteStaleProcessingJob(
+                        jobId,
+                        taskId,
+                        $"{deadServerReason} (blocked by unclosed prerequisites; stale job cleared)");
+                    break;
+                default:
+                    _logger.LogDebug(
+                        "Dead-server processing job {JobId} for Task #{TaskId} returned recovery outcome {Outcome}; leaving job untouched.",
+                        jobId,
+                        taskId,
+                        recoveryResult.Outcome);
+                    break;
+            }
         }
     }
 

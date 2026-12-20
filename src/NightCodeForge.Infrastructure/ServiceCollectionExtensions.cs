@@ -125,6 +125,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ITaskLifecycleMutationCoordinator, TaskLifecycleMutationCoordinator>();
         services.TryAddScoped<ITaskOrchestrator, TaskOrchestrator>();
         services.TryAddScoped<IWorkspaceGitRecoveryService, WorkspaceGitRecoveryService>();
+        services.TryAddScoped<IActiveTaskRecoveryService, ActiveTaskRecoveryService>();
         services.TryAddScoped<IStartupRecoveryService, StartupRecoveryService>();
 
         // 7. LLM inference services are provider-specific: see AddNightCodeForgeInference.

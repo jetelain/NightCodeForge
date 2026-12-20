@@ -648,14 +648,19 @@ public class DeterministicSecurityGuardrailStageTests
         var opsControl = new Mock<IOperationsControlService>();
         opsControl.SetupGet(o => o.IsPaused).Returns(true);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            taskRepo.Object,
+            pipelineProvider.Object,
+            new Mock<ITaskJobQueue>().Object,
+            opsControl.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         var recovery = new StartupRecoveryService(
             workspaceRepo.Object,
             taskRepo.Object,
             new Mock<IWorkspaceGitRecoveryService>().Object,
-            pipelineProvider.Object,
-            new Mock<ITaskJobQueue>().Object,
+            activeTaskRecovery,
             new FakeEnvProvider(),
-            opsControl.Object,
             NullLogger<StartupRecoveryService>.Instance);
 
         await recovery.ReconcileWorkspacesAsync();

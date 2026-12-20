@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Handoff;
@@ -74,6 +75,7 @@ public static class HangfireConfigurationExtensions
 
         services.AddScoped<ITaskJobQueue, HangfireTaskJobQueue>();
         services.TryAddScoped<IIdeationDraftPruningService, IdeationDraftPruningService>();
+        services.TryAddScoped<IRuntimeOrphanTaskReconciliationService, RuntimeOrphanTaskReconciliationService>();
         services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceActivityProbe, HangfireInferenceActivityProbe>());
 
         return services;

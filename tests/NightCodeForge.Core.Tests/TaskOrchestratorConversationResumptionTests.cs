@@ -187,14 +187,19 @@ public class TaskOrchestratorConversationResumptionTests
             taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            taskRepo,
+            new DefaultWorkflowPipelineProvider(),
+            jobQueue,
+            mockOps.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         var recoveryService = new StartupRecoveryService(
             wsRepo,
             taskRepo,
             gitRecovery,
-            new DefaultWorkflowPipelineProvider(),
-            jobQueue,
+            activeTaskRecovery,
             new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-            mockOps.Object,
             NullLogger<StartupRecoveryService>.Instance);
 
         await recoveryService.ReconcileWorkspacesAsync();
@@ -206,7 +211,7 @@ public class TaskOrchestratorConversationResumptionTests
     }
 
     [Fact]
-    public async Task ProcessTaskAsync_WhenCancelledViaCancellationToken_ClosesWaitingForHumanConversation()
+    public async Task ProcessTaskAsync_WhenCancelledViaCancellationToken_PreservesWaitingForHumanConversation()
     {
         var repo = new InMemoryTaskRepository();
         var cancellationManager = new TaskCancellationManager(NullLogger<TaskCancellationManager>.Instance);
@@ -257,7 +262,7 @@ public class TaskOrchestratorConversationResumptionTests
 
         var convs = await repo.GetConversationsAsync(task.Id);
         var updatedConv = Assert.Single(convs);
-        Assert.Equal(StageExecutionStatus.Cancelled, updatedConv.Status);
+        Assert.Equal(StageExecutionStatus.WaitingForHuman, updatedConv.Status);
 
         var reloaded = await repo.GetByIdAsync(task.Id);
         Assert.NotNull(reloaded);

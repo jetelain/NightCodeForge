@@ -56,14 +56,19 @@ public class StartupRecoveryServicePauseTests : IDisposable
             _taskRepo,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            _taskRepo,
+            pipelineProvider ?? new DefaultWorkflowPipelineProvider(),
+            _jobQueue,
+            operationsControlService,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ActiveTaskRecoveryService>.Instance);
+
         return new StartupRecoveryService(
             _workspaceRepo,
             _taskRepo,
             gitRecovery,
-            pipelineProvider ?? new DefaultWorkflowPipelineProvider(),
-            _jobQueue,
+            activeTaskRecovery,
             new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-            operationsControlService,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<StartupRecoveryService>.Instance);
     }
 

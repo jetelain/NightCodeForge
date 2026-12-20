@@ -67,14 +67,19 @@ public class ResilientCrashRecoveryTests
             _taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            _taskRepo,
+            pipelineProvider,
+            _jobQueue,
+            ops,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         return new StartupRecoveryService(
             _workspaceRepo,
             _taskRepo,
             gitRecovery,
-            pipelineProvider,
-            _jobQueue,
+            activeTaskRecovery,
             new NightCodeForge.Core.Execution.SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-            ops,
             NullLogger<StartupRecoveryService>.Instance);
     }
 

@@ -544,4 +544,78 @@ public class TaskOrchestratorCancellationTests
         Assert.NotNull(updatedTask);
         Assert.Equal(TaskOverallStatus.Failed, updatedTask.Status);
     }
+
+    [Fact]
+    public async Task ProcessTaskAsync_WhenUnexpectedWorkerRestartCancellationReturnsCancelledResult_MarksConversationInterruptedAndPreservesResumableState()
+    {
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 58,
+            WorkspaceId = _workspace.Id,
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = "test-stage"
+        });
+        _depStore.AddTask(task.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var conv = await _taskRepo.StartConversationAsync(task.Id, "test-stage", WorkflowStageKind.Agentic, 1);
+        await _taskRepo.AddConversationTurnAsync(conv.Id, StageTurnRole.User, content: "Initial prompt");
+
+        using var cts = new CancellationTokenSource();
+        var pipelineProvider = new CancellingPipelineProvider((ctx, ct) =>
+        {
+            cts.Cancel();
+            return Task.FromResult(StageExecutionResult.Cancelled());
+        });
+
+        var orchestrator = CreateOrchestrator(pipelineProvider);
+
+        await orchestrator.ProcessTaskAsync(task.Id, cts.Token);
+
+        var updatedTask = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updatedTask);
+        Assert.Equal(TaskOverallStatus.Open, updatedTask.Status);
+        Assert.Equal("test-stage", updatedTask.InterruptedStageId);
+        Assert.False(updatedTask.IsDeferredByPause);
+
+        var convs = await _taskRepo.GetConversationsAsync(task.Id);
+        var updatedConv = Assert.Single(convs);
+        Assert.Equal(StageExecutionStatus.Interrupted, updatedConv.Status);
+    }
+
+    [Fact]
+    public async Task ProcessTaskAsync_WhenUnexpectedOperationCanceledExceptionThrown_MarksConversationInterruptedAndPreservesResumableState()
+    {
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 59,
+            WorkspaceId = _workspace.Id,
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = "test-stage"
+        });
+        _depStore.AddTask(task.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var conv = await _taskRepo.StartConversationAsync(task.Id, "test-stage", WorkflowStageKind.Agentic, 1);
+        await _taskRepo.AddConversationTurnAsync(conv.Id, StageTurnRole.User, content: "Initial prompt");
+
+        using var cts = new CancellationTokenSource();
+        var pipelineProvider = new CancellingPipelineProvider((ctx, ct) =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException("Worker aborted by in-process Hangfire server restart", cts.Token);
+        });
+
+        var orchestrator = CreateOrchestrator(pipelineProvider);
+
+        await orchestrator.ProcessTaskAsync(task.Id, cts.Token);
+
+        var updatedTask = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updatedTask);
+        Assert.Equal(TaskOverallStatus.Open, updatedTask.Status);
+        Assert.Equal("test-stage", updatedTask.InterruptedStageId);
+        Assert.False(updatedTask.IsDeferredByPause);
+
+        var convs = await _taskRepo.GetConversationsAsync(task.Id);
+        var updatedConv = Assert.Single(convs);
+        Assert.Equal(StageExecutionStatus.Interrupted, updatedConv.Status);
+    }
 }

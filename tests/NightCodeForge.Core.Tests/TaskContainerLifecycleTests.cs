@@ -139,14 +139,19 @@ public class TaskContainerLifecycleTests
             _taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            _taskRepo,
+            new NightCodeForge.Core.Workflow.DefaultWorkflowPipelineProvider(),
+            new FakeTaskJobQueue(),
+            mockOps.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         var service = new StartupRecoveryService(
             _workspaceRepo,
             _taskRepo,
             gitRecovery,
-            new NightCodeForge.Core.Workflow.DefaultWorkflowPipelineProvider(),
-            new FakeTaskJobQueue(),
+            activeTaskRecovery,
             provider.Object,
-            mockOps.Object,
             NullLogger<StartupRecoveryService>.Instance);
 
         await service.ReconcileWorkspacesAsync();
@@ -193,14 +198,19 @@ public class TaskContainerLifecycleTests
             _taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            _taskRepo,
+            new NightCodeForge.Core.Workflow.DefaultWorkflowPipelineProvider(),
+            new FakeTaskJobQueue(),
+            mockOps.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         var service = new StartupRecoveryService(
             _workspaceRepo,
             _taskRepo,
             gitRecovery,
-            new NightCodeForge.Core.Workflow.DefaultWorkflowPipelineProvider(),
-            new FakeTaskJobQueue(),
+            activeTaskRecovery,
             provider.Object,
-            mockOps.Object,
             NullLogger<StartupRecoveryService>.Instance);
 
         // Does not throw even though workspace 1 fails

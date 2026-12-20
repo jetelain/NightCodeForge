@@ -1549,43 +1549,32 @@ public class TaskOrchestrator : ITaskOrchestrator
                         return;
                     }
 
-                    var cancellationReason = !string.IsNullOrWhiteSpace(result.ErrorMessage)
-                        ? result.ErrorMessage
-                        : (_lifecycleMutationCoordinator.IsHostShuttingDown
-                            ? $"Stage '{stage.StageId}' execution interrupted by application shutdown."
-                            : (_lifecycleMutationCoordinator.IsCancelRequested(task.Id)
-                                ? $"Stage '{stage.StageId}' was cancelled by user."
-                                : $"Stage '{stage.StageId}' execution was cancelled."));
-
                     var isExplicitUserCancel = _lifecycleMutationCoordinator.IsCancelRequested(task.Id);
-                    var targetConvStatus = (_lifecycleMutationCoordinator.IsHostShuttingDown && !isExplicitUserCancel)
+                    var isHostShuttingDown = _lifecycleMutationCoordinator.IsHostShuttingDown;
+                    var isRecoverableInterruption = !isExplicitUserCancel;
+                    var targetConvStatus = isRecoverableInterruption
                         ? StageExecutionStatus.Interrupted
                         : StageExecutionStatus.Cancelled;
 
+                    var cancellationReason = !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? result.ErrorMessage
+                        : (isExplicitUserCancel
+                            ? $"Stage '{stage.StageId}' was cancelled by user."
+                            : (isHostShuttingDown
+                                ? $"Stage '{stage.StageId}' execution interrupted by application shutdown."
+                                : $"Stage '{stage.StageId}' execution interrupted unexpectedly; preserving state for recovery."));
+
                     try
                     {
-                        var convs = await _taskRepository.GetConversationsAsync(task.Id, ct);
-
-                        var activeConvs = convs.Where(c =>
-                            c.Status == StageExecutionStatus.Running ||
-                            (targetConvStatus != StageExecutionStatus.Interrupted &&
-                             (c.Status == StageExecutionStatus.WaitingForHuman || c.Status == StageExecutionStatus.Interrupted))).ToList();
-                        foreach (var activeConv in activeConvs)
-                        {
-                            await _taskRepository.CompleteConversationAsync(
-                                activeConv.Id,
-                                targetConvStatus,
-                                summary: cancellationReason,
-                                cancellationToken: ct);
-                        }
+                        await CloseActiveConversationsAsync(task.Id, targetConvStatus, cancellationReason, ct);
                     }
                     catch (Exception cex)
                     {
                         _logger.LogWarning(cex, "Failed to mark active conversation as {TargetStatus} for task #{TaskId}", targetConvStatus, task.Id);
                     }
 
-                    // Only an explicit cancel request is terminal; host shutdown leaves the task recoverable for startup recovery.
-                    if (_lifecycleMutationCoordinator.IsCancelRequested(task.Id))
+                    // Only an explicit cancel request is terminal; shutdown and unexpected worker cancellations preserve resumable state.
+                    if (isExplicitUserCancel)
                     {
                         var persistedTask = await _taskRepository.GetByIdAsync(task.Id, ct);
                         if (persistedTask?.Status != TaskOverallStatus.Closed && persistedTask?.Status != TaskOverallStatus.Rejected)
@@ -1621,37 +1610,17 @@ public class TaskOrchestrator : ITaskOrchestrator
                         cohortExitReason = CohortExitReason.Cancelled;
                         return;
                     }
-                    else if (_lifecycleMutationCoordinator.IsHostShuttingDown)
-                    {
-                        _logger.LogInformation("Task #{TaskId} execution interrupted by host application shutdown at stage '{StageId}'.", task.Id, stage.StageId);
-                        var persistedTask = await _taskRepository.GetByIdAsync(task.Id, ct);
-                        if (persistedTask != null &&
-                            persistedTask.Status != TaskOverallStatus.Closed &&
-                            persistedTask.Status != TaskOverallStatus.Rejected &&
-                            persistedTask.Status != TaskOverallStatus.Cancelled &&
-                            persistedTask.Status != TaskOverallStatus.Failed)
-                        {
-                            task.InterruptedStageId = stage.StageId;
-                            task.InterruptedAgentProfileId = profile?.Id ?? task.InterruptedAgentProfileId;
-                            pipelineContext.SyncDataBagToTask();
-                            await _taskRepository.UpdateAsync(task, cancellationToken: ct);
-                            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, ct);
-                        }
-
-                        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
-                        {
-                            TaskId = task.Id,
-                            Level = LogLevel.Information,
-                            Message = cancellationReason,
-                            Timestamp = DateTime.UtcNow
-                        }, ct);
-
-                        cohortExitReason = CohortExitReason.Cancelled;
-                        return;
-                    }
                     else
                     {
-                        _logger.LogInformation("Task #{TaskId} stage '{StageId}' cancelled: {Reason}", task.Id, stage.StageId, cancellationReason);
+                        if (isHostShuttingDown)
+                        {
+                            _logger.LogInformation("Task #{TaskId} execution interrupted by host application shutdown at stage '{StageId}'.", task.Id, stage.StageId);
+                        }
+                        else
+                        {
+                            _logger.LogWarning("Task #{TaskId} stage '{StageId}' interrupted unexpectedly (non-user, non-pause cancellation); preserving state for recovery. Reason: {Reason}", task.Id, stage.StageId, cancellationReason);
+                        }
+
                         var persistedTask = await _taskRepository.GetByIdAsync(task.Id, ct);
                         if (persistedTask != null &&
                             persistedTask.Status != TaskOverallStatus.Closed &&
@@ -1660,14 +1629,20 @@ public class TaskOrchestrator : ITaskOrchestrator
                             persistedTask.Status != TaskOverallStatus.Failed)
                         {
                             pipelineContext.SyncDataBagToTask();
-                            await _taskRepository.UpdateAsync(task, cancellationToken: ct);
-                            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, ct);
+                            persistedTask.PipelineDataJson = task.PipelineDataJson;
+                            persistedTask.InterruptedStageId = stage.StageId;
+                            persistedTask.InterruptedAgentProfileId = profile?.Id ?? persistedTask.InterruptedAgentProfileId;
+                            task.InterruptedStageId = persistedTask.InterruptedStageId;
+                            task.InterruptedAgentProfileId = persistedTask.InterruptedAgentProfileId;
+                            await _taskRepository.UpdateAsync(persistedTask, cancellationToken: ct);
+                            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, persistedTask.Status, ct);
                         }
 
                         await _taskRepository.AddExecutionLogAsync(new ExecutionLog
                         {
                             TaskId = task.Id,
-                            Level = LogLevel.Information,
+                            StageId = stage.StageId,
+                            Level = isHostShuttingDown ? LogLevel.Information : LogLevel.Warning,
                             Message = cancellationReason,
                             Timestamp = DateTime.UtcNow
                         }, ct);
@@ -2284,43 +2259,47 @@ public class TaskOrchestrator : ITaskOrchestrator
                 var isHostShuttingDown = _lifecycleMutationCoordinator.IsHostShuttingDown;
                 var cancellationReason = isHostShuttingDown
                     ? "Execution interrupted by application shutdown."
-                    : (_lifecycleMutationCoordinator.IsCancelRequested(taskId)
-                        ? "Execution was cancelled by user."
-                        : $"Execution interrupted by cancellation: {ocex.Message}");
+                    : $"Execution interrupted unexpectedly; preserving state for recovery: {ocex.Message}";
 
                 cohortExitReason = CohortExitReason.Cancelled;
-                _logger.LogInformation("Task #{TaskId} execution cancelled or interrupted. Reason: {Reason}", taskId, cancellationReason);
+                if (isHostShuttingDown)
+                {
+                    _logger.LogInformation("Task #{TaskId} execution interrupted by host shutdown. Reason: {Reason}", taskId, cancellationReason);
+                }
+                else
+                {
+                    _logger.LogWarning("Task #{TaskId} execution interrupted unexpectedly (non-user, non-pause cancellation); preserving state for recovery. Reason: {Reason}", taskId, cancellationReason);
+                }
+
                 await CloseActiveConversationsAsync(
                     taskId,
-                    isHostShuttingDown ? StageExecutionStatus.Interrupted : StageExecutionStatus.Cancelled,
+                    StageExecutionStatus.Interrupted,
                     cancellationReason,
                     ct);
 
-                if (isHostShuttingDown)
+                var interruptedTask = await _taskRepository.GetByIdAsync(taskId, ct);
+                if (interruptedTask != null &&
+                    interruptedTask.Status != TaskOverallStatus.Closed &&
+                    interruptedTask.Status != TaskOverallStatus.Rejected &&
+                    interruptedTask.Status != TaskOverallStatus.Cancelled &&
+                    interruptedTask.Status != TaskOverallStatus.Failed)
                 {
-                    var currentTask = await _taskRepository.GetByIdAsync(taskId, ct);
-                    if (currentTask != null &&
-                        currentTask.Status != TaskOverallStatus.Closed &&
-                        currentTask.Status != TaskOverallStatus.Rejected &&
-                        currentTask.Status != TaskOverallStatus.Cancelled &&
-                        currentTask.Status != TaskOverallStatus.Failed)
+                    if (pipelineContext != null && task != null)
                     {
-                        if (pipelineContext != null)
-                        {
-                            pipelineContext.SyncDataBagToTask();
-                            currentTask.PipelineDataJson = task.PipelineDataJson;
-                        }
-                        currentTask.InterruptedStageId = currentExecutingStage?.StageId ?? currentTask.InterruptedStageId ?? currentTask.CurrentStageId;
-                        currentTask.InterruptedAgentProfileId = currentExecutingProfile?.Id ?? currentTask.InterruptedAgentProfileId;
-                        await _taskRepository.UpdateAsync(currentTask, cancellationToken: ct);
-                        await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(taskId, currentTask.Status, ct);
+                        pipelineContext.SyncDataBagToTask();
+                        interruptedTask.PipelineDataJson = task.PipelineDataJson;
                     }
+                    interruptedTask.InterruptedStageId = currentExecutingStage?.StageId ?? interruptedTask.InterruptedStageId ?? interruptedTask.CurrentStageId;
+                    interruptedTask.InterruptedAgentProfileId = currentExecutingProfile?.Id ?? interruptedTask.InterruptedAgentProfileId;
+                    await _taskRepository.UpdateAsync(interruptedTask, cancellationToken: ct);
+                    await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(taskId, interruptedTask.Status, ct);
                 }
 
                 await _taskRepository.AddExecutionLogAsync(new ExecutionLog
                 {
                     TaskId = taskId,
-                    Level = LogLevel.Information,
+                    StageId = currentExecutingStage?.StageId,
+                    Level = isHostShuttingDown ? LogLevel.Information : LogLevel.Warning,
                     Message = cancellationReason,
                     Timestamp = DateTime.UtcNow
                 }, ct);

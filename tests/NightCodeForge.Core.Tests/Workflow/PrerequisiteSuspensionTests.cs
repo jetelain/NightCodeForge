@@ -784,14 +784,19 @@ public class PrerequisiteSuspensionTests : IDisposable
             taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
+            taskRepo,
+            new DefaultWorkflowPipelineProvider(pipeline),
+            jobQueue,
+            opsMock.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
         var recovery = new StartupRecoveryService(
             workspaceRepo,
             taskRepo,
             gitRecovery,
-            new DefaultWorkflowPipelineProvider(pipeline),
-            jobQueue,
+            activeTaskRecovery,
             new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
-            opsMock.Object,
             NullLogger<StartupRecoveryService>.Instance);
 
         await recovery.ReconcileWorkspacesAsync();
@@ -1240,17 +1245,22 @@ public class PrerequisiteSuspensionTests : IDisposable
             taskRepo,
             NullLogger<WorkspaceGitRecoveryService>.Instance);
 
-        var recovery = new StartupRecoveryService(
-            workspaceRepo,
+        var activeTaskRecovery = new ActiveTaskRecoveryService(
             taskRepo,
-            gitRecovery,
             new DefaultWorkflowPipelineProvider(new WorkflowPipeline(new IWorkflowStage[]
             {
                 new TestWorkflowStage(StandardStageIds.TaskReview, WorkflowStageKind.Agentic) { QueueTier = StageQueueTier.TaskReview }
             })),
             jobQueue,
-            new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
             opsMock.Object,
+            NullLogger<ActiveTaskRecoveryService>.Instance);
+
+        var recovery = new StartupRecoveryService(
+            workspaceRepo,
+            taskRepo,
+            gitRecovery,
+            activeTaskRecovery,
+            new SingleExecutionEnvironmentProvider(new Mock<IExecutionEnvironment>().Object),
             NullLogger<StartupRecoveryService>.Instance);
 
         await recovery.ReconcileWorkspacesAsync();

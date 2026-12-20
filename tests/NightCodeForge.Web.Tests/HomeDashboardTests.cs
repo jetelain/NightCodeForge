@@ -1153,4 +1153,155 @@ public class HomeDashboardTests : BunitContext
         cut.WaitForState(() => cut.FindAll($"#home-workspace-card-{idleWs.Id}").Count > 0);
         Assert.Empty(cut.FindAll($"#home-ws-running-{idleWs.Id}"));
     }
+
+    [Fact]
+    public async Task BuildSnapshotAsync_FallbackExcludesDagBlockedTasks_AndMarksUnblockedTasksAsAwaitingQueue()
+    {
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var taskRepo = new InMemoryTaskRepository();
+
+        var ws = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "DAG Fallback Repo",
+            RepositoryPath = "/repos/dag-fallback"
+        });
+
+        var closedPrereq = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Closed Prereq",
+            Status = TaskOverallStatus.Closed,
+            Priority = TaskPriority.Normal
+        });
+
+        var suggestedPrereq = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Suggested Prereq",
+            Status = TaskOverallStatus.Suggested,
+            Priority = TaskPriority.Normal
+        });
+
+        var unblockedTask = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Unblocked Task Awaiting Queue",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal
+        }, dependsOn: new[] { closedPrereq.Id });
+
+        var blockedBySuggested = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Blocked By Suggested Prereq",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.TaskReview,
+            Priority = TaskPriority.Critical
+        }, dependsOn: new[] { suggestedPrereq.Id });
+
+        var blockedByMissing = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Blocked By Missing Prereq",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.TaskReview,
+            Priority = TaskPriority.High
+        }, dependsOn: new[] { 99999 });
+
+        var devQueueMock = new Mock<IDevQueueService>();
+        devQueueMock
+            .Setup(s => s.GetSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevQueueSnapshot(
+                UrgentJobs: Array.Empty<QueuedJobItem>(),
+                CodeReviewJobs: Array.Empty<QueuedJobItem>(),
+                ImplementationJobs: Array.Empty<QueuedJobItem>(),
+                TaskReviewJobs: Array.Empty<QueuedJobItem>(),
+                InferenceJobs: Array.Empty<QueuedJobItem>(),
+                UtilityJobs: Array.Empty<QueuedJobItem>(),
+                ProcessingJobs: Array.Empty<QueuedJobItem>(),
+                FailedJobs: Array.Empty<QueuedJobItem>(),
+                ActiveLocks: Array.Empty<ActiveLockSnapshot>(),
+                SkippedJobs: Array.Empty<SkippedJobItem>()));
+
+        var snapshot = await HomeDashboardBuilder.BuildSnapshotAsync(
+            workspaceRepo,
+            taskRepo,
+            devQueueMock.Object,
+            NullLogger.Instance);
+
+        Assert.Equal(0, snapshot.TotalQueuedCount);
+        var item = Assert.Single(snapshot.RunningAndNextTasks);
+        Assert.Equal(unblockedTask.Id, item.TaskId);
+        Assert.True(item.IsUnqueuedFallback);
+        Assert.Equal("Awaiting Queue", item.QueueLabel);
+        Assert.DoesNotContain(snapshot.RunningAndNextTasks, t => t.TaskId == blockedBySuggested.Id);
+        Assert.DoesNotContain(snapshot.RunningAndNextTasks, t => t.TaskId == blockedByMissing.Id);
+    }
+
+    [Fact]
+    public async Task HomePage_RendersAwaitingQueueBadgeDistinctFromQueuedBadge()
+    {
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var taskRepo = new InMemoryTaskRepository();
+
+        var ws = await workspaceRepo.CreateAsync(new Workspace
+        {
+            Name = "Fallback UI Repo",
+            RepositoryPath = "/repos/fallback-ui"
+        });
+
+        var unqueuedTask = await taskRepo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Orphaned Task Awaiting Reconciliation",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal
+        });
+
+        var devQueueMock = new Mock<IDevQueueService>();
+        devQueueMock
+            .Setup(s => s.GetSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DevQueueSnapshot(
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<QueuedJobItem>(),
+                Array.Empty<ActiveLockSnapshot>(),
+                Array.Empty<SkippedJobItem>()));
+
+        var workspaceState = new WorkspaceStateService();
+        var telemetryMock = new Mock<IOperationsTelemetryService>();
+        telemetryMock.Setup(t => t.GetRecentLlmCalls(It.IsAny<int>())).Returns(new List<LlmCallRecord>());
+        telemetryMock.Setup(t => t.GetRecentShellCommands(It.IsAny<int>())).Returns(new List<ShellCommandRecord>());
+        var workerState = WorkerStateTestHelper.Create(telemetryMock.Object);
+        var hubConnection = TestHubConnectionHelper.Create(workerStateService: workerState);
+        var gatewayMock = new Mock<ILlmGatewayService>();
+        gatewayMock.Setup(g => g.ProviderType).Returns(LlmProviderType.OllamaRouter);
+
+        Services.AddSingleton<IWorkspaceRepository>(workspaceRepo);
+        Services.AddSingleton<ITaskRepository>(taskRepo);
+        Services.AddSingleton(devQueueMock.Object);
+        Services.AddSingleton(workspaceState);
+        Services.AddSingleton(workerState);
+        Services.AddSingleton(new OperationsTelemetryUiService(hubConnection, telemetryMock.Object));
+        Services.AddSingleton(TestServices.CreateOperationsControlService());
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        Services.AddSingleton(TestServices.CreateGatewayReadinessUiService());
+        Services.AddSingleton(gatewayMock.Object);
+        Services.AddSingleton(TestServices.CreateToastService());
+        Services.AddSingleton(NullLogger<Home>.Instance);
+        Services.AddSingleton(NullLogger<ActiveOperationsHero>.Instance);
+
+        var cut = Render<Home>();
+
+        var row = cut.Find($"#home-scheduled-task-{unqueuedTask.Id}");
+        Assert.Contains("Awaiting Queue", row.TextContent);
+        Assert.DoesNotContain(">Queued<", row.InnerHtml);
+    }
 }

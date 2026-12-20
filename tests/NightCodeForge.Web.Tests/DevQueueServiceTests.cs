@@ -8,6 +8,7 @@ using Moq;
 using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
@@ -31,6 +32,8 @@ public class DevQueueServiceTests : IDisposable
     private readonly Mock<IWorkspacePathResolver> _pathResolver;
     private readonly Mock<ITaskOrchestrator> _taskOrchestrator;
     private readonly Mock<IOperationsTelemetryService> _telemetryService;
+    private readonly Mock<IOperationsControlService> _operationsControlService;
+    private readonly Mock<IInstanceOwnershipStore> _ownershipStore;
     private readonly InMemoryTaskDependencyStore _dependencyStore;
     private readonly IDevQueueSkippedJobRegistry _skippedJobRegistry = new DevQueueSkippedJobRegistry();
     private readonly ServiceProvider _serviceProvider;
@@ -50,6 +53,10 @@ public class DevQueueServiceTests : IDisposable
         _pathResolver = new Mock<IWorkspacePathResolver>();
         _taskOrchestrator = new Mock<ITaskOrchestrator>();
         _telemetryService = new Mock<IOperationsTelemetryService>();
+        _operationsControlService = new Mock<IOperationsControlService>();
+        _operationsControlService.Setup(o => o.IsPaused).Returns(false);
+        _ownershipStore = new Mock<IInstanceOwnershipStore>();
+        _ownershipStore.Setup(o => o.IsStandby).Returns(false);
         _dependencyStore = new InMemoryTaskDependencyStore();
 
         var services = new ServiceCollection();
@@ -58,6 +65,9 @@ public class DevQueueServiceTests : IDisposable
         services.AddSingleton<ITaskMarkdownSyncService>(_markdownSync);
         services.AddSingleton<ITaskDependencyStore>(_dependencyStore);
         services.AddSingleton<IOperationsTelemetryService>(_telemetryService.Object);
+        services.AddSingleton<IOperationsControlService>(_operationsControlService.Object);
+        services.AddSingleton<IInstanceOwnershipStore>(_ownershipStore.Object);
+        services.AddSingleton<ITaskJobQueue>(_jobQueue);
 
         var mockStage = new Mock<IWorkflowStage>();
         mockStage.Setup(s => s.StageId).Returns("task-review");
@@ -67,8 +77,19 @@ public class DevQueueServiceTests : IDisposable
         mockImplStage.Setup(s => s.StageId).Returns("deterministic-post-impl");
         mockImplStage.Setup(s => s.QueueTier).Returns(StageQueueTier.Implementation);
 
-        var pipeline = new WorkflowPipeline(new[] { mockStage.Object, mockImplStage.Object });
+        var mockImplementationStage = new Mock<IWorkflowStage>();
+        mockImplementationStage.Setup(s => s.StageId).Returns(StandardStageIds.Implementation);
+        mockImplementationStage.Setup(s => s.Kind).Returns(WorkflowStageKind.Agentic);
+        mockImplementationStage.Setup(s => s.QueueTier).Returns(StageQueueTier.Implementation);
+
+        var pipeline = new WorkflowPipeline(new[] { mockStage.Object, mockImplStage.Object, mockImplementationStage.Object });
         services.AddSingleton<IWorkflowPipelineProvider>(new DefaultWorkflowPipelineProvider(pipeline));
+        services.AddSingleton<IActiveTaskRecoveryService>(sp => new ActiveTaskRecoveryService(
+            sp.GetRequiredService<ITaskRepository>(),
+            sp.GetRequiredService<IWorkflowPipelineProvider>(),
+            sp.GetRequiredService<ITaskJobQueue>(),
+            sp.GetRequiredService<IOperationsControlService>(),
+            NullLogger<ActiveTaskRecoveryService>.Instance));
 
         _serviceProvider = services.BuildServiceProvider();
 
@@ -1505,6 +1526,254 @@ public class DevQueueServiceTests : IDisposable
         Assert.DoesNotContain("302", _jobClient.DeletedJobIds);
     }
 
+    private DevQueueService CreateServiceWithDeadServerJob(string jobId, int taskId, string deadServerId = "ncf-llm-inference-worker:dead-server")
+    {
+        var emptyEnqueued = new Hangfire.Storage.Monitoring.JobList<Hangfire.Storage.Monitoring.EnqueuedJobDto>(
+            Array.Empty<KeyValuePair<string, Hangfire.Storage.Monitoring.EnqueuedJobDto>>());
+        var emptyFailed = new Hangfire.Storage.Monitoring.JobList<Hangfire.Storage.Monitoring.FailedJobDto>(
+            Array.Empty<KeyValuePair<string, Hangfire.Storage.Monitoring.FailedJobDto>>());
+
+        var job = Job.FromExpression<ITaskOrchestrator>(o => o.ProcessTaskAsync(taskId, default));
+        var processingList = new Hangfire.Storage.Monitoring.JobList<Hangfire.Storage.Monitoring.ProcessingJobDto>(new[]
+        {
+            new KeyValuePair<string, Hangfire.Storage.Monitoring.ProcessingJobDto>(
+                jobId,
+                new Hangfire.Storage.Monitoring.ProcessingJobDto
+                {
+                    InProcessingState = true,
+                    ServerId = deadServerId,
+                    Job = job,
+                    StartedAt = DateTime.UtcNow.AddMinutes(-15)
+                })
+        });
+
+        var mockMonitoring = new Mock<Hangfire.Storage.IMonitoringApi>();
+        mockMonitoring.Setup(m => m.EnqueuedJobs(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns(emptyEnqueued);
+        mockMonitoring.Setup(m => m.FailedJobs(It.IsAny<int>(), It.IsAny<int>()))
+            .Returns(emptyFailed);
+        mockMonitoring.Setup(m => m.ProcessingJobs(It.IsAny<int>(), It.IsAny<int>()))
+            .Returns(processingList);
+        mockMonitoring.Setup(m => m.Servers())
+            .Returns(new List<Hangfire.Storage.Monitoring.ServerDto>
+            {
+                new() { Name = "ncf-llm-inference-worker:active-server" }
+            });
+
+        var mockStorage = new Mock<JobStorage>();
+        mockStorage.Setup(s => s.GetMonitoringApi()).Returns(mockMonitoring.Object);
+
+        return new DevQueueService(
+            _lockProvider,
+            _jobClient,
+            _jobQueue,
+            _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            mockStorage.Object,
+            _cancellationManager.Object,
+            _pathResolver.Object,
+            _skippedJobRegistry,
+            _taskOrchestrator.Object,
+            NullLogger<DevQueueService>.Instance);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobMatchingRunnableTask_RecoversAndReEnqueuesWithoutOrphaning()
+    {
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 501,
+            WorkspaceId = 1,
+            Title = "Orphaned After Sleep",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.High,
+            HasExecutionRun = true,
+            LastHangfireJobId = "dead-job-501"
+        });
+
+        var conv = await _taskRepo.StartConversationAsync(task.Id, StandardStageIds.Implementation, WorkflowStageKind.Agentic, 1);
+        await _taskRepo.AddConversationTurnAsync(conv.Id, StageTurnRole.User, content: "Implement feature");
+
+        var service = CreateServiceWithDeadServerJob("dead-job-501", task.Id);
+
+        await service.GetSnapshotAsync();
+
+        var updated = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updated);
+        Assert.Equal(TaskOverallStatus.Open, updated.Status);
+        Assert.False(updated.IsDeferredByPause);
+        Assert.NotNull(updated.LastHangfireJobId);
+        Assert.NotEqual("dead-job-501", updated.LastHangfireJobId);
+        Assert.Contains((task.Id, StageQueueTier.Implementation, TaskPriority.High), _jobQueue.EnqueuedStages);
+        Assert.Contains("dead-job-501", _jobClient.DeletedJobIds);
+
+        var bag = PipelineDataBag.FromJson(updated.PipelineDataJson);
+        Assert.True(bag.ContainsKey(PipelineDataBagKeys.RecoveredSerializedMemory));
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobWhenGloballyPaused_DefersTaskAndDeletesOldJobWithoutReEnqueuing()
+    {
+        _operationsControlService.Setup(o => o.IsPaused).Returns(true);
+
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 502,
+            WorkspaceId = 1,
+            Title = "Paused Dead Server Task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal,
+            LastHangfireJobId = "dead-job-502"
+        });
+
+        var service = CreateServiceWithDeadServerJob("dead-job-502", task.Id);
+
+        await service.GetSnapshotAsync();
+
+        var updated = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updated);
+        Assert.True(updated.IsDeferredByPause);
+        Assert.Null(updated.LastHangfireJobId);
+        Assert.Empty(_jobQueue.EnqueuedStages);
+        Assert.Contains("dead-job-502", _jobClient.DeletedJobIds);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobWhenDagBlocked_ClearsStaleJobAndDoesNotReEnqueue()
+    {
+        var prereq = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 503,
+            WorkspaceId = 1,
+            Title = "Open Prerequisite",
+            Status = TaskOverallStatus.Open
+        });
+
+        var blocked = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 504,
+            WorkspaceId = 1,
+            Title = "Blocked Task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal,
+            LastHangfireJobId = "dead-job-504"
+        }, dependsOn: new[] { prereq.Id });
+
+        var service = CreateServiceWithDeadServerJob("dead-job-504", blocked.Id);
+
+        await service.GetSnapshotAsync();
+
+        var updated = await _taskRepo.GetByIdAsync(blocked.Id);
+        Assert.NotNull(updated);
+        Assert.Null(updated.LastHangfireJobId);
+        Assert.False(updated.IsDeferredByPause);
+        Assert.Empty(_jobQueue.EnqueuedStages);
+        Assert.Contains("dead-job-504", _jobClient.DeletedJobIds);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobWhenStandby_DoesNotMutateOrDelete()
+    {
+        _ownershipStore.Setup(o => o.IsStandby).Returns(true);
+
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 505,
+            WorkspaceId = 1,
+            Title = "Standby Task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal,
+            LastHangfireJobId = "dead-job-505"
+        });
+
+        var service = CreateServiceWithDeadServerJob("dead-job-505", task.Id);
+
+        await service.GetSnapshotAsync();
+
+        var updated = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updated);
+        Assert.Equal("dead-job-505", updated.LastHangfireJobId);
+        Assert.Empty(_jobQueue.EnqueuedStages);
+        Assert.DoesNotContain("dead-job-505", _jobClient.DeletedJobIds);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobWhenEnqueueFails_PreservesDeadJobAndRestoresJobId()
+    {
+        _jobQueue.ShouldThrowForTaskId = id => id == 506;
+
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 506,
+            WorkspaceId = 1,
+            Title = "Enqueue Failure Task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal,
+            LastHangfireJobId = "dead-job-506"
+        });
+
+        var service = CreateServiceWithDeadServerJob("dead-job-506", task.Id);
+
+        await service.GetSnapshotAsync();
+
+        var updated = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updated);
+        Assert.Equal("dead-job-506", updated.LastHangfireJobId);
+        Assert.DoesNotContain("dead-job-506", _jobClient.DeletedJobIds);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobWhenConcurrentPollsRace_EnqueuesOnlyOnce()
+    {
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 507,
+            WorkspaceId = 1,
+            Title = "Concurrent Poll Task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal,
+            LastHangfireJobId = "dead-job-507"
+        });
+
+        var service = CreateServiceWithDeadServerJob("dead-job-507", task.Id);
+
+        await Task.WhenAll(service.GetSnapshotAsync(), service.GetSnapshotAsync(), service.GetSnapshotAsync());
+
+        Assert.Equal(1, _jobQueue.EnqueueStageCallCount);
+        var updated = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.NotNull(updated);
+        Assert.NotEqual("dead-job-507", updated.LastHangfireJobId);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_DeadServerJobWhenTaskLocked_SkipsWithoutEnqueuingOrDeleting()
+    {
+        var task = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 508,
+            WorkspaceId = 1,
+            Title = "Locked Task",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.Normal,
+            LastHangfireJobId = "dead-job-508"
+        });
+
+        _lockProvider.ActiveLocks.Add(new ActiveLockSnapshot(1, task.Id, WorkspaceLockTypes.TaskExclusive, DateTime.UtcNow, TimeSpan.FromSeconds(10)));
+
+        var service = CreateServiceWithDeadServerJob("dead-job-508", task.Id);
+
+        await service.GetSnapshotAsync();
+
+        Assert.Empty(_jobQueue.EnqueuedStages);
+        Assert.DoesNotContain("dead-job-508", _jobClient.DeletedJobIds);
+    }
+
     #region Mock Implementations
 
     private class MockLockProvider : IWorkspaceLockProvider
@@ -1544,14 +1813,32 @@ public class DevQueueServiceTests : IDisposable
 
         public bool TryAcquireTaskLock(int workspaceId, int taskId, out IDisposable? lockReleaser)
         {
-            lockReleaser = new DummyReleaser();
-            return true;
+            lock (ActiveLocks)
+            {
+                if (ActiveLocks.Any(l => l.WorkspaceId == workspaceId && l.TaskId == taskId))
+                {
+                    lockReleaser = null;
+                    return false;
+                }
+
+                var entry = new ActiveLockSnapshot(workspaceId, taskId, WorkspaceLockTypes.TaskExclusive, DateTime.UtcNow, TimeSpan.Zero);
+                ActiveLocks.Add(entry);
+                lockReleaser = new CallbackReleaser(() =>
+                {
+                    lock (ActiveLocks)
+                    {
+                        ActiveLocks.Remove(entry);
+                    }
+                });
+                return true;
+            }
         }
 
         public Task<(bool Acquired, IDisposable? LockReleaser)> TryAcquireTaskLockAsync(int workspaceId, int taskId, TimeSpan timeout, CancellationToken cancellationToken = default)
             => Task.FromResult<(bool, IDisposable?)>((true, new DummyReleaser()));
 
         private class DummyReleaser : IDisposable { public void Dispose() { } }
+        private sealed class CallbackReleaser(Action onDispose) : IDisposable { public void Dispose() => onDispose(); }
     }
 
     private class MockBackgroundJobClient : IBackgroundJobClient

@@ -442,6 +442,12 @@
                                             <span class="pulse-dot"></span> Running
                                         </a>
                                     }
+                                    else if (task.IsUnqueuedFallback)
+                                    {
+                                        <span class="forge-badge badge-gray font-mono home-badge-sm" title="Runnable task not currently queued in Hangfire (awaiting scheduling or reconciliation)">
+                                            @task.QueueLabel
+                                        </span>
+                                    }
                                     else
                                     {
                                         <span class="forge-badge badge-indigo font-mono home-badge-sm" title="@task.QueueLabel">
