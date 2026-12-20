@@ -1,33 +1,29 @@
 @namespace NightCodeForge.Web.Components.Transcripts
 @using Microsoft.JSInterop
+@using NightCodeForge.Core.Domain
 @using NightCodeForge.Web.Services
 @inject IJSRuntime JSRuntime
+@inject ISyntaxHighlightingService SyntaxHighlighter
 
-<details class="tool-trace @(IsError ? "error" : (IsRunning ? "running" : "completed"))" open="@(IsError || IsRunning || InitiallyExpanded)">
-    <summary>
-        <span class="tool-trace-title">
-            <span>@(ChatPresentationHelper.GetToolIcon(ToolName))</span>
-            <span class="font-mono font-semibold">@(ToolName ?? "Tool Invocation")</span>
-            @if (!string.IsNullOrWhiteSpace(Arguments))
+@if (_model.PreviewKind == ToolCallPreviewKind.BacklogMutation && _model.BacklogCard is { } backlogCard)
+{
+    <div class="backlog-mutation-card @($"kind-{backlogCard.Kind.ToString().ToLowerInvariant()}") @(backlogCard.IsError ? "error" : (backlogCard.IsRunning ? "running" : "completed"))"
+         data-testid="backlog-mutation-card"
+         data-tool="@ToolName">
+        <div class="backlog-mutation-header">
+            <span class="backlog-mutation-icon">@backlogCard.Icon</span>
+            <strong class="backlog-mutation-heading">@backlogCard.Heading</strong>
+            @if (backlogCard.IsRunning)
             {
-                <span class="text-muted font-mono tool-summary-text">@ChatPresentationHelper.GetToolSummary(Arguments)</span>
+                <span class="status-dot running"></span>
             }
-        </span>
-        <span class="tool-trace-status" style="display: inline-flex; align-items: center; gap: 0.4rem;">
-            @if (!string.IsNullOrWhiteSpace(BadgeText))
+            @if (backlogCard.IsError)
             {
-                <span class="forge-badge @(IsError ? "badge-crimson" : "badge-indigo") tool-trace-badge" title="@BadgeTooltip">@BadgeText</span>
+                <span class="forge-badge badge-crimson">Failed</span>
             }
-            else if (IsRunning)
+            @if (backlogCard.TaskId.HasValue)
             {
-                <span class="status-dot running" style="margin-right: 0.35rem;"></span>
-                <span class="forge-badge badge-indigo tool-trace-badge">Running</span>
-            }
-            else
-            {
-                <span class="forge-badge @(IsError ? "badge-crimson" : "badge-amber") tool-trace-badge">
-                    @(IsError ? "Failed" : "TOOL_CALL")
-                </span>
+                <a class="backlog-mutation-link" href="@WorkspaceUrlHelper.BuildPath(EffectiveWorkspaceId, $"tasks/{backlogCard.TaskId.Value}")">Open task →</a>
             }
             @if (!string.IsNullOrWhiteSpace(MemoryBadgeText))
             {
@@ -36,56 +32,219 @@
                         data-testid="memory-badge"
                         title="@MemoryBadgeTooltip"
                         aria-label="@MemoryBadgeTooltip"
-                        @onclick:stopPropagation="true"
                         @onclick="OnMemoryBadgeClick">@MemoryBadgeText</button>
             }
             @if (!string.IsNullOrWhiteSpace(Offset))
             {
-                <span class="badge-tag font-mono" style="margin: 0; font-size: 0.72rem;">@Offset</span>
+                <span class="badge-tag font-mono tool-trace-offset">@Offset</span>
             }
-            @if (!string.IsNullOrWhiteSpace(Arguments))
-            {
-                <button type="button" 
-                        class="forge-btn-ghost" 
-                        style="padding: 0.15rem 0.4rem; font-size: 0.72rem;" 
-                        title="Copy tool call arguments to clipboard" 
-                        aria-label="Copy tool call arguments to clipboard" 
-                        @onclick:stopPropagation="true" 
-                        @onclick="CopyArgs">
-                    @(_copiedArgs ? "✓ Args" : "📋 Args")
-                </button>
-            }
-            @if (!string.IsNullOrWhiteSpace(Result))
-            {
-                <button type="button" 
-                        class="forge-btn-ghost" 
-                        style="padding: 0.15rem 0.4rem; font-size: 0.72rem;" 
-                        title="Copy tool execution result to clipboard" 
-                        aria-label="Copy tool execution result to clipboard" 
-                        @onclick:stopPropagation="true" 
-                        @onclick="CopyResult">
-                    @(_copiedResult ? "✓ Output" : "📋 Output")
-                </button>
-            }
-        </span>
-    </summary>
-    <div class="tool-trace-content">
-        @if (!string.IsNullOrWhiteSpace(Arguments))
+            <button type="button"
+                    class="forge-btn-ghost tool-trace-action-btn @(_showRaw ? "active" : string.Empty)"
+                    data-testid="tool-raw-toggle"
+                    title="Toggle raw JSON arguments and output"
+                    aria-label="Toggle raw JSON arguments and output"
+                    aria-pressed="@_showRaw"
+                    @onclick="ToggleRaw">
+                { } Raw
+            </button>
+        </div>
+
+        @if (_showRaw)
         {
-            <div class="tool-trace-block">
-                <span class="tool-trace-label">Parameters (Payload)</span>
-                <pre class="tool-trace-pre font-mono" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; font-size: 0.78rem; overflow-x: auto; color: #93c5fd; margin: 0;"><code>@Arguments</code></pre>
+            <div class="tool-raw-panel">
+                @RenderRawBlocks()
             </div>
         }
-        @if (!string.IsNullOrWhiteSpace(Result))
+        else
         {
-            <div class="tool-trace-block">
-                <span class="tool-trace-label">Output / Result</span>
-                <pre class="tool-trace-pre font-mono" style="background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; font-size: 0.78rem; overflow-x: auto; color: @(IsError ? "#fca5a5" : "#86efac"); margin: 0; max-height: 250px;"><code>@Result</code></pre>
-            </div>
+            @if (!string.IsNullOrWhiteSpace(backlogCard.Subtitle))
+            {
+                <div class="backlog-mutation-subtitle">@backlogCard.Subtitle</div>
+            }
+
+            @if (backlogCard.IsError && !string.IsNullOrWhiteSpace(backlogCard.ErrorMessage))
+            {
+                <div class="backlog-mutation-error">@backlogCard.ErrorMessage</div>
+            }
+
+            @if (backlogCard.Highlights.Count > 0)
+            {
+                <ul class="backlog-mutation-highlights">
+                    @foreach (var highlight in backlogCard.Highlights)
+                    {
+                        <li>@highlight</li>
+                    }
+                </ul>
+            }
+
+            @if (backlogCard.Chips.Count > 0)
+            {
+                <div class="backlog-mutation-chips">
+                    @foreach (var chip in backlogCard.Chips)
+                    {
+                        <a class="forge-badge badge-indigo backlog-mutation-chip" href="@WorkspaceUrlHelper.BuildPath(EffectiveWorkspaceId, $"tasks/{chip.TaskId}")">@chip.Label</a>
+                    }
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(backlogCard.Reason))
+            {
+                <div class="backlog-mutation-reason">Reason: @backlogCard.Reason</div>
+            }
         }
     </div>
-</details>
+}
+else
+{
+    <details class="tool-trace @(GetStateCssClass()) @(GetPreviewKindCssClass())"
+             data-tool="@ToolName"
+             data-preview-kind="@_model.PreviewKind.ToString().ToLowerInvariant()"
+             open="@IsExpanded">
+        <summary>
+            <span class="tool-trace-title">
+                <span class="tool-trace-icon">@_model.Icon</span>
+                <span class="font-mono font-semibold tool-trace-name">@_model.DisplayToolName</span>
+                @if (!string.IsNullOrWhiteSpace(_model.HeaderSummary))
+                {
+                    <span class="text-muted font-mono tool-summary-text" title="@_model.HeaderSummary">@_model.HeaderSummary</span>
+                }
+            </span>
+            <span class="tool-trace-status">
+                @if (!string.IsNullOrWhiteSpace(_model.HeaderSecondaryBadge))
+                {
+                    <span class="forge-badge @GetSecondaryBadgeClass() tool-trace-badge">@_model.HeaderSecondaryBadge</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(BadgeText))
+                {
+                    <span class="forge-badge @(_model.IsError ? "badge-crimson" : "badge-indigo") tool-trace-badge" title="@BadgeTooltip">@BadgeText</span>
+                }
+                else if (_model.IsRunning)
+                {
+                    <span class="status-dot running tool-trace-running-dot"></span>
+                    <span class="forge-badge badge-indigo tool-trace-badge">Running</span>
+                }
+                else
+                {
+                    <span class="forge-badge @(_model.IsError ? "badge-crimson" : "badge-amber") tool-trace-badge">
+                        @(_model.IsError ? "Failed" : "TOOL_CALL")
+                    </span>
+                }
+                @if (!string.IsNullOrWhiteSpace(MemoryBadgeText))
+                {
+                    <button type="button"
+                            class="forge-badge badge-indigo tool-trace-badge memory-badge"
+                            data-testid="memory-badge"
+                            title="@MemoryBadgeTooltip"
+                            aria-label="@MemoryBadgeTooltip"
+                            @onclick:stopPropagation="true"
+                            @onclick="OnMemoryBadgeClick">@MemoryBadgeText</button>
+                }
+                @if (!string.IsNullOrWhiteSpace(Offset))
+                {
+                    <span class="badge-tag font-mono tool-trace-offset">@Offset</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(Arguments) || !string.IsNullOrWhiteSpace(Result))
+                {
+                    <button type="button"
+                            class="forge-btn-ghost tool-trace-action-btn @(_showRaw ? "active" : string.Empty)"
+                            data-testid="tool-raw-toggle"
+                            title="Toggle raw JSON arguments and output"
+                            aria-label="Toggle raw JSON arguments and output"
+                            aria-pressed="@_showRaw"
+                            @onclick:stopPropagation="true"
+                            @onclick="ToggleRaw">
+                        { } Raw
+                    </button>
+                }
+                @if (!string.IsNullOrWhiteSpace(Arguments))
+                {
+                    <button type="button"
+                            class="forge-btn-ghost tool-trace-action-btn"
+                            title="Copy tool call arguments to clipboard"
+                            aria-label="Copy tool call arguments to clipboard"
+                            @onclick:stopPropagation="true"
+                            @onclick="CopyArgs">
+                        @(_copiedArgs ? "✓ Args" : "📋 Args")
+                    </button>
+                }
+                @if (!string.IsNullOrWhiteSpace(Result))
+                {
+                    <button type="button"
+                            class="forge-btn-ghost tool-trace-action-btn"
+                            title="Copy tool execution result to clipboard"
+                            aria-label="Copy tool execution result to clipboard"
+                            @onclick:stopPropagation="true"
+                            @onclick="CopyResult">
+                        @(_copiedResult ? "✓ Output" : "📋 Output")
+                    </button>
+                }
+            </span>
+        </summary>
+        <div class="tool-trace-content">
+            @if (_showRaw || _model.IsMalformedOrPartialArgs)
+            {
+                @if (_model.IsMalformedOrPartialArgs)
+                {
+                    <div class="tool-partial-notice font-mono">Streaming / incomplete JSON arguments — showing raw preview.</div>
+                }
+                @RenderRawBlocks()
+            }
+            else
+            {
+                @switch (_model.PreviewKind)
+                {
+                    case ToolCallPreviewKind.Edit when _model.Edit is { } edit:
+                        @RenderEditPreview(edit)
+                        break;
+
+                    case ToolCallPreviewKind.Write when _model.Write is { } write:
+                        @RenderWritePreview(write)
+                        break;
+
+                    case ToolCallPreviewKind.Read when _model.Read is { } read:
+                        @RenderReadPreview(read)
+                        break;
+
+                    case ToolCallPreviewKind.ImageRead when _model.ImageRead is { } imageRead:
+                        @RenderImageReadPreview(imageRead)
+                        break;
+
+                    case ToolCallPreviewKind.Bash when _model.Bash is { } bash:
+                        @RenderBashPreview(bash)
+                        break;
+
+                    case ToolCallPreviewKind.WebSearch when _model.WebSearch is { } search:
+                        @RenderWebSearchPreview(search)
+                        break;
+
+                    case ToolCallPreviewKind.Ask when _model.Ask is { } ask:
+                        @RenderAskPreview(ask)
+                        break;
+
+                    case ToolCallPreviewKind.ProposeTasks when _model.ProposeTasks is { } propose:
+                        @RenderProposeTasksPreview(propose)
+                        break;
+
+                    case ToolCallPreviewKind.RequestChanges when _model.RequestChanges is { } rc:
+                        @RenderRequestChangesPreview(rc)
+                        break;
+
+                    case ToolCallPreviewKind.SkillMarkdown when _model.SkillMarkdown is { } skillMd:
+                        @RenderSkillMarkdownPreview(skillMd)
+                        break;
+
+                    case ToolCallPreviewKind.SkillScript when _model.SkillScript is { } skillScript:
+                        @RenderSkillScriptPreview(skillScript)
+                        break;
+
+                    default:
+                        @RenderGenericJsonPreview(_model.GenericJson)
+                        break;
+                }
+            }
+        </div>
+    </details>
+}
 
 @code {
     [Parameter] public string? ToolName { get; set; }
@@ -100,9 +259,644 @@
     [Parameter] public string? MemoryBadgeText { get; set; }
     [Parameter] public string? MemoryBadgeTooltip { get; set; }
     [Parameter] public EventCallback OnMemoryBadgeClick { get; set; }
+    [Parameter] public MarkdownLinkContext? LinkContext { get; set; }
+    [Parameter] public int? WorkspaceId { get; set; }
+    [Parameter] public string? GitRef { get; set; }
+    [Parameter] public int? TaskId { get; set; }
 
+    private const int DefaultExpandedWriteMaxLines = 25;
+
+    private ToolCallPresentationModel _model = default!;
+    private bool _hasParsed;
+    private string? _lastToolName;
+    private string? _lastArguments;
+    private string? _lastResult;
+    private bool _lastIsError;
+    private bool _lastIsRunning;
+    private MarkdownLinkContext? _lastLinkContext;
     private bool _copiedArgs;
     private bool _copiedResult;
+    private bool _showRaw;
+    private bool _forceOpen;
+
+    private int? EffectiveWorkspaceId => WorkspaceId ?? LinkContext?.WorkspaceId;
+
+    private MarkdownLinkContext? EffectiveLinkContext
+    {
+        get
+        {
+            if (LinkContext == null && !WorkspaceId.HasValue && string.IsNullOrWhiteSpace(GitRef) && !TaskId.HasValue)
+            {
+                return null;
+            }
+
+            var baseContext = LinkContext ?? MarkdownLinkContext.ForGeneralWorkspace(WorkspaceId, GitRef);
+            return baseContext with
+            {
+                WorkspaceId = WorkspaceId ?? baseContext.WorkspaceId,
+                ActiveBranchOrRef = !string.IsNullOrWhiteSpace(GitRef) ? GitRef.Trim() : baseContext.ActiveBranchOrRef,
+                TaskId = TaskId ?? baseContext.TaskId
+            };
+        }
+    }
+
+    private bool IsExpanded => _model.IsError || _model.IsRunning || InitiallyExpanded || _forceOpen;
+
+    protected override void OnParametersSet()
+    {
+        var effectiveLinkContext = EffectiveLinkContext;
+        if (_hasParsed &&
+            string.Equals(_lastToolName, ToolName, StringComparison.Ordinal) &&
+            string.Equals(_lastArguments, Arguments, StringComparison.Ordinal) &&
+            string.Equals(_lastResult, Result, StringComparison.Ordinal) &&
+            _lastIsError == IsError &&
+            _lastIsRunning == IsRunning &&
+            Equals(_lastLinkContext, effectiveLinkContext))
+        {
+            return;
+        }
+
+        _lastToolName = ToolName;
+        _lastArguments = Arguments;
+        _lastResult = Result;
+        _lastIsError = IsError;
+        _lastIsRunning = IsRunning;
+        _lastLinkContext = effectiveLinkContext;
+        _hasParsed = true;
+
+        _model = ToolCallPresentationParser.Parse(
+            ToolName,
+            Arguments,
+            Result,
+            IsError,
+            IsRunning,
+            SyntaxHighlighter,
+            effectiveLinkContext);
+    }
+
+    private void ToggleRaw()
+    {
+        _showRaw = !_showRaw;
+        if (_showRaw)
+        {
+            _forceOpen = true;
+        }
+    }
+
+    private string GetStateCssClass() => _model.IsError ? "error" : (_model.IsRunning ? "running" : "completed");
+
+    private string GetPreviewKindCssClass() => $"preview-{_model.PreviewKind.ToString().ToLowerInvariant()}";
+
+    private string GetSecondaryBadgeClass()
+    {
+        if (_model.HeaderSecondaryBadgeIsError) return "badge-crimson";
+        if (_model.HeaderSecondaryBadgeIsSuccess) return "badge-emerald";
+        return "badge-teal";
+    }
+
+    private static string GetPriorityBadgeClass(int priority) =>
+        $"badge-priority-{Math.Clamp(priority, TaskPriority.Critical, TaskPriority.Trivial)}";
+
+    private RenderFragment RenderRawBlocks() => @<text>
+        @if (!string.IsNullOrWhiteSpace(Arguments))
+        {
+            <div class="tool-trace-block">
+                <span class="tool-trace-label">Parameters (Raw)</span>
+                <pre class="tool-trace-pre tool-raw-args font-mono"><code>@Arguments</code></pre>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(Result))
+        {
+            <div class="tool-trace-block">
+                <span class="tool-trace-label">Output / Result (Raw)</span>
+                <pre class="tool-trace-pre @(_model.IsError ? "result-error" : "result-success") font-mono"><code>@Result</code></pre>
+            </div>
+        }
+    </text>;
+
+    private RenderFragment RenderEditPreview(ToolEditPreviewModel edit) => @<text>
+        @if (!string.IsNullOrWhiteSpace(edit.FilePath))
+        {
+            <div class="tool-meta-bar">
+                @if (!string.IsNullOrWhiteSpace(edit.FileViewerUrl))
+                {
+                    <a class="tool-file-link font-mono" href="@edit.FileViewerUrl">📄 @edit.FilePath</a>
+                }
+                else
+                {
+                    <span class="font-mono tool-file-path">📄 @edit.FilePath</span>
+                }
+                @if (edit.Chunks.Count > 0)
+                {
+                    <span class="tool-diff-stat-add font-mono">+@edit.AddedCount</span>
+                    <span class="tool-diff-stat-del font-mono">-@edit.RemovedCount</span>
+                }
+                @if (edit.ReplaceAll)
+                {
+                    <span class="forge-badge badge-amber tool-trace-badge">replace_all</span>
+                }
+                @if (edit.Chunks.Count > 1)
+                {
+                    <span class="badge-tag font-mono tool-meta-pill">@edit.Chunks.Count chunks</span>
+                }
+            </div>
+        }
+
+        @foreach (var chunk in edit.Chunks)
+        {
+            <div class="tool-diff-chunk">
+                @if (edit.Chunks.Count > 1)
+                {
+                    <div class="tool-diff-chunk-header font-mono">
+                        <span>Chunk #@chunk.Index</span>
+                        <span class="tool-diff-stat-add">+@chunk.AddedCount</span>
+                        <span class="tool-diff-stat-del">-@chunk.RemovedCount</span>
+                        @if (chunk.ReplaceAll)
+                        {
+                            <span class="forge-badge badge-amber tool-trace-badge">replace_all</span>
+                        }
+                    </div>
+                }
+                <div class="tool-code-surface font-mono">
+                    @foreach (var line in chunk.DiffLines)
+                    {
+                        var kindClass = line.Kind switch
+                        {
+                            ToolDiffLineKind.Inserted => "diff-line-add",
+                            ToolDiffLineKind.Deleted => "diff-line-del",
+                            _ => "diff-line-ctx"
+                        };
+                        var marker = line.Kind switch
+                        {
+                            ToolDiffLineKind.Inserted => "+",
+                            ToolDiffLineKind.Deleted => "-",
+                            _ => " "
+                        };
+                        <div class="tool-diff-line @kindClass">
+                            <span class="tool-line-num">@(line.OldLineNumber?.ToString() ?? string.Empty)</span>
+                            <span class="tool-line-num">@(line.NewLineNumber?.ToString() ?? string.Empty)</span>
+                            <span class="tool-diff-marker">@marker</span>
+                            <span class="tool-line-code">@((MarkupString)line.HighlightedHtml)</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(edit.PreviewTruncationNote))
+        {
+            <div class="tool-footer-note font-mono">@edit.PreviewTruncationNote</div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(edit.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@edit.ErrorMessage</code></pre>
+        }
+        else if (!string.IsNullOrWhiteSpace(edit.ResultSummary))
+        {
+            <div class="tool-result-inline font-mono">@edit.ResultSummary</div>
+        }
+    </text>;
+
+    private RenderFragment RenderWritePreview(ToolWritePreviewModel write) => @<text>
+        <div class="tool-meta-bar">
+            @if (!string.IsNullOrWhiteSpace(write.FileViewerUrl))
+            {
+                <a class="tool-file-link font-mono" href="@write.FileViewerUrl">📄 @write.FilePath</a>
+            }
+            else if (!string.IsNullOrWhiteSpace(write.FilePath))
+            {
+                <span class="font-mono tool-file-path">📄 @write.FilePath</span>
+            }
+            <span class="badge-tag font-mono tool-meta-pill">@FileViewerPresentationHelper.FormatLineCountLabel(write.LineCount)</span>
+            @if (write.ByteCount.HasValue)
+            {
+                <span class="badge-tag font-mono tool-meta-pill">@FileViewerPresentationHelper.FormatByteSize(write.ByteCount)</span>
+            }
+            <span class="forge-badge badge-indigo tool-trace-badge">@write.LanguageLabel</span>
+        </div>
+
+        @if (write.HighlightedLines.Count > 0)
+        {
+            <details class="tool-code-collapse" open="@(write.LineCount <= DefaultExpandedWriteMaxLines)">
+                <summary class="tool-code-collapse-summary font-mono">
+                    Preview content (@FileViewerPresentationHelper.FormatLineCountLabel(write.LineCount))
+                </summary>
+                <div class="tool-code-surface font-mono">
+                    @for (var i = 0; i < write.HighlightedLines.Count; i++)
+                    {
+                        <div class="tool-code-line">
+                            <span class="tool-line-num">@(i + 1)</span>
+                            <span class="tool-line-code">@((MarkupString)write.HighlightedLines[i])</span>
+                        </div>
+                    }
+                </div>
+            </details>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(write.PreviewTruncationNote))
+        {
+            <div class="tool-footer-note font-mono">@write.PreviewTruncationNote</div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(write.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@write.ErrorMessage</code></pre>
+        }
+        else if (!string.IsNullOrWhiteSpace(write.ResultSummary))
+        {
+            <div class="tool-result-inline font-mono">@write.ResultSummary</div>
+        }
+    </text>;
+
+    private RenderFragment RenderReadPreview(ToolReadPreviewModel read) => @<text>
+        <div class="tool-meta-bar">
+            @if (!string.IsNullOrWhiteSpace(read.FileViewerUrl))
+            {
+                <a class="tool-file-link font-mono" href="@read.FileViewerUrl">📄 @read.FilePath</a>
+            }
+            else if (!string.IsNullOrWhiteSpace(read.FilePath))
+            {
+                <span class="font-mono tool-file-path">📄 @read.FilePath</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(read.LineRangeLabel))
+            {
+                <span class="badge-tag font-mono tool-meta-pill">@read.LineRangeLabel</span>
+            }
+            <span class="forge-badge badge-indigo tool-trace-badge">@read.LanguageLabel</span>
+        </div>
+
+        @if (read.Lines.Count > 0)
+        {
+            <div class="tool-code-surface font-mono">
+                @foreach (var line in read.Lines)
+                {
+                    <div class="tool-code-line">
+                        <span class="tool-line-num">@line.LineNumber</span>
+                        <span class="tool-line-code">@((MarkupString)line.HighlightedHtml)</span>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(read.TruncationFooter))
+        {
+            <div class="tool-footer-note font-mono">@read.TruncationFooter</div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(read.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@read.ErrorMessage</code></pre>
+        }
+    </text>;
+
+    private RenderFragment RenderImageReadPreview(ToolImageReadPreviewModel img) => @<text>
+        <div class="tool-meta-bar">
+            @if (!string.IsNullOrWhiteSpace(img.FileViewerUrl))
+            {
+                <a class="tool-file-link font-mono" href="@img.FileViewerUrl">🖼️ @img.FilePath</a>
+            }
+            else if (!string.IsNullOrWhiteSpace(img.FilePath))
+            {
+                <span class="font-mono tool-file-path">🖼️ @img.FilePath</span>
+            }
+            @if (img.WidthPx.HasValue && img.HeightPx.HasValue)
+            {
+                <span class="forge-badge badge-teal tool-trace-badge">@(img.WidthPx)x@(img.HeightPx)</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(img.MediaType))
+            {
+                <span class="badge-tag font-mono tool-meta-pill">@img.MediaType</span>
+            }
+            @if (img.EstimatedTokens.HasValue)
+            {
+                <span class="badge-tag font-mono tool-meta-pill">~@img.EstimatedTokens tokens</span>
+            }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(img.StatusMessage))
+        {
+            <div class="tool-result-inline font-mono">@img.StatusMessage</div>
+        }
+        @if (!string.IsNullOrWhiteSpace(img.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@img.ErrorMessage</code></pre>
+        }
+    </text>;
+
+    private RenderFragment RenderBashPreview(ToolBashPreviewModel bash) => @<text>
+        <div class="tool-terminal">
+            <div class="tool-terminal-header">
+                <div class="tool-terminal-meta">
+                    @if (!string.IsNullOrWhiteSpace(bash.WorkingDirectory))
+                    {
+                        <span class="badge-tag font-mono tool-meta-pill" title="Working directory">📁 @bash.WorkingDirectory</span>
+                    }
+                    @if (bash.TimeoutSeconds.HasValue)
+                    {
+                        <span class="badge-tag font-mono tool-meta-pill" title="Timeout">⏱ @(bash.TimeoutSeconds)s</span>
+                    }
+                    @if (bash.IsReadOnlyViolation)
+                    {
+                        <span class="forge-badge badge-crimson tool-trace-badge">READ-ONLY VIOLATION</span>
+                    }
+                    @if (bash.IsTimeout)
+                    {
+                        <span class="forge-badge badge-crimson tool-trace-badge">TIMEOUT</span>
+                    }
+                </div>
+                @if (bash.ExitCode.HasValue)
+                {
+                    <span class="forge-badge @(bash.ExitCode.Value == 0 ? "badge-emerald" : "badge-crimson") tool-trace-badge font-mono">
+                        Exit Code: @bash.ExitCode.Value
+                    </span>
+                }
+            </div>
+            @if (!string.IsNullOrWhiteSpace(bash.Command))
+            {
+                <pre class="tool-terminal-cmd font-mono"><code><span class="tool-prompt-sigil">$</span> @bash.Command</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(bash.Stdout))
+            {
+                <pre class="tool-terminal-stdout font-mono"><code>@bash.Stdout</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(bash.Stderr))
+            {
+                <div class="tool-terminal-stderr-label font-mono">STDERR</div>
+                <pre class="tool-terminal-stderr font-mono"><code>@bash.Stderr</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(bash.ErrorMessage))
+            {
+                <pre class="tool-terminal-stderr font-mono"><code>@bash.ErrorMessage</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(bash.FooterNote))
+            {
+                <div class="tool-footer-note font-mono">@bash.FooterNote</div>
+            }
+        </div>
+    </text>;
+
+    private RenderFragment RenderWebSearchPreview(ToolWebSearchPreviewModel search) => @<text>
+        @if (!string.IsNullOrWhiteSpace(search.Query))
+        {
+            <div class="tool-meta-bar">
+                <span class="tool-query-pill font-mono">🌐 "@search.Query"</span>
+                @if (search.ReportedCount.HasValue)
+                {
+                    <span class="badge-tag font-mono tool-meta-pill">@search.ReportedCount.Value @(search.ReportedCount.Value == 1 ? "result" : "results")</span>
+                }
+            </div>
+        }
+
+        @if (search.Items.Count > 0)
+        {
+            <ul class="tool-search-list">
+                @foreach (var item in search.Items)
+                {
+                    <li class="tool-search-item">
+                        <div class="tool-search-item-header">
+                            <span class="tool-search-index font-mono">[@item.Index]</span>
+                            @if (item.IsSafeLink)
+                            {
+                                <a class="tool-search-link" href="@item.Url" target="_blank" rel="noopener noreferrer">@item.Title</a>
+                            }
+                            else
+                            {
+                                <span class="tool-search-title-plain">@item.Title</span>
+                                <span class="forge-badge badge-amber tool-trace-badge" title="Unsafe URL scheme neutralized">unlinked</span>
+                            }
+                        </div>
+                        <div class="tool-search-url font-mono">@item.Url</div>
+                        @if (!string.IsNullOrWhiteSpace(item.Snippet))
+                        {
+                            <div class="tool-search-snippet">@item.Snippet</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(item.FullContentNote))
+                        {
+                            <div class="tool-search-note font-mono">@item.FullContentNote</div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        else if (!string.IsNullOrWhiteSpace(search.EmptyOrErrorMessage))
+        {
+            <pre class="tool-trace-pre @(_model.IsError ? "result-error" : "result-success") font-mono"><code>@search.EmptyOrErrorMessage</code></pre>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(search.FooterNote))
+        {
+            <div class="tool-footer-note font-mono">@search.FooterNote</div>
+        }
+    </text>;
+
+    private RenderFragment RenderAskPreview(ToolAskPreviewModel ask) => @<text>
+        @if (ask.Questions.Count > 0)
+        {
+            <div class="tool-ask-list">
+                @foreach (var q in ask.Questions)
+                {
+                    <div class="tool-ask-item">
+                        <div class="tool-ask-index font-mono">Q@q.Index</div>
+                        <div class="tool-ask-body">
+                            <div class="forge-markdown tool-ask-prompt">@MarkdownHelper.ToMarkupString(q.PromptMarkdown, EffectiveLinkContext)</div>
+                            @if (!string.IsNullOrWhiteSpace(q.RationaleMarkdown))
+                            {
+                                <div class="forge-markdown tool-ask-rationale">@MarkdownHelper.ToMarkupString(q.RationaleMarkdown, EffectiveLinkContext)</div>
+                            }
+                            @if (q.Options.Count > 0)
+                            {
+                                <div class="tool-ask-options">
+                                    @foreach (var opt in q.Options)
+                                    {
+                                        <span class="badge-tag tool-meta-pill">@opt</span>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(ask.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@ask.ErrorMessage</code></pre>
+        }
+        else if (!string.IsNullOrWhiteSpace(ask.AnswerText))
+        {
+            <div class="tool-trace-block">
+                <span class="tool-trace-label">Answer</span>
+                <pre class="tool-trace-pre result-success font-mono"><code>@ask.AnswerText</code></pre>
+            </div>
+        }
+    </text>;
+
+    private RenderFragment RenderProposeTasksPreview(ToolProposeTasksPreviewModel propose) => @<text>
+        @if (propose.Tasks.Count > 0)
+        {
+            <ul class="tool-tasks-list">
+                @foreach (var task in propose.Tasks)
+                {
+                    <li class="tool-task-row">
+                        <div class="tool-task-row-header">
+                            <span class="forge-badge @GetPriorityBadgeClass(task.Priority) tool-trace-badge font-mono">@task.PriorityLabel</span>
+                            @if (task.CreatedTaskId.HasValue)
+                            {
+                                <a class="forge-badge badge-emerald tool-trace-badge font-mono tool-task-id-link"
+                                   href="@WorkspaceUrlHelper.BuildPath(EffectiveWorkspaceId, $"tasks/{task.CreatedTaskId.Value}")">#@task.CreatedTaskId.Value</a>
+                            }
+                            <strong class="tool-task-title">@task.Title</strong>
+                            @if (!string.IsNullOrWhiteSpace(task.Difficulty))
+                            {
+                                <span class="badge-tag font-mono tool-meta-pill">@task.Difficulty</span>
+                            }
+                        </div>
+                        @if (task.DependsOnIds.Count > 0 || task.DependsOnTitles.Count > 0 || task.AttachmentIds.Count > 0)
+                        {
+                            <div class="tool-task-chips">
+                                @foreach (var depId in task.DependsOnIds)
+                                {
+                                    <a class="badge-tag font-mono tool-meta-pill tool-dep-chip"
+                                       href="@WorkspaceUrlHelper.BuildPath(EffectiveWorkspaceId, $"tasks/{depId}")">depends #@depId</a>
+                                }
+                                @foreach (var depTitle in task.DependsOnTitles)
+                                {
+                                    <span class="badge-tag tool-meta-pill">depends: @depTitle</span>
+                                }
+                                @foreach (var attId in task.AttachmentIds)
+                                {
+                                    <span class="badge-tag font-mono tool-meta-pill">📎 #@attId</span>
+                                }
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(propose.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@propose.ErrorMessage</code></pre>
+        }
+    </text>;
+
+    private RenderFragment RenderRequestChangesPreview(ToolRequestChangesPreviewModel rc) => @<text>
+        <div class="tool-verdict-card">
+            <div class="tool-verdict-header">
+                <span class="forge-badge badge-crimson tool-trace-badge">Changes Requested</span>
+                @if (!string.IsNullOrWhiteSpace(rc.Reason))
+                {
+                    <strong class="tool-verdict-reason">@rc.Reason</strong>
+                }
+            </div>
+            @if (!string.IsNullOrWhiteSpace(rc.FeedbackMarkdown))
+            {
+                <div class="forge-markdown tool-verdict-feedback">
+                    @MarkdownHelper.ToMarkupString(rc.FeedbackMarkdown, EffectiveLinkContext)
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(rc.ErrorMessage))
+            {
+                <pre class="tool-trace-pre result-error font-mono"><code>@rc.ErrorMessage</code></pre>
+            }
+        </div>
+    </text>;
+
+    private RenderFragment RenderSkillMarkdownPreview(ToolSkillMarkdownPreviewModel skillMd) => @<text>
+        <div class="tool-meta-bar">
+            <span class="forge-badge badge-indigo tool-trace-badge">@skillMd.Label</span>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(skillMd.FrontmatterText))
+        {
+            <details class="tool-code-collapse">
+                <summary class="tool-code-collapse-summary font-mono">Metadata (YAML frontmatter)</summary>
+                <pre class="tool-trace-pre font-mono"><code>@skillMd.FrontmatterText</code></pre>
+            </details>
+        }
+        @if (!string.IsNullOrWhiteSpace(skillMd.ErrorMessage))
+        {
+            <pre class="tool-trace-pre result-error font-mono"><code>@skillMd.ErrorMessage</code></pre>
+        }
+        else if (skillMd.IsMarkdownBody && !string.IsNullOrWhiteSpace(skillMd.BodyMarkdown))
+        {
+            <div class="forge-markdown tool-skill-markdown">
+                @MarkdownHelper.ToMarkupString(skillMd.BodyMarkdown, EffectiveLinkContext)
+            </div>
+        }
+        else if (skillMd.HighlightedCodeLines.Count > 0)
+        {
+            <div class="tool-code-surface font-mono">
+                @for (var i = 0; i < skillMd.HighlightedCodeLines.Count; i++)
+                {
+                    <div class="tool-code-line">
+                        <span class="tool-line-num">@(i + 1)</span>
+                        <span class="tool-line-code">@((MarkupString)skillMd.HighlightedCodeLines[i])</span>
+                    </div>
+                }
+            </div>
+            @if (!string.IsNullOrWhiteSpace(skillMd.PreviewTruncationNote))
+            {
+                <div class="tool-footer-note font-mono">@skillMd.PreviewTruncationNote</div>
+            }
+        }
+    </text>;
+
+    private RenderFragment RenderSkillScriptPreview(ToolSkillScriptPreviewModel script) => @<text>
+        <div class="tool-terminal">
+            <div class="tool-terminal-header">
+                <div class="tool-terminal-meta">
+                    @if (!string.IsNullOrWhiteSpace(script.SkillName))
+                    {
+                        <span class="forge-badge badge-indigo tool-trace-badge">📚 @script.SkillName</span>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(script.ScriptName))
+                    {
+                        <span class="badge-tag font-mono tool-meta-pill">@script.ScriptName</span>
+                    }
+                </div>
+                @if (script.ExitCode.HasValue)
+                {
+                    <span class="forge-badge @(script.ExitCode.Value == 0 ? "badge-emerald" : "badge-crimson") tool-trace-badge font-mono">
+                        Exit Code: @script.ExitCode.Value
+                    </span>
+                }
+            </div>
+            @if (!string.IsNullOrWhiteSpace(script.Command))
+            {
+                <pre class="tool-terminal-cmd font-mono"><code><span class="tool-prompt-sigil">$</span> @script.Command</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(script.Stdout))
+            {
+                <pre class="tool-terminal-stdout font-mono"><code>@script.Stdout</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(script.Stderr))
+            {
+                <div class="tool-terminal-stderr-label font-mono">STDERR</div>
+                <pre class="tool-terminal-stderr font-mono"><code>@script.Stderr</code></pre>
+            }
+            @if (!string.IsNullOrWhiteSpace(script.ErrorMessage))
+            {
+                <pre class="tool-terminal-stderr font-mono"><code>@script.ErrorMessage</code></pre>
+            }
+        </div>
+    </text>;
+
+    private RenderFragment RenderGenericJsonPreview(ToolGenericJsonPreviewModel? generic) => @<text>
+        @if (!string.IsNullOrWhiteSpace(generic?.FormattedArguments))
+        {
+            <div class="tool-trace-block">
+                <span class="tool-trace-label">Parameters (Payload)</span>
+                <pre class="tool-trace-pre tool-raw-args font-mono"><code>@generic.FormattedArguments</code></pre>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(generic?.FormattedResult))
+        {
+            <div class="tool-trace-block">
+                <span class="tool-trace-label">Output / Result</span>
+                <pre class="tool-trace-pre @(_model.IsError ? "result-error" : "result-success") font-mono"><code>@generic.FormattedResult</code></pre>
+            </div>
+        }
+    </text>;
 
     private async Task CopyArgs()
     {
@@ -115,9 +909,9 @@
             await Task.Delay(2000);
             _copiedArgs = false;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
         {
-            // Clipboard API may be denied by browser security permissions
+            // Clipboard API may be denied by browser security permissions or circuit disconnected.
         }
     }
 
@@ -132,9 +926,9 @@
             await Task.Delay(2000);
             _copiedResult = false;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
         {
-            // Clipboard API may be denied by browser security permissions
+            // Clipboard API may be denied by browser security permissions or circuit disconnected.
         }
     }
 }

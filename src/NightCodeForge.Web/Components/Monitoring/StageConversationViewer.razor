@@ -291,6 +291,7 @@
                                                       IsRunning="@isRunning"
                                                       IsError="@isToolError"
                                                       Offset="@(effectiveDuration.HasValue ? $"{effectiveDuration.Value}ms" : null)"
+                                                      LinkContext="@StageLinkContext"
                                                       BadgeText="@primingBadge"
                                                       BadgeTooltip="@primingTooltip"
                                                       MemoryBadgeText="@memoryTarget?.BadgeText"
@@ -389,6 +390,7 @@
                         <ToolCallCard ToolName="@LiveRunningToolName"
                                       Arguments="@LiveRunningToolArguments"
                                       Result="@LiveRunningToolOutput"
+                                      LinkContext="@StageLinkContext"
                                       IsRunning="true" />
                     </div>
                 </div>

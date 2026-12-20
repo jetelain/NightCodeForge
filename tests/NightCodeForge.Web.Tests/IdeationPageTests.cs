@@ -514,7 +514,7 @@ public class IdeationPageTests : BunitContext
 
         var summary = cut.Find(".tool-trace summary");
         Assert.NotNull(summary);
-        Assert.Contains("Console.WriteLine", cut.Markup);
+        Assert.Contains("Console.WriteLine", cut.Find(".tool-code-surface").TextContent);
     }
 
     [Fact]

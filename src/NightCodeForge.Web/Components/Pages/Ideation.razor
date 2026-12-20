@@ -278,11 +278,12 @@
                                     {
                                         var tool = tcp.ToolCall;
                                         var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                        <IdeationToolCall ToolName="@tool.ToolName"
+                                        <ToolCallCard ToolName="@tool.ToolName"
                                                       Arguments="@tool.Arguments"
                                                       Result="@tool.Result"
                                                       IsError="@tool.IsError"
                                                       Offset="@($"{tool.DurationMs}ms")"
+                                                      LinkContext="@IdeationLinkContext"
                                                       MemoryBadgeText="@memoryTarget?.BadgeText"
                                                       MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
                                                       OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
@@ -354,11 +355,12 @@
                                         @foreach (var tool in msg.ToolCalls)
                                         {
                                             var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                            <IdeationToolCall ToolName="@tool.ToolName"
+                                            <ToolCallCard ToolName="@tool.ToolName"
                                                           Arguments="@tool.Arguments"
                                                           Result="@tool.Result"
                                                           IsError="@tool.IsError"
                                                           Offset="@($"{tool.DurationMs}ms")"
+                                                          LinkContext="@IdeationLinkContext"
                                                           MemoryBadgeText="@memoryTarget?.BadgeText"
                                                           MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
                                                           OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
@@ -436,12 +438,13 @@
                                     {
                                         var tool = toolPart.ToolCall;
                                         var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                        <IdeationToolCall ToolName="@tool.ToolName"
+                                        <ToolCallCard ToolName="@tool.ToolName"
                                                       Arguments="@tool.Arguments"
                                                       Result="@tool.Result"
                                                       IsError="@tool.IsError"
                                                       IsRunning="@(!tool.IsCompleted)"
                                                       Offset="@($"{tool.DurationMs}ms")"
+                                                      LinkContext="@IdeationLinkContext"
                                                       MemoryBadgeText="@memoryTarget?.BadgeText"
                                                       MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
                                                       OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />

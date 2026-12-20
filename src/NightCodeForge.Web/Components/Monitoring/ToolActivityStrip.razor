@@ -1,4 +1,5 @@
 @namespace NightCodeForge.Web.Components.Monitoring
+@using NightCodeForge.Web.Services
 @implements IDisposable
 
 <div class="tool-strip-container card-surface" id="tool-activity-strip">
@@ -7,19 +8,19 @@
             <span>🛠️ Live Tool Activity &amp; Latency</span>
             @if (_runningTools.Any())
             {
-                <span class="step-badge badge-gpu" style="font-size: 0.68rem; margin-left: 0.5rem;">
+                <span class="step-badge badge-gpu tool-strip-active-badge">
                     @(_runningTools.Count()) Active Invocations
                 </span>
             }
         </div>
-        <div style="font-size: 0.74rem; color: var(--text-muted); font-family: var(--font-mono);">
+        <div class="tool-strip-subtitle font-mono">
             Crucible &amp; ACP Tool Invocation Telemetry
         </div>
     </div>
 
     @if (!_toolCalls.Any())
     {
-        <div style="font-size: 0.8rem; color: var(--text-muted); font-style: italic; padding: 0.25rem 0;">
+        <div class="tool-strip-idle">
             No active tool invocations. Engine standby.
         </div>
     }
@@ -28,28 +29,23 @@
         <div class="tool-pills-list">
             @foreach (var call in _toolCalls)
             {
-                <div class="tool-call-pill @GetPillClass(call)" title="@GetTooltip(call)">
-                    <span style="font-size: 0.95rem;">@GetToolIcon(call.ToolName)</span>
-                    <span style="font-weight: 600;">@call.ToolName</span>
+                var pillClass = $"tool-call-pill {GetPillClass(call)}";
+                var tooltip = ToolCallPresentationParser.FormatActivityTooltip(call.TaskId, call.ToolName, call.Arguments);
 
-                    @if (call.Status == "Running")
-                    {
-                        <span class="spinner-pulse" style="width: 10px; height: 10px; border-width: 1.5px; border-top-color: #a5b4fc;"></span>
-                        <span class="tool-pill-duration font-mono" style="color: #c7d2fe;">@GetRunningDuration(call)</span>
-                    }
-                    else
-                    {
-                        @if (call.Status == "Completed")
-                        {
-                            <span style="color: #34d399; font-weight: 700;">✓</span>
-                        }
-                        else
-                        {
-                            <span style="color: #f87171; font-weight: 700;">✕</span>
-                        }
-                        <span class="tool-pill-duration font-mono">@FormatDuration(call.DurationMs)</span>
-                    }
-                </div>
+                @if (call.TaskId > 0)
+                {
+                    <a class="@pillClass tool-call-pill-link"
+                       href="@WorkspaceUrlHelper.BuildPath(WorkspaceId, $"inspector/{call.TaskId}")"
+                       title="@tooltip">
+                        @RenderPillContent(call)
+                    </a>
+                }
+                else
+                {
+                    <div class="@pillClass" title="@tooltip">
+                        @RenderPillContent(call)
+                    </div>
+                }
             }
         </div>
     }
@@ -66,9 +62,34 @@
         public DateTime StartedAt { get; set; } = DateTime.UtcNow;
     }
 
+    [Parameter] public int? WorkspaceId { get; set; }
+
     private readonly List<ToolActivityItem> _toolCalls = new();
     private IEnumerable<ToolActivityItem> _runningTools => _toolCalls.Where(t => t.Status == "Running");
     private System.Threading.Timer? _stopwatchTimer;
+
+    private RenderFragment RenderPillContent(ToolActivityItem call) => @<text>
+        <span class="tool-pill-icon">@ChatPresentationHelper.GetToolIcon(call.ToolName)</span>
+        <span class="tool-pill-name">@call.ToolName</span>
+
+        @if (call.Status == "Running")
+        {
+            <span class="spinner-pulse tool-pill-spinner"></span>
+            <span class="tool-pill-duration tool-pill-duration-running font-mono">@GetRunningDuration(call)</span>
+        }
+        else
+        {
+            @if (call.Status == "Completed")
+            {
+                <span class="tool-pill-status-ok">✓</span>
+            }
+            else
+            {
+                <span class="tool-pill-status-fail">✕</span>
+            }
+            <span class="tool-pill-duration font-mono">@FormatDuration(call.DurationMs)</span>
+        }
+    </text>;
 
     public void HandleToolExecution(int taskId, string toolName, string arguments, string status, int? durationMs)
     {
@@ -142,7 +163,7 @@
         _stopwatchTimer = null;
     }
 
-    private string GetPillClass(ToolActivityItem call) => call.Status.ToLowerInvariant() switch
+    private static string GetPillClass(ToolActivityItem call) => call.Status.ToLowerInvariant() switch
     {
         "running" => "running",
         "completed" => "completed",
@@ -150,13 +171,13 @@
         _ => ""
     };
 
-    private string GetRunningDuration(ToolActivityItem call)
+    private static string GetRunningDuration(ToolActivityItem call)
     {
         var elapsed = (DateTime.UtcNow - call.StartedAt).TotalSeconds;
         return $"{elapsed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s...";
     }
 
-    private string FormatDuration(int? durationMs)
+    private static string FormatDuration(int? durationMs)
     {
         if (!durationMs.HasValue) return "0ms";
         if (durationMs.Value >= 1000)
@@ -164,26 +185,6 @@
             return $"{(durationMs.Value / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}s";
         }
         return $"{durationMs.Value}ms";
-    }
-
-    private string GetToolIcon(string toolName)
-    {
-        var t = toolName.ToLowerInvariant();
-        if (t.Contains("bash") || t.Contains("cmd") || t.Contains("terminal")) return "⚡";
-        if (t.Contains("read") || t.Contains("view")) return "📖";
-        if (t.Contains("write")) return "📝";
-        if (t.Contains("edit") || t.Contains("replace")) return "✏️";
-        if (t.Contains("ask")) return "❓";
-        if (t.Contains("search")) return "🌐";
-        if (t.Contains("git")) return "🌿";
-        return "🔧";
-    }
-
-    private string GetTooltip(ToolActivityItem call)
-    {
-        var preview = call.Arguments;
-        if (preview.Length > 80) preview = preview.Substring(0, 80) + "...";
-        return $"{call.ToolName} (Task #{call.TaskId}): {preview}";
     }
 
     public void Clear()

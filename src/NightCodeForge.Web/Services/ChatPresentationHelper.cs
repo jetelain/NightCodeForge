@@ -25,18 +25,59 @@ public static class ChatPresentationHelper
     public static string GetToolIcon(string? toolName)
     {
         if (string.IsNullOrWhiteSpace(toolName)) return "⚙️";
-        return toolName.ToLowerInvariant() switch
+
+        var canonical = ToolCallPresentationParser.ResolveCanonicalToolName(toolName);
+        if (canonical != null)
         {
-            "bash" or "run_command" or "exec" or "cmd" or "shell" => "⚡",
-            "read" or "read_file" or "view_file" or "cat" => "📄",
-            "write" or "edit" or "write_file" or "replace_file_content" or "multi_replace_file_content" => "✏️",
+            return canonical switch
+            {
+                Core.Domain.CanonicalToolNames.Bash => "⚡",
+                Core.Domain.CanonicalToolNames.Read => "📄",
+                Core.Domain.CanonicalToolNames.Write => "📝",
+                Core.Domain.CanonicalToolNames.Edit => "✏️",
+                Core.Domain.CanonicalToolNames.WebSearch => "🌐",
+                Core.Domain.CanonicalToolNames.ProposeTasks => "📋",
+                Core.Domain.CanonicalToolNames.Ask => "❓",
+                Core.Domain.CanonicalToolNames.RequestChanges => "📝",
+                Core.Domain.CanonicalToolNames.LoadSkill => "📚",
+                Core.Domain.CanonicalToolNames.ReadSkillResource => "📖",
+                Core.Domain.CanonicalToolNames.RunSkillScript => "⚡",
+                Core.Domain.CanonicalToolNames.GetTask => "📖",
+                Core.Domain.CanonicalToolNames.EditTask => "📝",
+                Core.Domain.CanonicalToolNames.SetTaskPriority => "🏷️",
+                Core.Domain.CanonicalToolNames.ReworkPriorities => "🏷️",
+                Core.Domain.CanonicalToolNames.RemoveTask => "🗑️",
+                _ => "⚙️"
+            };
+        }
+
+        var normalized = StripToolPrefix(toolName).ToLowerInvariant();
+        return normalized switch
+        {
             "grep_search" or "find_files" or "find" or "search" => "🔍",
             "list_dir" or "ls" or "list_directory" => "📁",
-            "web_search" or "search_web" or "read_url_content" => "🌐",
-            "propose_task" or "propose_tasks" => "📋",
-            "ask" or "ask_question" => "❓",
+            "read_url_content" => "🌐",
+            _ when normalized.Contains("git") => "🌿",
             _ => "⚙️"
         };
+    }
+
+    internal static string StripToolPrefix(string toolName)
+    {
+        var clean = toolName.Trim();
+        var colonIdx = clean.LastIndexOf(':');
+        if (colonIdx >= 0 && colonIdx + 1 < clean.Length)
+        {
+            clean = clean[(colonIdx + 1)..];
+        }
+
+        var dotIdx = clean.LastIndexOf('.');
+        if (dotIdx >= 0 && dotIdx + 1 < clean.Length)
+        {
+            clean = clean[(dotIdx + 1)..];
+        }
+
+        return clean;
     }
 
     public static string GetToolSummary(string? argumentsJson)

@@ -245,6 +245,7 @@
                                                           Arguments="@turn.ToolArguments"
                                                           Result="@(turn.ToolResult ?? turn.Content)"
                                                           IsError="@turn.IsError"
+                                                          LinkContext="@TranscriptLinkContext"
                                                           Offset="@turn.Offset" />
                                         }
                                         else if (!string.IsNullOrWhiteSpace(turn.Content))

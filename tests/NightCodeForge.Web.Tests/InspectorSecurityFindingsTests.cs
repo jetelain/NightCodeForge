@@ -20,6 +20,7 @@ public class InspectorSecurityFindingsTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<ITaskRepository>(new InMemoryTaskRepository());
         Services.AddSingleton<ITaskOrchestrator>(new MockTaskOrchestrator());
+        Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
     }
 
     [Fact]

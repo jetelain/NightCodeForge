@@ -5,6 +5,7 @@ using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Web.Components.Monitoring;
 using NightCodeForge.Web.Components.Transcripts;
+using NightCodeForge.Web.Services;
 using Xunit;
 
 namespace NightCodeForge.Web.Tests;
@@ -22,6 +23,7 @@ public class StageConversationViewerAskToolTests : BunitContext
 
         Services.AddSingleton<ITaskRepository>(_taskRepository);
         Services.AddSingleton<ITaskOrchestrator>(_orchestrator);
+        Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
     }
 
     [Fact]

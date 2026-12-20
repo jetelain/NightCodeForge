@@ -26,6 +26,7 @@ public class TranscriptComponentTests : BunitContext
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(_toastService);
         Services.AddSingleton<ITranscriptBrowserService>(_browserService);
+        Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
     }
 
     [Fact]

@@ -74,7 +74,7 @@ public static partial class BacklogMutationCardParser
         };
     }
 
-    private static bool IsErrorResult(string? result)
+    internal static bool IsErrorResult(string? result)
     {
         if (string.IsNullOrWhiteSpace(result))
         {
@@ -88,7 +88,7 @@ public static partial class BacklogMutationCardParser
             || trimmed.StartsWith("Exception:", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? ResolveBacklogToolName(string? toolName)
+    internal static string? ResolveBacklogToolName(string? toolName)
     {
         if (string.IsNullOrWhiteSpace(toolName))
         {

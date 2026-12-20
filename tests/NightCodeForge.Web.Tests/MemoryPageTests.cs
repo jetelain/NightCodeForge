@@ -33,6 +33,7 @@ public class MemoryPageTests : BunitContext
         Services.AddSingleton(_service.Object);
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton<IWorkspaceRepository>(new InMemoryWorkspaceRepository());
+        Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
         _workspaceState.SetActiveWorkspace(new Workspace
         {
             Id = WorkspaceId,
@@ -769,6 +770,7 @@ public class MemoryBadgeComponentTests : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<WorkspaceStateService>();
+        Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
     }
 
     [Fact]
@@ -798,11 +800,11 @@ public class MemoryBadgeComponentTests : BunitContext
     }
 
     [Fact]
-    public void IdeationToolCall_PassesMemoryBadgeThrough()
+    public void ToolCallCard_EditMemoryBadge_RendersAndIsClickable()
     {
         var clicked = 0;
 
-        var cut = Render<IdeationToolCall>(p => p
+        var cut = Render<ToolCallCard>(p => p
             .Add(x => x.ToolName, "edit")
             .Add(x => x.Arguments, "{\"path\":\"/workspace/memory/a.md\"}")
             .Add(x => x.MemoryBadgeText, "🧠 Memory · Local")

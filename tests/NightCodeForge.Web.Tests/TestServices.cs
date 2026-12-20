@@ -222,6 +222,7 @@ public static class TestServices
             sp.GetRequiredService<ITaskAttachmentRepository>(),
             sp.GetRequiredService<IOptions<SecurityOptions>>(),
             NullLogger<TaskCreationUiService>.Instance));
+        services.TryAddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
     }
 
     public static IdeationSessionState CreateIdeationSessionState(

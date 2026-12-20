@@ -158,23 +158,26 @@ public class IdeationRefinementTests : BunitContext
     }
 
     [Fact]
-    public void IdeationToolCall_RendersBacklogCard_ForMutationTools_AndRawCardOtherwise()
+    public void ToolCallCard_RendersBacklogCard_ForMutationTools_AndRichCardOtherwise()
     {
         _workspaceState.SetActiveWorkspace(new Workspace { Id = 1, Name = "Repo" });
 
-        var card = Render<IdeationToolCall>(p => p
+        var card = Render<ToolCallCard>(p => p
             .Add(c => c.ToolName, CanonicalToolNames.RemoveTask)
             .Add(c => c.Arguments, "{\"task_id\":18,\"reason\":\"dup\"}")
-            .Add(c => c.Result, "Task #18 removed (status Cancelled)."));
+            .Add(c => c.Result, "Task #18 removed (status Cancelled).")
+            .Add(c => c.LinkContext, MarkdownLinkContext.ForGeneralWorkspace(1)));
 
         Assert.Single(card.FindAll("[data-testid='backlog-mutation-card']"));
         Assert.Contains("Removed Task #18", card.Markup);
+        Assert.Contains("/w/1/tasks/18", card.Markup);
 
-        var raw = Render<IdeationToolCall>(p => p
+        var readCard = Render<ToolCallCard>(p => p
             .Add(c => c.ToolName, "read")
-            .Add(c => c.Arguments, "{\"path\":\"a\"}"));
+            .Add(c => c.Arguments, "{\"path\":\"a\"}")
+            .Add(c => c.LinkContext, MarkdownLinkContext.ForGeneralWorkspace(1)));
 
-        Assert.Empty(raw.FindAll("[data-testid='backlog-mutation-card']"));
+        Assert.Empty(readCard.FindAll("[data-testid='backlog-mutation-card']"));
     }
 
     [Fact]

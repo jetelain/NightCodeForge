@@ -12,6 +12,8 @@
     justify-content: space-between;
     align-items: center;
     margin-bottom: 0.75rem;
+    gap: 0.5rem;
+    flex-wrap: wrap;
 }
 
 .tool-strip-title {
@@ -21,6 +23,23 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
+}
+
+.tool-strip-active-badge {
+    font-size: 0.68rem;
+    margin-left: 0.25rem;
+}
+
+.tool-strip-subtitle {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+.tool-strip-idle {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-style: italic;
+    padding: 0.25rem 0;
 }
 
 .tool-pills-list {
@@ -43,7 +62,17 @@
     font-family: var(--font-mono);
     color: var(--text-primary);
     white-space: nowrap;
-    transition: all var(--transition-fast);
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background var(--transition-fast);
+}
+
+.tool-call-pill-link {
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.tool-call-pill-link:hover {
+    border-color: var(--border-indigo-strong);
+    box-shadow: var(--shadow-glow-indigo);
 }
 
 .tool-call-pill.running {
@@ -64,10 +93,59 @@
     color: var(--text-crimson-soft);
 }
 
+.tool-pill-icon {
+    font-size: 0.95rem;
+}
+
+.tool-pill-name {
+    font-weight: 600;
+}
+
+.tool-pill-spinner {
+    width: 10px;
+    height: 10px;
+    border-width: 1.5px;
+    border-top-color: var(--text-indigo);
+}
+
+.tool-pill-status-ok {
+    color: var(--text-emerald);
+    font-weight: 700;
+}
+
+.tool-pill-status-fail {
+    color: var(--text-crimson);
+    font-weight: 700;
+}
+
 .tool-pill-duration {
     font-size: 0.72rem;
     color: var(--text-muted);
     background: var(--bg-input);
     padding: 0.1rem 0.35rem;
     border-radius: var(--radius-sm);
+}
+
+.tool-pill-duration-running {
+    color: var(--text-indigo-soft);
+}
+
+@media (max-width: 1024px) {
+    .tool-strip-container {
+        padding: 0.85rem 1rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .tool-strip-header {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .tool-call-pill {
+        padding: 0.3rem 0.55rem;
+        font-size: 0.74rem;
+    }
 }
