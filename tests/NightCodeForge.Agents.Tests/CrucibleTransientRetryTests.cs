@@ -627,6 +627,277 @@ public class CrucibleTransientRetryTests : IDisposable
         Assert.Contains("42 tokens generated in 305.0s before failure", notice.Content);
     }
 
+    [Fact]
+    public async Task CrucibleAgent_AutomaticallyRetries_OnMidStreamGlimmerResponseError_ClearsPartialText_AndSucceeds()
+    {
+        int invocationCount = 0;
+        var streamer = new RecordingStreamer();
+
+        var client = new ScriptedChatClient((messages, options, ct) =>
+        {
+            var callIndex = Interlocked.Increment(ref invocationCount);
+            if (callIndex == 1)
+            {
+                return PartialThenResponseErrorStream(ct);
+            }
+
+            return SuccessStream(ct);
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            ActivityStreamer = streamer,
+            TaskRepository = new InMemoryTaskRepository(),
+            RetryOptions = Options.Create(new LlmRetryPolicyOptions
+            {
+                MaxRetries = 10,
+                BaseDelay = TimeSpan.FromMilliseconds(1),
+                MaxDelay = TimeSpan.FromMilliseconds(5),
+                MaxRetryDuration = TimeSpan.FromSeconds(30)
+            })
+        }.Build();
+
+        var context = NewContext();
+        var result = await harness.RunStageAsync(context, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(2, invocationCount);
+        Assert.DoesNotContain("partial aborted output", result.Summary ?? string.Empty);
+        Assert.Contains("Recovered after Glimmer tool-call parser hiccup.", result.Summary ?? string.Empty);
+
+        var notice = streamer.Events.FirstOrDefault(e => e.Kind == AgentActivityKind.Notice);
+        Assert.NotNull(notice);
+        Assert.Contains("Provider tool-call parser error", notice.Content);
+        Assert.Contains("ATEM invoke", notice.Content);
+        Assert.Contains("chars accumulated before failure", notice.Content);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> PartialThenResponseErrorStream([EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate { Contents = [new TextContent("partial aborted output")] };
+            throw new OllamaSharp.Models.Exceptions.ResponseError(
+                "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+        }
+
+        static async IAsyncEnumerable<ChatResponseUpdate> SuccessStream([EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate { Contents = [new TextContent("Recovered after Glimmer tool-call parser hiccup.")] };
+        }
+    }
+
+    [Fact]
+    public async Task CrucibleAgent_FailsFast_WhenResponseErrorExhaustsBoundedRetries_AndMarksRetriedKey()
+    {
+        int invocationCount = 0;
+        Exception? lastThrown = null;
+
+        var client = new ScriptedChatClient((messages, options, ct) =>
+        {
+            Interlocked.Increment(ref invocationCount);
+            lastThrown = new OllamaSharp.Models.Exceptions.ResponseError(
+                "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+            throw lastThrown;
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            ActivityStreamer = new RecordingStreamer(),
+            TaskRepository = new InMemoryTaskRepository(),
+            RetryOptions = Options.Create(new LlmRetryPolicyOptions
+            {
+                MaxRetries = 10,
+                BaseDelay = TimeSpan.FromMilliseconds(1),
+                MaxDelay = TimeSpan.FromMilliseconds(5),
+                MaxRetryDuration = TimeSpan.FromSeconds(30)
+            })
+        }.Build();
+
+        var context = NewContext();
+        var result = await harness.RunStageAsync(context, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(ResilienceConstants.DefaultMaxToolCallParserRetries + 1, invocationCount);
+        Assert.NotNull(lastThrown);
+        Assert.True(lastThrown!.Data.Contains(ResilienceConstants.RetriedKey));
+        Assert.NotNull(result.Error);
+        Assert.Contains("ATEM invoke", result.Error);
+    }
+
+    [Fact]
+    public async Task CrucibleAgent_HonorsMaxRetries_WhenLowerThanDefaultToolCallParserRetries()
+    {
+        int invocationCount = 0;
+
+        var client = new ScriptedChatClient((messages, options, ct) =>
+        {
+            Interlocked.Increment(ref invocationCount);
+            throw new OllamaSharp.Models.Exceptions.ResponseError(
+                "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            ActivityStreamer = new RecordingStreamer(),
+            TaskRepository = new InMemoryTaskRepository(),
+            RetryOptions = Options.Create(new LlmRetryPolicyOptions
+            {
+                MaxRetries = 1,
+                BaseDelay = TimeSpan.FromMilliseconds(1),
+                MaxDelay = TimeSpan.FromMilliseconds(5),
+                MaxRetryDuration = TimeSpan.FromSeconds(30)
+            })
+        }.Build();
+
+        var context = NewContext();
+        var result = await harness.RunStageAsync(context, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Failed, result.Status);
+        Assert.Equal(2, invocationCount);
+    }
+
+    [Fact]
+    public async Task CrucibleAgent_NonStreamingFallback_RetriesOnGlimmerResponseError_AndSucceeds()
+    {
+        int nonStreamingCalls = 0;
+        var streamer = new RecordingStreamer();
+        var client = new NonStreamingFallbackClient(() =>
+        {
+            var callIndex = Interlocked.Increment(ref nonStreamingCalls);
+            if (callIndex == 1)
+            {
+                throw new OllamaSharp.Models.Exceptions.ResponseError(
+                    "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+            }
+
+            return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "Non-streaming recovery succeeded.")]));
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            ActivityStreamer = streamer,
+            TaskRepository = new InMemoryTaskRepository(),
+            RetryOptions = Options.Create(new LlmRetryPolicyOptions
+            {
+                MaxRetries = 10,
+                BaseDelay = TimeSpan.FromMilliseconds(1),
+                MaxDelay = TimeSpan.FromMilliseconds(5),
+                MaxRetryDuration = TimeSpan.FromSeconds(30)
+            })
+        }.Build();
+
+        var context = NewContext();
+        var result = await harness.RunStageAsync(context, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(2, nonStreamingCalls);
+        Assert.Contains(streamer.Events, e => e.Kind == AgentActivityKind.Notice && e.Content.Contains("Provider tool-call parser error"));
+    }
+
+    [Fact]
+    public async Task CrucibleAgent_ResetsToolCallParserRetryBudget_AfterCompletedToolExecution()
+    {
+        int invocationCount = 0;
+        var targetFile = Path.Combine(_tempDir, "sample.txt");
+        await File.WriteAllTextAsync(targetFile, "hello reset");
+
+        var client = new ScriptedChatClient((messages, options, ct) =>
+        {
+            var callIndex = Interlocked.Increment(ref invocationCount);
+            // Turn 1: 2 parser errors, then a valid read tool call
+            if (callIndex is 1 or 2)
+            {
+                throw new OllamaSharp.Models.Exceptions.ResponseError(
+                    "Glimmer recipient \"read\" does not match ATEM invoke \"read.file\"");
+            }
+
+            if (callIndex == 3)
+            {
+                return ToolCallStream(ct);
+            }
+
+            // Turn 2 (after FunctionResultContent resets budget): 2 more parser errors (total 4 > DefaultMaxToolCallParserRetries = 3)
+            if (callIndex is 4 or 5)
+            {
+                throw new OllamaSharp.Models.Exceptions.ResponseError(
+                    "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+            }
+
+            return FinalStream(ct);
+        });
+
+        var harness = new TestCrucibleHarnessBuilder
+        {
+            BaseChatClient = client,
+            ActivityStreamer = new RecordingStreamer(),
+            TaskRepository = new InMemoryTaskRepository(),
+            RetryOptions = Options.Create(new LlmRetryPolicyOptions
+            {
+                MaxRetries = 10,
+                BaseDelay = TimeSpan.FromMilliseconds(1),
+                MaxDelay = TimeSpan.FromMilliseconds(5),
+                MaxRetryDuration = TimeSpan.FromSeconds(30)
+            })
+        }.Build();
+
+        var context = NewContext();
+        var result = await harness.RunStageAsync(context, CancellationToken.None);
+
+        Assert.Equal(AgentRunStatus.Completed, result.Status);
+        Assert.Equal(6, invocationCount);
+
+        static async IAsyncEnumerable<ChatResponseUpdate> ToolCallStream([EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                Contents = [new FunctionCallContent("call_read_1", "read", new Dictionary<string, object?> { ["path"] = "sample.txt" })]
+            };
+        }
+
+        static async IAsyncEnumerable<ChatResponseUpdate> FinalStream([EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate { Contents = [new TextContent("Completed after per-turn budget reset.")] };
+        }
+    }
+
+    [Fact]
+    public void CalculateTurnRetryDelay_ClampsBothBaseAndMaxDelay_ForToolCallParserErrors()
+    {
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            var delay = CrucibleAgentHarness.CalculateTurnRetryDelay(
+                isToolParserError: true,
+                attempt: attempt,
+                baseDelay: TimeSpan.FromSeconds(10),
+                maxDelay: TimeSpan.FromSeconds(30),
+                remainingDuration: TimeSpan.FromMinutes(5));
+
+            Assert.True(
+                delay <= ResilienceConstants.MaxToolCallParserRetryDelay,
+                $"Expected parser retry delay ({delay}) <= {ResilienceConstants.MaxToolCallParserRetryDelay} for attempt {attempt}.");
+            Assert.True(delay > TimeSpan.Zero);
+        }
+    }
+
+    private sealed class NonStreamingFallbackClient(Func<Task<ChatResponse>> responseHandler) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> chatMessages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => responseHandler();
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> chatMessages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("Streaming disabled for test.");
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
     private sealed class CallbackStreamer(Action<AgentActivityEvent> onEvent) : IAgentActivityStreamer
     {
         public Task BroadcastAsync(AgentActivityEvent activityEvent, CancellationToken cancellationToken = default)

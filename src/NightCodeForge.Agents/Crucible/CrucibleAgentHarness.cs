@@ -775,6 +775,37 @@ public partial class CrucibleAgentHarness : IAgentHarness
             }
         }
 
+        async Task LogAndBroadcastTurnRetryAsync(
+            string modeLabel,
+            Exception ex,
+            bool isToolParserError,
+            int attempt,
+            int maxAttempts,
+            TimeSpan elapsed,
+            TimeSpan delay,
+            string progressDetail)
+        {
+            var errorMsg = isToolParserError
+                ? HttpErrorDetailHelper.FormatLlmInvocationError(ex)
+                : (ex.InnerException != null ? $"{ex.Message} (Inner: {ex.InnerException.Message})" : ex.Message);
+
+            var categoryLabel = isToolParserError ? "provider tool-call parser error" : "transient network error";
+            var noticePrefix = isToolParserError ? "Provider tool-call parser error" : "Transient network error";
+
+            _logger.LogWarning(
+                ex,
+                "Crucible {Mode} LLM invocation encountered {Category} on attempt {Attempt}/{MaxRetries}: {ErrorMessage}{ProgressDetail}. Retrying after {DelayMs}ms delay...",
+                modeLabel, categoryLabel, attempt, maxAttempts, errorMsg, progressDetail, delay.TotalMilliseconds);
+
+            await BroadcastAsync(
+                sessionId,
+                context.ForgeTask.Id,
+                context.StageId,
+                AgentActivityKind.Notice,
+                $"{noticePrefix}: {errorMsg}{progressDetail}. Retrying in {Math.Round(delay.TotalSeconds, 1)}s (attempt {attempt}/{maxAttempts}, elapsed {Math.Round(elapsed.TotalSeconds, 0)}s / {Math.Round(_retryOptions.MaxRetryDuration.TotalSeconds, 0)}s)...",
+                cancellationToken);
+        }
+
         async Task WaitRetryBackoffAsync(TimeSpan delay)
         {
             using var pauseCts = CancellationTokenSource.CreateLinkedTokenSource(interruptionController.InterruptionToken);
@@ -1047,9 +1078,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                 ResetFinalCallTracking();
                 var historySnapshot = chatHistory.ToList();
                 var maxTransientRetries = _retryOptions.MaxRetries;
-                int streamRetryCount = 0;
-                int streamTimeoutRetries = 0;
-                long? streamOutageStartTimestamp = null;
+                var streamRetryState = new TurnRetryCounterState();
                 var recoveryState = new TurnRecoveryState();
 
                 IAsyncEnumerator<AgentResponseUpdate>? enumerator = agent.RunStreamingAsync(historySnapshot.ToList(), session, cancellationToken: interruptionController.InterruptionToken)
@@ -1101,7 +1130,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                             await SuspendOnPauseAsync();
                             throw new OperationCanceledException("Operations paused by user (GPU VRAM reclaimed).", opex);
                         }
-                        catch (Exception ex) when (TransientErrorDetector.IsTransient(ex))
+                        catch (Exception ex) when (IsRetryableTurnError(ex))
                         {
                             if (_cancellationManager.IsPauseRequested(context.ForgeTask.Id) || _operationsControlService.IsPaused)
                             {
@@ -1109,12 +1138,12 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                 throw new OperationCanceledException("Operations paused by user (GPU VRAM reclaimed).", ex);
                             }
 
-                            streamOutageStartTimestamp ??= _timeProvider.GetTimestamp();
-                            var elapsed = _timeProvider.GetElapsedTime(streamOutageStartTimestamp.Value);
-                            bool isTimeout = TransientErrorDetector.IsHttpTimeout(ex);
-                            bool timeoutExhausted = isTimeout && streamTimeoutRetries >= _retryOptions.MaxTimeoutRetries;
+                            var (isToolParserError, isTimeout) = ClassifyRetryableTurnError(ex);
+                            var elapsed = streamRetryState.EnsureStartedAndGetElapsed(_timeProvider);
+                            bool timeoutExhausted = isTimeout && streamRetryState.TimeoutRetries >= _retryOptions.MaxTimeoutRetries;
+                            bool toolParserExhausted = isToolParserError && streamRetryState.ToolParserRetries >= ResilienceConstants.DefaultMaxToolCallParserRetries;
 
-                            if (timeoutExhausted || streamRetryCount >= maxTransientRetries || elapsed >= _retryOptions.MaxRetryDuration)
+                            if (timeoutExhausted || toolParserExhausted || streamRetryState.RetryCount >= maxTransientRetries || elapsed >= _retryOptions.MaxRetryDuration)
                             {
                                 await enumerator.DisposeAsync();
                                 enumerator = null;
@@ -1138,9 +1167,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                     {
                                         latestSerializedState = SerializeSession(chatHistory);
                                         historySnapshot = chatHistory.ToList();
-                                        streamRetryCount = 0;
-                                        streamTimeoutRetries = 0;
-                                        streamOutageStartTimestamp = null;
+                                        streamRetryState.Reset();
                                         ResetFinalCallTracking();
 
                                         session = await agent.CreateSessionAsync(cancellationToken);
@@ -1162,28 +1189,20 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                     throw;
                                 }
 
-                                if (streamRetryCount > 0)
+                                if (streamRetryState.RetryCount > 0)
                                 {
                                     ex.Data[ResilienceConstants.RetriedKey] = true;
                                 }
                                 var failMsg = HttpErrorDetailHelper.FormatLlmInvocationError(ex);
-                                _logger.LogError(ex, "Crucible streaming LLM invocation exhausted retry policy ({Attempt}/{MaxRetries}, elapsed {Elapsed}): {ErrorMessage}",
-                                    streamRetryCount, maxTransientRetries, elapsed, failMsg);
+                                var budgetSummary = FormatRetryExhaustionSummary(streamRetryState, toolParserExhausted, timeoutExhausted, maxTransientRetries, _retryOptions.MaxTimeoutRetries);
+                                _logger.LogError(ex, "Crucible streaming LLM invocation exhausted retry policy ({BudgetSummary}, elapsed {Elapsed}): {ErrorMessage}",
+                                    budgetSummary, elapsed, failMsg);
                                 return await FailAsync(failMsg);
                             }
 
-                            if (isTimeout)
-                            {
-                                streamTimeoutRetries++;
-                            }
-                            streamRetryCount++;
-                            var delay = ResilienceJitterHelper.CalculateJitteredDelay(streamRetryCount, _retryOptions.BaseDelay, _retryOptions.MaxDelay);
+                            var (attempt, maxAttempts) = streamRetryState.RecordAttempt(isToolParserError, isTimeout, maxTransientRetries);
                             var remaining = _retryOptions.MaxRetryDuration - elapsed;
-                            if (remaining > TimeSpan.Zero && delay > remaining)
-                            {
-                                delay = remaining;
-                            }
-                            var errorMsg = ex.InnerException != null ? $"{ex.Message} (Inner: {ex.InnerException.Message})" : ex.Message;
+                            var delay = CalculateTurnRetryDelay(isToolParserError, attempt, _retryOptions.BaseDelay, _retryOptions.MaxDelay, remaining);
 
                             var partialChars = accumulatedText.Length + accumulatedReasoning.Length;
                             string progressDetail;
@@ -1200,18 +1219,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                     : string.Empty;
                             }
 
-                            _logger.LogWarning(
-                                ex,
-                                "Crucible streaming LLM invocation encountered transient network error on attempt {Attempt}/{MaxRetries}: {ErrorMessage}{ProgressDetail}. Retrying after {DelayMs}ms delay...",
-                                streamRetryCount, maxTransientRetries, errorMsg, progressDetail, delay.TotalMilliseconds);
-
-                            await BroadcastAsync(
-                                sessionId,
-                                context.ForgeTask.Id,
-                                context.StageId,
-                                AgentActivityKind.Notice,
-                                $"Transient network error: {errorMsg}{progressDetail}. Retrying in {Math.Round(delay.TotalSeconds, 1)}s (attempt {streamRetryCount}/{maxTransientRetries}, elapsed {Math.Round(elapsed.TotalSeconds, 0)}s / {Math.Round(_retryOptions.MaxRetryDuration.TotalSeconds, 0)}s)...",
-                                cancellationToken);
+                            await LogAndBroadcastTurnRetryAsync("streaming", ex, isToolParserError, attempt, maxAttempts, elapsed, delay, progressDetail);
 
                             accumulatedText.Clear();
                             accumulatedReasoning.Clear();
@@ -1241,14 +1249,12 @@ public partial class CrucibleAgentHarness : IAgentHarness
 
                         if (!hasMore) break;
 
-                        // Reset streamRetryCount, streamTimeoutRetries, and outage timer when a tool execution completes
+                        // Reset streamRetryCount, streamTimeoutRetries, streamToolParserRetries, and outage timer when a tool execution completes
                         // so subsequent model turns have their full retry budget, without resetting on partial mid-turn chunks
                         var currentUpdate = enumerator.Current;
                         if (currentUpdate.Contents?.OfType<FunctionResultContent>().Any() == true)
                         {
-                            streamRetryCount = 0;
-                            streamTimeoutRetries = 0;
-                            streamOutageStartTimestamp = null;
+                            streamRetryState.Reset();
                             recoveryState.HasAttemptedTimeoutRecoveryCompaction = false;
                         }
 
@@ -1283,9 +1289,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     chatHistory.AddRange(historySnapshot);
                     session = await agent.CreateSessionAsync(cancellationToken);
 
-                    int nonStreamingRetries = 0;
-                    int nonStreamingTimeoutRetries = 0;
-                    long? nonStreamingOutageStartTimestamp = null;
+                    var nonStreamingRetryState = new TurnRetryCounterState();
                     while (true)
                     {
                         try
@@ -1332,7 +1336,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                             await SuspendOnPauseAsync();
                             throw new OperationCanceledException("Operations paused by user (GPU VRAM reclaimed).", opex);
                         }
-                        catch (Exception ex) when (TransientErrorDetector.IsTransient(ex))
+                        catch (Exception ex) when (IsRetryableTurnError(ex))
                         {
                             if (_cancellationManager.IsPauseRequested(context.ForgeTask.Id) || _operationsControlService.IsPaused)
                             {
@@ -1340,12 +1344,12 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                 throw new OperationCanceledException("Operations paused by user (GPU VRAM reclaimed).", ex);
                             }
 
-                            nonStreamingOutageStartTimestamp ??= _timeProvider.GetTimestamp();
-                            var elapsed = _timeProvider.GetElapsedTime(nonStreamingOutageStartTimestamp.Value);
-                            bool isTimeout = TransientErrorDetector.IsHttpTimeout(ex);
-                            bool timeoutExhausted = isTimeout && nonStreamingTimeoutRetries >= _retryOptions.MaxTimeoutRetries;
+                            var (isToolParserError, isTimeout) = ClassifyRetryableTurnError(ex);
+                            var elapsed = nonStreamingRetryState.EnsureStartedAndGetElapsed(_timeProvider);
+                            bool timeoutExhausted = isTimeout && nonStreamingRetryState.TimeoutRetries >= _retryOptions.MaxTimeoutRetries;
+                            bool toolParserExhausted = isToolParserError && nonStreamingRetryState.ToolParserRetries >= ResilienceConstants.DefaultMaxToolCallParserRetries;
 
-                            if (timeoutExhausted || nonStreamingRetries >= maxTransientRetries || elapsed >= _retryOptions.MaxRetryDuration)
+                            if (timeoutExhausted || toolParserExhausted || nonStreamingRetryState.RetryCount >= maxTransientRetries || elapsed >= _retryOptions.MaxRetryDuration)
                             {
                                 try
                                 {
@@ -1365,9 +1369,7 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                         cancellationToken))
                                     {
                                         latestSerializedState = SerializeSession(chatHistory);
-                                        nonStreamingRetries = 0;
-                                        nonStreamingTimeoutRetries = 0;
-                                        nonStreamingOutageStartTimestamp = null;
+                                        nonStreamingRetryState.Reset();
                                         ResetFinalCallTracking();
 
                                         session = await agent.CreateSessionAsync(cancellationToken);
@@ -1387,41 +1389,22 @@ public partial class CrucibleAgentHarness : IAgentHarness
                                     throw;
                                 }
 
-                                if (nonStreamingRetries > 0)
+                                if (nonStreamingRetryState.RetryCount > 0)
                                 {
                                     ex.Data[ResilienceConstants.RetriedKey] = true;
                                 }
                                 var failMsg = HttpErrorDetailHelper.FormatLlmInvocationError(ex);
-                                _logger.LogError(ex, "Crucible non-streaming LLM invocation exhausted retry policy ({Attempt}/{MaxRetries}, elapsed {Elapsed}): {ErrorMessage}",
-                                    nonStreamingRetries, maxTransientRetries, elapsed, failMsg);
+                                var budgetSummary = FormatRetryExhaustionSummary(nonStreamingRetryState, toolParserExhausted, timeoutExhausted, maxTransientRetries, _retryOptions.MaxTimeoutRetries);
+                                _logger.LogError(ex, "Crucible non-streaming LLM invocation exhausted retry policy ({BudgetSummary}, elapsed {Elapsed}): {ErrorMessage}",
+                                    budgetSummary, elapsed, failMsg);
                                 return await FailAsync(failMsg);
                             }
 
-                            if (isTimeout)
-                            {
-                                nonStreamingTimeoutRetries++;
-                            }
-                            nonStreamingRetries++;
-                            var delay = ResilienceJitterHelper.CalculateJitteredDelay(nonStreamingRetries, _retryOptions.BaseDelay, _retryOptions.MaxDelay);
+                            var (attempt, maxAttempts) = nonStreamingRetryState.RecordAttempt(isToolParserError, isTimeout, maxTransientRetries);
                             var remaining = _retryOptions.MaxRetryDuration - elapsed;
-                            if (remaining > TimeSpan.Zero && delay > remaining)
-                            {
-                                delay = remaining;
-                            }
-                            var errorMsg = ex.InnerException != null ? $"{ex.Message} (Inner: {ex.InnerException.Message})" : ex.Message;
+                            var delay = CalculateTurnRetryDelay(isToolParserError, attempt, _retryOptions.BaseDelay, _retryOptions.MaxDelay, remaining);
 
-                            _logger.LogWarning(
-                                ex,
-                                "Crucible non-streaming LLM invocation encountered transient network error on attempt {Attempt}/{MaxRetries}: {ErrorMessage}. Retrying after {DelayMs}ms delay...",
-                                nonStreamingRetries, maxTransientRetries, errorMsg, delay.TotalMilliseconds);
-
-                            await BroadcastAsync(
-                                sessionId,
-                                context.ForgeTask.Id,
-                                context.StageId,
-                                AgentActivityKind.Notice,
-                                $"Transient network error: {errorMsg}. Retrying in {Math.Round(delay.TotalSeconds, 1)}s (attempt {nonStreamingRetries}/{maxTransientRetries}, elapsed {Math.Round(elapsed.TotalSeconds, 0)}s / {Math.Round(_retryOptions.MaxRetryDuration.TotalSeconds, 0)}s)...",
-                                cancellationToken);
+                            await LogAndBroadcastTurnRetryAsync("non-streaming", ex, isToolParserError, attempt, maxAttempts, elapsed, delay, progressDetail: string.Empty);
 
                             accumulatedText.Clear();
                             accumulatedReasoning.Clear();
@@ -2483,6 +2466,99 @@ public partial class CrucibleAgentHarness : IAgentHarness
         var concludingText = StageSummaryExtractor.GetConcludingText(chatHistory);
         return !string.IsNullOrWhiteSpace(concludingText)
             && StageSummaryExtractor.RequestChangesRegex.IsMatch(concludingText);
+    }
+
+    internal static bool IsRetryableTurnError(Exception ex) =>
+        TransientErrorDetector.IsTransient(ex) || TransientErrorDetector.IsTransientToolCallParserError(ex);
+
+    internal static (bool IsToolParserError, bool IsTimeout) ClassifyRetryableTurnError(Exception ex)
+    {
+        bool isTransient = TransientErrorDetector.IsTransient(ex);
+        bool isToolParserError = !isTransient && TransientErrorDetector.IsTransientToolCallParserError(ex);
+        bool isTimeout = isTransient && TransientErrorDetector.IsHttpTimeout(ex);
+        return (isToolParserError, isTimeout);
+    }
+
+    internal static TimeSpan CalculateTurnRetryDelay(
+        bool isToolParserError,
+        int attempt,
+        TimeSpan baseDelay,
+        TimeSpan maxDelay,
+        TimeSpan remainingDuration)
+    {
+        var effectiveMaxDelay = isToolParserError && maxDelay > ResilienceConstants.MaxToolCallParserRetryDelay
+            ? ResilienceConstants.MaxToolCallParserRetryDelay
+            : maxDelay;
+        var effectiveBaseDelay = baseDelay > effectiveMaxDelay
+            ? effectiveMaxDelay
+            : baseDelay;
+        var delay = ResilienceJitterHelper.CalculateJitteredDelay(attempt, effectiveBaseDelay, effectiveMaxDelay);
+        if (remainingDuration > TimeSpan.Zero && delay > remainingDuration)
+        {
+            return remainingDuration;
+        }
+
+        return delay;
+    }
+
+    private static string FormatRetryExhaustionSummary(
+        TurnRetryCounterState state,
+        bool toolParserExhausted,
+        bool timeoutExhausted,
+        int maxTransientRetries,
+        int maxTimeoutRetries)
+    {
+        if (toolParserExhausted)
+        {
+            int maxParserAttempts = Math.Min(maxTransientRetries, ResilienceConstants.DefaultMaxToolCallParserRetries);
+            return $"tool-call parser budget {state.ToolParserRetries}/{maxParserAttempts}";
+        }
+
+        if (timeoutExhausted)
+        {
+            return $"timeout budget {state.TimeoutRetries}/{maxTimeoutRetries}";
+        }
+
+        return $"{state.RetryCount}/{maxTransientRetries}";
+    }
+
+    private sealed class TurnRetryCounterState
+    {
+        public int RetryCount { get; private set; }
+        public int TimeoutRetries { get; private set; }
+        public int ToolParserRetries { get; private set; }
+        private long? _outageStartTimestamp;
+
+        public TimeSpan EnsureStartedAndGetElapsed(TimeProvider timeProvider)
+        {
+            _outageStartTimestamp ??= timeProvider.GetTimestamp();
+            return timeProvider.GetElapsedTime(_outageStartTimestamp.Value);
+        }
+
+        public (int Attempt, int MaxAttempts) RecordAttempt(bool isToolParserError, bool isTimeout, int maxTransientRetries)
+        {
+            RetryCount++;
+            if (isToolParserError)
+            {
+                ToolParserRetries++;
+                return (ToolParserRetries, Math.Min(maxTransientRetries, ResilienceConstants.DefaultMaxToolCallParserRetries));
+            }
+
+            if (isTimeout)
+            {
+                TimeoutRetries++;
+            }
+
+            return (RetryCount, maxTransientRetries);
+        }
+
+        public void Reset()
+        {
+            RetryCount = 0;
+            TimeoutRetries = 0;
+            ToolParserRetries = 0;
+            _outageStartTimestamp = null;
+        }
     }
 
     internal static void StripTrailingEmptyAssistantMessages(List<ChatMessage> history)

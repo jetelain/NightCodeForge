@@ -92,11 +92,90 @@ public static class TransientErrorDetector
         return false;
     }
 
+    private const string OllamaExceptionTypeName = "OllamaException";
+    private const string ModelDoesNotSupportToolsExceptionTypeName = "ModelDoesNotSupportToolsException";
+
     private static readonly string[] NonRetryablePromptErrorMarkers =
     [
         "no user query found in messages",
         "chat prompt error"
     ];
+
+    private static readonly string[] TransientToolCallParserErrorMarkers =
+    [
+        "does not match ATEM invoke",
+        "malformed ATEM",
+        "error parsing tool call",
+        "failed to parse tool call"
+    ];
+
+    /// <summary>
+    /// Evaluates whether an exception represents a transient server-side provider tool-call parser error
+    /// (for example, Ollama's Glimmer ATEM parser rejecting a stochastic tool-name mismatch mid-stream).
+    /// Kept separate from <see cref="IsTransient"/> so callers enforce a tight per-turn retry bound.
+    /// </summary>
+    public static bool IsTransientToolCallParserError(Exception? ex)
+    {
+        if (ex == null || HasNonRetryableMarkerOrCancellation(ex))
+        {
+            return false;
+        }
+
+        var queue = new Queue<Exception>();
+        queue.Enqueue(ex);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+
+            if (IsOllamaException(current) && !string.IsNullOrWhiteSpace(current.Message))
+            {
+                foreach (var marker in TransientToolCallParserErrorMarkers)
+                {
+                    if (current.Message.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (current is AggregateException agg)
+            {
+                foreach (var inner in agg.InnerExceptions)
+                {
+                    if (inner != null)
+                    {
+                        queue.Enqueue(inner);
+                    }
+                }
+            }
+            else if (current.InnerException != null)
+            {
+                queue.Enqueue(current.InnerException);
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsOllamaException(Exception ex)
+    {
+        bool isOllama = false;
+        for (var type = ex.GetType(); type != null; type = type.BaseType)
+        {
+            if (string.Equals(type.Name, ModelDoesNotSupportToolsExceptionTypeName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (string.Equals(type.Name, OllamaExceptionTypeName, StringComparison.Ordinal))
+            {
+                isOllama = true;
+            }
+        }
+
+        return isOllama;
+    }
 
     private static readonly string[] NonRetryableQuotaOrBillingMarkers =
     [

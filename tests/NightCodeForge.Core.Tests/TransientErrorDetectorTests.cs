@@ -243,4 +243,73 @@ public class TransientErrorDetectorTests
     {
         Assert.Equal(expected, TransientErrorDetector.IsNonRetryablePromptError(statusCode, responseBody));
     }
+
+    private class OllamaException(string message, Exception? inner = null) : Exception(message, inner);
+    private sealed class ResponseError(string message, Exception? inner = null) : OllamaException(message, inner);
+    private sealed class ModelDoesNotSupportToolsException(string message) : OllamaException(message);
+
+    [Theory]
+    [InlineData("Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"")]
+    [InlineData("glimmer recipient \"bash\" DOES NOT MATCH atem invoke \"bash.exec\"")]
+    [InlineData("parse Glimmer call to shell: malformed ATEM parameter")]
+    [InlineData("error parsing tool call: unexpected token")]
+    [InlineData("failed to parse tool call")]
+    public void IsTransientToolCallParserError_ReturnsTrue_ForOllamaExceptionAndResponseError_AndKeepsIsTransientFalse(string message)
+    {
+        var baseEx = new OllamaException(message);
+        var responseError = new ResponseError(message);
+
+        Assert.True(TransientErrorDetector.IsTransientToolCallParserError(baseEx));
+        Assert.False(TransientErrorDetector.IsTransient(baseEx));
+
+        Assert.True(TransientErrorDetector.IsTransientToolCallParserError(responseError));
+        Assert.False(TransientErrorDetector.IsTransient(responseError));
+    }
+
+    [Fact]
+    public void IsTransientToolCallParserError_ReturnsTrue_WhenWrappedInOuterOrAggregateException()
+    {
+        var responseError = new ResponseError("Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+
+        Assert.True(TransientErrorDetector.IsTransientToolCallParserError(new InvalidOperationException("Stream aborted", responseError)));
+        Assert.True(TransientErrorDetector.IsTransientToolCallParserError(new AggregateException("Batch failure", responseError)));
+    }
+
+    [Fact]
+    public void IsTransientToolCallParserError_ReturnsFalse_ForNonOllamaOrDeterministicOrNonRetryableErrors()
+    {
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(null));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new InvalidOperationException("Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"")));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new OllamaException("")));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new ResponseError("   ")));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new ResponseError("glimmer: tool message has no name or call ID")));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new OllamaException("model not found")));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new ModelDoesNotSupportToolsException("does not match ATEM invoke")));
+
+        var innerRetried = new ResponseError("Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"");
+        innerRetried.Data[ResilienceConstants.RetriedKey] = true;
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(innerRetried));
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(new InvalidOperationException("Outer", innerRetried)));
+
+        var outerRetried = new InvalidOperationException(
+            "Outer",
+            new ResponseError("Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\""));
+        outerRetried.Data[ResilienceConstants.RetriedKey] = true;
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(outerRetried));
+
+        var paused = new ResponseError(
+            "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"",
+            new NightCodeForge.Core.Exceptions.OperationsPausedException());
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(paused));
+
+        var cancelled = new ResponseError(
+            "Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\"",
+            new OperationCanceledException());
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(cancelled));
+
+        var aggCancelled = new AggregateException(
+            new ResponseError("Glimmer recipient \"bash\" does not match ATEM invoke \"bash.exec\""),
+            new TaskCanceledException());
+        Assert.False(TransientErrorDetector.IsTransientToolCallParserError(aggCancelled));
+    }
 }
