@@ -1068,4 +1068,218 @@ public class TransientHttpErrorRetryHandlerTests
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
+
+    [Fact]
+    public async Task SendAsync_SuccessInsideStreamingCancellationScope_ReturnsOriginalContentAndTracksLifecycle()
+    {
+        var mockInner = new MockHttpMessageHandler();
+        var originalContent = new StringContent("{\"status\":\"ok\"}", Encoding.UTF8, "application/json");
+        mockInner.EnqueueRawResponse(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = originalContent
+        });
+
+        var options = new RetryPolicyOptions
+        {
+            MaxRetries = 0
+        };
+
+        var handler = new TransientHttpErrorRetryHandler(
+            mockInner,
+            NullLogger.Instance,
+            TimeProvider.System,
+            options);
+
+        using var client = new HttpClient(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
+        StreamingCallState state;
+        HttpResponseMessage response;
+
+        Assert.Null(StreamingCancellationScope.CurrentState);
+        using (StreamingCancellationScope.Enter(out state))
+        {
+            Assert.Same(state, StreamingCancellationScope.CurrentState);
+            response = await client.SendAsync(request);
+            Assert.Equal(1, state.AttemptNumber);
+            Assert.True(state.ResponseHeadersReceived);
+            Assert.False(state.IsInRetryBackoff);
+            Assert.False(state.HasHandlerAttemptTimeout);
+            Assert.True(state.WaitForHeadersAsync(CancellationToken.None).IsCompletedSuccessfully);
+        }
+
+        using (response)
+        {
+            Assert.Null(StreamingCancellationScope.CurrentState);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Same(originalContent, response.Content);
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_RetryThenSuccessInsideStreamingCancellationScope_TracksAttemptsBackoffAndReturnsOriginalContent()
+    {
+        var timeProvider = TimeProvider.System;
+        var initialTimestamp = timeProvider.GetTimestamp();
+        while (timeProvider.GetTimestamp() == initialTimestamp)
+        {
+            await Task.Delay(1);
+        }
+
+        var mockInner = new MockHttpMessageHandler();
+        var originalContent = new StringContent("{\"status\":\"recovered\"}", Encoding.UTF8, "application/json");
+        mockInner.EnqueueResponse(HttpStatusCode.ServiceUnavailable, "{\"error\":\"busy\"}");
+        mockInner.EnqueueRawResponse(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = originalContent
+        });
+
+        StreamingCallState? observedState = null;
+        bool onRetryInvoked = false;
+        int retryAttemptNumber = 0;
+        bool retryIsInBackoff = false;
+        bool retryHeadersReceived = true;
+        bool retryHasHandlerTimeout = false;
+        bool retryWaitCompleted = true;
+
+        var options = new RetryPolicyOptions
+        {
+            MaxRetries = 2,
+            BaseDelay = TimeSpan.FromMilliseconds(1),
+            MaxDelay = TimeSpan.FromMilliseconds(5),
+            MaxRetryDuration = TimeSpan.FromSeconds(10),
+            PerAttemptTimeout = TimeSpan.FromSeconds(5),
+            OnRetry = _ =>
+            {
+                onRetryInvoked = true;
+                var current = observedState!;
+                retryAttemptNumber = current.AttemptNumber;
+                retryIsInBackoff = current.IsInRetryBackoff;
+                retryHeadersReceived = current.ResponseHeadersReceived;
+                retryHasHandlerTimeout = current.HasHandlerAttemptTimeout;
+                retryWaitCompleted = current.WaitForHeadersAsync(CancellationToken.None).IsCompleted;
+            }
+        };
+
+        var handler = new TransientHttpErrorRetryHandler(
+            mockInner,
+            NullLogger.Instance,
+            timeProvider,
+            options);
+
+        using var client = new HttpClient(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
+        HttpResponseMessage response;
+
+        using (StreamingCancellationScope.Enter(initialTimestamp, out var state))
+        {
+            observedState = state;
+            response = await client.SendAsync(request);
+
+            Assert.True(onRetryInvoked);
+            Assert.Equal(1, retryAttemptNumber);
+            Assert.True(retryIsInBackoff);
+            Assert.False(retryHeadersReceived);
+            Assert.True(retryHasHandlerTimeout);
+            Assert.False(retryWaitCompleted);
+
+            Assert.Equal(2, state.AttemptNumber);
+            Assert.True(state.ResponseHeadersReceived);
+            Assert.False(state.IsInRetryBackoff);
+            Assert.True(state.HasHandlerAttemptTimeout);
+            Assert.True(state.CurrentAttemptStartTimestamp > initialTimestamp);
+            Assert.True(state.WaitForHeadersAsync(CancellationToken.None).IsCompletedSuccessfully);
+        }
+
+        using (response)
+        {
+            Assert.Null(StreamingCancellationScope.CurrentState);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Same(originalContent, response.Content);
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_NonSuccessInsideStreamingCancellationScope_DoesNotMarkResponseHeadersReceived()
+    {
+        var mockInner = new MockHttpMessageHandler();
+        mockInner.EnqueueResponse(HttpStatusCode.BadRequest, "{\"error\":\"bad request\"}");
+
+        var options = new RetryPolicyOptions
+        {
+            MaxRetries = 0
+        };
+
+        var handler = new TransientHttpErrorRetryHandler(
+            mockInner,
+            NullLogger.Instance,
+            TimeProvider.System,
+            options);
+
+        using var client = new HttpClient(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
+        using (StreamingCancellationScope.Enter(out var state))
+        {
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal(1, state.AttemptNumber);
+            Assert.False(state.ResponseHeadersReceived);
+            Assert.False(state.WaitForHeadersAsync(CancellationToken.None).IsCompleted);
+        }
+
+        Assert.Null(StreamingCancellationScope.CurrentState);
+    }
+
+    [Fact]
+    public async Task StreamingCancellationScope_NestedScopesDoubleDisposeAndWaitForHeadersCancellation_BehaveDeterministically()
+    {
+        Assert.Null(StreamingCancellationScope.CurrentState);
+
+        var outerScope = StreamingCancellationScope.Enter(initialStartTimestamp: 12345L, out var outerState);
+        Assert.Same(outerState, StreamingCancellationScope.CurrentState);
+        Assert.Equal(12345L, outerState.CurrentAttemptStartTimestamp);
+
+        using (outerScope)
+        {
+            var innerScope = StreamingCancellationScope.Enter(initialStartTimestamp: 67890L, out var innerState);
+            Assert.Same(innerState, StreamingCancellationScope.CurrentState);
+            Assert.Equal(67890L, innerState.CurrentAttemptStartTimestamp);
+
+            innerScope.Dispose();
+            Assert.Same(outerState, StreamingCancellationScope.CurrentState);
+
+            // Second disposal of the inner scope must be a no-op and must not restore a stale state
+            using (StreamingCancellationScope.Enter(initialStartTimestamp: 99999L, out var replacementState))
+            {
+                innerScope.Dispose();
+                Assert.Same(replacementState, StreamingCancellationScope.CurrentState);
+            }
+
+            Assert.Same(outerState, StreamingCancellationScope.CurrentState);
+
+            using var cts = new CancellationTokenSource();
+            var waitTask = outerState.WaitForHeadersAsync(cts.Token);
+            Assert.False(waitTask.IsCompleted);
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waitTask);
+
+            // RecordAttemptStarted after RecordHeadersReceived must reset WaitForHeadersAsync
+            outerState.RecordHeadersReceived();
+            Assert.True(outerState.ResponseHeadersReceived);
+            Assert.True(outerState.WaitForHeadersAsync(CancellationToken.None).IsCompletedSuccessfully);
+
+            outerState.RecordAttemptStarted(timestamp: 22222L, hasHandlerAttemptTimeout: true);
+            Assert.Equal(1, outerState.AttemptNumber);
+            Assert.Equal(22222L, outerState.CurrentAttemptStartTimestamp);
+            Assert.False(outerState.ResponseHeadersReceived);
+            Assert.True(outerState.HasHandlerAttemptTimeout);
+
+            var secondAttemptWait = outerState.WaitForHeadersAsync(CancellationToken.None);
+            Assert.False(secondAttemptWait.IsCompleted);
+            outerState.RecordHeadersReceived();
+            await secondAttemptWait.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(outerState.ResponseHeadersReceived);
+        }
+
+        Assert.Null(StreamingCancellationScope.CurrentState);
+    }
 }

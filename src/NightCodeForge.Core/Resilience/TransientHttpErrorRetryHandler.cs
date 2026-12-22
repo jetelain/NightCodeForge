@@ -229,14 +229,6 @@ public class TransientHttpErrorRetryHandler : DelegatingHandler
 
                 StreamingCancellationScope.CurrentState?.RecordHeadersReceived();
 
-                if (response.Content is not null and not CancellationAwareHttpContent)
-                {
-                    var streamToken = StreamingCancellationScope.Current.CanBeCanceled
-                        ? StreamingCancellationScope.Current
-                        : cancellationToken;
-                    response.Content = new CancellationAwareHttpContent(response.Content, streamToken);
-                }
-
                 return response;
             }
             catch (Exception ex)

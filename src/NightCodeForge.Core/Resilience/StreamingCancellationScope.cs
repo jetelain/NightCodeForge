@@ -1,77 +1,137 @@
 namespace NightCodeForge.Core.Resilience;
 
-using System;
-using System.Threading;
-
 /// <summary>
 /// Mutable state tracked across asynchronous HTTP handler boundaries for an active streaming LLM call.
 /// </summary>
 public sealed class StreamingCallState
 {
+    private readonly Lock _sync = new();
     private TaskCompletionSource<bool> _headersReceivedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _attemptNumber;
+    private bool _responseHeadersReceived;
+    private bool _isInRetryBackoff;
+    private long _currentAttemptStartTimestamp;
+    private bool _hasHandlerAttemptTimeout;
 
-    public StreamingCallState(CancellationToken token, long initialStartTimestamp = 0)
+    public StreamingCallState(long initialStartTimestamp)
     {
-        Token = token;
-        CurrentAttemptStartTimestamp = initialStartTimestamp;
+        _currentAttemptStartTimestamp = initialStartTimestamp;
     }
-
-    public CancellationToken Token { get; }
 
     /// <summary>
     /// Gets the 1-based attempt number started by <see cref="TransientHttpErrorRetryHandler"/> (0 if no handler ran).
     /// </summary>
-    public int AttemptNumber { get; private set; }
+    public int AttemptNumber
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _attemptNumber;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets whether the current HTTP attempt has received its HTTP response headers.
     /// </summary>
-    public bool ResponseHeadersReceived { get; private set; }
+    public bool ResponseHeadersReceived
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _responseHeadersReceived;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets whether <see cref="TransientHttpErrorRetryHandler"/> is currently waiting in retry backoff between attempts.
     /// </summary>
-    public bool IsInRetryBackoff { get; private set; }
+    public bool IsInRetryBackoff
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _isInRetryBackoff;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets the <see cref="TimeProvider"/> timestamp when the current attempt started.
     /// </summary>
-    public long CurrentAttemptStartTimestamp { get; private set; }
+    public long CurrentAttemptStartTimestamp
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _currentAttemptStartTimestamp;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets whether <see cref="TransientHttpErrorRetryHandler"/> is enforcing its own per-attempt pre-header timeout.
     /// </summary>
-    public bool HasHandlerAttemptTimeout { get; private set; }
+    public bool HasHandlerAttemptTimeout
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _hasHandlerAttemptTimeout;
+            }
+        }
+    }
 
     public void RecordHandlerEntered(bool hasHandlerAttemptTimeout)
     {
-        HasHandlerAttemptTimeout = hasHandlerAttemptTimeout;
+        lock (_sync)
+        {
+            _hasHandlerAttemptTimeout = hasHandlerAttemptTimeout;
+        }
     }
 
     public void RecordAttemptStarted(long timestamp, bool hasHandlerAttemptTimeout)
     {
-        AttemptNumber++;
-        CurrentAttemptStartTimestamp = timestamp;
-        ResponseHeadersReceived = false;
-        IsInRetryBackoff = false;
-        HasHandlerAttemptTimeout = hasHandlerAttemptTimeout;
-        if (_headersReceivedTcs.Task.IsCompleted)
+        lock (_sync)
         {
-            _headersReceivedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _attemptNumber++;
+            _currentAttemptStartTimestamp = timestamp;
+            _responseHeadersReceived = false;
+            _isInRetryBackoff = false;
+            _hasHandlerAttemptTimeout = hasHandlerAttemptTimeout;
+            if (_headersReceivedTcs.Task.IsCompleted)
+            {
+                _headersReceivedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
         }
     }
 
     public void RecordHeadersReceived()
     {
-        ResponseHeadersReceived = true;
-        IsInRetryBackoff = false;
-        _headersReceivedTcs.TrySetResult(true);
+        TaskCompletionSource<bool> tcs;
+        lock (_sync)
+        {
+            _responseHeadersReceived = true;
+            _isInRetryBackoff = false;
+            tcs = _headersReceivedTcs;
+        }
+
+        tcs.TrySetResult(true);
     }
 
     public void RecordRetryBackoffStarted()
     {
-        IsInRetryBackoff = true;
-        ResponseHeadersReceived = false;
+        lock (_sync)
+        {
+            _isInRetryBackoff = true;
+            _responseHeadersReceived = false;
+        }
     }
 
     /// <summary>
@@ -79,36 +139,28 @@ public sealed class StreamingCallState
     /// </summary>
     public Task WaitForHeadersAsync(CancellationToken cancellationToken)
     {
-        if (ResponseHeadersReceived)
+        Task waitTask;
+        lock (_sync)
         {
-            return Task.CompletedTask;
+            if (_responseHeadersReceived)
+            {
+                return Task.CompletedTask;
+            }
+
+            waitTask = _headersReceivedTcs.Task;
         }
 
-        return _headersReceivedTcs.Task.WaitAsync(cancellationToken);
+        return waitTask.WaitAsync(cancellationToken);
     }
 }
 
 /// <summary>
-/// Ambient execution context scope providing the stream-level <see cref="CancellationToken"/>
-/// and attempt lifecycle state across asynchronous HTTP handler boundaries during streaming LLM invocations.
+/// Ambient execution context scope tracking HTTP attempt and response-header lifecycle state
+/// (<see cref="StreamingCallState"/>) across asynchronous HTTP handler boundaries during streaming LLM invocations.
 /// </summary>
-/// <remarks>
-/// TEMPORARY WORKAROUND: This ambient scope and <see cref="CancellationAwareStream"/> exist because
-/// <c>OllamaSharp.OllamaApiClient.ProcessStreamedChatResponseAsync</c> calls <c>StreamReader.ReadLineAsync()</c>
-/// without passing the method's <see cref="CancellationToken"/>, and <see cref="System.Net.Http.HttpClient.SendAsync(System.Net.Http.HttpRequestMessage, System.Threading.CancellationToken)"/>
-/// disposes its internal linked <see cref="CancellationTokenSource"/> as soon as response headers arrive.
-/// Once upstream PR <see href="https://github.com/awaescher/OllamaSharp/pull/400"/> is released and referenced
-/// (see <c>docs/fixes/STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md</c>), the token-propagation portion of this scope
-/// and <see cref="CancellationAwareHttpContent"/> can be retired.
-/// </remarks>
 public static class StreamingCancellationScope
 {
     private static readonly AsyncLocal<StreamingCallState?> s_currentState = new();
-
-    /// <summary>
-    /// Gets the current ambient streaming cancellation token, or <see cref="CancellationToken.None"/> if no scope is active.
-    /// </summary>
-    public static CancellationToken Current => s_currentState.Value?.Token ?? CancellationToken.None;
 
     /// <summary>
     /// Gets the current ambient streaming call state, or <c>null</c> if no scope is active.
@@ -116,26 +168,20 @@ public static class StreamingCancellationScope
     public static StreamingCallState? CurrentState => s_currentState.Value;
 
     /// <summary>
-    /// Enters a new ambient streaming cancellation scope associated with the given <paramref name="token"/>.
+    /// Enters a new ambient streaming call state scope and outputs the created <see cref="StreamingCallState"/>.
     /// Restores the previous scope when the returned disposable is disposed.
     /// </summary>
-    public static IDisposable Enter(CancellationToken token) => Enter(token, out _);
+    public static IDisposable Enter(out StreamingCallState state) =>
+        Enter(initialStartTimestamp: 0, out state);
 
     /// <summary>
-    /// Enters a new ambient streaming cancellation scope and outputs the created <see cref="StreamingCallState"/>.
+    /// Enters a new ambient streaming call state scope with an initial start timestamp and outputs the created <see cref="StreamingCallState"/>.
     /// Restores the previous scope when the returned disposable is disposed.
     /// </summary>
-    public static IDisposable Enter(CancellationToken token, out StreamingCallState state) =>
-        Enter(token, initialStartTimestamp: 0, out state);
-
-    /// <summary>
-    /// Enters a new ambient streaming cancellation scope with an initial start timestamp and outputs the created <see cref="StreamingCallState"/>.
-    /// Restores the previous scope when the returned disposable is disposed.
-    /// </summary>
-    public static IDisposable Enter(CancellationToken token, long initialStartTimestamp, out StreamingCallState state)
+    public static IDisposable Enter(long initialStartTimestamp, out StreamingCallState state)
     {
         var previous = s_currentState.Value;
-        state = new StreamingCallState(token, initialStartTimestamp);
+        state = new StreamingCallState(initialStartTimestamp);
         s_currentState.Value = state;
         return new ScopeDisposable(previous);
     }
@@ -154,5 +200,3 @@ public static class StreamingCancellationScope
         }
     }
 }
-
-

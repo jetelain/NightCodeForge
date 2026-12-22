@@ -1,3 +1,5 @@
+using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
@@ -13,6 +15,8 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Workflow;
+using OpenAI;
 using Xunit;
 
 namespace NightCodeForge.Agents.Tests.Inference;
@@ -38,6 +42,9 @@ public class StreamingIdleWatchdogIntegrationTests
         private readonly TaskCompletionSource<bool> _readerWaitingTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private byte[]? _currentChunk;
         private int _chunkOffset;
+        private int _isDisposed;
+
+        public bool IsDisposed => Volatile.Read(ref _isDisposed) != 0;
 
         public Task WaitForReaderAsync(TimeSpan timeout) => _readerWaitingTcs.Task.WaitAsync(timeout);
 
@@ -95,6 +102,7 @@ public class StreamingIdleWatchdogIntegrationTests
         {
             if (disposing)
             {
+                Interlocked.Exchange(ref _isDisposed, 1);
                 _channel.Writer.TryComplete(new ObjectDisposedException(nameof(ChannelStream)));
             }
             base.Dispose(disposing);
@@ -260,6 +268,7 @@ public class StreamingIdleWatchdogIntegrationTests
         Assert.Equal(StreamTimeoutPhase.FirstTokenPrefill, ex.Diagnostics.Phase);
         Assert.Equal(0, ex.Diagnostics.GeneratedTokens);
         Assert.Contains("prefill timeout (0 tokens received", ex.Message);
+        Assert.True(stream.IsDisposed);
     }
 
     [Fact]
@@ -380,6 +389,7 @@ public class StreamingIdleWatchdogIntegrationTests
         Assert.Equal(6, ex.Diagnostics.GeneratedTokens);
         Assert.Contains("stream stalled", ex.Message);
         Assert.Contains("6 tokens generated", ex.Message);
+        Assert.True(stream.IsDisposed);
     }
 
     [Fact]
@@ -834,53 +844,328 @@ public class StreamingIdleWatchdogIntegrationTests
     }
 
     [Fact]
-    public void CancellationAwareStream_SynchronousRead_WhenTokenCancelled_DisposesInnerStreamAndThrowsOperationCanceled()
+    public async Task OllamaSharp_CallerCancelsMidStreamDuringReadLineAsync_ThrowsOperationCanceledRecordsCancelledAndDisposesStream()
     {
-        using var cts = new CancellationTokenSource();
-        var disposed = false;
-        var innerStream = new BlockingSyncStream(() => disposed = true);
-        using var awareStream = new CancellationAwareStream(innerStream, cts.Token);
+        var firstTokenTimeout = TimeSpan.FromMinutes(10);
+        var streamIdleTimeout = TimeSpan.FromMinutes(10);
+        var timeProvider = new ManualControllableTimeProvider();
+        var stream = new ChannelStream();
 
-        _ = Task.Run(async () =>
+        var innerHandler = new ChunkedStreamingHandler((req, ct) =>
         {
-            await Task.Delay(50);
-            cts.Cancel();
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(stream)
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-ndjson");
+            return Task.FromResult(response);
         });
 
-        var buffer = new byte[16];
-        Assert.ThrowsAny<OperationCanceledException>(() => awareStream.Read(buffer, 0, buffer.Length));
-        Assert.True(disposed);
+        var options = new LlmProviderOptions
+        {
+            Endpoint = "http://localhost:11434",
+            DefaultModelId = "test-model"
+        };
+
+        var retryOptions = new RetryPolicyOptions
+        {
+            MaxRetries = 0,
+            MaxTimeoutRetries = 0,
+            PerAttemptTimeout = firstTokenTimeout
+        };
+
+        var rawClient = OllamaChatClientFactory.CreateOllama(
+            options,
+            "test-model",
+            NullLogger.Instance,
+            timeProvider,
+            retryOptions,
+            OllamaRoutingTarget.Auto,
+            innerHandler,
+            _ => { });
+
+        LlmCallRecord? completedRecord = null;
+        var telemetryService = new Mock<IOperationsTelemetryService>();
+        telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecord = r);
+
+        var client = new TelemetryChatClient(
+            rawClient,
+            telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            timeProvider,
+            new TelemetryChatClientSettings("test-model", "Auto", options.Endpoint, null, firstTokenTimeout, streamIdleTimeout));
+
+        using var callerCts = new CancellationTokenSource();
+        using var firstChunkReceived = new SemaphoreSlim(0);
+        var tokens = new List<string>();
+
+        var enumerationTask = Task.Run(async () =>
+        {
+            await foreach (var update in client.GetStreamingResponseAsync([new(ChatRole.User, "hi")], cancellationToken: callerCts.Token))
+            {
+                if (!string.IsNullOrEmpty(update.Text))
+                {
+                    tokens.Add(update.Text);
+                    firstChunkReceived.Release();
+                }
+            }
+        });
+
+        stream.PushChunk("""{"model":"test-model","message":{"role":"assistant","content":"chunk1"},"done":false}""");
+        await firstChunkReceived.WaitAsync(TimeSpan.FromSeconds(10));
+        await stream.WaitForReaderAsync(TimeSpan.FromSeconds(10));
+
+        callerCts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => enumerationTask.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Single(tokens);
+        Assert.Equal("chunk1", tokens[0]);
+        Assert.NotNull(completedRecord);
+        Assert.Equal(LlmCallStatus.Cancelled, completedRecord.Status);
+        Assert.True(stream.IsDisposed);
     }
 
-    private sealed class BlockingSyncStream(Action onDispose) : Stream
+    [Fact]
+    public async Task OllamaSharp_CallerCancelsBetweenChunks_ThrowsOperationCanceledAndRecordsCancelled()
     {
-        private readonly ManualResetEventSlim _gate = new(false);
+        var firstTokenTimeout = TimeSpan.FromMinutes(10);
+        var streamIdleTimeout = TimeSpan.FromMinutes(10);
+        var timeProvider = new ManualControllableTimeProvider();
+        var stream = new ChannelStream();
 
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            _gate.Wait();
-            throw new ObjectDisposedException(nameof(BlockingSyncStream));
-        }
+        stream.PushChunk("""{"model":"test-model","message":{"role":"assistant","content":"chunk1"},"done":false}""");
+        stream.PushChunk("""{"model":"test-model","message":{"role":"assistant","content":"chunk2"},"done":false}""");
+        stream.PushChunk("""{"model":"test-model","message":{"role":"assistant","content":""},"done":true}""");
+        stream.Complete();
 
-        protected override void Dispose(bool disposing)
+        var innerHandler = new ChunkedStreamingHandler((req, ct) =>
         {
-            if (disposing)
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
-                onDispose();
-                _gate.Set();
-            }
-            base.Dispose(disposing);
-        }
+                Content = new StreamContent(stream)
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-ndjson");
+            return Task.FromResult(response);
+        });
 
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        var options = new LlmProviderOptions
+        {
+            Endpoint = "http://localhost:11434",
+            DefaultModelId = "test-model"
+        };
+
+        var retryOptions = new RetryPolicyOptions
+        {
+            MaxRetries = 0,
+            MaxTimeoutRetries = 0,
+            PerAttemptTimeout = firstTokenTimeout
+        };
+
+        var rawClient = OllamaChatClientFactory.CreateOllama(
+            options,
+            "test-model",
+            NullLogger.Instance,
+            timeProvider,
+            retryOptions,
+            OllamaRoutingTarget.Auto,
+            innerHandler,
+            _ => { });
+
+        LlmCallRecord? completedRecord = null;
+        var telemetryService = new Mock<IOperationsTelemetryService>();
+        telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecord = r);
+
+        var client = new TelemetryChatClient(
+            rawClient,
+            telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            timeProvider,
+            new TelemetryChatClientSettings("test-model", "Auto", options.Endpoint, null, firstTokenTimeout, streamIdleTimeout));
+
+        using var callerCts = new CancellationTokenSource();
+        var tokens = new List<string>();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var update in client.GetStreamingResponseAsync([new(ChatRole.User, "hi")], cancellationToken: callerCts.Token))
+            {
+                if (!string.IsNullOrEmpty(update.Text))
+                {
+                    tokens.Add(update.Text);
+                    if (tokens.Count == 1)
+                    {
+                        callerCts.Cancel();
+                    }
+                }
+            }
+        });
+
+        Assert.Single(tokens);
+        Assert.Equal("chunk1", tokens[0]);
+        Assert.NotNull(completedRecord);
+        Assert.Equal(LlmCallStatus.Cancelled, completedRecord.Status);
+    }
+
+    [Fact]
+    public async Task Phase1PreHeaderWait_WhenCallerCancelsAfterPrefillBudgetElapsed_ThrowsOperationCanceledInsteadOfTimeout()
+    {
+        var handlerTimeout = TimeSpan.FromMinutes(10);
+        var firstTokenTimeout = TimeSpan.FromMilliseconds(200);
+        var streamIdleTimeout = TimeSpan.FromMilliseconds(150);
+        var timeProvider = new ManualControllableTimeProvider();
+        var handlerEnteredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var innerHandler = new ChunkedStreamingHandler(async (req, ct) =>
+        {
+            var stallTcs = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var reg = ct.Register(() => stallTcs.TrySetCanceled(ct));
+            handlerEnteredTcs.TrySetResult(true);
+            return await stallTcs.Task;
+        });
+
+        var options = new LlmProviderOptions
+        {
+            Endpoint = "http://localhost:11434",
+            DefaultModelId = "test-model"
+        };
+
+        var retryOptions = new RetryPolicyOptions
+        {
+            MaxRetries = 0,
+            MaxTimeoutRetries = 0,
+            PerAttemptTimeout = handlerTimeout
+        };
+
+        var rawClient = OllamaChatClientFactory.CreateOllama(
+            options,
+            "test-model",
+            NullLogger.Instance,
+            timeProvider,
+            retryOptions,
+            OllamaRoutingTarget.Auto,
+            innerHandler,
+            _ => { });
+
+        LlmCallRecord? completedRecord = null;
+        var telemetryService = new Mock<IOperationsTelemetryService>();
+        telemetryService
+            .Setup(t => t.RecordLlmCallCompleted(It.IsAny<LlmCallRecord>()))
+            .Callback<LlmCallRecord>(r => completedRecord = r);
+
+        var client = new TelemetryChatClient(
+            rawClient,
+            telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            timeProvider,
+            new TelemetryChatClientSettings("test-model", "Auto", options.Endpoint, null, firstTokenTimeout, streamIdleTimeout));
+
+        using var callerCts = new CancellationTokenSource();
+        var enumerationTask = Task.Run(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync([new(ChatRole.User, "hi")], cancellationToken: callerCts.Token)) { }
+        });
+
+        await handlerEnteredTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await timeProvider.WaitForActiveTimerAsync(TimeSpan.FromSeconds(10));
+
+        // Advance past TelemetryChatClient's FirstTokenTimeout while handler's longer PerAttemptTimeout has not fired
+        timeProvider.Advance(TimeSpan.FromMilliseconds(500));
+        callerCts.Cancel();
+
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => enumerationTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.IsNotType<LlmStreamTimeoutException>(ex);
+        Assert.NotNull(completedRecord);
+        Assert.Equal(LlmCallStatus.Cancelled, completedRecord.Status);
+    }
+
+    [Fact]
+    public async Task OpenAiCompatible_MidStreamPauseExceedsIdleTimeout_UnblocksSseReadDisposesStreamAndThrowsEnrichedTimeout()
+    {
+        var firstTokenTimeout = TimeSpan.FromSeconds(5);
+        var streamIdleTimeout = TimeSpan.FromMilliseconds(150);
+        var timeProvider = new ManualControllableTimeProvider();
+        var stream = new ChannelStream();
+
+        stream.PushChunk("""data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}]}""" + "\n");
+        stream.PushChunk("""data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"test-model","choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}""" + "\n");
+
+        var innerHandler = new ChunkedStreamingHandler((req, ct) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(stream)
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+            return Task.FromResult(response);
+        });
+
+        var retryOptions = new RetryPolicyOptions
+        {
+            MaxRetries = 0,
+            MaxTimeoutRetries = 0,
+            PerAttemptTimeout = firstTokenTimeout
+        };
+
+        using var retryHandler = new TransientHttpErrorRetryHandler(
+            innerHandler,
+            NullLogger.Instance,
+            timeProvider,
+            retryOptions);
+
+        using var httpClient = new HttpClient(retryHandler, disposeHandler: false)
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+
+        var openAiOptions = new OpenAIClientOptions
+        {
+            Endpoint = new Uri("http://localhost:11434/v1/"),
+            RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
+            NetworkTimeout = Timeout.InfiniteTimeSpan,
+            Transport = new HttpClientPipelineTransport(httpClient)
+        };
+
+        var openAiClient = new OpenAIClient(new ApiKeyCredential("test-key"), openAiOptions);
+        var rawClient = openAiClient.GetChatClient("test-model").AsIChatClient();
+
+        var telemetryService = new Mock<IOperationsTelemetryService>();
+        var client = new TelemetryChatClient(
+            rawClient,
+            telemetryService.Object,
+            NullLogger<TelemetryChatClient>.Instance,
+            timeProvider,
+            new TelemetryChatClientSettings("test-model", "OpenAI Compatible", "http://localhost:11434/v1", null, firstTokenTimeout, streamIdleTimeout));
+
+        using var tokenReceived = new SemaphoreSlim(0);
+        var enumerationTask = Task.Run(async () =>
+        {
+            await foreach (var update in client.GetStreamingResponseAsync([new(ChatRole.User, "hi")]))
+            {
+                if (!string.IsNullOrEmpty(update.Text))
+                {
+                    tokenReceived.Release();
+                }
+            }
+        });
+
+        await tokenReceived.WaitAsync(TimeSpan.FromSeconds(10));
+        await tokenReceived.WaitAsync(TimeSpan.FromSeconds(10));
+        await stream.WaitForReaderAsync(TimeSpan.FromSeconds(10));
+        await timeProvider.WaitForActiveTimerAsync(TimeSpan.FromSeconds(10));
+
+        timeProvider.Advance(TimeSpan.FromMilliseconds(200));
+
+        var ex = await Assert.ThrowsAsync<LlmStreamTimeoutException>(() => enumerationTask.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.True(TransientErrorDetector.IsHttpTimeout(ex));
+        Assert.Equal(StreamTimeoutPhase.MidStreamIdleStall, ex.Diagnostics.Phase);
+        Assert.True(ex.Diagnostics.GeneratedTokens > 0);
+        Assert.True(stream.IsDisposed);
     }
 
     private sealed class StubChatClientFactory : LlmChatClientFactoryBase

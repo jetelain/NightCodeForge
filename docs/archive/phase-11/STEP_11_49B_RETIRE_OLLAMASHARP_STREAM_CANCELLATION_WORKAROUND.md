@@ -1,8 +1,8 @@
 # 🧹 Step 11.49B: Retire `CancellationAwareStream` Workaround Upon `OllamaSharp` PR #400 Upgrade
 
-> **Parent Plan:** [docs/fixes/README.md](README.md)  
+> **Parent Plan:** [Phase 11 Master Plan](../11_EXTEND_FEATURES.md)  
 > **Target Framework:** .NET 10 (C# 13)  
-> **Status:** Opportunistic (`v0.4+`, blocked on upstream release of [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400))  
+> **Status:** Completed (`OllamaSharp` 5.5.7)  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Agents`, `NightCodeForge.Agents.Tests`, `NightCodeForge.Core.Tests`  
 > **Dependencies:** Step 11.49 (Two-Phase Streaming Idle Watchdog), Upstream PR [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400)  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
@@ -54,10 +54,9 @@ Once a new version of `OllamaSharp` containing PR #400 is published to NuGet and
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] Upgrade `OllamaSharp` to the NuGet version containing [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400).
-- [ ] Delete `src/NightCodeForge.Core/Resilience/CancellationAwareStream.cs` and remove `CancellationAwareHttpContent` wrapping from `TransientHttpErrorRetryHandler.SendAsync`.
-- [ ] Remove ambient `CancellationToken` propagation from `StreamingCancellationScope`, keeping only the attempt/header lifecycle tracking for `PreHeaderPrefill` vs. `FirstTokenPrefill` diagnostics.
-- [ ] Remove `docs/fixes/OLLAMASHARP_STREAMING_CANCELLATION_PR_SPEC.md`.
-- [ ] Verify that all streaming watchdog integration tests in `StreamingIdleWatchdogIntegrationTests` (`ScenarioA`, `ScenarioB`, `ScenarioC`, `ScenarioD`) pass natively against the updated `OllamaSharp` package without `CancellationAwareStream`.
-- [ ] Verify all non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
-
+- [x] Upgrade `OllamaSharp` to the NuGet version containing [awaescher/OllamaSharp#400](https://github.com/awaescher/OllamaSharp/pull/400). (`5.5.7`)
+- [x] Delete `src/NightCodeForge.Core/Resilience/CancellationAwareStream.cs` and remove `CancellationAwareHttpContent` wrapping from `TransientHttpErrorRetryHandler.SendAsync`.
+- [x] Remove ambient `CancellationToken` propagation from `StreamingCancellationScope`, keeping only the attempt/header lifecycle tracking for `PreHeaderPrefill` vs. `FirstTokenPrefill` diagnostics.
+- [x] Remove `docs/fixes/OLLAMASHARP_STREAMING_CANCELLATION_PR_SPEC.md`.
+- [x] Verify that all streaming watchdog integration tests in `StreamingIdleWatchdogIntegrationTests` (`ScenarioA`, `ScenarioB`, `ScenarioC`, `ScenarioD`) pass natively against the updated `OllamaSharp` package without `CancellationAwareStream`.
+- [x] Verify all non-E2E tests pass via `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.

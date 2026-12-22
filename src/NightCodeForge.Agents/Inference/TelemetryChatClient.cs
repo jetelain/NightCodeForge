@@ -283,7 +283,7 @@ public class TelemetryChatClient : DelegatingChatClient
 
         using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var streamToken = streamCts.Token;
-        using var streamScope = StreamingCancellationScope.Enter(streamToken, startTimestamp, out var streamState);
+        using var streamScope = StreamingCancellationScope.Enter(startTimestamp, out var streamState);
 
         await using var enumerator = base.GetStreamingResponseAsync(messagesList, options, streamToken)
             .GetAsyncEnumerator(streamToken);
@@ -299,6 +299,7 @@ public class TelemetryChatClient : DelegatingChatClient
 
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var moveNextTask = enumerator.MoveNextAsync().AsTask();
                     try
                     {
@@ -367,6 +368,10 @@ public class TelemetryChatClient : DelegatingChatClient
                     if (hasMore)
                     {
                         update = enumerator.Current;
+                    }
+                    else
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
                     }
                 }
                 catch (Exception ex)
@@ -687,6 +692,7 @@ public class TelemetryChatClient : DelegatingChatClient
 
         // Phase 2A: HTTP headers have been received (or no handler per-attempt timeout is active).
         // Enforce the remaining FirstTokenTimeout budget for the current attempt until the first non-empty chunk arrives.
+        cancellationToken.ThrowIfCancellationRequested();
         var attemptElapsed = _timeProvider.GetElapsedTime(streamState.CurrentAttemptStartTimestamp);
         var remaining = _firstTokenTimeout - attemptElapsed;
         if (remaining <= TimeSpan.Zero)

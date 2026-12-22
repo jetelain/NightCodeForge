@@ -20,7 +20,7 @@ Once a feature step is implemented and verified, its specification document is m
 
 All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tailscale Status (`12.1A`, `12.13A`, `12.13B`, `12.24`, `12.16A`, `12.8A`), Common Trunk (`12.31`, `12.2D`, `12.39`, `11.54`), Native AOT Installer (`12.18A/B/C`), Standalone Crucible Benchmark (`12.23A/B/C`), `v0.1.0` Features (`12.4`, `12.7A/B/C`, `12.22A/B`, `12.32A/B`, `12.40`, `12.41`, `12.42`, `12.44`, `12.46A/B`, `12.47`, `12.48`, `12.50`, `12.51A/B`, `12.52A/B`), and Pre-Release UX Polish & `Pmad.AI` Integration (`12.56`, `12.57`, `12.58A/B`, `12.59`, `12.60`, `12.61`, `12.62`)—are completed and archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md) (`docs/archive/phase-12/`).
 
-*(Optional opportunistic fixes [`11.43C`](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) and [`11.49B`](../fixes/STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md) remain available if desired.)*
+*(Optional opportunistic fix [`11.43C`](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) remains available if desired.)*
 
 ---
 
@@ -77,7 +77,7 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 
 ### 🔭 `v0.4+` — Future Backlog (VM Sandboxes, Extensibility, Ecosystem & Nice-to-Haves)
 
-*(Aligned with Deferred/Opportunistic Bug Fixes [Step 11.43C](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md) and [Step 11.49B](../fixes/STEP_11_49B_RETIRE_OLLAMASHARP_STREAM_CANCELLATION_WORKAROUND.md).)*
+*(Aligned with Deferred/Opportunistic Bug Fix [Step 11.43C](../fixes/STEP_11_43C_PMAD_AI_SLM_DELEGATING_CHAT_CLIENTS_OPT_IN.md).)*
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
