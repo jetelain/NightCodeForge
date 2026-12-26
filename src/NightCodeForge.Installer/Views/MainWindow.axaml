@@ -14,10 +14,11 @@
         MinHeight="600"
         WindowStartupLocation="CenterScreen">
 
-  <Grid RowDefinitions="Auto,Auto,*" Margin="18" RowSpacing="14">
+  <DockPanel Margin="18">
 
     <!-- Branding Header -->
-    <Border Grid.Row="0"
+    <Border DockPanel.Dock="Top"
+            Margin="0,0,0,12"
             Padding="14"
             CornerRadius="8"
             Background="{DynamicResource NightCodeBgSurface}"
@@ -53,7 +54,8 @@
       </Grid>
     </Border>
 
-    <Border Grid.Row="1"
+    <Border DockPanel.Dock="Top"
+            Margin="0,0,0,12"
             IsVisible="{Binding HasInitializationError}"
             Padding="10,8"
             CornerRadius="6"
@@ -67,7 +69,7 @@
     </Border>
 
     <!-- 3-Mode Active Workspace -->
-    <Grid Grid.Row="2">
+    <Grid>
       <Border IsVisible="{Binding CurrentMode, Converter={x:Static conv:UiModeToVisibilityConverter.Instance}, ConverterParameter=OobeWizard}">
         <wviews:SetupWizardView DataContext="{Binding Wizard}" />
       </Border>
@@ -81,5 +83,5 @@
       </Border>
     </Grid>
 
-  </Grid>
+  </DockPanel>
 </Window>

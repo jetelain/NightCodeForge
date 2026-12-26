@@ -798,6 +798,59 @@ public class LauncherSupervisorTests : IDisposable
             e.Message.Contains("non-recoverable configuration/startup error code 2", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("-h")]
+    [InlineData("/?")]
+    [InlineData("--HELP")]
+    public void LauncherCliHelp_HelpFlags_PrintsUsageAndExitsZero(string flag)
+    {
+        using var output = new StringWriter();
+        var handled = LauncherCliHelp.TryHandleInfoFlag([flag], output, out var exitCode);
+
+        Assert.True(handled);
+        Assert.Equal(ExitCodeClassifier.ExitCodeSuccess, exitCode);
+        var text = output.ToString();
+        Assert.Contains(LauncherConfigurationResolver.FlagNoAutoRestart, text, StringComparison.Ordinal);
+        Assert.Contains("--help", text, StringComparison.Ordinal);
+        Assert.Contains("--version", text, StringComparison.Ordinal);
+        Assert.Contains("--urls", text, StringComparison.Ordinal);
+        Assert.Contains("--tailscale", text, StringComparison.Ordinal);
+        Assert.Contains("--showcase", text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.ContentRootArgName, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.EnvWebExe, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.EnvLauncherLog, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.EnvNoAutoRestart, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.EnvRestartDelaySeconds, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.EnvMaxRapidCrashes, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.EnvHealthyUptimeSeconds, text, StringComparison.Ordinal);
+        Assert.Contains(LauncherConfigurationResolver.LauncherConfigFileName, text, StringComparison.Ordinal);
+        Assert.EndsWith(Environment.NewLine, text, StringComparison.Ordinal);
+        Assert.Contains($"default: {LauncherConfigurationResolver.DefaultRestartDelaySeconds}", text, StringComparison.Ordinal);
+        Assert.Contains($"default: {LauncherConfigurationResolver.DefaultMaxRapidCrashes}", text, StringComparison.Ordinal);
+        Assert.Contains($"default: {LauncherConfigurationResolver.DefaultHealthyUptimeSeconds}", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LauncherCliHelp_VersionFlag_AndRegularArgs_BehaveCorrectly()
+    {
+        using var versionOutput = new StringWriter();
+        var handledVersion = LauncherCliHelp.TryHandleInfoFlag(["--version"], versionOutput, out var versionExitCode);
+
+        Assert.True(handledVersion);
+        Assert.Equal(ExitCodeClassifier.ExitCodeSuccess, versionExitCode);
+        var version = LauncherCliHelp.GetVersion();
+        Assert.False(string.IsNullOrWhiteSpace(version));
+        Assert.DoesNotContain("+", version, StringComparison.Ordinal);
+        Assert.Equal($"ncf-web {version}{Environment.NewLine}", versionOutput.ToString());
+
+        using var regularOutput = new StringWriter();
+        var handledRegular = LauncherCliHelp.TryHandleInfoFlag(["--urls", "http://localhost:5270"], regularOutput, out _);
+
+        Assert.False(handledRegular);
+        Assert.Empty(regularOutput.ToString());
+    }
+
     private LauncherConfiguration CreateConfig(
         bool autoRestartEnabled = true,
         TimeSpan? restartDelay = null,

@@ -66,6 +66,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
     private const double ProgressMacOsRipgrepStart = 75.0;
     private const double ProgressMacOsRipgrepComplete = 85.0;
     private const double ProgressToolchainStart = 60.0;
+    private const double ProgressToolchainComplete = 85.0;
     private const double ProgressComplete = 100.0;
 
     private readonly IPlatformEnvironment _platform;
@@ -687,17 +688,25 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                     return ProvisioningStatus.Failed;
                 }
 
-                var setDistroVersionResult = await _processRunner.RunAsync(
-                    CreateWslRequest(["--set-version", distro, "2"]),
-                    cancellationToken).ConfigureAwait(false);
-                if (setDistroVersionResult.ExitCode != InstallerConstants.ExitCodeSuccess)
+                var alreadyVersion2 = await IsWslDistroVersion2Async(distro, cancellationToken).ConfigureAwait(false);
+                if (!alreadyVersion2)
                 {
-                    Report(
-                        progress,
-                        StepWslDistro,
-                        $"Warning: 'wsl --set-version {distro} 2' exited with code {setDistroVersionResult.ExitCode}.",
-                        InstallerLogLevel.Warning,
-                        null);
+                    var setDistroVersionResult = await _processRunner.RunAsync(
+                        CreateWslRequest(["--set-version", distro, "2"]),
+                        cancellationToken).ConfigureAwait(false);
+                    if (setDistroVersionResult.ExitCode != InstallerConstants.ExitCodeSuccess)
+                    {
+                        var confirmedVersion2 = await IsWslDistroVersion2Async(distro, cancellationToken).ConfigureAwait(false);
+                        if (!confirmedVersion2)
+                        {
+                            Report(
+                                progress,
+                                StepWslDistro,
+                                $"Warning: 'wsl --set-version {distro} 2' exited with code {setDistroVersionResult.ExitCode}.",
+                                InstallerLogLevel.Warning,
+                                null);
+                        }
+                    }
                 }
 
                 RecordStep(steps, progress, StepWslDistro, ProvisioningStatus.Completed, $"Installed WSL2 distribution '{distro}'.", InstallerLogLevel.Info, ProgressDistroStart);
@@ -803,8 +812,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                 {
                     ReportItem(progress, StepToolchain, $"Provisioning .NET 10+ toolchain, ripgrep, and dependencies inside WSL2 '{activeDistro}'...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
                 }
-
-                if (dockerEnabled && !dockerReady)
+                else if (dockerEnabled && !dockerReady)
                 {
                     ReportItem(progress, StepDockerEngine, $"Provisioning Docker Engine inside WSL2 '{activeDistro}'...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
                 }
@@ -836,13 +844,13 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
                 if (restartRequired)
                 {
-                    var targetStep = dockerEnabled && !dockerReady ? StepDockerEngine : StepToolchain;
+                    var restartStep = !toolchainReady ? StepToolchain : StepDockerEngine;
                     ReportItem(
                         progress,
-                        targetStep,
+                        restartStep,
                         $"Restarting WSL2 distribution '{activeDistro}' (wsl --terminate) to activate systemd and non-root user defaults...",
                         InstallerLogLevel.Info,
-                        ProgressToolchainStart,
+                        ProgressToolchainComplete,
                         ProvisioningStatus.InProgress);
 
                     var terminateResult = await _processRunner.RunAsync(
@@ -871,17 +879,25 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
                     if (dockerEnabled && !dockerReady)
                     {
+                        if (!toolchainReady)
+                        {
+                            RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressToolchainComplete);
+                        }
+
+                        ReportItem(
+                            progress,
+                            StepDockerEngine,
+                            $"Verifying Docker Engine and systemd inside WSL2 '{activeDistro}'...",
+                            InstallerLogLevel.Info,
+                            ProgressToolchainComplete,
+                            ProvisioningStatus.InProgress);
+
                         var (dockerVerified, dockerDiagnostic) = await WaitForWslDockerReadyAsync(activeDistro, cancellationToken)
                             .ConfigureAwait(false);
                         if (!dockerVerified)
                         {
                             var dockerFailMessage =
                                 $"Docker Engine / systemd did not become ready inside WSL2 '{activeDistro}' as the default non-root user after restart: {dockerDiagnostic}";
-                            if (!toolchainReady)
-                            {
-                                RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressToolchainStart);
-                            }
-
                             RecordStep(steps, progress, StepDockerEngine, ProvisioningStatus.Failed, dockerFailMessage, InstallerLogLevel.Error, null);
                             return ProvisioningStatus.Failed;
                         }
@@ -889,7 +905,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                     else
                     {
                         var reenterResult = await _processRunner.RunAsync(
-                            CreateWslRequest(["-d", activeDistro, "--", "id", "-un"]),
+                            CreateWslRequest(["-d", activeDistro, "--exec", "id", "-un"]),
                             cancellationToken).ConfigureAwait(false);
                         if (reenterResult.ExitCode != InstallerConstants.ExitCodeSuccess)
                         {
@@ -900,12 +916,16 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                                 InstallerLogLevel.Warning,
                                 null);
                         }
+
+                        if (!toolchainReady)
+                        {
+                            RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressComplete);
+                        }
                     }
                 }
-
-                if (!toolchainReady)
+                else if (!toolchainReady)
                 {
-                    RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, ProgressComplete);
+                    RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, $"Provisioned toolchain inside WSL2 '{activeDistro}'.", InstallerLogLevel.Info, dockerEnabled && !dockerReady ? ProgressToolchainComplete : ProgressComplete);
                 }
 
                 if (dockerEnabled && !dockerReady)
@@ -1218,7 +1238,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             cancellationToken.ThrowIfCancellationRequested();
 
             var result = await _processRunner.RunAsync(
-                CreateWslRequest(["-d", distro, "--", InstallerConstants.BashExecutable, "-lc", WslDockerVerifyCommand]),
+                CreateWslRequest(["-d", distro, "--exec", InstallerConstants.BashExecutable, "-lc", WslDockerVerifyCommand]),
                 cancellationToken).ConfigureAwait(false);
 
             var cleanedOut = StripNullCharacters(result.StandardOutput).Trim();
@@ -1310,13 +1330,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         {
             ReportItem(progress, StepHostDotNet, "Provisioning .NET 10 SDK on Linux...", InstallerLogLevel.Info, ProgressHostDotNetStart, ProvisioningStatus.InProgress);
         }
-
-        if (toolchainNeeded)
+        else if (toolchainNeeded)
         {
             ReportItem(progress, StepToolchain, "Provisioning Linux toolchain (ripgrep, git, ICU, locales)...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
         }
-
-        if (dockerNeeded)
+        else if (dockerNeeded)
         {
             ReportItem(progress, StepDockerEngine, "Provisioning Docker Engine on Linux...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
         }
@@ -1355,11 +1373,12 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
             if (hostDotNetNeeded)
             {
-                RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Completed, ".NET 10 SDK provisioned on Linux.", InstallerLogLevel.Info, ProgressComplete);
+                RecordStep(steps, progress, StepHostDotNet, ProvisioningStatus.Completed, ".NET 10 SDK provisioned on Linux.", InstallerLogLevel.Info, ProgressToolchainStart);
             }
 
             if (toolchainNeeded)
             {
+                ReportItem(progress, StepToolchain, "Verifying Linux toolchain (ripgrep, git, ICU, locales)...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
                 if (!probe.HostGitInstalled)
                 {
                     var (postGitSupported, postGitVersion) = await ProbeHostGitAsync(cancellationToken).ConfigureAwait(false);
@@ -1376,17 +1395,18 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
                     }
                     else
                     {
-                        RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, ProgressComplete);
+                        RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, dockerNeeded ? ProgressToolchainComplete : ProgressComplete);
                     }
                 }
                 else
                 {
-                    RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, ProgressComplete);
+                    RecordStep(steps, progress, StepToolchain, ProvisioningStatus.Completed, "Linux toolchain provisioned successfully.", InstallerLogLevel.Info, dockerNeeded ? ProgressToolchainComplete : ProgressComplete);
                 }
             }
 
             if (dockerNeeded)
             {
+                ReportItem(progress, StepDockerEngine, "Verifying Docker Engine on Linux...", InstallerLogLevel.Info, ProgressToolchainComplete, ProvisioningStatus.InProgress);
                 RecordStep(steps, progress, StepDockerEngine, ProvisioningStatus.Completed, "Docker Engine provisioned successfully.", InstallerLogLevel.Info, ProgressComplete);
             }
         }
@@ -1568,7 +1588,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
             var forwardPath = tempScript.Replace('\\', '/');
             var pathResult = await _processRunner.RunAsync(
-                CreateWslRequest(["-d", distro, "-u", InstallerConstants.RootUserUnix, "--", "wslpath", "-u", forwardPath]),
+                CreateWslRequest(["-d", distro, "-u", InstallerConstants.RootUserUnix, "--exec", "wslpath", "-u", forwardPath]),
                 cancellationToken).ConfigureAwait(false);
 
             if (pathResult.ExitCode != InstallerConstants.ExitCodeSuccess)
@@ -1578,7 +1598,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
             var wslPath = StripNullCharacters(pathResult.StandardOutput).Trim();
             return await _processRunner.RunAsync(
-                CreateWslRequest(["-d", distro, "-u", InstallerConstants.RootUserUnix, "--", InstallerConstants.BashExecutable, wslPath]),
+                CreateWslRequest(["-d", distro, "-u", InstallerConstants.RootUserUnix, "--exec", InstallerConstants.BashExecutable, wslPath]),
                 cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -1643,7 +1663,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         CancellationToken cancellationToken)
     {
         var result = await _processRunner.RunAsync(
-            CreateWslRequest(["-d", distro, "--", InstallerConstants.BashExecutable, "-lc", WslProbeCommand]),
+            CreateWslRequest(["-d", distro, "--exec", InstallerConstants.BashExecutable, "-lc", WslProbeCommand]),
             cancellationToken).ConfigureAwait(false);
 
         if (result.ExitCode != InstallerConstants.ExitCodeSuccess)
@@ -1806,6 +1826,38 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         double? percent)
     {
         progress?.Report(new InstallerProgressEvent(step, message, level, percent));
+    }
+
+    internal static bool IsWslDistroVersion2(string listVerboseOutput, string distroName)
+    {
+        if (string.IsNullOrWhiteSpace(listVerboseOutput) || string.IsNullOrWhiteSpace(distroName))
+        {
+            return false;
+        }
+
+        foreach (var rawLine in StripNullCharacters(listVerboseOutput).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim().TrimStart('*').Trim();
+            var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 3 &&
+                string.Equals(parts[0], distroName, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(parts[^1], "2", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task<bool> IsWslDistroVersion2Async(string distroName, CancellationToken cancellationToken)
+    {
+        var listResult = await _processRunner.RunAsync(
+            CreateWslRequest(["--list", "--verbose"]),
+            cancellationToken).ConfigureAwait(false);
+
+        return listResult.ExitCode == InstallerConstants.ExitCodeSuccess &&
+               IsWslDistroVersion2(listResult.StandardOutput, distroName);
     }
 
     internal static bool IsDockerDesktopShimFailure(string stdout, string stderr)

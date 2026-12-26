@@ -92,19 +92,22 @@ public static class InstallerStartupRouter
         InstallationDiscoveryResult discovery,
         IPlatformEnvironment platform)
     {
+        var includePrerelease = cliOptions.IncludePrerelease ||
+                                SemanticVersionComparer.IsPrerelease(discovery.NightCodeForge.Version);
+
         if (cliOptions.AirGappedRequested || discovery.RecommendedSourceMode == InstallSourceMode.AirGappedBundle)
         {
             var rawBundleDir = cliOptions.BundleDirectory
                                ?? discovery.DetectedBundleDirectory
                                ?? Path.Combine(platform.InstallerBaseDirectory, InstallerConstants.BundleDirectoryName);
 
-            return new InstallSourceOptions(InstallSourceMode.AirGappedBundle, NormalizeDirectoryPath(rawBundleDir), cliOptions.IncludePrerelease);
+            return new InstallSourceOptions(InstallSourceMode.AirGappedBundle, NormalizeDirectoryPath(rawBundleDir), includePrerelease);
         }
 
         var detectedBundleDir = string.IsNullOrWhiteSpace(discovery.DetectedBundleDirectory)
             ? null
             : NormalizeDirectoryPath(discovery.DetectedBundleDirectory);
-        return new InstallSourceOptions(InstallSourceMode.Online, detectedBundleDir, cliOptions.IncludePrerelease);
+        return new InstallSourceOptions(InstallSourceMode.Online, detectedBundleDir, includePrerelease);
     }
 
     private static string NormalizeDirectoryPath(string rawPath) =>

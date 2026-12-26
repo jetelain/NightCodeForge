@@ -1411,4 +1411,123 @@ public sealed class SetupWizardViewModelTests
         mainVm.Wizard.Step1.IncludePrerelease = true;
         Assert.False(mainVm.Wizard.Step3.IsCompleted);
     }
+
+    [Fact]
+    public async Task Wizard_Step3_CoalescesConsecutiveDownloadProgressLines()
+    {
+        var discovery = CreateFreshDiscovery();
+        var ncfAsset = new ComponentReleaseAsset("NightCodeForge-Web", "1.0.0", "https://example.com/ncf.zip", null, 1000, false);
+
+        var releaseManager = new Mock<IReleaseManager>();
+        releaseManager.Setup(r => r.ResolveLatestNightCodeForgeReleaseAsync(It.IsAny<InstallSourceOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ncfAsset);
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(
+                ncfAsset,
+                It.IsAny<string?>(),
+                It.IsAny<DesktopShortcutPreference>(),
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<string?>(),
+                It.IsAny<bool>()))
+            .ReturnsAsync((ComponentReleaseAsset asset, string? dir, DesktopShortcutPreference _, IProgress<InstallerProgressEvent>? progress, CancellationToken _, string? _, bool _) =>
+            {
+                progress?.Report(new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (100 KB)...", InstallerLogLevel.Info, 10));
+                progress?.Report(new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (200 KB)...", InstallerLogLevel.Info, 20));
+                progress?.Report(new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (300 KB)...", InstallerLogLevel.Info, 30));
+                progress?.Report(new InstallerProgressEvent("Release Delivery", "Verifying SHA-256 checksum...", InstallerLogLevel.Info, 40));
+                progress?.Report(new InstallerProgressEvent("Release Delivery", "Downloading OllamaRouter (50 KB)...", InstallerLogLevel.Info, 50));
+                progress?.Report(new InstallerProgressEvent("Release Delivery", "Downloading OllamaRouter (150 KB)...", InstallerLogLevel.Info, 60));
+                return new ReleaseDeploymentResult(asset.ComponentName, asset.Version, dir ?? @"C:\NCF", false, false, false, false);
+            });
+
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe());
+
+        using var container = InstallerTestFactory.CreateContainer(
+            environmentProvisioner: envProvisioner.Object,
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            releaseManager: releaseManager.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        mainVm.Wizard.Step1.InstallOllamaRouter = false;
+        mainVm.Wizard.Step1.InstallCompanionTools = false;
+
+        await mainVm.Wizard.Step3.RunInstallationAsync();
+
+        Assert.Equal(3, mainVm.Wizard.Step3.LogLines.Count);
+        Assert.Equal("[Release Delivery] Downloading NightCodeForge-Web (300 KB)...", mainVm.Wizard.Step3.LogLines[0]);
+        Assert.Equal("[Release Delivery] Verifying SHA-256 checksum...", mainVm.Wizard.Step3.LogLines[1]);
+        Assert.Equal("[Release Delivery] Downloading OllamaRouter (150 KB)...", mainVm.Wizard.Step3.LogLines[2]);
+    }
+
+    [Fact]
+    public async Task Wizard_Step4_SyncError_SetsNeutralStatusSummaryWithoutDuplicatingErrorMessage()
+    {
+        var discovery = CreateFreshDiscovery();
+        const string detailError = "HTTP 503 while contacting OllamaRouter /api/router/recommendations";
+        var syncService = new Mock<IOllamaRouterRecommendationSyncService>();
+        syncService.Setup(s => s.SyncRecommendationsToConfigAsync(
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OllamaRouterSyncException(detailError));
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            recommendationSync: syncService.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+
+        await mainVm.Wizard.GoToAsync(3);
+        await mainVm.Wizard.Step4.SyncRecommendationsOnlyCommand.ExecuteAsync(null);
+
+        Assert.Equal(detailError, mainVm.Wizard.Step4.ErrorMessage);
+        Assert.Equal(
+            "Sync did not complete. Review the error below, re-run the wizard, or click Skip (Configure Later).",
+            mainVm.Wizard.Step4.StatusMessage);
+        Assert.NotEqual(mainVm.Wizard.Step4.ErrorMessage, mainVm.Wizard.Step4.StatusMessage);
+    }
+
+    [Fact]
+    public void ProgressLogHelper_AppendOrCoalesce_HandlesEdgeCases()
+    {
+        var lines = new System.Collections.ObjectModel.ObservableCollection<string>();
+
+        // Empty list appends normally
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (10 KB)...", InstallerLogLevel.Info, 5));
+        Assert.Single(lines);
+
+        // Matching step + numeric size replaces in place
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (20 KB)...", InstallerLogLevel.Info, 10));
+        Assert.Single(lines);
+        Assert.Equal("[Release Delivery] Downloading NightCodeForge-Web (20 KB)...", lines[0]);
+
+        // Different step appends instead of replacing
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Other Step", "Downloading NightCodeForge-Web (30 KB)...", InstallerLogLevel.Info, 15));
+        Assert.Equal(2, lines.Count);
+
+        // Non-ellipsis finalized line must not be overwritten
+        lines.Add("[Release Delivery] Downloading NightCodeForge-Web (30 KB) done");
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (40 KB)...", InstallerLogLevel.Info, 20));
+        Assert.Equal(4, lines.Count);
+
+        // (retrying)... must not coalesce with numeric download lines
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (retrying)...", InstallerLogLevel.Warning, 21));
+        Assert.Equal(5, lines.Count);
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web (50 KB)...", InstallerLogLevel.Info, 25));
+        Assert.Equal(6, lines.Count);
+
+        // No parentheses appends normally
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading NightCodeForge-Web...", InstallerLogLevel.Info, 30));
+        Assert.Equal(7, lines.Count);
+
+        // Prefix collision (component name substring) must not overwrite
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading Foo (10 KB)...", InstallerLogLevel.Info, 35));
+        ProgressLogHelper.AppendOrCoalesce(lines, new InstallerProgressEvent("Release Delivery", "Downloading FooBar (10 KB)...", InstallerLogLevel.Info, 40));
+        Assert.Equal(9, lines.Count);
+    }
 }

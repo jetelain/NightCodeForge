@@ -5,11 +5,11 @@
              x:DataType="wvm:WizardStep1WelcomeViewModel">
 
   <ScrollViewer>
-    <StackPanel Spacing="12">
+    <StackPanel Spacing="10">
 
       <!-- Upgrade/Repair Banner -->
       <Border IsVisible="{Binding IsUpgradeMode}"
-              Padding="12"
+              Padding="10,8"
               CornerRadius="8"
               Background="{DynamicResource SemiColorInformationLight}"
               BorderBrush="{DynamicResource SemiColorInformation}"
@@ -18,12 +18,12 @@
       </Border>
 
       <!-- Installation Source Card -->
-      <Border Padding="14"
+      <Border Padding="12"
               CornerRadius="8"
               Background="{DynamicResource NightCodeBgSurface}"
               BorderBrush="{DynamicResource SemiColorBorder}"
               BorderThickness="1">
-        <StackPanel Spacing="10">
+        <StackPanel Spacing="8">
           <TextBlock Text="Installation Source" FontSize="14" FontWeight="SemiBold" />
           <StackPanel Orientation="Horizontal" Spacing="20">
             <RadioButton GroupName="WizardInstallSource"
@@ -60,48 +60,50 @@
             </ItemsControl>
           </StackPanel>
 
-          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8" Margin="0,4,0,0">
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="Install Directory:" VerticalAlignment="Center" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding InstallDirectory}" />
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="WSL2 Distro:" VerticalAlignment="Center" IsVisible="{Binding IsWindowsHost}" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding WslDistroName}" IsVisible="{Binding IsWindowsHost}" />
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,2,0,0">
+            <TextBlock Grid.Column="0" Text="Install Directory:" VerticalAlignment="Center" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBox Grid.Column="1" Text="{Binding InstallDirectory}" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsWindowsHost}">
+              <TextBlock Text="WSL2 Distro:" VerticalAlignment="Center" Foreground="{DynamicResource SemiColorText2}" />
+              <TextBox Width="160" Text="{Binding WslDistroName}" />
+            </StackPanel>
           </Grid>
         </StackPanel>
       </Border>
 
       <!-- Detected Host Environment Card -->
-      <Border Padding="14"
+      <Border Padding="12"
               CornerRadius="8"
               Background="{DynamicResource NightCodeBgSurface}"
               BorderBrush="{DynamicResource SemiColorBorder}"
               BorderThickness="1">
-        <StackPanel Spacing="10">
+        <StackPanel Spacing="8">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Grid.Column="0" Text="Detected Host Environment &amp; Prerequisites Plan" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
             <Button Grid.Column="1" Content="Re-scan Host" Command="{Binding RescanEnvironmentCommand}" IsEnabled="{Binding !IsProbing}" />
           </Grid>
 
-          <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="12">
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="WSL2 / Platform:" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding WslStatusText}" TextWrapping="Wrap" />
+          <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="4" ColumnSpacing="10">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="WSL2 / Platform:" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding WslStatusText}" FontSize="12" TextWrapping="Wrap" />
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="Docker Engine:" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DockerStatusText}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="0" Grid.Column="2" Text="Docker Engine:" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="0" Grid.Column="3" Text="{Binding DockerStatusText}" FontSize="12" TextWrapping="Wrap" />
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text=".NET 10+ SDK:" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DotNetStatusText}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="1" Grid.Column="0" Text=".NET 10+ SDK:" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DotNetStatusText}" FontSize="12" TextWrapping="Wrap" />
 
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="Git:" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding GitStatusText}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="1" Grid.Column="2" Text="Git:" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding GitStatusText}" FontSize="12" TextWrapping="Wrap" />
 
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="OllamaRouter:" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding OllamaRouterStatusText}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="OllamaRouter:" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding OllamaRouterStatusText}" FontSize="12" TextWrapping="Wrap" />
 
-            <TextBlock Grid.Row="5" Grid.Column="0" Text="Companion Tools:" Foreground="{DynamicResource SemiColorText2}" />
-            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding CompanionToolsStatusText}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="2" Grid.Column="2" Text="Companion Tools:" FontSize="12" Foreground="{DynamicResource SemiColorText2}" />
+            <TextBlock Grid.Row="2" Grid.Column="3" Text="{Binding CompanionToolsStatusText}" FontSize="12" TextWrapping="Wrap" />
           </Grid>
 
-          <StackPanel Spacing="6" Margin="0,6,0,0">
+          <StackPanel Spacing="4" Margin="0,2,0,0">
             <CheckBox Content="Provision WSL2 &amp; Ubuntu distribution (Windows hosts)"
                       IsChecked="{Binding ProvisionWsl}"
                       IsVisible="{Binding IsWindowsHost}" />

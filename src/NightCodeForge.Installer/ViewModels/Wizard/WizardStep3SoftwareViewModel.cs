@@ -119,7 +119,7 @@ public sealed partial class WizardStep3SoftwareViewModel : ObservableObject
         var source = _state.ToInstallSourceOptions();
         var progress = new UiDispatchedProgress<InstallerProgressEvent>(_dispatcher, ev =>
         {
-            LogLines.Add($"[{ev.Step}] {ev.Message}");
+            ProgressLogHelper.AppendOrCoalesce(LogLines, ev);
             StatusMessage = ev.Message;
             if (ev.ProgressPercent.HasValue)
             {

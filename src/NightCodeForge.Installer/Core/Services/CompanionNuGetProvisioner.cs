@@ -32,6 +32,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         "export PATH=\"$HOME/.dotnet:$HOME/.dotnet/tools:$PATH\"; " +
         "exec dotnet \"$@\"";
     private const int TableSeparatorMinLength = 3;
+    private const double ProgressVerifyStart = 98.0;
     private const double ProgressRangeMax = 100.0;
     private const double WslProgressStepOffset = 5.0;
 
@@ -52,12 +53,12 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         string? wslDistroName,
         CancellationToken cancellationToken = default)
     {
-        var hostTools = await ListGlobalToolsAsync(wslDistro: null, cancellationToken).ConfigureAwait(false);
+        var hostTools = await ListGlobalToolsAsync(wslDistro: null, throwOnFailure: false, cancellationToken).ConfigureAwait(false);
         Dictionary<string, string> wslTools = new(StringComparer.OrdinalIgnoreCase);
 
         if (_platform.Platform == HostPlatformType.Windows && !string.IsNullOrWhiteSpace(wslDistroName))
         {
-            wslTools = await ListGlobalToolsAsync(wslDistroName, cancellationToken).ConfigureAwait(false);
+            wslTools = await ListGlobalToolsAsync(wslDistroName, throwOnFailure: false, cancellationToken).ConfigureAwait(false);
         }
 
         var statuses = new List<CompanionToolStatus>(Catalog.Count);
@@ -113,12 +114,12 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
                 hostNuGetConfigPath = await WriteIsolatedBundleNuGetConfigAsync(hostBundleDir, cancellationToken).ConfigureAwait(false);
             }
 
-            var existingHostTools = await ListGlobalToolsAsync(wslDistro: null, cancellationToken).ConfigureAwait(false);
+            var existingHostTools = await ListGlobalToolsAsync(wslDistro: null, throwOnFailure: false, cancellationToken).ConfigureAwait(false);
             Dictionary<string, string> existingWslTools = new(StringComparer.OrdinalIgnoreCase);
 
             if (provisionWsl)
             {
-                existingWslTools = await ListGlobalToolsAsync(wslDistroName, cancellationToken).ConfigureAwait(false);
+                existingWslTools = await ListGlobalToolsAsync(wslDistroName, throwOnFailure: false, cancellationToken).ConfigureAwait(false);
 
                 if (source.Mode == InstallSourceMode.AirGappedBundle && hostBundleDir is not null)
                 {
@@ -237,6 +238,15 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
                     throw;
                 }
             }
+
+            progress?.Report(new InstallerProgressEvent(
+                StepTools,
+                "Verifying installed companion NuGet global tools...",
+                InstallerLogLevel.Info,
+                ProgressVerifyStart));
+
+            await VerifyProvisionedToolsAsync(provisionWsl, wslDistroName, progress, cancellationToken)
+                .ConfigureAwait(false);
 
             progress?.Report(new InstallerProgressEvent(
                 StepTools,
@@ -375,11 +385,19 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
 
     private async Task<Dictionary<string, string>> ListGlobalToolsAsync(
         string? wslDistro,
+        bool throwOnFailure,
         CancellationToken cancellationToken)
     {
         var result = await RunDotNetCommandAsync(wslDistro, [CmdTool, CmdList, FlagGlobal], cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != InstallerConstants.ExitCodeSuccess)
         {
+            if (throwOnFailure)
+            {
+                var targetEnv = wslDistro is null ? EnvHost : $"{EnvWsl}:{wslDistro}";
+                throw new NuGetToolProvisioningException(
+                    $"Failed to verify installed companion NuGet global tools via 'dotnet tool list -g' on {targetEnv}: {FormatError(result)}");
+            }
+
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
@@ -437,7 +455,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         }
 
         var onlineVerb = currentlyInstalled ? CmdUpdate : CmdInstall;
-        var allowDowngrade = !allowPrerelease && IsPrereleaseVersion(installedVersion);
+        var allowDowngrade = !allowPrerelease && SemanticVersionComparer.IsPrerelease(installedVersion);
         var onlineResult = await RunDotNetCommandAsync(
             wslDistro,
             BuildOnlineToolArgs(onlineVerb, spec.PackageId, allowPrerelease, allowDowngrade),
@@ -512,6 +530,59 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
             $"Failed to uninstall NuGet tool '{spec.PackageId}' from {targetEnv}: {FormatError(result)}");
     }
 
+    private async Task VerifyProvisionedToolsAsync(
+        bool provisionWsl,
+        string? wslDistroName,
+        IProgress<InstallerProgressEvent>? progress,
+        CancellationToken cancellationToken)
+    {
+        var missing = new List<string>();
+
+        if (Catalog.Any(static s => s.InstallOnHost))
+        {
+            var hostTools = await ListGlobalToolsAsync(wslDistro: null, throwOnFailure: true, cancellationToken).ConfigureAwait(false);
+            foreach (var spec in Catalog.Where(static s => s.InstallOnHost))
+            {
+                if (!hostTools.ContainsKey(spec.PackageId))
+                {
+                    missing.Add($"{spec.PackageId} ({EnvHost})");
+                    progress?.Report(new InstallerProgressEvent(
+                        StepTools,
+                        $"Post-install verification failed: '{spec.PackageId}' is missing on {EnvHost}.",
+                        InstallerLogLevel.Error,
+                        null,
+                        DeploymentComponentKeys.ForCompanionTool(spec.PackageId),
+                        ProvisioningStatus.Failed));
+                }
+            }
+        }
+
+        if (provisionWsl && Catalog.Any(static s => s.InstallInWsl))
+        {
+            var wslTools = await ListGlobalToolsAsync(wslDistroName, throwOnFailure: true, cancellationToken).ConfigureAwait(false);
+            foreach (var spec in Catalog.Where(static s => s.InstallInWsl))
+            {
+                if (!wslTools.ContainsKey(spec.PackageId))
+                {
+                    missing.Add($"{spec.PackageId} ({EnvWsl}:{wslDistroName})");
+                    progress?.Report(new InstallerProgressEvent(
+                        StepTools,
+                        $"Post-install verification failed: '{spec.PackageId}' is missing in {EnvWsl} '{wslDistroName}'.",
+                        InstallerLogLevel.Error,
+                        null,
+                        DeploymentComponentKeys.ForCompanionTool(spec.PackageId),
+                        ProvisioningStatus.Failed));
+                }
+            }
+        }
+
+        if (missing.Count > 0)
+        {
+            throw new NuGetToolProvisioningException(
+                $"Post-install verification failed; the following companion NuGet global tool(s) were not found in 'dotnet tool list -g': {string.Join(", ", missing)}.");
+        }
+    }
+
     private async Task ClearNuGetPackageCacheAsync(
         string packageId,
         string? wslDistro,
@@ -537,7 +608,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
             new ProcessRunRequest
             {
                 FileName = InstallerConstants.WslExecutable,
-                Arguments = ["-d", wslDistro, "--", InstallerConstants.BashExecutable, "-c", $"rm -rf \"$HOME/.nuget/packages/{packageIdLower}\""],
+                Arguments = ["-d", wslDistro, "--exec", InstallerConstants.BashExecutable, "-c", $"rm -rf \"$HOME/.nuget/packages/{packageIdLower}\""],
                 EnvironmentVariables = new Dictionary<string, string>
                 {
                     [InstallerConstants.WslUtf8EnvVar] = "1"
@@ -556,7 +627,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
             new ProcessRunRequest
             {
                 FileName = InstallerConstants.WslExecutable,
-                Arguments = ["-d", distro, "--", "wslpath", "-u", forwardSlash],
+                Arguments = ["-d", distro, "--exec", "wslpath", "-u", forwardSlash],
                 EnvironmentVariables = new Dictionary<string, string>
                 {
                     [InstallerConstants.WslUtf8EnvVar] = "1"
@@ -597,7 +668,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         {
             "-d",
             wslDistro,
-            "--",
+            "--exec",
             InstallerConstants.BashExecutable,
             "-lc",
             WslDotNetBootstrapAndExecScript,
@@ -640,9 +711,6 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
 
         return $"{existing}:{InstallerConstants.DotNetCliUiLanguageEnvVar}";
     }
-
-    private static bool IsPrereleaseVersion(string? version) =>
-        !string.IsNullOrWhiteSpace(version) && version.Contains('-', StringComparison.Ordinal);
 
     private static IReadOnlyList<string> BuildOnlineToolArgs(
         string verb,

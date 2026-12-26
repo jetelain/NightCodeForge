@@ -194,6 +194,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanRunOllamaRouterActions))]
     public partial string ConfiguredLlmProviderType { get; set; } = InstallerConstants.OllamaRouterProviderTypeName;
 
+    public bool CanStartServer => !IsBusy && !IsWebServerRunning;
+
+    public bool CanStopServer => !IsBusy && IsWebServerRunning;
+
     public bool IsOllamaRouterProviderConfigured =>
         string.Equals(ConfiguredLlmProviderType, InstallerConstants.OllamaRouterProviderTypeName, StringComparison.OrdinalIgnoreCase);
 
@@ -317,6 +321,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
     }
 
     partial void OnIsBusyChanged(bool value) => NotifyUpgradeStateChanged();
+    partial void OnIsWebServerRunningChanged(bool value) => NotifyServerCommandStateChanged();
     partial void OnConfiguredLlmProviderTypeChanged(string value)
     {
         RunOllamaRouterWizardCommand.NotifyCanExecuteChanged();
@@ -454,7 +459,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartServer))]
     public async Task StartServerAsync()
     {
         if (IsBusy)
@@ -531,7 +536,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStopServer))]
     public async Task StopServerAsync()
     {
         if (IsBusy)
@@ -695,7 +700,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
         var progress = new UiDispatchedProgress<InstallerProgressEvent>(_dispatcher, ev =>
         {
-            LogLines.Add($"[{ev.Step}] {ev.Message}");
+            ProgressLogHelper.AppendOrCoalesce(LogLines, ev);
             StatusMessage = ev.Message;
             if (ev.ProgressPercent.HasValue)
             {
@@ -768,7 +773,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
         var progress = new UiDispatchedProgress<InstallerProgressEvent>(_dispatcher, ev =>
         {
-            LogLines.Add($"[{ev.Step}] {ev.Message}");
+            ProgressLogHelper.AppendOrCoalesce(LogLines, ev);
             StatusMessage = ev.Message;
             if (ev.ProgressPercent.HasValue)
             {
@@ -1130,7 +1135,9 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             CanUpgradeFromBundle = availability.CanUpgradeFromBundle;
 
             UpgradeSummaryText = BuildUpgradeSummary(availability, IncludeOllamaRouterInUpgrade, _latestAvailabilityCheckedOllamaRouter);
-            StatusMessage = availability.ResolutionWarning ?? "Installation status refreshed.";
+            StatusMessage = string.IsNullOrWhiteSpace(availability.ResolutionWarning)
+                ? "Installation status refreshed."
+                : "Installation status refreshed (update check returned warnings).";
         });
     }
 
@@ -1274,6 +1281,15 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         UpgradeAllCommand.NotifyCanExecuteChanged();
         RunOllamaRouterWizardCommand.NotifyCanExecuteChanged();
         SyncRecommendationsCommand.NotifyCanExecuteChanged();
+        NotifyServerCommandStateChanged();
+    }
+
+    private void NotifyServerCommandStateChanged()
+    {
+        OnPropertyChanged(nameof(CanStartServer));
+        OnPropertyChanged(nameof(CanStopServer));
+        StartServerCommand.NotifyCanExecuteChanged();
+        StopServerCommand.NotifyCanExecuteChanged();
     }
 
     private static string BuildInitialUpgradeSummary(bool isOllamaRouterInstalled, bool includeOllamaRouter) =>

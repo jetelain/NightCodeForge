@@ -18,6 +18,11 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (LauncherCliHelp.TryHandleInfoFlag(args, Console.Out, out var infoExitCode))
+        {
+            return infoExitCode;
+        }
+
         ConfigureConsoleWindow();
 
         var processDir = Path.GetDirectoryName(Environment.ProcessPath);

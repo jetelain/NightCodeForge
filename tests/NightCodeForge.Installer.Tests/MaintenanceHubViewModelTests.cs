@@ -815,4 +815,87 @@ public sealed class MaintenanceHubViewModelTests
         Assert.True(hub.IncludePrerelease);
         Assert.True(hub.CurrentSourceOptions.IncludePrerelease);
     }
+
+    [Fact]
+    public async Task MaintenanceHub_RefreshWithResolutionWarning_DoesNotDuplicateWarningInStatusMessage()
+    {
+        const string warningText = "No stable release published yet for 'jetelain/NightCodeForge'; enable 'Include pre-release versions' to check beta/RC builds.";
+        var discovery = CreateInstalledDiscovery(isLegacy: false);
+        var availability = new UpgradeAvailabilityResult(
+            discovery,
+            new InstallSourceOptions(InstallSourceMode.Online, null),
+            NightCodeForgeRelease: null,
+            OllamaRouterRelease: null,
+            IsNightCodeForgeUpdateAvailable: false,
+            IsOllamaRouterUpdateAvailable: false,
+            CanUpgradeFromBundle: false,
+            ResolutionWarning: warningText);
+
+        var upgradeService = new Mock<IAllComponentUpgradeService>();
+        upgradeService.Setup(u => u.CheckAvailableUpdatesAsync(
+                It.IsAny<InstallSourceOptions>(),
+                It.IsAny<string?>(),
+                It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(availability);
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            upgradeService: upgradeService.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        await hub.RefreshAllCommand.ExecuteAsync(null);
+
+        Assert.Equal(warningText, hub.UpgradeSummaryText);
+        Assert.Equal("Installation status refreshed (update check returned warnings).", hub.StatusMessage);
+    }
+
+    [Fact]
+    public async Task MaintenanceHub_StartAndStopServerCommands_ReflectRunningAndBusyStates()
+    {
+        var discovery = CreateInstalledDiscovery(isLegacy: false);
+        var running = false;
+        var hostControl = new Mock<IHostAppControlService>();
+        hostControl.Setup(h => h.GetConfiguredWebUrl(@"C:\NCF")).Returns("http://localhost:5270");
+        hostControl.Setup(h => h.IsWebServerRunning()).Returns(() => running);
+        hostControl.Setup(h => h.StartWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>()))
+            .Callback(() => running = true)
+            .ReturnsAsync(true);
+        hostControl.Setup(h => h.WaitForWebServerReadyAsync("http://localhost:5270", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebServerReadinessResult(WebServerReadinessStatus.Ready, "http://localhost:5270", null));
+        hostControl.Setup(h => h.StopWebServerAsync(@"C:\NCF", It.IsAny<CancellationToken>()))
+            .Callback(() => running = false)
+            .ReturnsAsync(true);
+
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            hostAppControl: hostControl.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        Assert.True(hub.CanStartServer);
+        Assert.False(hub.CanStopServer);
+        Assert.True(hub.StartServerCommand.CanExecute(null));
+        Assert.False(hub.StopServerCommand.CanExecute(null));
+
+        await hub.StartServerCommand.ExecuteAsync(null);
+        Assert.False(hub.CanStartServer);
+        Assert.True(hub.CanStopServer);
+        Assert.False(hub.StartServerCommand.CanExecute(null));
+        Assert.True(hub.StopServerCommand.CanExecute(null));
+
+        hub.IsBusy = true;
+        Assert.False(hub.CanStartServer);
+        Assert.False(hub.CanStopServer);
+        hub.IsBusy = false;
+
+        await hub.StopServerCommand.ExecuteAsync(null);
+        Assert.True(hub.CanStartServer);
+        Assert.False(hub.CanStopServer);
+    }
 }

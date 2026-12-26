@@ -25,16 +25,32 @@ public sealed class Step1197InstallerTests : IDisposable
         var runner = new Mock<IProcessRunner>();
         var capturedWslRequests = new List<ProcessRunRequest>();
 
+        var hostInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var wslInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
             {
                 if (req.FileName == InstallerConstants.WslExecutable)
                 {
                     capturedWslRequests.Add(req);
-                    if (req.Arguments.Count >= 3 && req.Arguments[3] == "wslpath")
+                    if (req.Arguments.Count >= 4 && req.Arguments[3] == "wslpath")
                     {
                         return new ProcessExecutionResult(0, $"/mnt/c/temp/ncf config with spaces/{Guid.NewGuid():N}.config\n", string.Empty);
                     }
+                }
+
+                if (string.Join(' ', req.Arguments).Contains("tool list -g", StringComparison.Ordinal))
+                {
+                    var set = req.FileName == InstallerConstants.WslExecutable ? wslInstalled : hostInstalled;
+                    var lines = string.Join('\n', set.Select(id => $"{id.ToLowerInvariant()} 1.0.0 tool"));
+                    return new ProcessExecutionResult(0, $"Package Id   Version   Commands\n---\n{lines}\n", string.Empty);
+                }
+
+                var gIdx = req.Arguments.ToList().IndexOf("-g");
+                if (gIdx >= 0 && gIdx + 1 < req.Arguments.Count)
+                {
+                    var set = req.FileName == InstallerConstants.WslExecutable ? wslInstalled : hostInstalled;
+                    set.Add(req.Arguments[gIdx + 1]);
                 }
 
                 return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty);
@@ -49,7 +65,7 @@ public sealed class Step1197InstallerTests : IDisposable
 
         Assert.Equal("-d", installRequest.Arguments[0]);
         Assert.Equal("Ubuntu", installRequest.Arguments[1]);
-        Assert.Equal("--", installRequest.Arguments[2]);
+        Assert.Equal("--exec", installRequest.Arguments[2]);
         Assert.Equal(InstallerConstants.BashExecutable, installRequest.Arguments[3]);
         Assert.Equal("-lc", installRequest.Arguments[4]);
         Assert.Contains("/etc/profile.d/dotnet.sh", installRequest.Arguments[5], StringComparison.Ordinal);

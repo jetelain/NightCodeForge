@@ -16,6 +16,9 @@ using NightCodeForge.Installer.Core.Services;
 /// </summary>
 public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
 {
+    private const string SyncFailedStatusSummary =
+        "Sync did not complete. Review the error below, re-run the wizard, or click Skip (Configure Later).";
+
     private readonly SetupWizardState _state;
     private readonly IOllamaRouterSetupHandoffService _setupHandoffService;
     private readonly IOllamaRouterRecommendationSyncService _recommendationSyncService;
@@ -737,7 +740,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
                 else
                 {
                     ErrorMessage = result.ErrorMessage ?? $"OllamaRouter wizard exited with code {result.ExitCode}.";
-                    StatusMessage = ErrorMessage;
+                    StatusMessage = SyncFailedStatusSummary;
                 }
             });
         }
@@ -750,7 +753,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             _dispatcher.Post(() =>
             {
                 ErrorMessage = ex.Message;
-                StatusMessage = ex.Message;
+                StatusMessage = SyncFailedStatusSummary;
                 LogLines.Add($"[Error] {ex.Message}");
             });
         }
@@ -809,7 +812,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             _dispatcher.Post(() =>
             {
                 ErrorMessage = ex.Message;
-                StatusMessage = ex.Message;
+                StatusMessage = SyncFailedStatusSummary;
                 LogLines.Add($"[Error] {ex.Message}");
             });
         }
@@ -818,7 +821,7 @@ public sealed partial class WizardStep4AiFleetViewModel : ObservableObject
             _dispatcher.Post(() =>
             {
                 ErrorMessage = ex.Message;
-                StatusMessage = $"Recommendation sync error: {ex.Message}";
+                StatusMessage = SyncFailedStatusSummary;
                 LogLines.Add($"[Error] {ex.Message}");
             });
         }

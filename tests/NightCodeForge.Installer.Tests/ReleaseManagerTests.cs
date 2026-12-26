@@ -1194,4 +1194,23 @@ public sealed class ReleaseManagerTests : IDisposable
         Assert.Equal("0.2.0-beta1", asset.Version);
         Assert.Equal("https://dl.test/or-020-beta1.zip", asset.SourceLocation);
     }
+
+    [Fact]
+    public async Task ResolveLatestNightCodeForgeReleaseAsync_StableReturns404_ThrowsActionablePrereleaseMessage()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+
+        using var httpClient = new HttpClient(handler);
+        var sut = CreateSut(httpClient, platform.Object, out _, out _, out _);
+
+        var ex = await Assert.ThrowsAsync<ReleaseDownloadException>(() =>
+            sut.ResolveLatestNightCodeForgeReleaseAsync(new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: false)));
+
+        Assert.Contains("No stable release found for 'jetelain/NightCodeForge'", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Include pre-release versions", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("--prerelease", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("verify repository access", ex.Message, StringComparison.Ordinal);
+    }
 }

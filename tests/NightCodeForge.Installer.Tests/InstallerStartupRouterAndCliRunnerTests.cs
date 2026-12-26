@@ -342,4 +342,39 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
             platform);
         Assert.Equal("Ubuntu", overridePlan.EffectiveWslDistroName);
     }
+
+    [Fact]
+    public void Resolve_InstalledPrereleaseVersion_DefaultsIncludePrereleaseTrue()
+    {
+        var prereleaseDiscovery = CreateDiscovery(ncfInstalled: true) with
+        {
+            NightCodeForge = CreateDiscovery(ncfInstalled: true).NightCodeForge with { Version = "0.2.0-beta.1" }
+        };
+
+        var plan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse([]),
+            prereleaseDiscovery,
+            CreatePlatformMock().Object);
+        Assert.True(plan.EffectiveSource.IncludePrerelease);
+
+        var stablePlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse([]),
+            CreateDiscovery(ncfInstalled: true),
+            CreatePlatformMock().Object);
+        Assert.False(stablePlan.EffectiveSource.IncludePrerelease);
+
+        var buildMetadataDiscovery = CreateDiscovery(ncfInstalled: true) with
+        {
+            NightCodeForge = CreateDiscovery(ncfInstalled: true).NightCodeForge with { Version = "1.0.0+build-42" }
+        };
+        var buildMetadataPlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse([]),
+            buildMetadataDiscovery,
+            CreatePlatformMock().Object);
+        Assert.False(buildMetadataPlan.EffectiveSource.IncludePrerelease);
+
+        Assert.False(SemanticVersionComparer.IsPrerelease("1.0.0+sha-abc123"));
+        Assert.True(SemanticVersionComparer.IsPrerelease("1.0.0-beta.1+sha-abc123"));
+        Assert.False(SemanticVersionComparer.IsPrerelease("-leading"));
+    }
 }

@@ -8,6 +8,23 @@ using System.Globalization;
 /// </summary>
 internal static class SemanticVersionComparer
 {
+    public static bool IsPrerelease(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            return false;
+        }
+
+        var dashIndex = version.IndexOf('-');
+        if (dashIndex <= 0)
+        {
+            return false;
+        }
+
+        var plusIndex = version.IndexOf('+');
+        return plusIndex < 0 || dashIndex < plusIndex;
+    }
+
     public static bool IsNewer(string? availableVersion, string? installedVersion)
     {
         if (string.IsNullOrWhiteSpace(availableVersion))

@@ -125,6 +125,12 @@
     gap: 0.65rem;
 }
 
+@container top-navbar (max-width: 920px) {
+    .command-palette-trigger-kbd {
+        display: none;
+    }
+}
+
 @media (max-width: 1024px) {
     .command-palette-trigger-kbd {
         display: none;

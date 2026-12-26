@@ -51,6 +51,9 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         var runner = new Mock<IProcessRunner>();
         var commands = new List<(string FileName, string Args)>();
 
+        var hostTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NightCodeForge.Cli" };
+        var wslTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
             {
@@ -59,19 +62,34 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
 
                 if (req.FileName == "dotnet" && joined == "tool list -g")
                 {
-                    return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\nnightcodeforge.cli 0.9.0 ncf\n", string.Empty);
+                    var lines = string.Join('\n', hostTools.Select(t => $"{t.ToLowerInvariant()} 1.0.0 tool"));
+                    return new ProcessExecutionResult(0, $"Package Id   Version   Commands\n---\n{lines}\n", string.Empty);
+                }
+
+                if (req.FileName == "dotnet" && req.Arguments.Count >= 4 && req.Arguments[0] == "tool" && req.Arguments[1] is "install" or "update")
+                {
+                    hostTools.Add(req.Arguments[3]);
+                    return new ProcessExecutionResult(0, "ok", string.Empty);
                 }
 
                 if (req.FileName == "wsl.exe" &&
                     req.Arguments.Count >= 9 &&
                     req.Arguments[0] == "-d" &&
                     req.Arguments[1] == "Ubuntu" &&
+                    req.Arguments[2] == "--exec" &&
                     req.Arguments[3] == InstallerConstants.BashExecutable &&
                     req.Arguments[^3] == "tool" &&
                     req.Arguments[^2] == "list" &&
                     req.Arguments[^1] == "-g")
                 {
-                    return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty);
+                    var lines = string.Join('\n', wslTools.Select(t => $"{t.ToLowerInvariant()} 1.0.0 tool"));
+                    return new ProcessExecutionResult(0, $"Package Id   Version   Commands\n---\n{lines}\n", string.Empty);
+                }
+
+                if (req.FileName == "wsl.exe" && req.Arguments.Count >= 11 && req.Arguments[^4] == "tool" && req.Arguments[^3] is "install" or "update")
+                {
+                    wslTools.Add(req.Arguments[^1]);
+                    return new ProcessExecutionResult(0, "ok", string.Empty);
                 }
 
                 return new ProcessExecutionResult(0, "ok", string.Empty);
@@ -87,7 +105,7 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         Assert.DoesNotContain(commands, c => c.FileName == "wsl.exe" && c.Args.Contains("NightCodeForge.Assay", StringComparison.Ordinal));
         Assert.Contains(commands, c =>
             c.FileName == "wsl.exe" &&
-            c.Args.Contains("-d Ubuntu -- bash -lc", StringComparison.Ordinal) &&
+            c.Args.Contains("-d Ubuntu --exec bash -lc", StringComparison.Ordinal) &&
             c.Args.Contains("/etc/profile.d/dotnet.sh", StringComparison.Ordinal) &&
             c.Args.Contains("exec dotnet \"$@\" dotnet tool install -g Pmad.CSharpNav", StringComparison.Ordinal));
     }
@@ -105,6 +123,9 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         var runner = new Mock<IProcessRunner>();
         var commands = new List<(string FileName, string Args)>();
 
+        var hostInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NightCodeForge.Cli" };
+        var wslInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NightCodeForge.Cli" };
+
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
             {
@@ -113,7 +134,9 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
 
                 if (joined.Contains("tool list -g", StringComparison.Ordinal))
                 {
-                    return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\nnightcodeforge.cli 1.0.0 ncf\n", string.Empty);
+                    var source = req.FileName == "wsl.exe" ? wslInstalled : hostInstalled;
+                    var lines = string.Join('\n', source.Select(t => $"{t.ToLowerInvariant()} 1.0.0 tool"));
+                    return new ProcessExecutionResult(0, $"Package Id   Version   Commands\n---\n{lines}\n", string.Empty);
                 }
 
                 if (joined.Contains("wslpath -u", StringComparison.Ordinal))
@@ -125,6 +148,16 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
                 if (req.FileName == "dotnet" && joined.StartsWith("tool update -g NightCodeForge.Cli ", StringComparison.Ordinal))
                 {
                     return new ProcessExecutionResult(1, string.Empty, "Tool 'nightcodeforge.cli' (version '1.0.0') is already installed.");
+                }
+
+                if (req.Arguments.Contains("install") || req.Arguments.Contains("update"))
+                {
+                    var gIdx = req.Arguments.ToList().IndexOf("-g");
+                    if (gIdx >= 0 && gIdx + 1 < req.Arguments.Count)
+                    {
+                        var target = req.FileName == "wsl.exe" ? wslInstalled : hostInstalled;
+                        target.Add(req.Arguments[gIdx + 1]);
+                    }
                 }
 
                 return new ProcessExecutionResult(0, "ok", string.Empty);
@@ -141,10 +174,10 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
             c.Args.Contains("tool install -g NightCodeForge.Cli --configfile ", StringComparison.Ordinal) &&
             c.Args.Contains("--no-cache", StringComparison.Ordinal) &&
             c.Args.Contains("--prerelease", StringComparison.Ordinal));
-        Assert.Contains(commands, c => c.FileName == "wsl.exe" && c.Args.Contains("rm -rf \"$HOME/.nuget/packages/nightcodeforge.cli\"", StringComparison.Ordinal));
+        Assert.Contains(commands, c => c.FileName == "wsl.exe" && c.Args.Contains("-d Ubuntu --exec bash -c rm -rf \"$HOME/.nuget/packages/nightcodeforge.cli\"", StringComparison.Ordinal));
         Assert.Contains(commands, c =>
             c.FileName == "wsl.exe" &&
-            c.Args.Contains("-d Ubuntu -- bash -lc", StringComparison.Ordinal) &&
+            c.Args.Contains("-d Ubuntu --exec bash -lc", StringComparison.Ordinal) &&
             c.Args.Contains("exec dotnet \"$@\" dotnet tool update -g NightCodeForge.Cli --configfile ", StringComparison.Ordinal) &&
             c.Args.Contains("--no-cache --prerelease", StringComparison.Ordinal));
 
@@ -220,10 +253,29 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         var runner = new Mock<IProcessRunner>();
         var capturedRequests = new List<ProcessRunRequest>();
 
+        var allHostToolsList = BuildToolListOutput(CompanionToolCatalog.All.Where(s => s.InstallOnHost).Select(s => s.PackageId));
+        var allWslToolsList = BuildToolListOutput(CompanionToolCatalog.All.Where(s => s.InstallInWsl).Select(s => s.PackageId));
+        var hostListed = false;
+        var wslListed = false;
+
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
             {
                 capturedRequests.Add(req);
+                if (req.FileName == InstallerConstants.DotNetExecutable && string.Join(' ', req.Arguments) == "tool list -g")
+                {
+                    var output = hostListed ? allHostToolsList : "Package Id   Version   Commands\n---\n";
+                    hostListed = true;
+                    return new ProcessExecutionResult(0, output, string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable && req.Arguments.Count >= 3 && req.Arguments[^3] == "tool" && req.Arguments[^2] == "list")
+                {
+                    var output = wslListed ? allWslToolsList : "Package Id   Version   Commands\n---\n";
+                    wslListed = true;
+                    return new ProcessExecutionResult(0, output, string.Empty);
+                }
+
                 return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty);
             });
 
@@ -351,8 +403,27 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
     {
         var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
         var runner = new Mock<IProcessRunner>();
+        var hostInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var wslInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty));
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (joined.Contains("tool list -g", StringComparison.Ordinal))
+                {
+                    var set = req.FileName == InstallerConstants.WslExecutable ? wslInstalled : hostInstalled;
+                    return new ProcessExecutionResult(0, BuildToolListOutput(set), string.Empty);
+                }
+
+                var gIdx = req.Arguments.ToList().IndexOf("-g");
+                if (gIdx >= 0 && gIdx + 1 < req.Arguments.Count)
+                {
+                    var set = req.FileName == InstallerConstants.WslExecutable ? wslInstalled : hostInstalled;
+                    set.Add(req.Arguments[gIdx + 1]);
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
 
         var itemEvents = new List<InstallerProgressEvent>();
         var sut = new CompanionNuGetProvisioner(platform.Object, runner.Object);
@@ -380,8 +451,22 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
     {
         var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, _workspace.RootPath);
         var runner = new Mock<IProcessRunner>();
+        var hostInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty));
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                if (string.Join(' ', req.Arguments) == "tool list -g")
+                {
+                    return new ProcessExecutionResult(0, BuildToolListOutput(hostInstalled), string.Empty);
+                }
+
+                if (req.Arguments.Count >= 4 && req.Arguments[1] is "install" or "update")
+                {
+                    hostInstalled.Add(req.Arguments[3]);
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
 
         var completionPercents = new List<double>();
         var sut = new CompanionNuGetProvisioner(platform.Object, runner.Object);
@@ -408,6 +493,7 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         var runner = new Mock<IProcessRunner>();
         var commands = new List<string>();
 
+        var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NightCodeForge.Cli" };
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
             {
@@ -416,7 +502,13 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
 
                 if (joined == "tool list -g")
                 {
-                    return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\nnightcodeforge.cli 0.1.0-beta1 ncf\n", string.Empty);
+                    var lines = string.Join('\n', installed.Select(t => $"{t.ToLowerInvariant()} 0.1.0-beta1 tool"));
+                    return new ProcessExecutionResult(0, $"Package Id   Version   Commands\n---\n{lines}\n", string.Empty);
+                }
+
+                if (req.Arguments.Count >= 4 && req.Arguments[1] is "install" or "update")
+                {
+                    installed.Add(req.Arguments[3]);
                 }
 
                 return new ProcessExecutionResult(0, "ok", string.Empty);
@@ -429,6 +521,8 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         Assert.Contains("tool install -g Pmad.CSharpNav --prerelease", commands);
 
         commands.Clear();
+        installed.Clear();
+        installed.Add("NightCodeForge.Cli");
         await sut.ProvisionAllAsync(new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: false), wslDistroName: null);
 
         Assert.Contains("tool update -g NightCodeForge.Cli --allow-downgrade", commands);
@@ -443,6 +537,8 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         var runner = new Mock<IProcessRunner>();
         var commands = new List<(string FileName, string Args)>();
 
+        var hostInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NightCodeForge.Cli" };
+        var wslInstalled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NightCodeForge.Cli" };
         runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
             {
@@ -451,10 +547,16 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
 
                 if (joined.Contains("tool list -g", StringComparison.Ordinal))
                 {
-                    return new ProcessExecutionResult(
-                        0,
-                        "Package Id   Version   Commands\n---\nnightcodeforge.cli 0.2.0-beta1 ncf\n",
-                        string.Empty);
+                    var set = req.FileName == InstallerConstants.WslExecutable ? wslInstalled : hostInstalled;
+                    var lines = string.Join('\n', set.Select(t => $"{t.ToLowerInvariant()} 0.2.0-beta1 tool"));
+                    return new ProcessExecutionResult(0, $"Package Id   Version   Commands\n---\n{lines}\n", string.Empty);
+                }
+
+                var gIdx = req.Arguments.ToList().IndexOf("-g");
+                if (gIdx >= 0 && gIdx + 1 < req.Arguments.Count)
+                {
+                    var set = req.FileName == InstallerConstants.WslExecutable ? wslInstalled : hostInstalled;
+                    set.Add(req.Arguments[gIdx + 1]);
                 }
 
                 return new ProcessExecutionResult(0, "ok", string.Empty);
@@ -477,6 +579,10 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
             c.Args.Contains("exec dotnet \"$@\" dotnet tool install -g Pmad.CSharpNav --prerelease", StringComparison.Ordinal));
 
         commands.Clear();
+        hostInstalled.Clear();
+        hostInstalled.Add("NightCodeForge.Cli");
+        wslInstalled.Clear();
+        wslInstalled.Add("NightCodeForge.Cli");
         await sut.ProvisionAllAsync(
             new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: false),
             wslDistroName: "Ubuntu");
@@ -491,6 +597,91 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
             c.FileName == "dotnet" &&
             c.Args == "tool install -g Pmad.CSharpNav");
         Assert.DoesNotContain(commands, c => c.Args.Contains("--prerelease", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ProvisionAllAsync_WhenPostInstallVerificationFindsMissingWslTool_ThrowsNuGetToolProvisioningException()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var allHostToolsList = BuildToolListOutput(CompanionToolCatalog.All.Where(s => s.InstallOnHost).Select(s => s.PackageId));
+        var wslListCalls = 0;
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable && joined == "tool list -g")
+                {
+                    return new ProcessExecutionResult(0, allHostToolsList, string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable && joined.Contains("tool list -g", StringComparison.Ordinal))
+                {
+                    wslListCalls++;
+                    // Post-install verification (2nd WSL list) simulates silent WSL failure where tools are still absent.
+                    var partial = wslListCalls == 1
+                        ? "Package Id   Version   Commands\n---\n"
+                        : BuildToolListOutput(["NightCodeForge.Cli"]);
+                    return new ProcessExecutionResult(0, partial, string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var sut = new CompanionNuGetProvisioner(platform.Object, runner.Object);
+        var ex = await Assert.ThrowsAsync<NuGetToolProvisioningException>(() =>
+            sut.ProvisionAllAsync(new InstallSourceOptions(InstallSourceMode.Online, null), "Ubuntu"));
+
+        Assert.Contains("Post-install verification failed", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Pmad.CSharpNav", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("WSL2:Ubuntu", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProvisionAllAsync_WhenPostInstallToolListFails_ThrowsRealExitCodeAndStderrAndDoesNotReport100Percent()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var listCalls = 0;
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                if (req.FileName == InstallerConstants.DotNetExecutable && string.Join(' ', req.Arguments) == "tool list -g")
+                {
+                    listCalls++;
+                    return listCalls == 1
+                        ? new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\n", string.Empty)
+                        : new ProcessExecutionResult(42, string.Empty, "dotnet host runtime corrupted");
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var reportedPercents = new List<double>();
+        var sut = new CompanionNuGetProvisioner(platform.Object, runner.Object);
+        var ex = await Assert.ThrowsAsync<NuGetToolProvisioningException>(() =>
+            sut.ProvisionAllAsync(
+                new InstallSourceOptions(InstallSourceMode.Online, null),
+                wslDistroName: null,
+                new SynchronousProgress<InstallerProgressEvent>(ev =>
+                {
+                    if (ev.Message.Contains("Verifying installed", StringComparison.Ordinal) && ev.ProgressPercent.HasValue)
+                    {
+                        reportedPercents.Add(ev.ProgressPercent.Value);
+                    }
+                })));
+
+        Assert.Contains("exit code 42", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("dotnet host runtime corrupted", ex.Message, StringComparison.Ordinal);
+        Assert.Equal([98.0], reportedPercents);
+    }
+
+    private static string BuildToolListOutput(IEnumerable<string> packageIds)
+    {
+        var lines = string.Join('\n', packageIds.Select(id => $"{id.ToLowerInvariant()} 1.0.0 tool"));
+        return $"Package Id   Version   Commands\n---\n{lines}\n";
     }
 
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>

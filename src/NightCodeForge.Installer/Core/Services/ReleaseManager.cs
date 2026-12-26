@@ -455,6 +455,12 @@ public sealed class ReleaseManager : IReleaseManager
         request.Headers.Accept.ParseAdd(InstallerConstants.GitHubApiAcceptHeader);
 
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!includePrerelease && response.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new ReleaseDownloadException(
+                $"No stable release found for '{repository}'; enable 'Include pre-release versions' (or pass --prerelease) to check beta/RC builds, or verify repository access.");
+        }
+
         if (!response.IsSuccessStatusCode)
         {
             throw new ReleaseDownloadException(

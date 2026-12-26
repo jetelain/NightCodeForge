@@ -976,7 +976,7 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                         return new ProcessExecutionResult(0, string.Empty, string.Empty);
                     }
 
-                    if (joined == "-d Ubuntu -- id -un")
+                    if (joined == "-d Ubuntu --exec id -un")
                     {
                         return new ProcessExecutionResult(1, string.Empty, "reentry error");
                     }
@@ -1221,11 +1221,191 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         Assert.NotNull(capturedProbeCommand);
         Assert.Contains(InstallerConstants.DotNet10PlusGrepPattern, capturedProbeCommand, StringComparison.Ordinal);
         Assert.DoesNotContain("^10\\.", capturedProbeCommand, StringComparison.Ordinal);
+        Assert.Contains("-d Ubuntu-24.04 --exec bash -lc", capturedProbeCommand, StringComparison.Ordinal);
 
         var script = EnvironmentProvisioner.BuildLinuxToolchainScript(isWsl: true, skipDocker: false);
         Assert.Contains(InstallerConstants.DotNet10PlusGrepPattern, script, StringComparison.Ordinal);
         Assert.DoesNotContain("^10\\.", script, StringComparison.Ordinal);
         Assert.Contains("dotnet-sdk-10.0", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_UsesWslExecAndSkipsSetVersionWhenAlreadyWsl2AndReportsStepsSequentially()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var distroInstalled = false;
+        var terminated = false;
+        var setVersionCalled = false;
+        var wslArgsList = new List<string>();
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable)
+                {
+                    wslArgsList.Add(joined);
+                    if (joined == "--status") return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                    if (joined == "-l -q") return new ProcessExecutionResult(0, distroInstalled ? "Ubuntu\r\n" : string.Empty, string.Empty);
+                    if (joined == "--list --verbose")
+                    {
+                        return new ProcessExecutionResult(0, "  NAME      STATE     VERSION\r\n* Ubuntu    Stopped   2\r\n", string.Empty);
+                    }
+
+                    if (joined.StartsWith("--install -d Ubuntu", StringComparison.Ordinal))
+                    {
+                        distroInstalled = true;
+                        return new ProcessExecutionResult(0, "Installed", string.Empty);
+                    }
+
+                    if (joined.StartsWith("--set-version", StringComparison.Ordinal))
+                    {
+                        setVersionCalled = true;
+                        return new ProcessExecutionResult(-1, "WSL_E_VM_MODE_INVALID_STATE", string.Empty);
+                    }
+
+                    if (joined.Contains("DOTNET=", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, terminated ? "DOTNET=1\nDOCKER=1\nRG=1\n" : "DOTNET=0\nDOCKER=0\nRG=0\n", string.Empty);
+                    }
+
+                    if (joined.Contains("wslpath", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, "/mnt/c/temp/provision.sh\n", string.Empty);
+                    }
+
+                    if (joined.Contains("bash /mnt/c/temp/provision.sh", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, InstallerConstants.WslRestartRequiredMarker + "\n", string.Empty);
+                    }
+
+                    if (joined == "--terminate Ubuntu")
+                    {
+                        terminated = true;
+                        return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                    }
+
+                    if (joined.Contains("DOCKER_READY=1", StringComparison.Ordinal))
+                    {
+                        return new ProcessExecutionResult(0, "DOCKER_READY=1\n", string.Empty);
+                    }
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var itemEvents = new List<(string Key, ProvisioningStatus Status)>();
+        var sut = new EnvironmentProvisioner(
+            platform.Object,
+            runner.Object,
+            TimeProvider.System,
+            TimeSpan.FromMilliseconds(200),
+            TimeSpan.FromMilliseconds(10));
+        var report = await sut.ProvisionAsync(
+            new ProvisioningOptions("Ubuntu", true, true, true, SkipDocker: false, ProvisionHostGit: true),
+            new SynchronousProgress<InstallerProgressEvent>(e =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.ItemKey) && e.ItemStatus.HasValue)
+                {
+                    itemEvents.Add((e.ItemKey, e.ItemStatus.Value));
+                }
+            }));
+
+        Assert.Equal(ProvisioningStatus.Completed, report.OverallStatus);
+        Assert.False(setVersionCalled);
+        Assert.DoesNotContain(wslArgsList, a => a.Contains(" -- ", StringComparison.Ordinal));
+        Assert.Contains(wslArgsList, a => a.Contains("-d Ubuntu --exec", StringComparison.Ordinal));
+
+        var toolchainCompletedIdx = itemEvents.FindIndex(e => e.Key == ProvisioningStepNames.SubsystemToolchain && e.Status == ProvisioningStatus.Completed);
+        var dockerInProgressIdx = itemEvents.FindIndex(e => e.Key == ProvisioningStepNames.DockerEngine && e.Status == ProvisioningStatus.InProgress);
+        Assert.True(toolchainCompletedIdx >= 0);
+        Assert.True(dockerInProgressIdx > toolchainCompletedIdx, "DockerEngine must become InProgress only after SubsystemToolchain completes.");
+    }
+
+    [Theory]
+    [InlineData("  NAME      STATE     VERSION\r\n* Ubuntu    Running   2\r\n", "Ubuntu", true)]
+    [InlineData("  NAME      STATE     VERSION\r\n  Ubuntu    Stopped   1\r\n", "Ubuntu", false)]
+    [InlineData("  NAME      STATE     VERSION\r\n  Debian    Stopped   2\r\n", "Ubuntu", false)]
+    [InlineData("  NAME\tSTATE\tVERSION\r\n* Ubuntu\tEn cours d'exécution\t2\r\n", "Ubuntu", true)]
+    [InlineData(" \0 \0N\0A\0M\0E\0 \0 \0S\0T\0A\0T\0E\0 \0 \0V\0E\0R\0S\0I\0O\0N\0\r\0\n\0*\0 \0U\0b\0u\0n\0t\0u\0 \0 \0R\0u\0n\0n\0i\0n\0g\0 \0 \02\0\r\0\n\0", "Ubuntu", true)]
+    public void IsWslDistroVersion2_ParsesVerboseOutput(string output, string distro, bool expected)
+    {
+        Assert.Equal(expected, EnvironmentProvisioner.IsWslDistroVersion2(output, distro));
+    }
+
+    [Fact]
+    public async Task ProvisionAsync_Windows_SetVersionInvalidState_ReProbesInsteadOfShortCircuiting()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var distroInstalled = false;
+        var listVerboseCalls = 0;
+        var setVersionCalled = false;
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.DotNetExecutable)
+                {
+                    return new ProcessExecutionResult(0, "10.0.100", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+
+                if (req.FileName == InstallerConstants.WslExecutable)
+                {
+                    if (joined == "--status") return new ProcessExecutionResult(0, "Default Version: 2", string.Empty);
+                    if (joined == "-l -q") return new ProcessExecutionResult(0, distroInstalled ? "Ubuntu\r\n" : string.Empty, string.Empty);
+                    if (joined.StartsWith("--install -d Ubuntu", StringComparison.Ordinal))
+                    {
+                        distroInstalled = true;
+                        return new ProcessExecutionResult(0, "Installed", string.Empty);
+                    }
+
+                    if (joined == "--list --verbose")
+                    {
+                        listVerboseCalls++;
+                        // 1st probe sees v1, re-probe after WSL_E_VM_MODE_INVALID_STATE still sees v1 -> warning must be emitted.
+                        return new ProcessExecutionResult(0, "  NAME      STATE     VERSION\r\n  Ubuntu    Stopped   1\r\n", string.Empty);
+                    }
+
+                    if (joined.StartsWith("--set-version", StringComparison.Ordinal))
+                    {
+                        setVersionCalled = true;
+                        return new ProcessExecutionResult(-1, "WSL_E_VM_MODE_INVALID_STATE", string.Empty);
+                    }
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var events = new List<InstallerProgressEvent>();
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var report = await sut.ProvisionAsync(
+            new ProvisioningOptions("Ubuntu", true, true, false, SkipDocker: true, ProvisionHostGit: true),
+            new SynchronousProgress<InstallerProgressEvent>(e => events.Add(e)));
+
+        Assert.Equal(ProvisioningStatus.Completed, report.OverallStatus);
+        Assert.True(setVersionCalled);
+        Assert.Equal(2, listVerboseCalls);
+        Assert.Contains(events, e =>
+            e.Level == InstallerLogLevel.Warning &&
+            e.Message.Contains("wsl --set-version Ubuntu 2", StringComparison.Ordinal));
     }
 
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>

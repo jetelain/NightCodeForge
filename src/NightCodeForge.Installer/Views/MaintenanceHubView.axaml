@@ -105,8 +105,8 @@
             </Grid>
 
             <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
-              <Button Content="Start Server" Classes="Primary" Command="{Binding StartServerCommand}" IsEnabled="{Binding !IsBusy}" />
-              <Button Content="Stop Server" Command="{Binding StopServerCommand}" IsEnabled="{Binding !IsBusy}" />
+              <Button Content="Start Server" Classes="Primary" Command="{Binding StartServerCommand}" IsEnabled="{Binding CanStartServer}" />
+              <Button Content="Stop Server" Command="{Binding StopServerCommand}" IsEnabled="{Binding CanStopServer}" />
               <Button Content="Open Web UI in Browser" Command="{Binding OpenWebUiCommand}" IsEnabled="{Binding !IsBusy}" />
               <Button Content="Open Handoff" Command="{Binding OpenHandoffCommand}" IsEnabled="{Binding !IsBusy}" />
               <Button Content="Open CLI Terminal" Command="{Binding OpenCliTerminalCommand}" IsEnabled="{Binding !IsBusy}" />
