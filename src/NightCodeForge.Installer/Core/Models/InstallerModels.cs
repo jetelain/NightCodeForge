@@ -1,5 +1,6 @@
 namespace NightCodeForge.Installer.Core.Models;
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 public enum HostPlatformType
@@ -207,14 +208,23 @@ public sealed record RouterNodeCeilingSummary(
     int ContextCeiling,
     int? BaselineContext,
     double TokensPerSecond,
-    int? VramMb);
+    int? VramMb)
+{
+    public string ContextCeilingDisplay => ContextCeiling.ToString("N0", CultureInfo.InvariantCulture);
+
+    public string TokensPerSecondDisplay => TokensPerSecond.ToString("F1", CultureInfo.InvariantCulture);
+}
 
 public sealed record RouterRoleAssignmentSummary(
     string Role,
     string Model,
     int RecommendedContextWindow,
     string? Description,
-    IReadOnlyList<RouterNodeCeilingSummary> Nodes);
+    IReadOnlyList<RouterNodeCeilingSummary> Nodes)
+{
+    public string RecommendedContextDisplay =>
+        string.Create(CultureInfo.InvariantCulture, $"Recommended Context: {RecommendedContextWindow:N0} tokens");
+}
 
 public sealed record RouterRoleRecommendationsSummary(
     string ProviderType,
@@ -342,7 +352,7 @@ public sealed record OpenAiDiscoveredModel(
             if (PromptCostPerMillion.HasValue && CompletionCostPerMillion.HasValue)
             {
                 parts.Add(string.Create(
-                    System.Globalization.CultureInfo.InvariantCulture,
+                    CultureInfo.InvariantCulture,
                     $"${PromptCostPerMillion.Value:0.##}/${CompletionCostPerMillion.Value:0.##}/M"));
             }
 

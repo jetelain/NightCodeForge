@@ -1,5 +1,6 @@
 namespace NightCodeForge.Installer.Tests;
 
+using System.Globalization;
 using Moq;
 using NightCodeForge.Installer.Core.Constants;
 using NightCodeForge.Installer.Core.Models;
@@ -897,5 +898,39 @@ public sealed class MaintenanceHubViewModelTests
         await hub.StopServerCommand.ExecuteAsync(null);
         Assert.True(hub.CanStartServer);
         Assert.False(hub.CanStopServer);
+    }
+
+    [Fact]
+    public void RouterAndSyncedModelDisplays_UseInvariantCultureUnderFrenchLocale()
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+
+            var node = new RouterNodeCeilingSummary("Server", 262144, 131072, 26.24, 98304);
+            var role = new RouterRoleAssignmentSummary("architect", "qwen3:32b", 262144, "Arch", [node]);
+            var summary = new RouterRoleRecommendationsSummary(
+                "OllamaRouter",
+                "http://localhost:11434",
+                "qwen3:32b",
+                "qwen3-coder:30b",
+                "qwen3:14b",
+                262144,
+                null,
+                @"C:\NCF\config\config.json",
+                [role]);
+
+            Assert.Equal("262,144", node.ContextCeilingDisplay);
+            Assert.Equal("26.2", node.TokensPerSecondDisplay);
+            Assert.Equal("Recommended Context: 262,144 tokens", role.RecommendedContextDisplay);
+            Assert.Equal(
+                "Architect: qwen3:32b | Coder: qwen3-coder:30b | Default: qwen3:14b (262,144 ctx)",
+                MaintenanceHubViewModel.FormatSyncedModels(summary));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
     }
 }

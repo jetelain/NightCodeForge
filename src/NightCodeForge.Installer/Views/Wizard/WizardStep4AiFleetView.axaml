@@ -131,7 +131,7 @@
                             <TextBlock Grid.Column="0" Text="{Binding Role}" FontWeight="SemiBold" />
                             <TextBlock Grid.Column="1" Text="{Binding Model}" Foreground="{DynamicResource NightCodeAccentIndigoLightText}" FontWeight="SemiBold" />
                           </Grid>
-                          <TextBlock Text="{Binding RecommendedContextWindow, StringFormat='Recommended Context: {0:N0} tokens'}"
+                          <TextBlock Text="{Binding RecommendedContextDisplay}"
                                      FontSize="11"
                                      Foreground="{DynamicResource SemiColorText2}" />
                           <ItemsControl ItemsSource="{Binding Nodes}">
@@ -141,9 +141,9 @@
                                   <Run Text="• " />
                                   <Run Text="{Binding Target}" />
                                   <Run Text=" — ceiling " />
-                                  <Run Text="{Binding ContextCeiling, StringFormat='{}{0:N0}'}" />
+                                  <Run Text="{Binding ContextCeilingDisplay}" />
                                   <Run Text=" ctx @ " />
-                                  <Run Text="{Binding TokensPerSecond, StringFormat='{}{0:F1}'}" />
+                                  <Run Text="{Binding TokensPerSecondDisplay}" />
                                   <Run Text=" t/s" />
                                 </TextBlock>
                               </DataTemplate>

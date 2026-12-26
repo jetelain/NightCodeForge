@@ -1,6 +1,7 @@
 namespace NightCodeForge.Installer.ViewModels;
 
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NightCodeForge.Installer.Cli;
@@ -1347,8 +1348,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
             : "NightCodeForge is up to date (OllamaRouter not installed).";
     }
 
-    private static string FormatSyncedModels(RouterRoleRecommendationsSummary summary) =>
-        $"Architect: {summary.ArchitectModelId ?? "-"} | Coder: {summary.CoderModelId ?? "-"} | Default: {summary.DefaultModelId ?? "-"} ({summary.ContextWindowTokens:N0} ctx)";
+    internal static string FormatSyncedModels(RouterRoleRecommendationsSummary summary) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"Architect: {summary.ArchitectModelId ?? "-"} | Coder: {summary.CoderModelId ?? "-"} | Default: {summary.DefaultModelId ?? "-"} ({summary.ContextWindowTokens:N0} ctx)");
 
     private static string FormatOllamaRouterStatus(InstalledComponentInfo info) =>
         info.IsInstalled
