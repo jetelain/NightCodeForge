@@ -28,6 +28,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Remove="config\**" />
+    <Content Remove="data\**" />
+    <Content Remove="logs\**" />
+    <Content Remove="exports\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="NightCodeForge.Web.Tests" />
   </ItemGroup>
 

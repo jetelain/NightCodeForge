@@ -168,11 +168,6 @@ jobs:
             cp ./dist/launcher/ncf-web.exe ./dist/web/nightcodeforge-web.exe
             cp ./dist/launcher/ncf-web.exe ./dist/web/bin/nightcodeforge-web.exe
             cp ./dist/launcher/ncf-web.exe ./dist/web/bin/ncf-web.exe
-            printf '%s\n' \
-              '#!/usr/bin/env bash' \
-              'DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"' \
-              'exec "$DIR/ncf-web.exe" "$@"' \
-              > ./dist/web/bin/nightcodeforge-web
           else
             cp ./dist/launcher/ncf-web ./dist/web/nightcodeforge-web
             cp ./dist/launcher/ncf-web ./dist/web/bin/nightcodeforge-web
@@ -197,6 +192,7 @@ jobs:
             '}' \
             > ./dist/web/appsettings.Production.json
 
+          rm -rf ./dist/web/config ./dist/web/data ./dist/web/logs ./dist/web/exports ./dist/web/.handoff-staging
           find ./dist/web \( -name '*.pdb' -o -name '*.dbg' \) -type f -delete
           find ./dist/web -type d -name '*.dSYM' -prune -exec rm -rf {} +
           if [[ -d ./skills ]]; then
@@ -226,6 +222,28 @@ jobs:
           RID: ${{ matrix.rid }}
         run: |
           $ErrorActionPreference = 'Stop'
+          # Write the bash shim using .NET File APIs to avoid MSYS2 .exe aliasing overwriting bin/nightcodeforge-web.exe.
+          $binBash = './dist/web/bin/nightcodeforge-web'
+          $binBashContent = @'
+          #!/usr/bin/env bash
+          DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+          exec "$DIR/ncf-web.exe" "$@"
+          '@
+          $binBashContent = ($binBashContent -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+          [System.IO.File]::WriteAllText($binBash, $binBashContent, [System.Text.UTF8Encoding]::new($false))
+
+          $ncfWebExe = Get-Item './dist/web/bin/ncf-web.exe'
+          $longExe = Get-Item './dist/web/bin/nightcodeforge-web.exe'
+          if ($ncfWebExe.Length -le 102400 -or $ncfWebExe.Length -ne $longExe.Length) {
+            throw "Unexpected Windows launcher binary sizes: ncf-web.exe=$($ncfWebExe.Length), nightcodeforge-web.exe=$($longExe.Length)."
+          }
+          if (-not (Test-Path -Path $binBash -PathType Leaf)) {
+            throw "Missing expected bash shim at '$binBash'."
+          }
+          if (Test-Path -Path './dist/web/config') {
+            throw "Unexpected runtime 'config/' directory present in './dist/web'."
+          }
+
           $webZip = "./artifacts/NightCodeForge-Web-$env:RID.zip"
           $setupZip = "./artifacts/NightCodeForge-Setup-$env:RID.zip"
           Compress-Archive -Path ./dist/web/* -DestinationPath $webZip -Force

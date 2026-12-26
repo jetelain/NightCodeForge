@@ -185,7 +185,13 @@ exec "`$DIR/$launcherBinaryName" "`$@"
     $prodAppSettings = ($prodAppSettings -replace "`r`n", "`n").TrimEnd("`n") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $webStagingDir "appsettings.Production.json"), $prodAppSettings, $utf8NoBom)
 
-    # Strip debug symbols (.pdb, .dbg, *.dSYM) and copy skills/ + metadata
+    # Remove runtime/user state folders and debug symbols (.pdb, .dbg, *.dSYM), then copy skills/ + metadata
+    foreach ($runtimeDir in @("config", "data", "logs", "exports", ".handoff-staging")) {
+        $runtimeDirPath = Join-Path $webStagingDir $runtimeDir
+        if (Test-Path $runtimeDirPath) {
+            Remove-Item -Path $runtimeDirPath -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     Get-ChildItem -Path $webStagingDir -File -Recurse -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -in @('.pdb', '.dbg') } |
         Remove-Item -Force -ErrorAction SilentlyContinue
