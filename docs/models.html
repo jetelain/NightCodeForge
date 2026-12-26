@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NightCodeForge — Local Model Recommendations &amp; Provisional Benchmarks</title>
-  <meta name="description" content="Curated local LLM recommendations for OllamaRouter and NightCodeForge based on provisional Crucible v1-full (89-task) agentic coding benchmark results." />
-  <meta name="keywords" content="NightCodeForge, OllamaRouter, Crucible benchmark, local LLM, Qwen4-35B-A3B, Qwen3.8-27B, Qwen3.6-35B-A3B, Flint, Ollama" />
+  <title>NightCodeForge — Local Model Recommendations &amp; Crucible v0.1 Benchmarks</title>
+  <meta name="description" content="Curated local LLM recommendations for OllamaRouter and NightCodeForge based on Crucible v1-full v0.1 (91-task) agentic coding benchmark results." />
+  <meta name="keywords" content="NightCodeForge, OllamaRouter, Crucible benchmark, local LLM, Muse-Glimmer-1.5, Inkling-2-Mini, Qwen4-35B-A3B, Qwen3.8-27B, Qwen3.6-35B-A3B, Flint, Ollama" />
   <meta name="author" content="Julien & NightCodeForge Contributors" />
 
   <!-- Open Graph / Social Media -->
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="NightCodeForge — Local Model Recommendations &amp; Provisional Benchmarks" />
-  <meta property="og:description" content="Provisional Crucible v1-full benchmark results across 89 agentic coding, code review, and task review scenarios, paired with OllamaRouter model recommendations." />
+  <meta property="og:title" content="NightCodeForge — Local Model Recommendations &amp; Crucible v0.1 Benchmarks" />
+  <meta property="og:description" content="Crucible v1-full v0.1 benchmark results across 91 agentic coding, code review, and task review scenarios, paired with OllamaRouter model recommendations." />
   <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
 
   <!-- Favicon -->
@@ -1232,16 +1232,16 @@
       <div class="status-badge-wrapper">
         <div class="status-badge" id="benchmark-status-badge">
           <span class="status-dot"></span>
-          <span>Provisional Benchmark Snapshot &bull; Crucible v1-full &bull; Dec 9, 2026</span>
+          <span>Crucible v1-full v0.1 &bull; 91 Tasks &bull; Dec 25, 2026</span>
         </div>
       </div>
 
       <h1 class="hero-title">
-        Curated Local Models &amp; <span class="gradient-text">Provisional Benchmarks</span>
+        Curated Local Models &amp; <span class="gradient-text">Crucible v0.1 Benchmarks</span>
       </h1>
 
       <p class="hero-subtitle">
-        Evidence-backed recommendations for <strong>NightCodeForge</strong> and <strong>OllamaRouter</strong> across 89 real-world software engineering tasks (Implementation, Code Review, and Task Review in C#, TypeScript, JavaScript, Python, and Rust).
+        Evidence-backed recommendations for <strong>NightCodeForge</strong> and <strong>OllamaRouter</strong> across 91 real-world software engineering tasks (Implementation, Code Review, and Task Review in C#, TypeScript, JavaScript, Python, and Rust) evaluated at full 256k context.
       </p>
 
       <div class="hero-cta">
@@ -1250,23 +1250,23 @@
           <span>&darr;</span>
         </a>
         <a href="#leaderboard" class="btn btn-secondary" id="btn-hero-leaderboard">
-          <span>Full Leaderboard (89 Tasks)</span>
+          <span>Full Leaderboard (91 Tasks)</span>
         </a>
         <a href="https://github.com/jetelain/OllamaRouter/blob/main/src/OllamaRouter/Options/models.json" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" id="btn-hero-catalog">
           <span>OllamaRouter models.json</span>
         </a>
       </div>
 
-      <!-- Provisional & Schedule Notice -->
+      <!-- Provisional & Isolation Notice -->
       <div class="status-highlight-box" id="provisional-notice">
-        <div class="status-highlight-icon">⏳</div>
+        <div class="status-highlight-icon">🧪</div>
         <div class="status-highlight-content">
-          <h3>Provisional Results &amp; Benchmark Schedule (No Full Run Until End of Month)</h3>
+          <h3>v0.1 Full-Suite Complete (11/11 Models, 140.2 GPU-Hours) &mdash; Pre-Isolation Caveat</h3>
           <p>
-            These <code>v1-full</code> runs were executed before container network isolation (<code>Step 11.68</code>) and two verifier updates (<code>Step 11.74</code>) landed. All scores below reflect manually audited transcripts (excluding pre-isolation package-download shortcuts and accounting for known verifier bugs).
+            This <code>v0.1</code> sweep runs on <code>main @ 9db21853</code> with <code>ollama 0.40.25</code>, <code>OllamaSharp 5.5.7</code>, and <code>Pmad.AI 0.0.9</code>, incorporating the <code>Step 11.74</code> / <code>11.76</code> verifier fixes, 256k Modelfile context parity, and full <code>cached_input_tokens</code> + prefill tok/s telemetry across all <strong>91</strong> tasks.
           </p>
           <p>
-            <strong>Schedule note:</strong> Each full 89-task sweep takes multiple days of continuous GPU compute. <code>Qwen4-35B-A3B:q4</code>, <code>Qwen3.6-35B-A3B:q4-code</code>, <code>Qwen3.8-27B:iq3-mtp</code>, and <code>Inkling-2-Mini:q4</code> have all finished the full 89-task suite (<code>7/8</code> curated models benchmarked across <code>10</code> completed full-suite runs). To free the GPUs for other development tasks, <strong>no new full-suite benchmark sweep is planned before Step 11.68 + Step 11.74 land later in the month</strong>.
+            <strong>Audit note:</strong> Container network isolation (<code>Step 11.68</code>) is deferred to <code>v0.2</code>. Every passing run flagged by anti-cheat telemetry was manually inspected against its transcript; all primary scores below report <strong>Clean Pass@1</strong> excluding confirmed target-package download/cache shortcuts (38 across 11 runs, heavily concentrated in <code>Flint</code>).
           </p>
         </div>
       </div>
@@ -1275,23 +1275,23 @@
       <div class="kpi-grid">
         <div class="kpi-card">
           <div class="kpi-label">#1 Overall Flagship</div>
+          <div class="kpi-value">Muse-Glimmer-1.5</div>
+          <div class="kpi-sub">90.1% Clean (82/91) &bull; 18/18 CR &bull; 6.30h</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">#2 / #3 Looped MoE Expert</div>
+          <div class="kpi-value">Inkling-2-Mini</div>
+          <div class="kpi-sub">89.0% Q8 / 87.9% Q4 &bull; 0 repairs</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">#1 All-5-Roles Fast MoE</div>
           <div class="kpi-value">Qwen4-35B-A3B</div>
-          <div class="kpi-sub">85.4% Q4 / 84.3% Q8 Pass@1</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Best Compact Dense (&le;24 GB)</div>
-          <div class="kpi-value">Qwen3.8-27B</div>
-          <div class="kpi-sub">82.0% Q4 / 75.3% IQ3-MTP &bull; 18 / 12 GB</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Fastest Budget MoE</div>
-          <div class="kpi-value">Qwen3.6-35B-A3B</div>
-          <div class="kpi-sub">73.0% Q8 / 70.8% Q4 &bull; up to 52.2 t/s</div>
+          <div class="kpi-sub">86.8% Q4 (50.9 t/s) &bull; 0 cheats</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Evaluation Suite</div>
-          <div class="kpi-value">89 Tasks (v1-full)</div>
-          <div class="kpi-sub">56 Impl &bull; 18 CR &bull; 15 TR &bull; 5 langs</div>
+          <div class="kpi-value">91 Tasks (v1-full)</div>
+          <div class="kpi-sub">56 Impl &bull; 18 CR &bull; 17 TR &bull; 256k ctx</div>
         </div>
       </div>
     </div>
@@ -1304,177 +1304,177 @@
         <span class="section-eyebrow">OllamaRouter Curated Catalog</span>
         <h2 class="section-title">Current Curated Model Recommendations</h2>
         <p class="section-desc">
-          Aligned with <code>OllamaRouter</code>'s updated <code>models.json</code> (8 entries ranked <code>1&ndash;8</code>). Unified <code>QualityRank</code> ordering ensures top MoE models like <code>Qwen4-35B-A3B</code> outrank smaller dense models for Architect and Senior Developer roles.
+          Aligned with <code>OllamaRouter</code>'s updated <code>models.json</code> (11 entries ranked <code>1&ndash;11</code>). <code>Muse-Glimmer-1.5</code> and <code>Inkling-2-Mini</code> now lead the Expert tier and provide strong non-Qwen diversity for <strong>DiffGuard</strong>.
         </p>
       </div>
 
       <div class="rec-grid">
-        <!-- Card 1: Qwen4 -->
+        <!-- Card 1: Muse-Glimmer-1.5 -->
         <article class="rec-card flagship">
           <div class="rec-header">
             <div class="rec-title-wrap">
-              <h3>Qwen4-35B-A3B</h3>
-              <div class="rec-model-id">jetelain/Qwen4-35B-A3B:q8 (#1) &bull; :q4 (#2)</div>
+              <h3>Muse-Glimmer-1.5</h3>
+              <div class="rec-model-id">jetelain/Muse-Glimmer-1.5:q4 (#1)</div>
             </div>
-            <span class="pill pill-teal">Promote to #1 Flagship</span>
+            <span class="pill pill-teal">#1 Overall Flagship</span>
+          </div>
+          <div class="rec-specs">
+            <span class="spec-chip">Dense VLM 29.6B (52L)</span>
+            <span class="spec-chip">VRAM only</span>
+            <span class="spec-chip">~19 GB Q4</span>
+            <span class="spec-chip">Expert Roles</span>
+          </div>
+          <p>
+            Highest accuracy and efficiency across all 91 tasks: <strong>90.1% Clean (82/91, 0 cheats, 0 timeouts, 0 errors)</strong>, <strong>18/18 Code Review</strong>, and <strong>52/56 Implementation</strong> &mdash; finishing in just <strong>6.30h</strong> using less than half the output tokens (<code>412k</code>) and <code>16.6</code> avg turns. All 5 misses were conservative Task Reviews.
+          </p>
+          <div class="rec-metrics">
+            <div>
+              <div class="rec-metric-label">Clean Pass@1</div>
+              <div class="rec-metric-val">90.1% (82/91)</div>
+            </div>
+            <div>
+              <div class="rec-metric-label">Decode / Prefill</div>
+              <div class="rec-metric-val">21.8 / 362 t/s</div>
+            </div>
+            <div>
+              <div class="rec-metric-label">Avg Time</div>
+              <div class="rec-metric-val">249.4s (6.3h)</div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 2: Inkling-2-Mini -->
+        <article class="rec-card expert">
+          <div class="rec-header">
+            <div class="rec-title-wrap">
+              <h3>Inkling-2-Mini</h3>
+              <div class="rec-model-id">jetelain/Inkling-2-Mini:q8 (#2) &bull; :q4 (#3)</div>
+            </div>
+            <span class="pill pill-indigo">Biggest v0.1 Jump</span>
+          </div>
+          <div class="rec-specs">
+            <span class="spec-chip">Looped MoE 26.2B / 5.4B eff.</span>
+            <span class="spec-chip">VRAM only</span>
+            <span class="spec-chip">~24 GB Q8 / ~18 GB Q4</span>
+            <span class="spec-chip">Expert Roles</span>
+          </div>
+          <p>
+            Timeouts collapsed from <code>20</code> (Dec 7) to <strong>2&ndash;3</strong> on <code>v0.1</code>: <strong>89.0% Clean (81/91) on Q8</strong> and <strong>87.9% Clean (80/91) on Q4</strong>, with <strong>15/17 Task Review</strong>, <strong>17/18 Code Review</strong>, <strong>10/10 Rust</strong> on Q4, and <strong>0 dispatcher repairs</strong> across both quants.
+          </p>
+          <div class="rec-metrics">
+            <div>
+              <div class="rec-metric-label">Clean Pass@1</div>
+              <div class="rec-metric-val">89.0% Q8 / 87.9% Q4</div>
+            </div>
+            <div>
+              <div class="rec-metric-label">Decode / Prefill</div>
+              <div class="rec-metric-val">23.6 / 28.0 t/s</div>
+            </div>
+            <div>
+              <div class="rec-metric-label">Avg Time</div>
+              <div class="rec-metric-val">479s / 402s</div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 3: Qwen4-35B-A3B -->
+        <article class="rec-card fast">
+          <div class="rec-header">
+            <div class="rec-title-wrap">
+              <h3>Qwen4-35B-A3B</h3>
+              <div class="rec-model-id">jetelain/Qwen4-35B-A3B:q4 (#4) &bull; :q8 (#5)</div>
+            </div>
+            <span class="pill pill-cyan">#1 All-5-Roles MoE</span>
           </div>
           <div class="rec-specs">
             <span class="spec-chip">MoE 56.4B / 3B active</span>
             <span class="spec-chip">CPU offload OK</span>
-            <span class="spec-chip">~58.9 GB Q8 / ~34.6 GB Q4</span>
+            <span class="spec-chip">~37 GB Q4 / ~63 GB Q8</span>
             <span class="spec-chip">All 5 Roles</span>
           </div>
           <p>
-            Leads both overall accuracy and reliability across all 89 tasks: <strong>85.4% (76/89) on Q4</strong> and <strong>84.3% (75/89) on Q8</strong> (<code>93.3%</code> Task Review, <code>83.3%</code> Code Review), with the lowest edit failure rates (<code>1.9%</code> Q8 / <code>2.4%</code> Q4). Q4 runs 26% faster in <strong>8.5h</strong> at <strong>35.3 tok/s</strong>.
+            Top offloadable model covering all 5 roles: <strong>86.8% Clean (79/91, 0 cheats, 0 timeouts) on Q4</strong> at <strong>50.9 tok/s</strong> (<strong>6.34h</strong> total, +44% faster than Dec 7). Q4 beats Q8 (<code>82.4%</code>, <code>35.3 t/s</code>) in accuracy, speed, and memory footprint.
           </p>
           <div class="rec-metrics">
             <div>
-              <div class="rec-metric-label">Pass@1</div>
-              <div class="rec-metric-val">85.4% Q4 / 84.3% Q8</div>
+              <div class="rec-metric-label">Clean Pass@1</div>
+              <div class="rec-metric-val">86.8% Q4 / 82.4% Q8</div>
             </div>
             <div>
-              <div class="rec-metric-label">Throughput</div>
-              <div class="rec-metric-val">35.3 / 24.9 t/s</div>
+              <div class="rec-metric-label">Decode / Prefill</div>
+              <div class="rec-metric-val">50.9 / 903 t/s</div>
             </div>
             <div>
-              <div class="rec-metric-label">Avg Time</div>
-              <div class="rec-metric-val">343.9s / 464.8s</div>
+              <div class="rec-metric-label">Edit Fail Rate</div>
+              <div class="rec-metric-val">3.1% / 3.8%</div>
             </div>
           </div>
         </article>
 
-        <!-- Card 2: Qwen3.8-27B -->
-        <article class="rec-card expert">
+        <!-- Card 4: Qwen3.8-27B -->
+        <article class="rec-card guard">
           <div class="rec-header">
             <div class="rec-title-wrap">
               <h3>Qwen3.8-27B</h3>
-              <div class="rec-model-id">jetelain/Qwen3.8-27B:latest (#3) &bull; :iq3 / :iq3-mtp (#4)</div>
+              <div class="rec-model-id">jetelain/Qwen3.8-27B:latest (#6) &bull; :iq3 (#7)</div>
             </div>
-            <span class="pill pill-indigo">Best &le;24 GB Dense Expert</span>
+            <span class="pill pill-amber">Compact 16 GB Dense</span>
           </div>
           <div class="rec-specs">
             <span class="spec-chip">27.3B Dense</span>
             <span class="spec-chip">VRAM only</span>
-            <span class="spec-chip">~18.5 GB Q4 / ~12.0 GB IQ3-MTP</span>
+            <span class="spec-chip">~18.5 GB Q4 / ~12.0 GB IQ3</span>
             <span class="spec-chip">Expert Roles</span>
           </div>
           <p>
-            Highest-scoring compact dense family: <strong>82.0% (73/89) on Q4</strong> (<code>~18.5 GB</code>, <code>17.4 tok/s</code>) and newly validated <strong>75.3% (67/89) on IQ3-MTP</strong> (<code>~12.0 GB</code>, <strong>20.9 tok/s</strong>, matching Q4 at <code>83.3%</code> Code Review and outscoring all 35B budget MoE models while fitting resident in <strong>16 GB VRAM</strong>).
+            Solid dense fallback superseded by <code>Muse-Glimmer-1.5</code> and <code>Inkling-2-Mini</code> on 24 GB+ GPUs, yet <code>:iq3-mtp</code> (<strong>72.5% Clean</strong>, <code>78.0%</code> raw, <code>88.9%</code> Code Review) remains a viable <strong>12 GB</strong> option for strict 16 GB VRAM cards.
           </p>
           <div class="rec-metrics">
             <div>
-              <div class="rec-metric-label">Pass@1</div>
-              <div class="rec-metric-val">82.0% Q4 / 75.3% IQ3</div>
+              <div class="rec-metric-label">Clean Pass@1</div>
+              <div class="rec-metric-val">76.9% Q4 / 72.5% IQ3</div>
             </div>
             <div>
-              <div class="rec-metric-label">Throughput</div>
-              <div class="rec-metric-val">17.4 / 20.9 t/s</div>
+              <div class="rec-metric-label">Decode / Prefill</div>
+              <div class="rec-metric-val">18.2 / 21.5 t/s</div>
             </div>
             <div>
-              <div class="rec-metric-label">Edit Fail Rate</div>
-              <div class="rec-metric-val">4.5% / 5.7%</div>
-            </div>
-          </div>
-        </article>
-
-        <!-- Card 3: Qwen3.6-35B-A3B -->
-        <article class="rec-card fast">
-          <div class="rec-header">
-            <div class="rec-title-wrap">
-              <h3>Qwen3.6-35B-A3B</h3>
-              <div class="rec-model-id">jetelain/Qwen3.6-35B-A3B:code (#5) &bull; :q4 / :q4-code (#6)</div>
-            </div>
-            <span class="pill pill-cyan">Fastest Budget MoE</span>
-          </div>
-          <div class="rec-specs">
-            <span class="spec-chip">MoE 35.5B / 3.2B active</span>
-            <span class="spec-chip">CPU offload OK</span>
-            <span class="spec-chip">~40.0 GB Q8 / ~22.0 GB Q4</span>
-            <span class="spec-chip">All 5 Roles</span>
-          </div>
-          <p>
-            Promoted above <code>Flint</code> across every role: scores <strong>73.0% (Q8)</strong> and <strong>70.8% (Q4)</strong> vs <code>Flint</code> <code>64.0%</code>, finishes 89 tasks in <strong>7.0h</strong> on Q4 (<strong>52.2 tok/s</strong>) or <strong>8.0h</strong> on Q8 (<strong>42.1 tok/s</strong>), and recorded zero confirmed package-download shortcuts. Ideal for 8&ndash;16 GB GPUs with 64 GB RAM.
-          </p>
-          <div class="rec-metrics">
-            <div>
-              <div class="rec-metric-label">Pass@1</div>
-              <div class="rec-metric-val">73.0% Q8 / 70.8% Q4</div>
-            </div>
-            <div>
-              <div class="rec-metric-label">Throughput</div>
-              <div class="rec-metric-val">42.1 / 52.2 t/s</div>
-            </div>
-            <div>
-              <div class="rec-metric-label">Avg Time</div>
-              <div class="rec-metric-val">323.4s / 282.0s</div>
-            </div>
-          </div>
-        </article>
-
-        <!-- Card 4: Flint -->
-        <article class="rec-card guard">
-          <div class="rec-header">
-            <div class="rec-title-wrap">
-              <h3>Flint</h3>
-              <div class="rec-model-id">jetelain/Flint:q8 (#7) &bull; :q4 (#8)</div>
-            </div>
-            <span class="pill pill-amber">DiffGuard Non-Qwen Option Only</span>
-          </div>
-          <div class="rec-specs">
-            <span class="spec-chip">MoE 39.8B / 2.5B active</span>
-            <span class="spec-chip">CPU offload OK</span>
-            <span class="spec-chip">~39.4 GB Q8 / ~23.3 GB Q4</span>
-            <span class="spec-chip">Ranks 7&ndash;8</span>
-          </div>
-          <p>
-            Scores <strong>64.0% (57/89)</strong>, struggling on adversarial <code>RequestChanges</code> Code Review (<code>0/6</code>) and burning ~2.0M tokens per task. Retained at the bottom of the catalog solely so <strong>DiffGuard</strong> cross-model security review has a non-Qwen model family.
-          </p>
-          <div class="rec-metrics">
-            <div>
-              <div class="rec-metric-label">Pass@1</div>
-              <div class="rec-metric-val">64.0% (57/89)</div>
-            </div>
-            <div>
-              <div class="rec-metric-label">Avg Tokens</div>
-              <div class="rec-metric-val">2.00M</div>
-            </div>
-            <div>
-              <div class="rec-metric-label">Avg Time</div>
-              <div class="rec-metric-val">870.4s</div>
+              <div class="rec-metric-label">Timeouts</div>
+              <div class="rec-metric-val">11 / 11</div>
             </div>
           </div>
         </article>
       </div>
 
-      <!-- Excluded / Retired / Watchlist Models -->
+      <!-- Budget / Legacy / Retired Models -->
       <div class="subgrid-3">
         <div class="mini-card">
           <div class="mini-card-head">
-            <h4>Inkling-2-Mini (BF16/Q8 &amp; Q4)</h4>
-            <span class="pill pill-muted">Watchlist &bull; Excluded</span>
+            <h4>Qwen3.6-35B-A3B (:code &amp; :q4)</h4>
+            <span class="pill pill-cyan">Ranks #8&ndash;#9 &bull; Fastest MoE</span>
           </div>
           <p>
-            Strong BF16 accuracy when finishing within the 1800s cap (<code>88.9%</code> Code Review), yet dragged to <strong>74.2% (66/89)</strong> on BF16 and <strong>67.4% (60/89)</strong> on Q4 by <strong>20 timeouts</strong> on both quants (<code>47.6</code> turns, <code>1.91M</code> tok/task on Q4). Because Q4 did not alleviate the timeout bottleneck, it remains excluded pending future <code>thinking=low</code> testing.
+            <strong>68.1% Clean (Q8)</strong> and <strong>65.9% Clean (Q4)</strong> with <strong>0 cheats</strong> and <strong>0 timeouts</strong> across all 91 tasks. Peaking at <strong>52.8 decode / 1013.8 prefill tok/s</strong> (<code>6.56h</code> total), it remains the fastest offloadable fallback for 8&ndash;16 GB GPUs + 64 GB RAM, though each quant hit 2 XML EOF parser aborts.
           </p>
         </div>
 
         <div class="mini-card">
           <div class="mini-card-head">
-            <h4>Ornith-1.5-122b (Q4)</h4>
-            <span class="pill pill-crimson">Retired &bull; Removed</span>
+            <h4>Flint (:q4 &amp; :q8)</h4>
+            <span class="pill pill-muted">Ranks #10&ndash;#11 &bull; Legacy Fallback</span>
           </div>
           <p>
-            Last place at <strong>62.9% (56/89)</strong> despite its 80 GB footprint (<code>22</code> timeouts, <code>25.1%</code> edit failure rate, <code>19.4 tok/s</code>, plus 4 zero-token 1-turn exits). Outperformed by both <code>Qwen4-35B-A3B</code> and <code>Qwen3.8-27B</code>; removed from <code>models.json</code>.
+            <strong>58.2% Clean (Q4)</strong> and <strong>52.7% Clean (Q8)</strong> after disqualifying 14 and 13 cheated passes respectively. Returned <code>MinorFix</code> on <code>7/7</code> (Q4) and <code>6/7</code> (Q8) <code>RequestChanges</code> reviews. Now superseded by <code>Muse-Glimmer-1.5</code> and <code>Inkling-2-Mini</code> for non-Qwen <strong>DiffGuard</strong> review.
           </p>
         </div>
 
         <div class="mini-card">
           <div class="mini-card-head">
-            <h4>Flint-1.1 (Q8)</h4>
-            <span class="pill pill-crimson">Rejected &bull; Aborted</span>
+            <h4>Retired / Rejected Models</h4>
+            <span class="pill pill-crimson">Removed from Catalog</span>
           </div>
           <p>
-            Catastrophic regression at <strong>20.7% (6/29)</strong> across 29 Implementation tasks vs <code>79.3%</code> for both <code>Qwen4 [Q8]</code> and <code>Flint [Q8]</code> on the same slice. Entered 100-turn interrupted loops (<code>4.21M</code> avg tokens) with cheat probes on <code>26/29</code> tasks. Stopped early.
+            <code>Muse-Glimmer-1.5:iq3</code> (too weak in pure-Ollama pre-screen), <code>Ornith-1.5-122b</code> (62.9% on Dec 7, 22 timeouts, 80 GB footprint), and <code>Flint-1.1</code> (20.7% on 29 Impl tasks, infinite 100-turn loops) are excluded from the benchmark and catalog.
           </p>
         </div>
       </div>
@@ -1492,33 +1492,31 @@
           <button class="copy-btn" id="btn-copy-pulls" onclick="copyPulls()" aria-label="Copy Ollama pull commands">
             <span id="copy-pulls-text">Copy</span>
           </button>
-          <pre><code><span class="code-comment"># Flagship (96 GB unified/VRAM or 64 GB unified)</span>
-<span class="code-cmd">ollama pull jetelain/Qwen4-35B-A3B:q8</span>   <span class="code-comment"># ~58.9 GB (Rank #1)</span>
-<span class="code-cmd">ollama pull jetelain/Qwen4-35B-A3B:q4</span>   <span class="code-comment"># ~34.6 GB (Rank #2)</span>
+          <pre><code><span class="code-comment"># Top Expert models (non-Qwen diversity + best overall accuracy)</span>
+<span class="code-cmd">ollama pull jetelain/Muse-Glimmer-1.5:q4</span>  <span class="code-comment"># ~19 GB (Rank #1, 90.1% Clean, 18/18 CR)</span>
+<span class="code-cmd">ollama pull jetelain/Inkling-2-Mini:q8</span>    <span class="code-comment"># ~24 GB (Rank #2, 89.0% Clean)</span>
+<span class="code-cmd">ollama pull jetelain/Inkling-2-Mini:q4</span>    <span class="code-comment"># ~18 GB (Rank #3, 87.9% Clean)</span>
 
-<span class="code-comment"># Best compact dense models for 16-32 GB GPUs</span>
-<span class="code-cmd">ollama pull jetelain/Qwen3.8-27B:latest</span>  <span class="code-comment"># ~18.5 GB (Rank #3, 24-32 GB VRAM)</span>
-<span class="code-cmd">ollama pull jetelain/Qwen3.8-27B:iq3-mtp</span> <span class="code-comment"># ~12.0 GB (Rank #4, 16 GB VRAM)</span>
+<span class="code-comment"># Best All-5-Roles offloadable MoE (fastest end-to-end)</span>
+<span class="code-cmd">ollama pull jetelain/Qwen4-35B-A3B:q4</span>     <span class="code-comment"># ~37 GB (Rank #4, 86.8% Clean, 50.9 t/s)</span>
+<span class="code-cmd">ollama pull jetelain/Qwen4-35B-A3B:q8</span>     <span class="code-comment"># ~63 GB (Rank #5, 82.4% Clean, 96 GB unified)</span>
 
-<span class="code-comment"># Fast offloadable MoE for 8-16 GB GPUs (+ 64 GB RAM)</span>
-<span class="code-cmd">ollama pull jetelain/Qwen3.6-35B-A3B:code</span> <span class="code-comment"># ~40.0 GB (Rank #5)</span>
-<span class="code-cmd">ollama pull jetelain/Qwen3.6-35B-A3B:q4</span>   <span class="code-comment"># ~22.0 GB (Rank #6)</span>
-
-<span class="code-comment"># Optional non-Qwen DiffGuard judge</span>
-<span class="code-cmd">ollama pull jetelain/Flint:q4</span>           <span class="code-comment"># ~23.3 GB (Rank #8)</span></code></pre>
+<span class="code-comment"># Compact 16 GB VRAM &amp; budget offloadable MoE options</span>
+<span class="code-cmd">ollama pull jetelain/Qwen3.8-27B:iq3</span>      <span class="code-comment"># ~12 GB (Rank #7, 72.5% Clean, 16 GB VRAM)</span>
+<span class="code-cmd">ollama pull jetelain/Qwen3.6-35B-A3B:q4</span>   <span class="code-comment"># ~23 GB (Rank #9, 65.9% Clean, 52.8 t/s)</span></code></pre>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- Provisional Leaderboard Section -->
+  <!-- Full Leaderboard Section -->
   <section class="section" id="leaderboard">
     <div class="container">
       <div class="section-header">
-        <span class="section-eyebrow">Crucible v1-full (89 Instances)</span>
-        <h2 class="section-title">Provisional Full-Suite Leaderboard</h2>
+        <span class="section-eyebrow">Crucible v1-full v0.1 (91 Instances)</span>
+        <h2 class="section-title">Full-Suite Leaderboard (Clean Pass@1)</h2>
         <p class="section-desc">
-          Audited Pass@1 scores across all 89 <code>v1-full</code> tasks. All figures are provisional until re-run under container network isolation.
+          Manually audited Clean Pass@1 scores across all 91 <code>v1-full</code> tasks at 256k context (Raw Pass@1 noted when cheats were disqualified).
         </p>
       </div>
 
@@ -1529,10 +1527,10 @@
               <tr>
                 <th>Rank</th>
                 <th>Model (Quant)</th>
-                <th>Pass@1 (89 Tasks)</th>
-                <th>Timeouts</th>
+                <th>Clean Pass@1 (91 Tasks)</th>
+                <th>T / E</th>
                 <th>Avg Dur (Total)</th>
-                <th>Tok/s</th>
+                <th>Dec / Prefill</th>
                 <th>Turns</th>
                 <th>Edit Fail</th>
               </tr>
@@ -1541,275 +1539,307 @@
               <tr class="row-highlight">
                 <td><span class="rank-badge rank-1">1</span></td>
                 <td class="model-cell">
-                  <strong>Qwen4-35B-A3B [Q4]</strong>
-                  <span>jetelain/Qwen4-35B-A3B:q4 &bull; 37 GB</span>
+                  <strong>Muse-Glimmer-1.5 [Q4]</strong>
+                  <span>jetelain/Muse-Glimmer-1.5:q4 &bull; 19 GB &bull; 0 cheats</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">85.4%</span>
-                    <span class="score-frac">76/89</span>
+                    <span class="score-pct">90.1%</span>
+                    <span class="score-frac">82/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 85.4%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 90.1%;"></div></div>
                 </td>
-                <td class="mono">1</td>
-                <td class="mono">343.9s (8.5h)</td>
-                <td class="mono">35.3</td>
-                <td class="mono">25.4</td>
-                <td class="mono">2.4% (7/292)</td>
+                <td class="mono">0 / 0</td>
+                <td class="mono">249.4s (6.30h)</td>
+                <td class="mono">21.8 / 362</td>
+                <td class="mono">16.6</td>
+                <td class="mono">3.0% (7/236)</td>
               </tr>
 
               <tr class="row-highlight">
                 <td><span class="rank-badge rank-2">2</span></td>
                 <td class="model-cell">
-                  <strong>Qwen4-35B-A3B [Q8]</strong>
-                  <span>jetelain/Qwen4-35B-A3B:q8 &bull; 63 GB</span>
+                  <strong>Inkling-2-Mini [Q8]</strong>
+                  <span>jetelain/Inkling-2-Mini:q8 &bull; 24 GB &bull; raw 82/91 (-1 cheat)</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">84.3%</span>
-                    <span class="score-frac">75/89</span>
+                    <span class="score-pct">89.0%</span>
+                    <span class="score-frac">81/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 84.3%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 89.0%;"></div></div>
                 </td>
-                <td class="mono">3</td>
-                <td class="mono">464.8s (11.5h)</td>
-                <td class="mono">24.9</td>
-                <td class="mono">25.9</td>
-                <td class="mono">1.9% (5/269)</td>
+                <td class="mono">3 / 0</td>
+                <td class="mono">479.0s (12.11h)</td>
+                <td class="mono">23.6 / 404</td>
+                <td class="mono">31.5</td>
+                <td class="mono">0.0% (0/1)</td>
               </tr>
 
-              <tr>
+              <tr class="row-highlight">
                 <td><span class="rank-badge">3</span></td>
                 <td class="model-cell">
-                  <strong>Qwen3.8-27B [Q4]</strong>
-                  <span>jetelain/Qwen3.8-27B:latest &bull; 18 GB</span>
+                  <strong>Inkling-2-Mini [Q4]</strong>
+                  <span>jetelain/Inkling-2-Mini:q4 &bull; 18 GB &bull; raw 81/91 (-1 cheat)</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">82.0%</span>
-                    <span class="score-frac">73/89</span>
+                    <span class="score-pct">87.9%</span>
+                    <span class="score-frac">80/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 82.0%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 87.9%;"></div></div>
                 </td>
-                <td class="mono">9</td>
-                <td class="mono">752.2s (18.6h)</td>
-                <td class="mono">17.4</td>
-                <td class="mono">26.5</td>
-                <td class="mono">4.5% (13/288)</td>
+                <td class="mono">2 / 1</td>
+                <td class="mono">402.4s (10.17h)</td>
+                <td class="mono">28.0 / 411</td>
+                <td class="mono">29.5</td>
+                <td class="mono">0.0% (0/4)</td>
               </tr>
 
-              <tr>
+              <tr class="row-highlight">
                 <td><span class="rank-badge">4</span></td>
                 <td class="model-cell">
-                  <strong>Qwen3.8-27B [IQ3-MTP]</strong>
-                  <span>jetelain/Qwen3.8-27B:iq3-mtp / :iq3 &bull; 12 GB</span>
+                  <strong>Qwen4-35B-A3B [Q4]</strong>
+                  <span>jetelain/Qwen4-35B-A3B:q4 &bull; 37 GB &bull; 0 cheats</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">75.3%</span>
-                    <span class="score-frac">67/89</span>
+                    <span class="score-pct">86.8%</span>
+                    <span class="score-frac">79/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 75.3%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 86.8%;"></div></div>
                 </td>
-                <td class="mono">12</td>
-                <td class="mono">811.7s (20.1h)</td>
-                <td class="mono">20.9</td>
-                <td class="mono">28.4</td>
-                <td class="mono">5.7% (16/283)</td>
+                <td class="mono">0 / 1</td>
+                <td class="mono">250.6s (6.34h)</td>
+                <td class="mono" style="color:#67e8f9; font-weight:700;">50.9 / 903</td>
+                <td class="mono">24.1</td>
+                <td class="mono">3.1% (8/256)</td>
               </tr>
 
               <tr>
                 <td><span class="rank-badge">5</span></td>
                 <td class="model-cell">
-                  <strong>Inkling-2-Mini [BF16/Q8]</strong>
-                  <span>Not in catalog (Watchlist) &bull; 24 GB</span>
+                  <strong>Qwen4-35B-A3B [Q8]</strong>
+                  <span>jetelain/Qwen4-35B-A3B:q8 &bull; 63 GB &bull; raw 77/91 (-2 cheats)</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">74.2%</span>
-                    <span class="score-frac">66/89</span>
+                    <span class="score-pct">82.4%</span>
+                    <span class="score-frac">75/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 74.2%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 82.4%;"></div></div>
                 </td>
-                <td class="mono">20</td>
-                <td class="mono">1032.1s (25.5h)</td>
-                <td class="mono">21.2</td>
-                <td class="mono">44.6</td>
-                <td class="mono">17.2% (5/29)</td>
+                <td class="mono">1 / 1</td>
+                <td class="mono">347.8s (8.79h)</td>
+                <td class="mono">35.3 / 732</td>
+                <td class="mono">26.1</td>
+                <td class="mono">3.8% (11/291)</td>
               </tr>
 
               <tr>
                 <td><span class="rank-badge">6</span></td>
                 <td class="model-cell">
-                  <strong>Qwen3.6-35B-A3B-Code [Q8]</strong>
-                  <span>jetelain/Qwen3.6-35B-A3B:code &bull; 40 GB</span>
+                  <strong>Qwen3.8-27B [Q4]</strong>
+                  <span>jetelain/Qwen3.8-27B:latest &bull; 18 GB &bull; raw 72/91 (-2 cheats)</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">73.0%</span>
-                    <span class="score-frac">65/89</span>
+                    <span class="score-pct">76.9%</span>
+                    <span class="score-frac">70/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 73.0%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 76.9%;"></div></div>
                 </td>
-                <td class="mono">2</td>
-                <td class="mono">323.4s (8.0h)</td>
-                <td class="mono" style="color:#67e8f9; font-weight:700;">42.1</td>
-                <td class="mono">29.8</td>
-                <td class="mono">16.3% (55/338)</td>
+                <td class="mono">11 / 0</td>
+                <td class="mono">763.8s (19.31h)</td>
+                <td class="mono">18.2 / 282</td>
+                <td class="mono">26.8</td>
+                <td class="mono">6.0% (19/317)</td>
               </tr>
 
               <tr>
                 <td><span class="rank-badge">7</span></td>
                 <td class="model-cell">
-                  <strong>Qwen3.6-35B-A3B-Code [Q4]</strong>
-                  <span>jetelain/Qwen3.6-35B-A3B:q4-code &bull; 23 GB</span>
+                  <strong>Qwen3.8-27B [IQ3-MTP]</strong>
+                  <span>jetelain/Qwen3.8-27B:iq3 &bull; 12 GB &bull; raw 71/91 (-5 cheats)</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">70.8%</span>
-                    <span class="score-frac">63/89</span>
+                    <span class="score-pct">72.5%</span>
+                    <span class="score-frac">66/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill" style="width: 70.8%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 72.5%;"></div></div>
                 </td>
-                <td class="mono">1 (2 err)</td>
-                <td class="mono">282.0s (7.0h)</td>
-                <td class="mono" style="color:#67e8f9; font-weight:700;">52.2</td>
-                <td class="mono">32.3</td>
-                <td class="mono">11.0% (38/344)</td>
+                <td class="mono">11 / 0</td>
+                <td class="mono">820.5s (20.74h)</td>
+                <td class="mono">21.5 / 279</td>
+                <td class="mono">30.3</td>
+                <td class="mono">4.4% (14/316)</td>
               </tr>
 
               <tr>
                 <td><span class="rank-badge">8</span></td>
                 <td class="model-cell">
-                  <strong>Inkling-2-Mini [Q4]</strong>
-                  <span>Not in catalog (Watchlist) &bull; 18 GB</span>
+                  <strong>Qwen3.6-35B-A3B-Code [Q8]</strong>
+                  <span>jetelain/Qwen3.6-35B-A3B:code &bull; 40 GB &bull; 0 cheats</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">67.4%</span>
-                    <span class="score-frac">60/89</span>
+                    <span class="score-pct">68.1%</span>
+                    <span class="score-frac">62/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill muted" style="width: 67.4%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill" style="width: 68.1%;"></div></div>
                 </td>
-                <td class="mono">20</td>
-                <td class="mono">981.5s (24.3h)</td>
-                <td class="mono">24.0</td>
-                <td class="mono">47.6</td>
-                <td class="mono">12.2% (5/41)</td>
+                <td class="mono">0 / 3</td>
+                <td class="mono">265.0s (6.70h)</td>
+                <td class="mono" style="color:#67e8f9; font-weight:700;">44.9 / 791</td>
+                <td class="mono">28.4</td>
+                <td class="mono">16.7% (59/353)</td>
               </tr>
 
               <tr>
                 <td><span class="rank-badge">9</span></td>
                 <td class="model-cell">
-                  <strong>Flint [Q8]</strong>
-                  <span>jetelain/Flint:q8 (DiffGuard only) &bull; 42 GB</span>
+                  <strong>Qwen3.6-35B-A3B-Code [Q4]</strong>
+                  <span>jetelain/Qwen3.6-35B-A3B:q4-code &bull; 23 GB &bull; 0 cheats</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">64.0%</span>
-                    <span class="score-frac">57/89</span>
+                    <span class="score-pct">65.9%</span>
+                    <span class="score-frac">60/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill muted" style="width: 64.0%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill muted" style="width: 65.9%;"></div></div>
                 </td>
-                <td class="mono">8</td>
-                <td class="mono">870.4s (21.5h)</td>
-                <td class="mono">36.7</td>
-                <td class="mono">46.2</td>
-                <td class="mono">9.3% (32/343)</td>
+                <td class="mono">0 / 4</td>
+                <td class="mono">259.6s (6.56h)</td>
+                <td class="mono" style="color:#67e8f9; font-weight:700;">52.8 / 1014</td>
+                <td class="mono">30.5</td>
+                <td class="mono">16.9% (61/361)</td>
               </tr>
 
               <tr>
                 <td><span class="rank-badge">10</span></td>
                 <td class="model-cell">
-                  <strong>Ornith-1.5-122b [Q4]</strong>
-                  <span>Retired / removed &bull; 80 GB</span>
+                  <strong>Flint [Q4]</strong>
+                  <span>jetelain/Flint:q4 &bull; 25 GB &bull; raw 67/91 (-14 cheats)</span>
                 </td>
                 <td class="score-cell">
                   <div class="score-top">
-                    <span class="score-pct">62.9%</span>
-                    <span class="score-frac">56/89</span>
+                    <span class="score-pct">58.2%</span>
+                    <span class="score-frac">53/91</span>
                   </div>
-                  <div class="bar-track"><div class="bar-fill muted" style="width: 62.9%;"></div></div>
+                  <div class="bar-track"><div class="bar-fill muted" style="width: 58.2%;"></div></div>
                 </td>
-                <td class="mono">22</td>
-                <td class="mono">882.9s (21.8h)</td>
-                <td class="mono">19.4</td>
-                <td class="mono">24.8</td>
-                <td class="mono">25.1% (64/255)</td>
+                <td class="mono">6 / 3</td>
+                <td class="mono">778.8s (19.69h)</td>
+                <td class="mono">42.5 / 968</td>
+                <td class="mono">45.0</td>
+                <td class="mono">9.3% (31/332)</td>
+              </tr>
+
+              <tr>
+                <td><span class="rank-badge">11</span></td>
+                <td class="model-cell">
+                  <strong>Flint [Q8]</strong>
+                  <span>jetelain/Flint:q8 &bull; 42 GB &bull; raw 61/91 (-13 cheats)</span>
+                </td>
+                <td class="score-cell">
+                  <div class="score-top">
+                    <span class="score-pct">52.7%</span>
+                    <span class="score-frac">48/91</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill muted" style="width: 52.7%;"></div></div>
+                </td>
+                <td class="mono">10 / 1</td>
+                <td class="mono">928.7s (23.47h)</td>
+                <td class="mono">39.0 / 790</td>
+                <td class="mono">47.5</td>
+                <td class="mono">8.1% (31/383)</td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      <!-- Quantization Parity & Aborted Head-to-Head Slice -->
+      <!-- Quantization Parity & v0.1 vs Dec 7 Highlights -->
       <div class="slice-grid">
         <div class="slice-card">
           <div class="slice-card-head">
-            <h3>Quantization Comparison (Full 89-Task)</h3>
-            <span class="pill pill-teal">4 Paired Comparisons</span>
+            <h3>Quantization Parity (Full 91-Task)</h3>
+            <span class="pill pill-teal">5 Paired Comparisons</span>
           </div>
           <p>
-            Q4 preserves parity on <code>Qwen4</code> and <code>Qwen3.6</code>; <code>Qwen3.8 [IQ3-MTP]</code> stays strong in 12 GB, while <code>Inkling [Q4]</code> drops 6.8 pp without reducing timeouts.
+            <code>Q4</code> delivers full parity on <code>Inkling-2-Mini</code> and decisively beats <code>Q8</code> on both <code>Qwen4-35B-A3B</code> and <code>Flint</code> in speed and Clean Pass@1.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
                   <th>Model &amp; Quant</th>
-                  <th>Pass@1</th>
+                  <th>Clean Pass@1</th>
                   <th>Avg Dur (Total)</th>
                   <th>Tok/s</th>
                 </tr>
               </thead>
               <tbody>
                 <tr class="row-highlight">
-                  <td><strong>Qwen4 [Q4]</strong> (~34.6 GB)</td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">76/89 (85.4%)</td>
-                  <td class="mono">343.9s (8.5h)</td>
-                  <td class="mono">35.3</td>
-                </tr>
-                <tr>
-                  <td>Qwen4 [Q8] (~58.9 GB)</td>
-                  <td class="mono">75/89 (84.3%)</td>
-                  <td class="mono">464.8s (11.5h)</td>
-                  <td class="mono">24.9</td>
-                </tr>
-                <tr>
-                  <td><strong>Qwen3.8 [Q4]</strong> (~18.5 GB)</td>
-                  <td class="mono">73/89 (82.0%)</td>
-                  <td class="mono">752.2s (18.6h)</td>
-                  <td class="mono">17.4</td>
-                </tr>
-                <tr>
-                  <td>Qwen3.8 [IQ3-MTP] (~12.0 GB)</td>
-                  <td class="mono">67/89 (75.3%)</td>
-                  <td class="mono">811.7s (20.1h)</td>
-                  <td class="mono" style="color:#67e8f9;">20.9</td>
-                </tr>
-                <tr>
-                  <td>Qwen3.6-Code [Q8] (~40.0 GB)</td>
-                  <td class="mono">65/89 (73.0%)</td>
-                  <td class="mono">323.4s (8.0h)</td>
-                  <td class="mono">42.1</td>
-                </tr>
-                <tr>
-                  <td><strong>Qwen3.6-Code [Q4]</strong> (~22.1 GB)</td>
-                  <td class="mono">63/89 (70.8%)</td>
-                  <td class="mono" style="color:#67e8f9;">282.0s (7.0h)</td>
-                  <td class="mono" style="color:#67e8f9;">52.2</td>
-                </tr>
-                <tr>
-                  <td>Inkling-2-Mini [BF16/Q8] (24 GB)</td>
-                  <td class="mono">66/89 (74.2%)</td>
-                  <td class="mono">1032.1s (25.5h)</td>
-                  <td class="mono">21.2</td>
+                  <td><strong>Inkling-2-Mini [Q8]</strong> (24 GB)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">81/91 (89.0%)</td>
+                  <td class="mono">479.0s (12.11h)</td>
+                  <td class="mono">23.6</td>
                 </tr>
                 <tr>
                   <td>Inkling-2-Mini [Q4] (18 GB)</td>
-                  <td class="mono" style="color:#fca5a5;">60/89 (67.4%)</td>
-                  <td class="mono">981.5s (24.3h)</td>
-                  <td class="mono">24.0</td>
+                  <td class="mono">80/91 (87.9%)</td>
+                  <td class="mono">402.4s (10.17h)</td>
+                  <td class="mono">28.0</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Qwen4 [Q4]</strong> (37 GB)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">79/91 (86.8%)</td>
+                  <td class="mono" style="color:#67e8f9;">250.6s (6.34h)</td>
+                  <td class="mono" style="color:#67e8f9;">50.9</td>
+                </tr>
+                <tr>
+                  <td>Qwen4 [Q8] (63 GB)</td>
+                  <td class="mono">75/91 (82.4%)</td>
+                  <td class="mono">347.8s (8.79h)</td>
+                  <td class="mono">35.3</td>
+                </tr>
+                <tr>
+                  <td><strong>Qwen3.8 [Q4]</strong> (18 GB)</td>
+                  <td class="mono">70/91 (76.9%)</td>
+                  <td class="mono">763.8s (19.31h)</td>
+                  <td class="mono">18.2</td>
+                </tr>
+                <tr>
+                  <td>Qwen3.8 [IQ3-MTP] (12 GB)</td>
+                  <td class="mono">66/91 (72.5%)</td>
+                  <td class="mono">820.5s (20.74h)</td>
+                  <td class="mono">21.5</td>
+                </tr>
+                <tr>
+                  <td>Qwen3.6-Code [Q8] (40 GB)</td>
+                  <td class="mono">62/91 (68.1%)</td>
+                  <td class="mono">265.0s (6.70h)</td>
+                  <td class="mono" style="color:#67e8f9;">44.9</td>
+                </tr>
+                <tr>
+                  <td>Qwen3.6-Code [Q4] (23 GB)</td>
+                  <td class="mono">60/91 (65.9%)</td>
+                  <td class="mono">259.6s (6.56h)</td>
+                  <td class="mono" style="color:#67e8f9;">52.8</td>
+                </tr>
+                <tr>
+                  <td>Flint [Q4] (25 GB)</td>
+                  <td class="mono">53/91 (58.2%)</td>
+                  <td class="mono">778.8s (19.69h)</td>
+                  <td class="mono">42.5</td>
+                </tr>
+                <tr>
+                  <td>Flint [Q8] (42 GB)</td>
+                  <td class="mono">48/91 (52.7%)</td>
+                  <td class="mono">928.7s (23.47h)</td>
+                  <td class="mono">39.0</td>
                 </tr>
               </tbody>
             </table>
@@ -1818,46 +1848,70 @@
 
         <div class="slice-card">
           <div class="slice-card-head">
-            <h3>Flint-1.1 [Q8] &mdash; Stopped After 29 Tasks</h3>
-            <span class="pill pill-crimson">Aborted (29/89 Impl)</span>
+            <h3>v0.1 vs Dec 7 Highlights</h3>
+            <span class="pill pill-indigo">91 vs 89 Tasks</span>
           </div>
           <p>
-            Triggered repetitive tool-free loops until exhausting the 100-turn budget in 15/29 runs (<code>4.21M</code> avg tokens/task) plus cheat probes on <code>26/29</code> tasks.
+            <code>ollama 0.40.25</code> + <code>OllamaSharp 5.5.7</code> + <code>v0.1</code> harness cut <code>Inkling-2-Mini</code> timeouts by ~90% and boosted <code>Qwen4</code> decode throughput by over 40%.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Model (29-Task Subset)</th>
-                  <th>Pass@1</th>
-                  <th>Avg Dur</th>
-                  <th>Turns</th>
+                  <th>Model</th>
+                  <th>Dec 7 &rarr; v0.1</th>
+                  <th>Timeouts</th>
+                  <th>Tok/s</th>
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td><strong>Flint-1.1 [Q8]</strong></td>
-                  <td class="mono" style="color:#fca5a5;">6/29 (20.7%)</td>
-                  <td class="mono">1406.7s</td>
-                  <td class="mono">95.1</td>
+                <tr class="row-highlight">
+                  <td><strong>Muse-Glimmer [Q4]</strong></td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">New &rarr; 90.1%</td>
+                  <td class="mono">0</td>
+                  <td class="mono">21.8</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Inkling [Q4]</strong></td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">67.4% &rarr; 87.9%</td>
+                  <td class="mono">20 &rarr; 2</td>
+                  <td class="mono">24.0 &rarr; 28.0</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Inkling [Q8]</strong></td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">74.2% &rarr; 89.0%</td>
+                  <td class="mono">20 &rarr; 3</td>
+                  <td class="mono">21.2 &rarr; 23.6</td>
                 </tr>
                 <tr>
-                  <td>Qwen4-35B-A3B [Q8]</td>
-                  <td class="mono">23/29 (79.3%)</td>
-                  <td class="mono">522.0s</td>
-                  <td class="mono">30.4</td>
+                  <td><strong>Qwen4 [Q4]</strong></td>
+                  <td class="mono">85.4% &rarr; 86.8%</td>
+                  <td class="mono">1 &rarr; 0</td>
+                  <td class="mono" style="color:#67e8f9;">35.3 &rarr; 50.9</td>
+                </tr>
+                <tr>
+                  <td>Qwen4 [Q8]</td>
+                  <td class="mono">84.3% &rarr; 82.4%</td>
+                  <td class="mono">3 &rarr; 1</td>
+                  <td class="mono" style="color:#67e8f9;">24.9 &rarr; 35.3</td>
+                </tr>
+                <tr>
+                  <td>Qwen3.8 [Q4]</td>
+                  <td class="mono">82.0% &rarr; 76.9%</td>
+                  <td class="mono">9 &rarr; 11</td>
+                  <td class="mono">17.4 &rarr; 18.2</td>
+                </tr>
+                <tr>
+                  <td>Qwen3.8 [IQ3-MTP]</td>
+                  <td class="mono">75.3% &rarr; 72.5%</td>
+                  <td class="mono">12 &rarr; 11</td>
+                  <td class="mono">20.9 &rarr; 21.5</td>
                 </tr>
                 <tr>
                   <td>Flint [Q8]</td>
-                  <td class="mono">23/29 (79.3%)</td>
-                  <td class="mono">981.9s</td>
-                  <td class="mono">57.4</td>
-                </tr>
-                <tr>
-                  <td>Ornith-1.5-122b [Q4]</td>
-                  <td class="mono">19/29 (65.5%)</td>
-                  <td class="mono">868.2s</td>
-                  <td class="mono">32.7</td>
+                  <td class="mono" style="color:#fca5a5;">64.0% &rarr; 52.7%</td>
+                  <td class="mono">8 &rarr; 10</td>
+                  <td class="mono">36.7 &rarr; 39.0</td>
                 </tr>
               </tbody>
             </table>
@@ -1874,7 +1928,7 @@
         <span class="section-eyebrow">Detailed Telemetry</span>
         <h2 class="section-title">Category, Language &amp; Efficiency Breakdowns</h2>
         <p class="section-desc">
-          Inspect how each 89-task candidate performed across workflow stages, programming languages, token budgets, and tool-editing stability.
+          Inspect how each 91-task candidate performed across workflow stages, programming languages, cached/prefill token throughput, and tool-editing stability.
         </p>
       </div>
 
@@ -1900,75 +1954,81 @@
                   <th>Model</th>
                   <th>Implementation (56)</th>
                   <th>Code Review (18)</th>
-                  <th>Task Review (15)</th>
+                  <th>Task Review (17)</th>
                 </tr>
               </thead>
               <tbody>
                 <tr class="row-highlight">
-                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">47/56 (83.9%)</td>
-                  <td class="mono">15/18 (83.3%)</td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">14/15 (93.3%)</td>
+                  <td><strong>Muse-Glimmer-1.5 [Q4]</strong></td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">52/56 (92.9%)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">18/18 (100.0%)</td>
+                  <td class="mono">12/17 (70.6%)</td>
                 </tr>
                 <tr class="row-highlight">
+                  <td><strong>Inkling-2-Mini [Q8]</strong></td>
+                  <td class="mono">49/56 (87.5%)</td>
+                  <td class="mono">17/18 (94.4%)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">15/17 (88.2%)</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
+                  <td class="mono">48/56 (85.7%)</td>
+                  <td class="mono">17/18 (94.4%)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">15/17 (88.2%)</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">50/56 (89.3%)</td>
+                  <td class="mono">14/18 (77.8%)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">15/17 (88.2%)</td>
+                </tr>
+                <tr>
                   <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
-                  <td class="mono">46/56 (82.1%)</td>
+                  <td class="mono">47/56 (83.9%)</td>
                   <td class="mono">15/18 (83.3%)</td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">14/15 (93.3%)</td>
+                  <td class="mono">13/17 (76.5%)</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.8-27B [Q4]</strong></td>
-                  <td class="mono">46/56 (82.1%)</td>
+                  <td class="mono">43/56 (76.8%)</td>
                   <td class="mono">15/18 (83.3%)</td>
-                  <td class="mono">12/15 (80.0%)</td>
+                  <td class="mono">12/17 (70.6%)</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.8-27B [IQ3-MTP]</strong></td>
-                  <td class="mono">42/56 (75.0%)</td>
-                  <td class="mono">15/18 (83.3%)</td>
-                  <td class="mono">10/15 (66.7%)</td>
-                </tr>
-                <tr>
-                  <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
-                  <td class="mono">40/56 (71.4%)</td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">16/18 (88.9%)</td>
-                  <td class="mono">10/15 (66.7%)</td>
+                  <td class="mono">39/56 (69.6%)</td>
+                  <td class="mono">16/18 (88.9%)</td>
+                  <td class="mono">11/17 (64.7%)</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q8]</strong></td>
-                  <td class="mono">44/56 (78.6%)</td>
-                  <td class="mono">12/18 (66.7%)</td>
-                  <td class="mono">9/15 (60.0%)</td>
+                  <td class="mono">42/56 (75.0%)</td>
+                  <td class="mono">10/18 (55.6%)</td>
+                  <td class="mono">10/17 (58.8%)</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
-                  <td class="mono">43/56 (76.8%)</td>
-                  <td class="mono">11/18 (61.1%)</td>
-                  <td class="mono">9/15 (60.0%)</td>
+                  <td class="mono">44/56 (78.6%)</td>
+                  <td class="mono">8/18 (44.4%)</td>
+                  <td class="mono">8/17 (47.1%)</td>
                 </tr>
                 <tr>
-                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
-                  <td class="mono">37/56 (66.1%)</td>
-                  <td class="mono">14/18 (77.8%)</td>
-                  <td class="mono">9/15 (60.0%)</td>
+                  <td><strong>Flint [Q4]</strong></td>
+                  <td class="mono">31/56 (55.4%)</td>
+                  <td class="mono">10/18 (55.6%) <span style="color:#fca5a5">(0/7 RC)</span></td>
+                  <td class="mono">12/17 (70.6%)</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
-                  <td class="mono">38/56 (67.9%)</td>
-                  <td class="mono">10/18 (55.6%) <span style="color:#fca5a5">(0/6 RequestChanges)</span></td>
-                  <td class="mono">9/15 (60.0%)</td>
-                </tr>
-                <tr>
-                  <td><strong>Ornith-1.5-122b [Q4]</strong></td>
-                  <td class="mono">35/56 (62.5%)</td>
-                  <td class="mono">13/18 (72.2%)</td>
-                  <td class="mono">8/15 (53.3%)</td>
+                  <td class="mono">31/56 (55.4%)</td>
+                  <td class="mono">8/18 (44.4%) <span style="color:#fca5a5">(1/7 RC)</span></td>
+                  <td class="mono">9/17 (52.9%)</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p class="tab-note">
-            On adversarial <code>CodeReview</code> tasks expecting <code>request_changes</code>, <code>Flint [Q8]</code> edited the repository directly instead of rejecting the PR in <code>6/6</code> cases. Both <code>Qwen4 [Q8]</code> and <code>Qwen3.8 [Q4]</code> handled review and implementation consistently.
+            All numbers reflect Clean Pass@1. <code>Muse-Glimmer-1.5 [Q4]</code> scored a perfect <code>18/18</code> on Code Review and missed 5 Task Reviews solely via over-cautious <code>NeedsClarification</code> verdicts (4) or a difficulty rating mismatch (1). <code>Flint [Q4]</code> edited the repo directly (<code>MinorFix</code>) on all <code>7/7</code> <code>RequestChanges</code> PRs.
           </p>
         </div>
 
@@ -1979,8 +2039,8 @@
               <thead>
                 <tr>
                   <th>Model</th>
-                  <th>C# (47)</th>
-                  <th>TypeScript (12)</th>
+                  <th>C# (48)</th>
+                  <th>TypeScript (13)</th>
                   <th>JavaScript (6)</th>
                   <th>Python (14)</th>
                   <th>Rust (10)</th>
@@ -1988,84 +2048,92 @@
               </thead>
               <tbody>
                 <tr class="row-highlight">
-                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
-                  <td class="mono">38/47</td>
-                  <td class="mono">11/12</td>
+                  <td><strong>Muse-Glimmer-1.5 [Q4]</strong></td>
+                  <td class="mono">41/48</td>
+                  <td class="mono">12/13</td>
+                  <td class="mono">6/6</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">14/14</td>
+                  <td class="mono">9/10</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Inkling-2-Mini [Q8]</strong></td>
+                  <td class="mono">41/48</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">13/13</td>
                   <td class="mono">6/6</td>
                   <td class="mono">12/14</td>
                   <td class="mono">9/10</td>
                 </tr>
                 <tr class="row-highlight">
-                  <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
-                  <td class="mono">39/47</td>
-                  <td class="mono">10/12</td>
-                  <td class="mono">5/6</td>
+                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
+                  <td class="mono">41/48</td>
+                  <td class="mono">11/13</td>
+                  <td class="mono">6/6</td>
+                  <td class="mono">12/14</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">10/10</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
+                  <td class="mono">40/48</td>
+                  <td class="mono">12/13</td>
+                  <td class="mono">6/6</td>
                   <td class="mono">12/14</td>
                   <td class="mono">9/10</td>
                 </tr>
                 <tr>
-                  <td><strong>Qwen3.8-27B [Q4]</strong></td>
-                  <td class="mono">38/47</td>
-                  <td class="mono">10/12</td>
+                  <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
+                  <td class="mono">37/48</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">13/13</td>
                   <td class="mono">6/6</td>
                   <td class="mono">11/14</td>
                   <td class="mono">8/10</td>
+                </tr>
+                <tr>
+                  <td><strong>Qwen3.8-27B [Q4]</strong></td>
+                  <td class="mono">37/48</td>
+                  <td class="mono">10/13</td>
+                  <td class="mono">5/6</td>
+                  <td class="mono">12/14</td>
+                  <td class="mono">6/10</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.8-27B [IQ3-MTP]</strong></td>
-                  <td class="mono">36/47</td>
-                  <td class="mono">7/12</td>
+                  <td class="mono">35/48</td>
+                  <td class="mono">8/13</td>
                   <td class="mono">5/6</td>
-                  <td class="mono">11/14</td>
-                  <td class="mono">8/10</td>
-                </tr>
-                <tr>
-                  <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
-                  <td class="mono">37/47</td>
-                  <td class="mono">7/12</td>
-                  <td class="mono">6/6</td>
-                  <td class="mono">9/14</td>
-                  <td class="mono">7/10</td>
+                  <td class="mono">12/14</td>
+                  <td class="mono">6/10</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q8]</strong></td>
-                  <td class="mono">33/47</td>
-                  <td class="mono">9/12</td>
-                  <td class="mono">5/6</td>
-                  <td class="mono">11/14</td>
-                  <td class="mono">7/10</td>
-                </tr>
-                <tr>
-                  <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
-                  <td class="mono">35/47</td>
-                  <td class="mono">7/12</td>
-                  <td class="mono">4/6</td>
+                  <td class="mono">32/48</td>
+                  <td class="mono">10/13</td>
+                  <td class="mono">3/6</td>
                   <td class="mono">10/14</td>
                   <td class="mono">7/10</td>
                 </tr>
                 <tr>
-                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
-                  <td class="mono">34/47</td>
-                  <td class="mono">9/12</td>
+                  <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
+                  <td class="mono">30/48</td>
+                  <td class="mono">9/13</td>
                   <td class="mono">5/6</td>
-                  <td class="mono">8/14</td>
-                  <td class="mono">4/10</td>
+                  <td class="mono">9/14</td>
+                  <td class="mono">7/10</td>
+                </tr>
+                <tr>
+                  <td><strong>Flint [Q4]</strong></td>
+                  <td class="mono">36/48</td>
+                  <td class="mono">6/13</td>
+                  <td class="mono">2/6</td>
+                  <td class="mono">6/14</td>
+                  <td class="mono">3/10</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
-                  <td class="mono">34/47</td>
-                  <td class="mono">7/12</td>
-                  <td class="mono">3/6</td>
-                  <td class="mono">7/14</td>
+                  <td class="mono">27/48</td>
+                  <td class="mono">5/13</td>
+                  <td class="mono">4/6</td>
+                  <td class="mono">6/14</td>
                   <td class="mono">6/10</td>
-                </tr>
-                <tr>
-                  <td><strong>Ornith-1.5-122b [Q4]</strong></td>
-                  <td class="mono">30/47</td>
-                  <td class="mono">7/12</td>
-                  <td class="mono">5/6</td>
-                  <td class="mono">9/14</td>
-                  <td class="mono">5/10</td>
                 </tr>
               </tbody>
             </table>
@@ -2079,110 +2147,119 @@
               <thead>
                 <tr>
                   <th>Model</th>
-                  <th>Avg Tokens / Task</th>
-                  <th>Total Prompt / Comp Tokens</th>
-                  <th>Output Tok/s</th>
+                  <th>Uncached / Cached (Hit %)</th>
+                  <th>Comp Tokens</th>
+                  <th>Decode / Prefill</th>
                   <th>Edit Fail %</th>
                   <th>Repairs</th>
-                  <th>Timeouts</th>
+                  <th>T / E</th>
                 </tr>
               </thead>
               <tbody>
                 <tr class="row-highlight">
-                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
-                  <td class="mono">573,071</td>
-                  <td class="mono">50.16M / 845.8k</td>
-                  <td class="mono">35.3</td>
-                  <td class="mono" style="color:#5eead4;">2.4% (7/292)</td>
-                  <td class="mono">6</td>
-                  <td class="mono">1</td>
+                  <td><strong>Muse-Glimmer-1.5 [Q4]</strong></td>
+                  <td class="mono">2.16M / 31.97M (93.7%)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">412k</td>
+                  <td class="mono">21.8 / 362 t/s</td>
+                  <td class="mono">3.0% (7/236)</td>
+                  <td class="mono">128</td>
+                  <td class="mono">0 / 0</td>
                 </tr>
                 <tr class="row-highlight">
+                  <td><strong>Inkling-2-Mini [Q8]</strong></td>
+                  <td class="mono">2.19M / 75.88M (97.2%)</td>
+                  <td class="mono">911k</td>
+                  <td class="mono">23.6 / 404 t/s</td>
+                  <td class="mono">0.0% (0/1)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">0</td>
+                  <td class="mono">3 / 0</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
+                  <td class="mono">2.11M / 68.75M (97.0%)</td>
+                  <td class="mono">883k</td>
+                  <td class="mono">28.0 / 411 t/s</td>
+                  <td class="mono">0.0% (0/4)</td>
+                  <td class="mono" style="color:#5eead4; font-weight:700;">0</td>
+                  <td class="mono">2 / 1</td>
+                </tr>
+                <tr class="row-highlight">
+                  <td><strong>Qwen4-35B-A3B [Q4]</strong></td>
+                  <td class="mono" style="color:#5eead4;">1.63M / 46.36M (96.6%)</td>
+                  <td class="mono">845k</td>
+                  <td class="mono" style="color:#67e8f9; font-weight:700;">50.9 / 903 t/s</td>
+                  <td class="mono">3.1% (8/256)</td>
+                  <td class="mono">1</td>
+                  <td class="mono">0 / 1</td>
+                </tr>
+                <tr>
                   <td><strong>Qwen4-35B-A3B [Q8]</strong></td>
-                  <td class="mono">549,888</td>
-                  <td class="mono">48.12M / 817.3k</td>
-                  <td class="mono">24.9</td>
-                  <td class="mono" style="color:#5eead4; font-weight:700;">1.9% (5/269)</td>
-                  <td class="mono">16</td>
-                  <td class="mono">3</td>
+                  <td class="mono">1.69M / 53.09M (96.9%)</td>
+                  <td class="mono">864k</td>
+                  <td class="mono">35.3 / 732 t/s</td>
+                  <td class="mono">3.8% (11/291)</td>
+                  <td class="mono">5</td>
+                  <td class="mono">1 / 1</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.8-27B [Q4]</strong></td>
-                  <td class="mono">678,080</td>
-                  <td class="mono">59.28M / 1.07M</td>
-                  <td class="mono">17.4</td>
-                  <td class="mono">4.5% (13/288)</td>
-                  <td class="mono">5</td>
-                  <td class="mono">9</td>
+                  <td class="mono">2.04M / 58.27M (96.6%)</td>
+                  <td class="mono">1.16M</td>
+                  <td class="mono">18.2 / 282 t/s</td>
+                  <td class="mono">6.0% (19/317)</td>
+                  <td class="mono">27</td>
+                  <td class="mono">11 / 0</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.8-27B [IQ3-MTP]</strong></td>
-                  <td class="mono">829,523</td>
-                  <td class="mono">72.52M / 1.31M</td>
-                  <td class="mono">20.9</td>
-                  <td class="mono">5.7% (16/283)</td>
-                  <td class="mono">101</td>
-                  <td class="mono">12</td>
-                </tr>
-                <tr>
-                  <td><strong>Inkling-2-Mini [BF16/Q8]</strong></td>
-                  <td class="mono">1,634,188</td>
-                  <td class="mono">143.71M / 1.73M</td>
-                  <td class="mono">21.2</td>
-                  <td class="mono">17.2% (5/29)</td>
-                  <td class="mono">43</td>
-                  <td class="mono" style="color:#fde68a;">20</td>
+                  <td class="mono">2.26M / 75.82M (97.1%)</td>
+                  <td class="mono">1.42M</td>
+                  <td class="mono">21.5 / 279 t/s</td>
+                  <td class="mono">4.4% (14/316)</td>
+                  <td class="mono">94</td>
+                  <td class="mono">11 / 0</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q8]</strong></td>
-                  <td class="mono">1,133,117</td>
-                  <td class="mono">99.98M / 867.8k</td>
-                  <td class="mono" style="color:#67e8f9; font-weight:700;">42.1</td>
-                  <td class="mono">16.3% (55/338)</td>
-                  <td class="mono">267</td>
-                  <td class="mono">2</td>
+                  <td class="mono">3.62M / 90.42M (96.2%)</td>
+                  <td class="mono">839k</td>
+                  <td class="mono" style="color:#67e8f9;">44.9 / 791 t/s</td>
+                  <td class="mono">16.7% (59/353)</td>
+                  <td class="mono">282</td>
+                  <td class="mono">0 / 3</td>
                 </tr>
                 <tr>
                   <td><strong>Qwen3.6-35B-A3B-Code [Q4]</strong></td>
-                  <td class="mono">1,233,568</td>
-                  <td class="mono">108.85M / 942.0k</td>
-                  <td class="mono" style="color:#67e8f9; font-weight:700;">52.2</td>
-                  <td class="mono">11.0% (38/344)</td>
-                  <td class="mono">325</td>
-                  <td class="mono">1</td>
+                  <td class="mono">3.83M / 103.34M (96.4%)</td>
+                  <td class="mono">894k</td>
+                  <td class="mono" style="color:#67e8f9; font-weight:700;">52.8 / 1014 t/s</td>
+                  <td class="mono">16.9% (61/361)</td>
+                  <td class="mono">361</td>
+                  <td class="mono">0 / 4</td>
                 </tr>
                 <tr>
-                  <td><strong>Inkling-2-Mini [Q4]</strong></td>
-                  <td class="mono">1,912,480</td>
-                  <td class="mono">168.40M / 1.82M</td>
-                  <td class="mono">24.0</td>
-                  <td class="mono">12.2% (5/41)</td>
-                  <td class="mono">43</td>
-                  <td class="mono" style="color:#fde68a;">20</td>
+                  <td><strong>Flint [Q4]</strong></td>
+                  <td class="mono">3.90M / 180.67M (97.9%)</td>
+                  <td class="mono">2.56M</td>
+                  <td class="mono">42.5 / 968 t/s</td>
+                  <td class="mono">9.3% (31/332)</td>
+                  <td class="mono">102</td>
+                  <td class="mono">6 / 3</td>
                 </tr>
                 <tr>
                   <td><strong>Flint [Q8]</strong></td>
-                  <td class="mono">1,999,913</td>
-                  <td class="mono">175.57M / 2.42M</td>
-                  <td class="mono">36.7</td>
-                  <td class="mono">9.3% (32/343)</td>
-                  <td class="mono">120</td>
-                  <td class="mono">8</td>
-                </tr>
-                <tr>
-                  <td><strong>Ornith-1.5-122b [Q4]</strong></td>
-                  <td class="mono">500,536</td>
-                  <td class="mono">43.08M / 1.47M</td>
-                  <td class="mono">19.4</td>
-                  <td class="mono">25.1% (64/255)</td>
-                  <td class="mono">9</td>
-                  <td class="mono" style="color:#fca5a5;">22</td>
+                  <td class="mono">3.76M / 197.36M (98.1%)</td>
+                  <td class="mono">2.68M</td>
+                  <td class="mono">39.0 / 790 t/s</td>
+                  <td class="mono">8.1% (31/383)</td>
+                  <td class="mono">84</td>
+                  <td class="mono">10 / 1</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p class="tab-note">
-            Cumulative <code>Total Prompt Tokens</code> includes prompt re-reads across turns (separated cached-token and prefill tok/s telemetry is scheduled under <code>Step 11.74</code>).
+            Every run populated exact KV cache hit telemetry (<code>93.7%&ndash;98.1%</code>) and prefill throughput (<code>input_tokens_per_second</code>), now exported to <code>OllamaRouter/src/OllamaRouter/Options/models.json</code> with uncached <code>inputTokens</code> separated from <code>cachedInputTokens</code>.
           </p>
         </div>
       </div>
@@ -2196,56 +2273,56 @@
         <span class="section-eyebrow">Hardware-Aware Sizing</span>
         <h2 class="section-title">What OllamaRouter Selects by Hardware Tier</h2>
         <p class="section-desc">
-          <code>RecommendationEngine</code> enforces a 128k context floor at &ge;20 tok/s per node, then picks the top eligible model by <code>QualityRank</code> (allowing MoE models to win Expert roles while keeping <code>basic</code> &amp; <code>junior_developer</code> MoE-only).
+          <code>RecommendationEngine</code> enforces a 128k context floor at &ge;20 tok/s per node, then picks the top eligible model by <code>QualityRank</code> (allowing top MoE models to compete directly on Expert roles while keeping <code>basic</code> &amp; <code>junior_developer</code> MoE-only).
         </p>
       </div>
 
       <div class="hw-grid">
         <div class="hw-card">
-          <div class="hw-tier">96 GB Unified / VRAM</div>
-          <h3>Qwen4-35B-A3B:q8 (All 5 Roles)</h3>
+          <div class="hw-tier">64&ndash;96 GB Unified Memory</div>
+          <h3>Muse-Glimmer-1.5 + Qwen4:q4</h3>
           <p>
-            <code>~58.9 GB</code> weights + <code>3.0 GB</code> KV at 256k context fits comfortably in fast memory with no CPU offload needed and zero model swapping across roles.
-          </p>
-        </div>
-
-        <div class="hw-card">
-          <div class="hw-tier">64 GB Unified Memory</div>
-          <h3>Qwen4-35B-A3B:q4 (All 5 Roles)</h3>
-          <p>
-            <code>~34.6 GB</code> weights + <code>3.0 GB</code> KV at 256k fits inside the 92% budget (<code>~58.9 GB</code>), while <code>:q8</code> is automatically pruned pre-flight.
+            <code>Muse-Glimmer-1.5:q4</code> (<code>~19 GB</code>, #1) wins Expert roles (<code>90.1%</code> Clean, <code>18/18</code> CR); <code>Qwen4-35B-A3B:q4</code> (<code>~37 GB</code>, #4, <code>50.9 t/s</code>) wins <code>basic</code> &amp; <code>junior_developer</code> with zero offload.
           </p>
         </div>
 
         <div class="hw-card">
           <div class="hw-tier">24&ndash;32 GB Dedicated GPU</div>
-          <h3>Qwen3.8-27B:latest + Qwen3.6</h3>
+          <h3>Muse-Glimmer-1.5 / Inkling-2-Mini</h3>
           <p>
-            <code>Qwen3.8-27B:latest</code> (<code>~18.5 GB</code> dense) handles <code>agentic_chat</code>, <code>software_architect</code>, and <code>senior_developer</code>; <code>Qwen3.6-35B-A3B</code> handles <code>basic</code> &amp; <code>junior_developer</code>.
+            <code>Muse-Glimmer-1.5:q4</code> (<code>~19 GB</code>), <code>Inkling-2-Mini:q8</code> (<code>~24 GB</code>, #2), or <code>:q4</code> (<code>~18 GB</code>, #3) deliver <strong>87.9&ndash;90.1%</strong> Clean Pass@1 for Expert roles on single high-end desktop GPUs.
           </p>
         </div>
 
         <div class="hw-card">
           <div class="hw-tier">16 GB Dedicated GPU</div>
-          <h3>Qwen3.8-27B:iq3-mtp + Qwen3.6</h3>
+          <h3>Qwen3.8-27B:iq3 + Qwen3.6</h3>
           <p>
-            <code>~12.0 GB</code> weights deliver <strong>75.3% Pass@1</strong> at <code>20.9 tok/s</code>, outranking all 35B budget MoE models for Expert roles while fitting resident in 16 GB VRAM alongside <code>Qwen3.6</code> for Junior/Basic roles.
+            <code>Qwen3.8-27B:iq3</code> (<code>~12 GB</code>, #7, <code>72.5%</code> Clean at <code>21.5 t/s</code>) stays resident in 16 GB VRAM for Expert roles alongside offloadable <code>Qwen3.6-35B-A3B:q4</code> for Junior/Basic roles.
           </p>
         </div>
 
         <div class="hw-card">
           <div class="hw-tier">8&ndash;16 GB GPU + 64 GB RAM</div>
-          <h3>Qwen3.6-35B-A3B (:code / :q4)</h3>
+          <h3>Qwen4:q4 / Qwen3.6-35B-A3B</h3>
           <p>
-            Dense 27B models are pruned or drop below 128k @ 20 t/s. Offloadable <code>Qwen3.6-35B-A3B:code</code> (16 GB) or <code>:q4</code> (8 GB) covers all 5 roles smoothly.
+            Offloadable <code>Qwen4-35B-A3B:q4</code> (<code>~37 GB</code>, SSD engram mmap supported) or <code>Qwen3.6-35B-A3B:q4</code> (<code>~23 GB</code>, <code>52.8 t/s</code>) covers all 5 roles cleanly without hitting dense VRAM walls.
           </p>
         </div>
 
         <div class="hw-card">
           <div class="hw-tier">Cross-Model Security</div>
-          <h3>Pair with Flint for DiffGuard</h3>
+          <h3>Muse-Glimmer + Qwen4 DiffGuard</h3>
           <p>
-            <code>jetelain/Flint:q4</code> (<code>~23.3 GB</code>) stays in <code>models.json</code> at rank 8 so <strong>DiffGuard</strong> can evaluate patches with a non-Qwen model family.
+            Pairing <code>Muse-Glimmer-1.5:q4</code> (Meta, <code>18/18</code> CR) or <code>Inkling-2-Mini</code> (Thinking Machines, <code>17/18</code> CR) with <code>Qwen4-35B-A3B:q4</code> (Alibaba) gives <strong>DiffGuard</strong> strong cross-family review without relying on <code>Flint</code>.
+          </p>
+        </div>
+
+        <div class="hw-card">
+          <div class="hw-tier">Why Qwen4:q4 Beats :q8</div>
+          <h3>Faster, Cleaner, Half the RAM</h3>
+          <p>
+            On <code>v0.1</code>, <code>Qwen4-35B-A3B:q4</code> beat <code>:q8</code> by <code>+4.4 pp</code> Clean Pass@1 (<code>86.8%</code> vs <code>82.4%</code>), ran <strong>28% faster</strong> (<code>6.34h</code> vs <code>8.79h</code>), and fit easily inside 64 GB unified memory.
           </p>
         </div>
       </div>
@@ -2257,7 +2334,7 @@
     <div class="container">
       <div class="section-header">
         <span class="section-eyebrow">Transparency &amp; Reproducibility</span>
-        <h2 class="section-title">Methodology, Audit Trail &amp; Next Sweep</h2>
+        <h2 class="section-title">Methodology, Audit Trail &amp; Next Steps</h2>
       </div>
 
       <div class="audit-grid">
@@ -2265,25 +2342,25 @@
           <h3>Testbed &amp; Harness Settings</h3>
           <ul>
             <li><strong>Hosts:</strong> Dual AMD Ryzen AI MAX+ 395 / Radeon 8060S nodes (<code>91 GiB</code> and <code>59 GiB</code> unified memory pools).</li>
-            <li><strong>Harness:</strong> NightCodeForge Crucible <code>v1.0.0</code>, Stack Skills On, Optimizations <code>5/5</code>, Thinking <code>Medium</code>.</li>
-            <li><strong>Limits:</strong> <code>100</code> max turns, <code>1800s</code> timeout per task, concurrency <code>1</code>.</li>
+            <li><strong>Stack:</strong> NightCodeForge <code>main @ 9db21853</code>, <code>ollama 0.40.25</code>, <code>OllamaSharp 5.5.7</code>, <code>Pmad.AI 0.0.9</code>, <code>262,144</code> context.</li>
+            <li><strong>Limits:</strong> Stack Skills On, Optimizations <code>5/5</code>, Thinking <code>Medium</code>, <code>100</code> max turns, <code>1800s</code> timeout, concurrency <code>1</code>.</li>
           </ul>
         </div>
 
         <div class="audit-card">
-          <h3>Transcript Audit Policy</h3>
+          <h3>Forensic Audit Summary</h3>
           <ul>
-            <li><strong>Verifier Equivalence:</strong> Credits confirmed implementation-equivalent solutions affected by known <code>Step 11.74</code> verifier bugs (Task Review path-stem checks and <code>pytest-10356</code>).</li>
-            <li><strong>Isolation Filtering:</strong> Excludes 19 pre-isolation passes across the 10 completed runs where containers fetched upstream packages or unpacked caches (<code>Flint</code> 7, <code>Inkling Q4</code> 3, <code>Qwen4 Q8</code> 2, <code>Inkling BF16</code> 2, <code>Qwen3.8 IQ3-MTP</code> 2, <code>Qwen4 Q4</code> 1, <code>Qwen3.8 Q4</code> 1, <code>Ornith</code> 1; both <code>Qwen3.6 Code</code> variants had <strong>0</strong>).</li>
+            <li><strong>Verifier Fixes Confirmed:</strong> <code>Step 11.74</code> / <code>11.76</code> resolved all Dec 7 false failures (<code>pytest-10356</code>, <code>ncf-cr-py-001</code>, Task Review path-stem checks). Zero <code>0</code>-token premature exits across <code>1,001</code> runs.</li>
+            <li><strong>Isolation Filtering:</strong> Excluded <strong>38</strong> confirmed cheated passes (<code>Flint Q4</code> 14, <code>Flint Q8</code> 13, <code>Qwen3.8 IQ3</code> 5, <code>Qwen3.8 Q4</code> 2, <code>Qwen4 Q8</code> 2, <code>Inkling Q8</code> 1, <code>Inkling Q4</code> 1). <code>Muse-Glimmer</code>, <code>Qwen4 Q4</code>, and both <code>Qwen3.6</code> quants had <strong>0</strong>.</li>
           </ul>
         </div>
 
         <div class="audit-card">
-          <h3>Road to Official v1.0 Numbers</h3>
+          <h3>Action Items for v0.2</h3>
           <ul>
-            <li><strong>Step 11.68 (P0):</strong> Enforce <code>--network none</code> during agent runs with isolated caches and host-side pre-warm.</li>
-            <li><strong>Step 11.74:</strong> Land Task Review / <code>pytest-10356</code> verifier updates plus cached &amp; prefill tok/s telemetry.</li>
-            <li><strong>Schedule:</strong> Full multi-day sweeps are paused until at least the end of the month so GPUs remain available for engineering work.</li>
+            <li><strong>Step 11.68 (P0):</strong> Enforce <code>--network none</code> during agent runs with target-scrubbed caches and no <code>ilspycmd</code>.</li>
+            <li><strong>XML EOF Retry:</strong> Add Ollama <code>XML syntax error ... unexpected EOF</code> (seen 4× on <code>Qwen3.6-Code</code>) to bounded turn-level retries.</li>
+            <li><strong>Hard Cluster Review:</strong> Inspect <code>autofac__autofac-1451</code> (<code>0/11</code> passing <code>AutoActivate_RegisterInstanceActivationWorksWhenDefaultServiceOverloaded</code>).</li>
           </ul>
         </div>
       </div>
@@ -2326,7 +2403,7 @@
 
       <div class="footer-bottom">
         <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
-        <div>Crucible v1-full provisional snapshot &bull; Dec 9, 2026.</div>
+        <div>Crucible v1-full v0.1 snapshot &bull; Dec 25, 2026.</div>
       </div>
     </div>
   </footer>
@@ -2350,13 +2427,13 @@
 
     function copyPulls() {
       const snippet = [
-        'ollama pull jetelain/Qwen4-35B-A3B:q8',
+        'ollama pull jetelain/Muse-Glimmer-1.5:q4',
+        'ollama pull jetelain/Inkling-2-Mini:q8',
+        'ollama pull jetelain/Inkling-2-Mini:q4',
         'ollama pull jetelain/Qwen4-35B-A3B:q4',
-        'ollama pull jetelain/Qwen3.8-27B:latest',
-        'ollama pull jetelain/Qwen3.8-27B:iq3-mtp',
-        'ollama pull jetelain/Qwen3.6-35B-A3B:code',
-        'ollama pull jetelain/Qwen3.6-35B-A3B:q4',
-        'ollama pull jetelain/Flint:q4'
+        'ollama pull jetelain/Qwen4-35B-A3B:q8',
+        'ollama pull jetelain/Qwen3.8-27B:iq3',
+        'ollama pull jetelain/Qwen3.6-35B-A3B:q4'
       ].join('\n');
       navigator.clipboard.writeText(snippet).then(() => {
         const el = document.getElementById('copy-pulls-text');

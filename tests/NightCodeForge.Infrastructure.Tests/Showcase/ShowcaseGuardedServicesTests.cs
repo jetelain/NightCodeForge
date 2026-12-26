@@ -13,6 +13,7 @@ using NightCodeForge.Core.Showcase;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Infrastructure.Showcase;
+using Pmad.LocalApi.Security;
 using Xunit;
 
 namespace NightCodeForge.Infrastructure.Tests.Showcase;
@@ -341,6 +342,36 @@ public class ShowcaseGuardedServicesTests : IDisposable
         Assert.False(apiKeyStore.ValidateKey(sameLengthWrongKey));
         Assert.Equal(string.Empty, apiKeyStore.DefaultKeyFilePath);
         await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => apiKeyStore.RotateDefaultKeyAsync());
+        await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => apiKeyStore.CreateUserKeyAsync("test", new ApiKeyCreateOptions()));
+        await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => apiKeyStore.ReplaceUserKeyAsync("test"));
+        await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => apiKeyStore.ReplaceUserKeyByValueAsync(key));
+        Assert.Equal(0, await apiKeyStore.PruneExpiredUserKeysAsync());
+
+        Assert.True(apiKeyStore.ValidateKey(key, ApiKeyScopes.Api));
+        Assert.False(apiKeyStore.ValidateKey(key, ApiKeyScopes.WebUi));
+
+        var validDetailed = apiKeyStore.ValidateKeyDetailed(key, ApiKeyScopes.Api);
+        Assert.True(validDetailed.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.None, validDetailed.Failure);
+        Assert.True(validDetailed.IsDefaultKey);
+        Assert.NotNull(validDetailed.KeyInfo);
+
+        var nullDetailed = apiKeyStore.ValidateKeyDetailed(null);
+        Assert.False(nullDetailed.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.InvalidFormat, nullDetailed.Failure);
+
+        var blankDetailed = apiKeyStore.ValidateKeyDetailed("   ");
+        Assert.False(blankDetailed.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.InvalidFormat, blankDetailed.Failure);
+
+        var wrongDetailed = apiKeyStore.ValidateKeyDetailed(sameLengthWrongKey);
+        Assert.False(wrongDetailed.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.NotFound, wrongDetailed.Failure);
+
+        var scopeMismatch = apiKeyStore.ValidateKeyDetailed(key, ApiKeyScopes.WebUi);
+        Assert.False(scopeMismatch.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.ScopeMismatch, scopeMismatch.Failure);
+        Assert.True(scopeMismatch.IsDefaultKey);
 
         var orchestrator = new ShowcaseTaskOrchestrator(NullLogger<ShowcaseTaskOrchestrator>.Instance);
         await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => orchestrator.ProcessTaskAsync(15));

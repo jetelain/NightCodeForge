@@ -13,6 +13,7 @@ namespace NightCodeForge.Infrastructure.Showcase;
 public sealed class ShowcaseApiKeyStore : IApiKeyStore
 {
     private const int KeyByteLength = 32;
+    private const string DefaultKeyName = "default";
 
     private readonly string _ephemeralDefaultKey;
     private readonly DateTimeOffset _generatedAt;
@@ -53,6 +54,12 @@ public sealed class ShowcaseApiKeyStore : IApiKeyStore
         throw new ShowcaseReadOnlyOperationException("Creating user API keys is disabled in showcase mode.");
     }
 
+    public Task<ApiKeyCreateResult> CreateUserKeyAsync(string name, ApiKeyCreateOptions options)
+    {
+        _logger.LogWarning("Blocked user API key creation '{Name}' in showcase mode.", name);
+        throw new ShowcaseReadOnlyOperationException("Creating user API keys is disabled in showcase mode.");
+    }
+
     public IReadOnlyList<ApiKeyInfo> GetUserKeys() => Array.Empty<ApiKeyInfo>();
 
     public Task<bool> DeleteUserKeyAsync(string name)
@@ -61,16 +68,72 @@ public sealed class ShowcaseApiKeyStore : IApiKeyStore
         throw new ShowcaseReadOnlyOperationException("Deleting user API keys is disabled in showcase mode.");
     }
 
-    public bool ValidateKey(string? presentedKey)
+    public Task<ApiKeyReplaceResult> ReplaceUserKeyAsync(string name, ApiKeyReplaceOptions? options = null)
+    {
+        _logger.LogWarning("Blocked user API key replacement '{Name}' in showcase mode.", name);
+        throw new ShowcaseReadOnlyOperationException("Replacing user API keys is disabled in showcase mode.");
+    }
+
+    public Task<ApiKeyReplaceResult> ReplaceUserKeyByValueAsync(
+        string presentedKey,
+        ApiKeyReplaceOptions? options = null,
+        string? requiredScope = null,
+        ApiKeyRequestContext? context = null)
+    {
+        _logger.LogWarning("Blocked user API key replacement by value in showcase mode.");
+        throw new ShowcaseReadOnlyOperationException("Replacing user API keys is disabled in showcase mode.");
+    }
+
+    public Task<int> PruneExpiredUserKeysAsync()
+    {
+        _logger.LogInformation("Suppressed expired user API key pruning in showcase mode.");
+        return Task.FromResult(0);
+    }
+
+    public bool ValidateKey(string? presentedKey) =>
+        ValidateKeyDetailed(presentedKey).IsValid;
+
+    public bool ValidateKey(string? presentedKey, string? requiredScope, ApiKeyRequestContext? context = null) =>
+        ValidateKeyDetailed(presentedKey, requiredScope, context).IsValid;
+
+    public ApiKeyValidationResult ValidateKeyDetailed(
+        string? presentedKey,
+        string? requiredScope = null,
+        ApiKeyRequestContext? context = null)
     {
         if (string.IsNullOrWhiteSpace(presentedKey))
         {
-            return false;
+            return ApiKeyValidationResult.Failed(ApiKeyValidationFailure.InvalidFormat);
         }
 
         var expectedBytes = Encoding.UTF8.GetBytes(_ephemeralDefaultKey);
         var presentedBytes = Encoding.UTF8.GetBytes(presentedKey);
-        return expectedBytes.Length == presentedBytes.Length &&
-               CryptographicOperations.FixedTimeEquals(expectedBytes, presentedBytes);
+        var isMatch = expectedBytes.Length == presentedBytes.Length &&
+                      CryptographicOperations.FixedTimeEquals(expectedBytes, presentedBytes);
+        if (!isMatch)
+        {
+            return ApiKeyValidationResult.Failed(ApiKeyValidationFailure.NotFound);
+        }
+
+        var defaultKeyInfo = new ApiKeyInfo(
+            DefaultKeyName,
+            _generatedAt,
+            ExpiresAt: null,
+            ApiKeyScopes.DefaultApiScopes,
+            ApiKeyConstraints.None);
+
+        if (!string.IsNullOrWhiteSpace(requiredScope) && !defaultKeyInfo.HasScope(requiredScope))
+        {
+            return ApiKeyValidationResult.Failed(
+                ApiKeyValidationFailure.ScopeMismatch,
+                isDefaultKey: true,
+                keyInfo: defaultKeyInfo);
+        }
+
+        return new ApiKeyValidationResult(
+            IsValid: true,
+            ApiKeyValidationFailure.None,
+            IsDefaultKey: true,
+            KeyInfo: defaultKeyInfo);
     }
 }
