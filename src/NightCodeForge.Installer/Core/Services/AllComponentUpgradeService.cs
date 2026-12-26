@@ -1,6 +1,5 @@
 namespace NightCodeForge.Installer.Core.Services;
 
-using System.Globalization;
 using System.Text.Json;
 using NightCodeForge.Installer.Core.Abstractions;
 using NightCodeForge.Installer.Core.Constants;
@@ -222,45 +221,8 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
         }
     }
 
-    internal static bool IsVersionNewer(string? availableVersion, string? installedVersion)
-    {
-        if (string.IsNullOrWhiteSpace(availableVersion))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(installedVersion))
-        {
-            return true;
-        }
-
-        var available = ParseVersionParts(availableVersion);
-        var installed = ParseVersionParts(installedVersion);
-
-        var maxNumericLength = Math.Max(available.Numbers.Length, installed.Numbers.Length);
-        for (var i = 0; i < maxNumericLength; i++)
-        {
-            var availPart = i < available.Numbers.Length ? available.Numbers[i] : 0;
-            var instPart = i < installed.Numbers.Length ? installed.Numbers[i] : 0;
-            if (availPart != instPart)
-            {
-                return availPart > instPart;
-            }
-        }
-
-        // Stable release (no pre-release suffix) is newer than a pre-release with the same numeric version.
-        if (string.IsNullOrEmpty(available.PreRelease) != string.IsNullOrEmpty(installed.PreRelease))
-        {
-            return string.IsNullOrEmpty(available.PreRelease);
-        }
-
-        if (!string.IsNullOrEmpty(available.PreRelease) && !string.IsNullOrEmpty(installed.PreRelease))
-        {
-            return ComparePreRelease(available.PreRelease, installed.PreRelease) > 0;
-        }
-
-        return false;
-    }
+    internal static bool IsVersionNewer(string? availableVersion, string? installedVersion) =>
+        SemanticVersionComparer.IsNewer(availableVersion, installedVersion);
 
     private static string? ResolveInstalledVersion(InstalledComponentInfo detected, string? explicitInstallDirectory)
     {
@@ -286,75 +248,6 @@ public sealed class AllComponentUpgradeService : IAllComponentUpgradeService
         }
 
         return detected.Version;
-    }
-
-    private static (long[] Numbers, string PreRelease) ParseVersionParts(string rawVersion)
-    {
-        var clean = rawVersion.Trim();
-        if (clean.StartsWith('v') || clean.StartsWith('V'))
-        {
-            clean = clean[1..];
-        }
-
-        var buildMetaIdx = clean.IndexOf('+');
-        if (buildMetaIdx >= 0)
-        {
-            clean = clean[..buildMetaIdx];
-        }
-
-        var dashIdx = clean.IndexOf('-');
-        var corePart = dashIdx >= 0 ? clean[..dashIdx] : clean;
-        var preRelease = dashIdx >= 0 ? clean[(dashIdx + 1)..] : string.Empty;
-
-        var segments = corePart.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        var numbers = new long[segments.Length];
-        for (var i = 0; i < segments.Length; i++)
-        {
-            if (long.TryParse(segments[i], NumberStyles.None, CultureInfo.InvariantCulture, out var num))
-            {
-                numbers[i] = num;
-            }
-        }
-
-        return (numbers, preRelease);
-    }
-
-    private static int ComparePreRelease(string left, string right)
-    {
-        var leftParts = left.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        var rightParts = right.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        var count = Math.Max(leftParts.Length, rightParts.Length);
-
-        for (var i = 0; i < count; i++)
-        {
-            if (i >= leftParts.Length)
-            {
-                return -1;
-            }
-
-            if (i >= rightParts.Length)
-            {
-                return 1;
-            }
-
-            var leftIsNum = long.TryParse(leftParts[i], NumberStyles.None, CultureInfo.InvariantCulture, out var leftNum);
-            var rightIsNum = long.TryParse(rightParts[i], NumberStyles.None, CultureInfo.InvariantCulture, out var rightNum);
-
-            var cmp = (leftIsNum, rightIsNum) switch
-            {
-                (true, true) => leftNum.CompareTo(rightNum),
-                (true, false) => -1,
-                (false, true) => 1,
-                _ => string.Compare(leftParts[i], rightParts[i], StringComparison.OrdinalIgnoreCase)
-            };
-
-            if (cmp != 0)
-            {
-                return cmp;
-            }
-        }
-
-        return 0;
     }
 
     private static IProgress<InstallerProgressEvent>? CreateRangeProgress(

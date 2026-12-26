@@ -25,6 +25,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
     private const string FlagConfigFile = "--configfile";
     private const string FlagNoCache = "--no-cache";
     private const string FlagPrerelease = "--prerelease";
+    private const string FlagAllowDowngrade = "--allow-downgrade";
     private const string WslDotNetBootstrapAndExecScript =
         "if [ -f /etc/profile.d/dotnet.sh ]; then . /etc/profile.d/dotnet.sh >/dev/null 2>&1 || true; fi; " +
         "if [ -x \"$HOME/.dotnet/dotnet\" ]; then export DOTNET_ROOT=\"$HOME/.dotnet\"; fi; " +
@@ -134,7 +135,8 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
             {
                 var spec = Catalog[i];
                 var basePercent = (double)i / Catalog.Count * ProgressRangeMax;
-                var isPrereleaseBundle = hostBundleDir is not null && HasPrereleaseBundlePackage(hostBundleDir, spec.PackageId);
+                var allowPrerelease = source.IncludePrerelease ||
+                                      (hostBundleDir is not null && HasPrereleaseBundlePackage(hostBundleDir, spec.PackageId));
                 var itemKey = DeploymentComponentKeys.ForCompanionTool(spec.PackageId);
                 var willInstallWsl = provisionWsl && spec.InstallInWsl;
 
@@ -150,15 +152,16 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
                             itemKey,
                             ProvisioningStatus.InProgress));
 
-                        var isInstalled = existingHostTools.ContainsKey(spec.PackageId);
+                        var isInstalled = existingHostTools.TryGetValue(spec.PackageId, out var existingHostVersion);
                         var outcome = await InstallOrUpgradeToolAsync(
                             spec,
                             source.Mode,
                             hostBundleDir,
                             hostNuGetConfigPath,
-                            isPrereleaseBundle,
+                            allowPrerelease,
                             wslDistro: null,
                             isInstalled,
+                            existingHostVersion,
                             cancellationToken).ConfigureAwait(false);
                         outcomes.Add(outcome);
 
@@ -197,15 +200,16 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
                                 ProvisioningStatus.InProgress));
                         }
 
-                        var isInstalledInWsl = existingWslTools.ContainsKey(spec.PackageId);
+                        var isInstalledInWsl = existingWslTools.TryGetValue(spec.PackageId, out var existingWslVersion);
                         var outcome = await InstallOrUpgradeToolAsync(
                             spec,
                             source.Mode,
                             wslBundleDir,
                             wslNuGetConfigPath,
-                            isPrereleaseBundle,
+                            allowPrerelease,
                             wslDistro: wslDistroName,
                             isInstalledInWsl,
+                            existingWslVersion,
                             cancellationToken).ConfigureAwait(false);
                         outcomes.Add(outcome);
 
@@ -391,6 +395,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         bool allowPrerelease,
         string? wslDistro,
         bool currentlyInstalled,
+        string? installedVersion,
         CancellationToken cancellationToken)
     {
         var targetEnv = wslDistro is null ? EnvHost : $"{EnvWsl}:{wslDistro}";
@@ -432,9 +437,10 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         }
 
         var onlineVerb = currentlyInstalled ? CmdUpdate : CmdInstall;
+        var allowDowngrade = !allowPrerelease && IsPrereleaseVersion(installedVersion);
         var onlineResult = await RunDotNetCommandAsync(
             wslDistro,
-            [CmdTool, onlineVerb, FlagGlobal, spec.PackageId],
+            BuildOnlineToolArgs(onlineVerb, spec.PackageId, allowPrerelease, allowDowngrade),
             cancellationToken).ConfigureAwait(false);
 
         if (onlineResult.ExitCode != InstallerConstants.ExitCodeSuccess &&
@@ -445,7 +451,7 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         {
             onlineResult = await RunDotNetCommandAsync(
                 wslDistro,
-                [CmdTool, CmdUpdate, FlagGlobal, spec.PackageId],
+                BuildOnlineToolArgs(CmdUpdate, spec.PackageId, allowPrerelease, allowDowngrade),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -633,6 +639,36 @@ public sealed class CompanionNuGetProvisioner : ICompanionNuGetProvisioner
         }
 
         return $"{existing}:{InstallerConstants.DotNetCliUiLanguageEnvVar}";
+    }
+
+    private static bool IsPrereleaseVersion(string? version) =>
+        !string.IsNullOrWhiteSpace(version) && version.Contains('-', StringComparison.Ordinal);
+
+    private static IReadOnlyList<string> BuildOnlineToolArgs(
+        string verb,
+        string packageId,
+        bool allowPrerelease,
+        bool allowDowngrade)
+    {
+        var args = new List<string>(6)
+        {
+            CmdTool,
+            verb,
+            FlagGlobal,
+            packageId
+        };
+
+        if (allowPrerelease)
+        {
+            args.Add(FlagPrerelease);
+        }
+
+        if (allowDowngrade && string.Equals(verb, CmdUpdate, StringComparison.Ordinal))
+        {
+            args.Add(FlagAllowDowngrade);
+        }
+
+        return args;
     }
 
     private static IReadOnlyList<string> BuildAirGappedToolArgs(

@@ -12,7 +12,6 @@ namespace NightCodeForge.Infrastructure.Showcase;
 /// </summary>
 public sealed class ShowcaseApiKeyStore : IApiKeyStore
 {
-    private const int KeyByteLength = 32;
     private const string DefaultKeyName = "default";
 
     private readonly string _ephemeralDefaultKey;
@@ -26,7 +25,7 @@ public sealed class ShowcaseApiKeyStore : IApiKeyStore
         ArgumentNullException.ThrowIfNull(timeProvider);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _generatedAt = timeProvider.GetUtcNow();
-        _ephemeralDefaultKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(KeyByteLength)).ToLowerInvariant();
+        _ephemeralDefaultKey = ApiKeyCrypto.GenerateKey();
     }
 
     public string DefaultKeyFilePath => string.Empty;
@@ -101,13 +100,19 @@ public sealed class ShowcaseApiKeyStore : IApiKeyStore
         string? requiredScope = null,
         ApiKeyRequestContext? context = null)
     {
-        if (string.IsNullOrWhiteSpace(presentedKey))
+        if (requiredScope is not null && ApiKeyScopes.ValidateScope(requiredScope) is not null)
+        {
+            return ApiKeyValidationResult.Failed(ApiKeyValidationFailure.ScopeMismatch);
+        }
+
+        var trimmedKey = presentedKey?.Trim();
+        if (!ApiKeyCrypto.IsValidApiKeyFormat(trimmedKey))
         {
             return ApiKeyValidationResult.Failed(ApiKeyValidationFailure.InvalidFormat);
         }
 
         var expectedBytes = Encoding.UTF8.GetBytes(_ephemeralDefaultKey);
-        var presentedBytes = Encoding.UTF8.GetBytes(presentedKey);
+        var presentedBytes = Encoding.UTF8.GetBytes(trimmedKey!);
         var isMatch = expectedBytes.Length == presentedBytes.Length &&
                       CryptographicOperations.FixedTimeEquals(expectedBytes, presentedBytes);
         if (!isMatch)
@@ -122,7 +127,7 @@ public sealed class ShowcaseApiKeyStore : IApiKeyStore
             ApiKeyScopes.DefaultApiScopes,
             ApiKeyConstraints.None);
 
-        if (!string.IsNullOrWhiteSpace(requiredScope) && !defaultKeyInfo.HasScope(requiredScope))
+        if (requiredScope is not null && !defaultKeyInfo.HasScope(requiredScope))
         {
             return ApiKeyValidationResult.Failed(
                 ApiKeyValidationFailure.ScopeMismatch,

@@ -31,6 +31,7 @@ public sealed class InstallerJsonContextTests
         var dto = JsonSerializer.Deserialize(json, InstallerJsonContext.Default.GitHubReleaseDto);
         Assert.NotNull(dto);
         Assert.Equal("v1.2.3", dto.TagName);
+        Assert.NotNull(dto.Assets);
         Assert.Equal(2, dto.Assets.Count);
         Assert.Equal("NightCodeForge-Web-win-x64.zip", dto.Assets[0].Name);
         Assert.Equal("https://example.test/NightCodeForge-Web-win-x64.zip", dto.Assets[0].BrowserDownloadUrl);
@@ -155,5 +156,46 @@ public sealed class InstallerJsonContextTests
         Assert.True(dto.Ready);
         Assert.Equal("Active", dto.OwnershipState);
         Assert.Equal("abc123", dto.BootId);
+    }
+
+    [Fact]
+    public void GitHubReleaseDtoList_DeserializesPrereleaseAndDraftFlagsIncludingNullTagOrAssets()
+    {
+        const string json = """
+        [
+          {
+            "tag_name": null,
+            "name": "Untagged Draft",
+            "draft": true,
+            "prerelease": true,
+            "assets": null
+          },
+          {
+            "tag_name": "v0.2.0-beta1",
+            "name": "Beta 1",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+              {
+                "name": "OllamaRouter-win-x64.zip",
+                "browser_download_url": "https://example.test/OllamaRouter-win-x64.zip",
+                "size": 42042799
+              }
+            ]
+          }
+        ]
+        """;
+
+        var list = JsonSerializer.Deserialize(json, InstallerJsonContext.Default.ListGitHubReleaseDto);
+        Assert.NotNull(list);
+        Assert.Equal(2, list.Count);
+        Assert.True(list[0].Draft);
+        Assert.Null(list[0].TagName);
+        Assert.Null(list[0].Assets);
+        Assert.False(list[1].Draft);
+        Assert.True(list[1].Prerelease);
+        Assert.Equal("v0.2.0-beta1", list[1].TagName);
+        Assert.NotNull(list[1].Assets);
+        Assert.Single(list[1].Assets!);
     }
 }

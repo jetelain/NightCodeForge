@@ -65,6 +65,7 @@ public sealed class ReleaseManager : IReleaseManager
                 InstallerConstants.ComponentNightCodeForgeWeb,
                 InstallerConstants.NightCodeForgeRepository,
                 expectedArchiveName,
+                source.IncludePrerelease,
                 cancellationToken);
     }
 
@@ -85,6 +86,7 @@ public sealed class ReleaseManager : IReleaseManager
                 InstallerConstants.ComponentOllamaRouter,
                 InstallerConstants.OllamaRouterRepository,
                 expectedArchiveName,
+                source.IncludePrerelease,
                 cancellationToken);
     }
 
@@ -437,11 +439,15 @@ public sealed class ReleaseManager : IReleaseManager
         string componentName,
         string repository,
         string expectedArchiveName,
+        bool includePrerelease,
         CancellationToken cancellationToken)
     {
+        var urlFormat = includePrerelease
+            ? InstallerConstants.GitHubReleasesListUrlFormat
+            : InstallerConstants.GitHubLatestReleaseUrlFormat;
         var apiUrl = string.Format(
             System.Globalization.CultureInfo.InvariantCulture,
-            InstallerConstants.GitHubLatestReleaseUrlFormat,
+            urlFormat,
             repository);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, apiUrl);
@@ -459,10 +465,43 @@ public sealed class ReleaseManager : IReleaseManager
         GitHubReleaseDto? release;
         try
         {
-            release = await JsonSerializer.DeserializeAsync(
-                responseStream,
-                InstallerJsonContext.Default.GitHubReleaseDto,
-                cancellationToken).ConfigureAwait(false);
+            if (includePrerelease)
+            {
+                var releases = await JsonSerializer.DeserializeAsync(
+                    responseStream,
+                    InstallerJsonContext.Default.ListGitHubReleaseDto,
+                    cancellationToken).ConfigureAwait(false);
+
+                var published = releases?
+                    .Where(static r =>
+                        r is not null &&
+                        !r.Draft &&
+                        !string.IsNullOrWhiteSpace(r.TagName) &&
+                        r.Assets is not null)
+                    .ToList();
+
+                if (published is null || published.Count == 0)
+                {
+                    throw new ReleaseDownloadException(
+                        $"No published releases (including pre-releases) were found for '{repository}'.");
+                }
+
+                var compatible = published
+                    .Where(r =>
+                        r.Assets!.Any(a => a is not null && string.Equals(a.Name, expectedArchiveName, StringComparison.OrdinalIgnoreCase)) &&
+                        r.Assets!.Any(a => a is not null && string.Equals(a.Name, InstallerConstants.Sha256SumsFileName, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+
+                var candidates = compatible.Count > 0 ? compatible : published;
+                release = SelectHighestSemanticVersion(candidates);
+            }
+            else
+            {
+                release = await JsonSerializer.DeserializeAsync(
+                    responseStream,
+                    InstallerJsonContext.Default.GitHubReleaseDto,
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (JsonException ex)
         {
@@ -523,6 +562,20 @@ public sealed class ReleaseManager : IReleaseManager
             Sha256Checksum: expectedChecksum,
             FileSizeBytes: matchingAsset.Size,
             IsLocalBundle: false);
+    }
+
+    private static GitHubReleaseDto SelectHighestSemanticVersion(IReadOnlyList<GitHubReleaseDto> candidates)
+    {
+        var best = candidates[0];
+        for (var i = 1; i < candidates.Count; i++)
+        {
+            if (SemanticVersionComparer.Compare(candidates[i].TagName, best.TagName) > 0)
+            {
+                best = candidates[i];
+            }
+        }
+
+        return best;
     }
 
     private async Task<string> AcquireAndVerifyAssetAsync(

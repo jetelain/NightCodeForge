@@ -98,6 +98,7 @@ public static class InstallerCliRunner
         output.WriteLine($"  {InstallerCliParser.FlagQuiet}                      Execute uninstall or upgrade headlessly without opening a UI");
         output.WriteLine($"  {InstallerCliParser.FlagBundle} <dir>               Use an air-gapped local bundle directory");
         output.WriteLine($"  {InstallerCliParser.FlagAirGapped}                 Prefer air-gapped local bundle source");
+        output.WriteLine($"  {InstallerCliParser.FlagPrerelease}                 Include pre-release (beta/RC) GitHub releases and NuGet packages");
         output.WriteLine($"  {InstallerCliParser.FlagInstallDir} <dir>          Override target installation directory");
         output.WriteLine($"  {InstallerCliParser.FlagWslDistro} <name>          Override target WSL2 distribution (default: {InstallerConstants.DefaultWslDistro})");
         output.WriteLine($"  {InstallerCliParser.FlagHelpShort}, {InstallerCliParser.FlagHelp}                   Show this help message");

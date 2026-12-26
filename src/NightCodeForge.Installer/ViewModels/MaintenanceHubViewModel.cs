@@ -101,6 +101,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         _synchronizingSource = true;
         IsOnlineSource = startupPlan.EffectiveSource.Mode == InstallSourceMode.Online;
         IsAirGappedSource = startupPlan.EffectiveSource.Mode == InstallSourceMode.AirGappedBundle;
+        IncludePrerelease = startupPlan.EffectiveSource.IncludePrerelease;
         _synchronizingSource = false;
 
         BundleDirectory = startupPlan.EffectiveSource.BundleDirectory ?? string.Empty;
@@ -136,6 +137,9 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsAirGappedSource { get; set; }
+
+    [ObservableProperty]
+    public partial bool IncludePrerelease { get; set; }
 
     [ObservableProperty]
     public partial string BundleDirectory { get; set; }
@@ -246,8 +250,8 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
 
     public InstallSourceOptions CurrentSourceOptions =>
         IsAirGappedSource
-            ? new InstallSourceOptions(InstallSourceMode.AirGappedBundle, string.IsNullOrWhiteSpace(BundleDirectory) ? null : BundleDirectory.Trim())
-            : new InstallSourceOptions(InstallSourceMode.Online, string.IsNullOrWhiteSpace(BundleDirectory) ? null : BundleDirectory.Trim());
+            ? new InstallSourceOptions(InstallSourceMode.AirGappedBundle, string.IsNullOrWhiteSpace(BundleDirectory) ? null : BundleDirectory.Trim(), IncludePrerelease)
+            : new InstallSourceOptions(InstallSourceMode.Online, string.IsNullOrWhiteSpace(BundleDirectory) ? null : BundleDirectory.Trim(), IncludePrerelease);
 
     partial void OnIsOnlineSourceChanged(bool value) =>
         SynchronizeSourceSelection(changedOnlineFlag: true, newValue: value);
@@ -299,9 +303,17 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         if (!_synchronizingSource)
         {
             ResetStaleUpdateAvailability();
+            UpdateSourceState();
         }
+    }
 
-        UpdateSourceState();
+    partial void OnIncludePrereleaseChanged(bool value)
+    {
+        if (!_synchronizingSource)
+        {
+            ResetStaleUpdateAvailability();
+            UpdateSourceState();
+        }
     }
 
     partial void OnIsBusyChanged(bool value) => NotifyUpgradeStateChanged();
@@ -344,6 +356,7 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         {
             IsOnlineSource = source.Mode == InstallSourceMode.Online;
             IsAirGappedSource = source.Mode == InstallSourceMode.AirGappedBundle;
+            IncludePrerelease = source.IncludePrerelease;
             BundleDirectory = source.BundleDirectory ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(installDirectory))
             {

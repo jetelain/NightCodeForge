@@ -334,7 +334,9 @@ public class ShowcaseGuardedServicesTests : IDisposable
         var apiKeyStore = new ShowcaseApiKeyStore(TimeProvider.System, NullLogger<ShowcaseApiKeyStore>.Instance);
         var key = apiKeyStore.GetDefaultKey();
         Assert.False(string.IsNullOrWhiteSpace(key));
+        Assert.True(ApiKeyCrypto.IsValidApiKeyFormat(key));
         Assert.True(apiKeyStore.ValidateKey(key));
+        Assert.True(apiKeyStore.ValidateKey($"  {key}  "));
         Assert.False(apiKeyStore.ValidateKey(null));
         Assert.False(apiKeyStore.ValidateKey("   "));
         Assert.False(apiKeyStore.ValidateKey("wrong-length"));
@@ -356,6 +358,10 @@ public class ShowcaseGuardedServicesTests : IDisposable
         Assert.True(validDetailed.IsDefaultKey);
         Assert.NotNull(validDetailed.KeyInfo);
 
+        var paddedDetailed = apiKeyStore.ValidateKeyDetailed($"  {key}  ", ApiKeyScopes.Api);
+        Assert.True(paddedDetailed.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.None, paddedDetailed.Failure);
+
         var nullDetailed = apiKeyStore.ValidateKeyDetailed(null);
         Assert.False(nullDetailed.IsValid);
         Assert.Equal(ApiKeyValidationFailure.InvalidFormat, nullDetailed.Failure);
@@ -364,9 +370,23 @@ public class ShowcaseGuardedServicesTests : IDisposable
         Assert.False(blankDetailed.IsValid);
         Assert.Equal(ApiKeyValidationFailure.InvalidFormat, blankDetailed.Failure);
 
+        var malformedDetailed = apiKeyStore.ValidateKeyDetailed("wrong-length");
+        Assert.False(malformedDetailed.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.InvalidFormat, malformedDetailed.Failure);
+
         var wrongDetailed = apiKeyStore.ValidateKeyDetailed(sameLengthWrongKey);
         Assert.False(wrongDetailed.IsValid);
         Assert.Equal(ApiKeyValidationFailure.NotFound, wrongDetailed.Failure);
+
+        var emptyScope = apiKeyStore.ValidateKeyDetailed(key, string.Empty);
+        Assert.False(emptyScope.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.ScopeMismatch, emptyScope.Failure);
+        Assert.False(emptyScope.IsDefaultKey);
+
+        var whitespaceScope = apiKeyStore.ValidateKeyDetailed(key, "   ");
+        Assert.False(whitespaceScope.IsValid);
+        Assert.Equal(ApiKeyValidationFailure.ScopeMismatch, whitespaceScope.Failure);
+        Assert.False(whitespaceScope.IsDefaultKey);
 
         var scopeMismatch = apiKeyStore.ValidateKeyDetailed(key, ApiKeyScopes.WebUi);
         Assert.False(scopeMismatch.IsValid);

@@ -91,6 +91,16 @@ public sealed class InstallerCliParserTests
         var explicitUbuntu = InstallerCliParser.Parse(["upgrade", "--wsl-distro", "Ubuntu"]);
         Assert.Equal("Ubuntu", explicitUbuntu.WslDistroName);
     }
+
+    [Fact]
+    public void Parse_PrereleaseFlag_DefaultsFalseAndSetsTrueWhenPresent()
+    {
+        var defaultOpts = InstallerCliParser.Parse(["upgrade"]);
+        Assert.False(defaultOpts.IncludePrerelease);
+
+        var prereleaseOpts = InstallerCliParser.Parse(["upgrade", "--prerelease"]);
+        Assert.True(prereleaseOpts.IncludePrerelease);
+    }
 }
 
 public sealed class InstallerArchitectureTests

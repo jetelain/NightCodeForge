@@ -134,6 +134,11 @@
                            IsEnabled="{Binding !IsBusy}" />
             </StackPanel>
 
+            <CheckBox Content="Include pre-release versions (beta / RC from GitHub Releases &amp; NuGet.org)"
+                      IsChecked="{Binding IncludePrerelease}"
+                      IsVisible="{Binding IsOnlineSource}"
+                      IsEnabled="{Binding !IsBusy}" />
+
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding IsAirGappedSource}">
               <TextBox Grid.Column="0" Text="{Binding BundleDirectory}" PlaceholderText="Path to local air-gapped bundle directory" IsEnabled="{Binding !IsBusy}" />
               <Button Grid.Column="1" Content="Browse Bundle..." Command="{Binding BrowseBundleFolderCommand}" IsEnabled="{Binding !IsBusy}" />

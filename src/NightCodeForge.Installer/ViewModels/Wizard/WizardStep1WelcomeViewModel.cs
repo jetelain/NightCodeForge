@@ -48,6 +48,7 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         _suppressConfigChanged = true;
         IsOnlineSource = _state.SourceMode == InstallSourceMode.Online;
         IsAirGappedSource = _state.SourceMode == InstallSourceMode.AirGappedBundle;
+        IncludePrerelease = _state.IncludePrerelease;
         BundleDirectory = _state.BundleDirectory ?? string.Empty;
         InstallDirectory = _state.InstallDirectory;
         WslDistroName = _state.WslDistroName;
@@ -85,6 +86,9 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsAirGappedSource { get; set; }
+
+    [ObservableProperty]
+    public partial bool IncludePrerelease { get; set; }
 
     [ObservableProperty]
     public partial string BundleDirectory { get; set; }
@@ -213,6 +217,12 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         NotifyConfigurationChanged();
     }
 
+    partial void OnIncludePrereleaseChanged(bool value)
+    {
+        _state.IncludePrerelease = value;
+        NotifyConfigurationChanged();
+    }
+
     partial void OnInstallDirectoryChanged(string value)
     {
         _state.InstallDirectory = value.Trim();
@@ -293,8 +303,10 @@ public sealed partial class WizardStep1WelcomeViewModel : ObservableObject
         try
         {
             _state.SourceMode = source.Mode;
+            _state.IncludePrerelease = source.IncludePrerelease;
             IsOnlineSource = source.Mode == InstallSourceMode.Online;
             IsAirGappedSource = source.Mode == InstallSourceMode.AirGappedBundle;
+            IncludePrerelease = source.IncludePrerelease;
             BundleDirectory = source.BundleDirectory ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(installDirectory))
             {

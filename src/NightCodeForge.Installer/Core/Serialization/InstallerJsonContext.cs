@@ -5,9 +5,11 @@ using System.Text.Json.Serialization;
 using NightCodeForge.Installer.Core.Models;
 
 public sealed record GitHubReleaseDto(
-    [property: JsonPropertyName("tag_name")] string TagName,
+    [property: JsonPropertyName("tag_name")] string? TagName,
     [property: JsonPropertyName("name")] string? Name,
-    [property: JsonPropertyName("assets")] List<GitHubReleaseAssetDto> Assets);
+    [property: JsonPropertyName("assets")] List<GitHubReleaseAssetDto>? Assets,
+    [property: JsonPropertyName("prerelease")] bool Prerelease = false,
+    [property: JsonPropertyName("draft")] bool Draft = false);
 
 public sealed record GitHubReleaseAssetDto(
     [property: JsonPropertyName("name")] string Name,
@@ -54,6 +56,7 @@ public sealed record HandoffHealthProbeDto(
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(GitHubReleaseDto))]
+[JsonSerializable(typeof(List<GitHubReleaseDto>))]
 [JsonSerializable(typeof(UninstallManifest))]
 [JsonSerializable(typeof(RouterInfoProbeDto))]
 [JsonSerializable(typeof(RouterRecommendationsDto))]

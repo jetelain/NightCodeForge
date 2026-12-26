@@ -784,4 +784,35 @@ public sealed class MaintenanceHubViewModelTests
         Assert.False(hub.IsWebServerRunning);
         Assert.Equal("Stopped NightCodeForge Web server.", hub.StatusMessage);
     }
+
+    [Fact]
+    public void MaintenanceHub_ToggleIncludePrerelease_UpdatesSourceOptionsAndResetsStaleAvailability()
+    {
+        var discovery = CreateInstalledDiscovery(isLegacy: false);
+        using var container = InstallerTestFactory.CreateContainer(
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery));
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--prerelease"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+        var hub = mainVm.MaintenanceHub;
+
+        Assert.True(hub.IncludePrerelease);
+        Assert.True(hub.CurrentSourceOptions.IncludePrerelease);
+
+        hub.IsNightCodeForgeUpdateAvailable = true;
+        hub.IsOllamaRouterUpdateAvailable = true;
+
+        hub.IncludePrerelease = false;
+
+        Assert.False(hub.CurrentSourceOptions.IncludePrerelease);
+        Assert.False(hub.IsNightCodeForgeUpdateAvailable);
+        Assert.False(hub.IsOllamaRouterUpdateAvailable);
+        Assert.Contains("Source changed", hub.UpgradeSummaryText, StringComparison.Ordinal);
+
+        hub.ApplyWizardConfiguration(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true),
+            installDirectory: null);
+        Assert.True(hub.IncludePrerelease);
+        Assert.True(hub.CurrentSourceOptions.IncludePrerelease);
+    }
 }

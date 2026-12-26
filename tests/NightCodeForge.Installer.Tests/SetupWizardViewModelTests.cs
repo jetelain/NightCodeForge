@@ -1337,4 +1337,78 @@ public sealed class SetupWizardViewModelTests
         Assert.True(step4.HasDiscoveredOpenAiModels);
         Assert.Equal(2, step4.FilteredDiscoveredModels.Count);
     }
+
+    [Fact]
+    public async Task WizardAndMaintenanceHub_IncludePrerelease_RoundTripsResetsStep3AndPropagatesToServices()
+    {
+        var discovery = CreateFreshDiscovery();
+        var ncfAsset = new ComponentReleaseAsset("NightCodeForge-Web", "0.2.0-beta1", "https://example.com/ncf.zip", null, 100, false);
+        var releaseManager = new Mock<IReleaseManager>();
+        releaseManager.Setup(r => r.ResolveLatestNightCodeForgeReleaseAsync(
+                It.Is<InstallSourceOptions>(o => o.IncludePrerelease),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ncfAsset);
+        releaseManager.Setup(r => r.DeployNightCodeForgeAsync(
+                ncfAsset,
+                It.IsAny<string?>(),
+                It.IsAny<DesktopShortcutPreference>(),
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<string?>(),
+                It.IsAny<bool>()))
+            .ReturnsAsync(new ReleaseDeploymentResult("NightCodeForge-Web", "0.2.0-beta1", @"C:\NCF", false, false, false, true));
+
+        var nuGet = new Mock<ICompanionNuGetProvisioner>();
+        nuGet.Setup(n => n.ProvisionAllAsync(
+                It.Is<InstallSourceOptions>(o => o.IncludePrerelease),
+                It.IsAny<string?>(),
+                It.IsAny<IProgress<InstallerProgressEvent>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InstallerTestFactory.CreateHealthyWindowsProbe());
+
+        using var container = InstallerTestFactory.CreateContainer(
+            environmentProvisioner: envProvisioner.Object,
+            installationDetector: Mock.Of<IInstallationDetector>(d => d.Detect(It.IsAny<string?>(), It.IsAny<string?>()) == discovery),
+            releaseManager: releaseManager.Object,
+            nuGetProvisioner: nuGet.Object);
+
+        var plan = InstallerTestFactory.CreateStartupPlan(discovery, ["--prerelease"]);
+        var mainVm = new MainWindowViewModel(container, plan, Mock.Of<IInstallerUiHost>(), new ImmediateUiDispatcher());
+
+        Assert.True(mainVm.Wizard.Step1.IncludePrerelease);
+        Assert.True(mainVm.Wizard.CurrentSourceOptions.IncludePrerelease);
+
+        mainVm.Wizard.Step1.InstallOllamaRouter = false;
+        await mainVm.Wizard.Step3.RunInstallationAsync();
+        Assert.True(mainVm.Wizard.Step3.IsCompleted);
+
+        releaseManager.Verify(r => r.ResolveLatestNightCodeForgeReleaseAsync(
+            It.Is<InstallSourceOptions>(o => o.Mode == InstallSourceMode.Online && o.IncludePrerelease),
+            It.IsAny<CancellationToken>()), Times.Once);
+        nuGet.Verify(n => n.ProvisionAllAsync(
+            It.Is<InstallSourceOptions>(o => o.Mode == InstallSourceMode.Online && o.IncludePrerelease),
+            It.IsAny<string?>(),
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        // Wizard -> Maintenance Hub propagates IncludePrerelease = true
+        mainVm.SwitchToMaintenanceHub();
+        Assert.True(mainVm.MaintenanceHub.IncludePrerelease);
+        Assert.True(mainVm.MaintenanceHub.CurrentSourceOptions.IncludePrerelease);
+
+        // Maintenance Hub -> Wizard propagates IncludePrerelease = false
+        mainVm.MaintenanceHub.IncludePrerelease = false;
+        mainVm.SwitchToUpgradeWizard();
+        Assert.False(mainVm.Wizard.Step1.IncludePrerelease);
+        Assert.False(mainVm.Wizard.CurrentSourceOptions.IncludePrerelease);
+
+        // Toggling Step1.IncludePrerelease resets completed downstream steps
+        mainVm.Wizard.Step3.IsCompleted = true;
+        mainVm.Wizard.Step1.IncludePrerelease = true;
+        Assert.False(mainVm.Wizard.Step3.IsCompleted);
+    }
 }

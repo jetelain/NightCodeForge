@@ -942,4 +942,256 @@ public sealed class ReleaseManagerTests : IDisposable
         Assert.Equal("http://localhost:6199/api/handoff/shutdown", shutdownUri?.ToString());
         processControl.Verify(c => c.StopProcessesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public async Task ResolveLatestOllamaRouterReleaseAsync_IncludePrerelease_QueriesListSkipsDraftAndReturnsBeta()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var sha = new string('a', 64);
+        var requestedUrls = new List<string>();
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+
+            if (url.EndsWith("/releases?per_page=20", StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""
+                [
+                  {
+                    "tag_name": "v0.2.0-draft",
+                    "draft": true,
+                    "prerelease": true,
+                    "assets": []
+                  },
+                  {
+                    "tag_name": "v0.2.0-beta1",
+                    "draft": false,
+                    "prerelease": true,
+                    "assets": [
+                      { "name": "OllamaRouter-win-x64.zip", "browser_download_url": "https://dl.test/or-beta.zip", "size": 12345 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS.txt", "size": 100 }
+                    ]
+                  }
+                ]
+                """));
+            }
+
+            if (url == "https://dl.test/SHA256SUMS.txt")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{sha}  OllamaRouter-win-x64.zip\n")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var sut = CreateSut(httpClient, platform.Object, out _, out _, out _);
+
+        var asset = await sut.ResolveLatestOllamaRouterReleaseAsync(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true));
+
+        Assert.Contains("https://api.github.com/repos/jetelain/OllamaRouter/releases?per_page=20", requestedUrls);
+        Assert.Equal("0.2.0-beta1", asset.Version);
+        Assert.Equal("https://dl.test/or-beta.zip", asset.SourceLocation);
+        Assert.Equal(sha, asset.Sha256Checksum);
+    }
+
+    [Fact]
+    public async Task ResolveLatestOllamaRouterReleaseAsync_StableMode_StillQueriesLatestEndpoint()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var sha = new string('c', 64);
+        string? firstUrl = null;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            firstUrl ??= url;
+
+            if (url.EndsWith("/releases/latest", StringComparison.Ordinal))
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""
+                {
+                  "tag_name": "v0.1.5",
+                  "assets": [
+                    { "name": "OllamaRouter-win-x64.zip", "browser_download_url": "https://dl.test/or-stable.zip", "size": 9999 },
+                    { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS.txt", "size": 100 }
+                  ]
+                }
+                """));
+            }
+
+            if (url == "https://dl.test/SHA256SUMS.txt")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{sha}  OllamaRouter-win-x64.zip\n")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var sut = CreateSut(httpClient, platform.Object, out _, out _, out _);
+
+        var asset = await sut.ResolveLatestOllamaRouterReleaseAsync(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: false));
+
+        Assert.Equal("https://api.github.com/repos/jetelain/OllamaRouter/releases/latest", firstUrl);
+        Assert.Equal("0.1.5", asset.Version);
+    }
+
+    [Fact]
+    public async Task ResolveLatestOllamaRouterReleaseAsync_IncludePrerelease_DraftOnlyOrEmptyThrowsReleaseDownloadException()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(TestArchiveHelper.JsonResponse("""
+        [
+          {
+            "tag_name": "v0.2.0-draft",
+            "draft": true,
+            "prerelease": true,
+            "assets": []
+          }
+        ]
+        """)));
+
+        using var httpClient = new HttpClient(handler);
+        var sut = CreateSut(httpClient, platform.Object, out _, out _, out _);
+
+        await Assert.ThrowsAsync<ReleaseDownloadException>(() =>
+            sut.ResolveLatestOllamaRouterReleaseAsync(new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true)));
+    }
+
+    [Fact]
+    public async Task ResolveLatestNightCodeForgeReleaseAsync_IncludePrerelease_SelectsHighestSemVerOverCreationOrderAndSkipsIncomplete()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var sha = new string('d', 64);
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url == "https://api.github.com/repos/jetelain/NightCodeForge/releases?per_page=20")
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""
+                [
+                  {
+                    "tag_name": "v0.3.0-rc1",
+                    "draft": false,
+                    "prerelease": true,
+                    "assets": [
+                      { "name": "NightCodeForge-Web-win-x64.zip", "browser_download_url": "https://dl.test/ncf-rc1.zip", "size": 100 }
+                    ]
+                  },
+                  {
+                    "tag_name": "v0.1.6",
+                    "draft": false,
+                    "prerelease": false,
+                    "assets": [
+                      { "name": "NightCodeForge-Web-win-x64.zip", "browser_download_url": "https://dl.test/ncf-016.zip", "size": 100 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS-016.txt", "size": 100 }
+                    ]
+                  },
+                  {
+                    "tag_name": "v0.2.0-beta2",
+                    "draft": false,
+                    "prerelease": true,
+                    "assets": [
+                      { "name": "NightCodeForge-Web-win-x64.zip", "browser_download_url": "https://dl.test/ncf-beta2.zip", "size": 100 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS-beta2.txt", "size": 100 }
+                    ]
+                  },
+                  {
+                    "tag_name": "v0.2.0",
+                    "draft": false,
+                    "prerelease": false,
+                    "assets": [
+                      { "name": "NightCodeForge-Web-win-x64.zip", "browser_download_url": "https://dl.test/ncf-020.zip", "size": 100 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS-020.txt", "size": 100 }
+                    ]
+                  }
+                ]
+                """));
+            }
+
+            if (url == "https://dl.test/SHA256SUMS-020.txt")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{sha}  NightCodeForge-Web-win-x64.zip\n")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var sut = CreateSut(httpClient, platform.Object, out _, out _, out _);
+
+        var asset = await sut.ResolveLatestNightCodeForgeReleaseAsync(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true));
+
+        Assert.Equal("0.2.0", asset.Version);
+        Assert.Equal("https://dl.test/ncf-020.zip", asset.SourceLocation);
+        Assert.Equal(sha, asset.Sha256Checksum);
+    }
+
+    [Fact]
+    public async Task ResolveLatestOllamaRouterReleaseAsync_IncludePrerelease_PrefersBetaOverOlderMaintenancePatch()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var sha = new string('e', 64);
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url == "https://api.github.com/repos/jetelain/OllamaRouter/releases?per_page=20")
+            {
+                return Task.FromResult(TestArchiveHelper.JsonResponse("""
+                [
+                  {
+                    "tag_name": "v0.1.6",
+                    "draft": false,
+                    "prerelease": false,
+                    "assets": [
+                      { "name": "OllamaRouter-win-x64.zip", "browser_download_url": "https://dl.test/or-016.zip", "size": 100 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS-016.txt", "size": 100 }
+                    ]
+                  },
+                  {
+                    "tag_name": "v0.2.0-beta1",
+                    "draft": false,
+                    "prerelease": true,
+                    "assets": [
+                      { "name": "OllamaRouter-win-x64.zip", "browser_download_url": "https://dl.test/or-020-beta1.zip", "size": 100 },
+                      { "name": "SHA256SUMS.txt", "browser_download_url": "https://dl.test/SHA256SUMS-beta1.txt", "size": 100 }
+                    ]
+                  }
+                ]
+                """));
+            }
+
+            if (url == "https://dl.test/SHA256SUMS-beta1.txt")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{sha}  OllamaRouter-win-x64.zip\n")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var sut = CreateSut(httpClient, platform.Object, out _, out _, out _);
+
+        var asset = await sut.ResolveLatestOllamaRouterReleaseAsync(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true));
+
+        Assert.Equal("0.2.0-beta1", asset.Version);
+        Assert.Equal("https://dl.test/or-020-beta1.zip", asset.SourceLocation);
+    }
 }

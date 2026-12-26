@@ -13,6 +13,7 @@ public static class InstallerConstants
     public const string NightCodeForgeRepository = "jetelain/NightCodeForge";
     public const string OllamaRouterRepository = "jetelain/OllamaRouter";
     public const string GitHubLatestReleaseUrlFormat = "https://api.github.com/repos/{0}/releases/latest";
+    public const string GitHubReleasesListUrlFormat = "https://api.github.com/repos/{0}/releases?per_page=20";
     // codecondenser:ignore-string
     public const string GitHubApiAcceptHeader = "application/vnd.github+json";
     public const string HttpUserAgent = "NightCodeForge-Installer/1.0";

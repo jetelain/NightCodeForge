@@ -19,6 +19,7 @@ public sealed class SetupWizardState
         LifetimeToken = lifetimeToken;
         SourceMode = plan.EffectiveSource.Mode;
         BundleDirectory = plan.EffectiveSource.BundleDirectory;
+        IncludePrerelease = plan.EffectiveSource.IncludePrerelease;
         InstallDirectory = plan.EffectiveInstallDirectory;
         ExplicitCliWslDistroName = string.IsNullOrWhiteSpace(plan.CliOptions.WslDistroName)
             ? null
@@ -43,6 +44,7 @@ public sealed class SetupWizardState
     public CancellationToken LifetimeToken { get; }
     public InstallSourceMode SourceMode { get; set; }
     public string? BundleDirectory { get; set; }
+    public bool IncludePrerelease { get; set; }
     public string InstallDirectory { get; set; }
     public string? ExplicitCliWslDistroName { get; }
     public string WslDistroName { get; set; }
@@ -72,7 +74,7 @@ public sealed class SetupWizardState
     public bool PendingLlmProviderRestart { get; set; }
 
     public InstallSourceOptions ToInstallSourceOptions() =>
-        new(SourceMode, SourceMode == InstallSourceMode.AirGappedBundle ? BundleDirectory : null);
+        new(SourceMode, SourceMode == InstallSourceMode.AirGappedBundle ? BundleDirectory : null, IncludePrerelease);
 
     public ProvisioningOptions ToProvisioningOptions() =>
         new(

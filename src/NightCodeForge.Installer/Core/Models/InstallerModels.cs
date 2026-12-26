@@ -115,7 +115,8 @@ public sealed record InstallationDiscoveryResult(
 
 public sealed record InstallSourceOptions(
     InstallSourceMode Mode,
-    string? BundleDirectory);
+    string? BundleDirectory,
+    bool IncludePrerelease = false);
 
 public sealed record ReleaseDeploymentResult(
     string ComponentName,

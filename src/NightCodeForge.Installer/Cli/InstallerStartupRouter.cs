@@ -98,13 +98,13 @@ public static class InstallerStartupRouter
                                ?? discovery.DetectedBundleDirectory
                                ?? Path.Combine(platform.InstallerBaseDirectory, InstallerConstants.BundleDirectoryName);
 
-            return new InstallSourceOptions(InstallSourceMode.AirGappedBundle, NormalizeDirectoryPath(rawBundleDir));
+            return new InstallSourceOptions(InstallSourceMode.AirGappedBundle, NormalizeDirectoryPath(rawBundleDir), cliOptions.IncludePrerelease);
         }
 
         var detectedBundleDir = string.IsNullOrWhiteSpace(discovery.DetectedBundleDirectory)
             ? null
             : NormalizeDirectoryPath(discovery.DetectedBundleDirectory);
-        return new InstallSourceOptions(InstallSourceMode.Online, detectedBundleDir);
+        return new InstallSourceOptions(InstallSourceMode.Online, detectedBundleDir, cliOptions.IncludePrerelease);
     }
 
     private static string NormalizeDirectoryPath(string rawPath) =>

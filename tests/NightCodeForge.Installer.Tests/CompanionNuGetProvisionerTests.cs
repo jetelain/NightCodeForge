@@ -401,6 +401,98 @@ public sealed class CompanionNuGetProvisionerTests : IDisposable
         Assert.Equal([20.0, 40.0, 60.0, 80.0, 100.0], completionPercents);
     }
 
+    [Fact]
+    public async Task ProvisionAllAsync_OnlineWithPrerelease_PassesPrereleaseFlagToInstallAndUpdate()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var commands = new List<string>();
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                commands.Add(joined);
+
+                if (joined == "tool list -g")
+                {
+                    return new ProcessExecutionResult(0, "Package Id   Version   Commands\n---\nnightcodeforge.cli 0.1.0-beta1 ncf\n", string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var sut = new CompanionNuGetProvisioner(platform.Object, runner.Object);
+        await sut.ProvisionAllAsync(new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true), wslDistroName: null);
+
+        Assert.Contains("tool update -g NightCodeForge.Cli --prerelease", commands);
+        Assert.Contains("tool install -g Pmad.CSharpNav --prerelease", commands);
+
+        commands.Clear();
+        await sut.ProvisionAllAsync(new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: false), wslDistroName: null);
+
+        Assert.Contains("tool update -g NightCodeForge.Cli --allow-downgrade", commands);
+        Assert.Contains("tool install -g Pmad.CSharpNav", commands);
+        Assert.DoesNotContain(commands, c => c.Contains("--prerelease", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ProvisionAllAsync_WindowsAndWsl_ForwardsPrereleaseAndAllowsDowngradeOnOptOut()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        var commands = new List<(string FileName, string Args)>();
+
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                commands.Add((req.FileName, joined));
+
+                if (joined.Contains("tool list -g", StringComparison.Ordinal))
+                {
+                    return new ProcessExecutionResult(
+                        0,
+                        "Package Id   Version   Commands\n---\nnightcodeforge.cli 0.2.0-beta1 ncf\n",
+                        string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var sut = new CompanionNuGetProvisioner(platform.Object, runner.Object);
+
+        await sut.ProvisionAllAsync(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: true),
+            wslDistroName: "Ubuntu");
+
+        Assert.Contains(commands, c =>
+            c.FileName == "dotnet" &&
+            c.Args == "tool update -g NightCodeForge.Cli --prerelease");
+        Assert.Contains(commands, c =>
+            c.FileName == "wsl.exe" &&
+            c.Args.Contains("exec dotnet \"$@\" dotnet tool update -g NightCodeForge.Cli --prerelease", StringComparison.Ordinal));
+        Assert.Contains(commands, c =>
+            c.FileName == "wsl.exe" &&
+            c.Args.Contains("exec dotnet \"$@\" dotnet tool install -g Pmad.CSharpNav --prerelease", StringComparison.Ordinal));
+
+        commands.Clear();
+        await sut.ProvisionAllAsync(
+            new InstallSourceOptions(InstallSourceMode.Online, null, IncludePrerelease: false),
+            wslDistroName: "Ubuntu");
+
+        Assert.Contains(commands, c =>
+            c.FileName == "dotnet" &&
+            c.Args == "tool update -g NightCodeForge.Cli --allow-downgrade");
+        Assert.Contains(commands, c =>
+            c.FileName == "wsl.exe" &&
+            c.Args.Contains("exec dotnet \"$@\" dotnet tool update -g NightCodeForge.Cli --allow-downgrade", StringComparison.Ordinal));
+        Assert.Contains(commands, c =>
+            c.FileName == "dotnet" &&
+            c.Args == "tool install -g Pmad.CSharpNav");
+        Assert.DoesNotContain(commands, c => c.Args.Contains("--prerelease", StringComparison.Ordinal));
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

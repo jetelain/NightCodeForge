@@ -19,7 +19,8 @@ public sealed record InstallerCliOptions(
     string? BundleDirectory,
     string? InstallDirectory,
     string? WslDistroName,
-    bool IncludeOllamaRouter = false);
+    bool IncludeOllamaRouter = false,
+    bool IncludePrerelease = false);
 
 /// <summary>
 /// Deterministic command-line parser for <c>NightCodeForge.Installer</c> (<c>uninstall</c>,
@@ -36,6 +37,7 @@ public static class InstallerCliParser
     public const string FlagRemoveTools = "--remove-tools";
     public const string FlagRemoveOllamaRouter = "--remove-ollamarouter";
     public const string FlagIncludeOllamaRouter = "--include-ollamarouter";
+    public const string FlagPrerelease = "--prerelease";
     public const string FlagQuiet = "--quiet";
     public const string FlagAirGapped = "--air-gapped";
     public const string FlagBundle = "--bundle";
@@ -55,6 +57,7 @@ public static class InstallerCliParser
         var removeTools = false;
         var removeOllamaRouter = false;
         var includeOllamaRouter = false;
+        var includePrerelease = false;
         var quiet = false;
         var airGapped = false;
         string? bundleDir = null;
@@ -100,6 +103,10 @@ public static class InstallerCliParser
             else if (EqualsIgnoreCase(arg, FlagIncludeOllamaRouter))
             {
                 includeOllamaRouter = true;
+            }
+            else if (EqualsIgnoreCase(arg, FlagPrerelease))
+            {
+                includePrerelease = true;
             }
             else if (EqualsIgnoreCase(arg, FlagQuiet))
             {
@@ -152,7 +159,8 @@ public static class InstallerCliParser
             BundleDirectory: string.IsNullOrWhiteSpace(bundleDir) ? null : bundleDir.Trim(),
             InstallDirectory: string.IsNullOrWhiteSpace(installDir) ? null : installDir.Trim(),
             WslDistroName: string.IsNullOrWhiteSpace(wslDistro) ? null : wslDistro.Trim(),
-            IncludeOllamaRouter: includeOllamaRouter);
+            IncludeOllamaRouter: includeOllamaRouter,
+            IncludePrerelease: includePrerelease);
     }
 
     private static void SetExplicitMode(ref InstallerLaunchMode? currentMode, InstallerLaunchMode requestedMode)

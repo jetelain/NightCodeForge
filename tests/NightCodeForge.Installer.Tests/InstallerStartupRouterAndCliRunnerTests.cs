@@ -144,6 +144,13 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
         Assert.Equal(InstallerConstants.ExitCodeSuccess, helpExit);
         Assert.Contains("upgrade", outWriter.ToString(), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("--wizard", outWriter.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("--prerelease", outWriter.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        var prereleasePlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse(["--wizard", "--prerelease"]),
+            CreateDiscovery(ncfInstalled: false),
+            platform);
+        Assert.True(prereleasePlan.EffectiveSource.IncludePrerelease);
 
         // Quiet Uninstall failure -> exit 1
         uninstallService
@@ -218,6 +225,22 @@ public sealed class InstallerStartupRouterAndCliRunnerTests
             DesktopShortcutPreference.PreserveExisting,
             It.IsAny<IProgress<InstallerProgressEvent>?>(),
             true,
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        // Quiet Upgrade with --prerelease -> forwards IncludePrerelease = true
+        var prereleaseUpgradePlan = InstallerStartupRouter.Resolve(
+            InstallerCliParser.Parse(["upgrade", "--quiet", "--prerelease"]),
+            CreateDiscovery(ncfInstalled: true),
+            platform);
+        var prereleaseUpgradeExit = await InstallerCliRunner.RunHeadlessAsync(prereleaseUpgradePlan, services, outWriter, errWriter, CancellationToken.None);
+        Assert.Equal(InstallerConstants.ExitCodeSuccess, prereleaseUpgradeExit);
+        upgradeService.Verify(s => s.UpgradeAllAsync(
+            It.Is<InstallSourceOptions>(o => o.Mode == InstallSourceMode.Online && o.IncludePrerelease),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            DesktopShortcutPreference.PreserveExisting,
+            It.IsAny<IProgress<InstallerProgressEvent>?>(),
+            false,
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
