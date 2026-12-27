@@ -91,6 +91,12 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 | **12.64C** | [📜 Step 12.64C: Transitive Vulnerability Scanning, License Compliance Policy & Deterministic SBOM Generation](STEP_12_64C_TRANSITIVE_VULNERABILITIES_LICENSE_POLICY_AND_SBOM.md) | Adds `ITransitiveDependencyGraphExtractor` (NuGet & npm lockfiles), 3-tier transitive remediation (direct bump -> opt-in `TransitiveSecurityPin` incl. CPM flag -> `FindingsRecorded` unfixable report), `WorkspaceLicensePolicy` (compound SPDX `AND`/`OR`, pre-review `FailGate` vs non-looping `BlockAutoMerge`), deterministic CycloneDX 1.5 / SPDX 2.3 JSON SBOM export, optional in-PR refresh, and `ScheduledTriggerKind.SbomRefresh`. | Planned (`v0.3`) |
 | **12.65** | [🧪 Step 12.65: Nightly Slow / E2E Test Suite & Deterministic Flaky-Test Watchdog](STEP_12_65_NIGHTLY_E2E_SUITE_AND_FLAKY_TEST_WATCHDOG.md) | Adds `ScheduledTriggerKind.TestSuiteWatchdog` (`SkipIfTriggerRunning`, infra-only circuit breaker), structured TRX/JUnit parsing in `TestDiagnosticsParser`, targeted failed-test re-runs classifying `DeterministicRegression` (with suspect commits) vs `ConfirmedFlake`, rolling `TestHealthEntry` ledger with strict `ActiveLinkedTaskId` deduplication (`FindingsRecorded`), `.trx` attachments, and Watchdog UI panel. | Planned (`v0.3`) |
 
+#### Track 3E — Shared `Pmad.AI` Package Deduplication
+
+| Step | Specification | Focus & Key Deliverables | Status |
+| :--- | :--- | :--- | :--- |
+| **12.67** | [✂️ Step 12.67: Migrate Pi-Style Context Compaction to `Pmad.AI` & `Pmad.AI.Agents`](STEP_12_67_PMAD_AI_PI_STYLE_COMPACTION_MIGRATION.md) | Retires NightCodeForge's local compaction classes under `src/NightCodeForge.Agents/Compaction/` and migrates all 8 callers onto shared `Pmad.AI` (`ModelCalibratedTokenEstimator`, `FileOperationTracker`, `ConversationSerializer`) and `Pmad.AI.Agents` (`PiStyleCompactionStrategy`, `PiStyleCompactionOptions`), preserving task-anchor, cold-resume, multimodal window, and provider-specific summarizer callbacks. | Planned (`v0.3`) |
+
 ---
 
 ### 🔭 `v0.4+` — Future Backlog (VM Sandboxes, Extensibility, Ecosystem & Nice-to-Haves)
