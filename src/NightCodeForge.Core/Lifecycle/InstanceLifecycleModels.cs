@@ -46,6 +46,7 @@ public sealed record InstanceLifecycleState
     public int? ExitCode { get; init; }
     public string? ExceptionType { get; init; }
     public string? ExceptionMessage { get; init; }
+    public IReadOnlyList<string>? ListeningUrls { get; init; }
 }
 
 /// <summary>

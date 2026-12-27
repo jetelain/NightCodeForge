@@ -47,6 +47,7 @@ public sealed class HostLifecycleMonitor : IDisposable
     private const string WildcardStar = "*";
     private const string WildcardIpv4Any = "0.0.0.0";
     private const string WildcardIpv6Any = "[::]";
+    private const string WildcardIpv6ExpandedAny = "[0:0:0:0:0:0:0:0]";
     private const string SchemeSeparator = "://";
 
     private readonly InstanceLifecycleStateStore _stateStore;
@@ -69,6 +70,7 @@ public sealed class HostLifecycleMonitor : IDisposable
     private string? _shutdownTrigger;
     private int _plannedExitCode;
     private bool _terminalStateRecorded;
+    private IReadOnlyList<string>? _listeningUrls;
     private int _processEventsAttached;
     private int _disposed;
 
@@ -165,7 +167,8 @@ public sealed class HostLifecycleMonitor : IDisposable
         if (string.Equals(host, WildcardPlus, StringComparison.Ordinal) ||
             string.Equals(host, WildcardStar, StringComparison.Ordinal) ||
             string.Equals(host, WildcardIpv4Any, StringComparison.Ordinal) ||
-            string.Equals(host, WildcardIpv6Any, StringComparison.Ordinal))
+            string.Equals(host, WildcardIpv6Any, StringComparison.Ordinal) ||
+            string.Equals(host, WildcardIpv6ExpandedAny, StringComparison.Ordinal))
         {
             return $"{trimmed[..authorityStart]}{LocalhostHost}{trimmed[hostEnd..]}";
         }
@@ -174,22 +177,31 @@ public sealed class HostLifecycleMonitor : IDisposable
     }
 
     /// <summary>
-    /// Formats the user-facing console banner indicating the web server is ready.
+    /// Normalizes a collection of Kestrel listening addresses into distinct, wildcard-free display URLs.
     /// </summary>
-    public static string FormatRunningConsoleMessage(ICollection<string>? rawAddresses)
+    public static string[] NormalizeListeningUrls(ICollection<string>? rawAddresses)
     {
         if (rawAddresses is not { Count: > 0 })
         {
-            return $"{RunningConsoleMessagePrefix}{UnavailableAddresses}";
+            return [];
         }
 
-        var normalized = rawAddresses
+        return rawAddresses
             .Where(static address => !string.IsNullOrWhiteSpace(address))
             .Select(NormalizeDisplayAddress)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
 
-        var displayAddresses = normalized.Length > 0
+    /// <summary>
+    /// Formats the user-facing console banner indicating the web server is ready.
+    /// </summary>
+    public static string FormatRunningConsoleMessage(ICollection<string>? rawAddresses) =>
+        FormatRunningConsoleMessageFromNormalized(NormalizeListeningUrls(rawAddresses));
+
+    private static string FormatRunningConsoleMessageFromNormalized(IReadOnlyList<string> normalized)
+    {
+        var displayAddresses = normalized.Count > 0
             ? string.Join(", ", normalized)
             : UnavailableAddresses;
 
@@ -707,9 +719,33 @@ public sealed class HostLifecycleMonitor : IDisposable
         RegisterPosixSignalHandlers();
 
         var rawAddresses = server.Features.Get<IServerAddressesFeature>()?.Addresses;
+        var normalizedUrls = NormalizeListeningUrls(rawAddresses);
         var addresses = rawAddresses is { Count: > 0 }
             ? string.Join(", ", rawAddresses)
             : UnavailableAddresses;
+
+        Exception? writeError = null;
+        lock (_stateLock)
+        {
+            if (normalizedUrls.Length > 0)
+            {
+                _listeningUrls = normalizedUrls;
+            }
+
+            if (!_terminalStateRecorded)
+            {
+                TryPersistStateUnderLock(
+                    CreateState(
+                        InstanceLifecycleStatus.Running,
+                        stoppingAtUtc: null,
+                        stoppedAtUtc: null,
+                        shutdownReason: null,
+                        exitCode: null),
+                    out writeError);
+            }
+        }
+
+        LogWriteFailureIfAny(InstanceLifecycleStatus.Running, writeError);
 
         var startTimestamp = GetEffectiveStartTimestamp();
         var startupDurationMs = Math.Max(0L, (long)Math.Round((_timeProvider.GetUtcNow() - startTimestamp).TotalMilliseconds));
@@ -724,7 +760,7 @@ public sealed class HostLifecycleMonitor : IDisposable
 
         try
         {
-            _writeConsoleLine(FormatRunningConsoleMessage(rawAddresses));
+            _writeConsoleLine(FormatRunningConsoleMessageFromNormalized(normalizedUrls));
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
@@ -1000,7 +1036,8 @@ public sealed class HostLifecycleMonitor : IDisposable
             ShutdownReason = shutdownReason,
             ExitCode = exitCode,
             ExceptionType = exceptionType,
-            ExceptionMessage = exceptionMessage
+            ExceptionMessage = exceptionMessage,
+            ListeningUrls = _listeningUrls
         };
     }
 

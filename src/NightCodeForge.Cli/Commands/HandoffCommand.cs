@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using NightCodeForge.Cli.Common;
 using NightCodeForge.Cli.Handoff;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
@@ -67,10 +68,10 @@ public sealed class HandoffCommand
         ArgumentNullException.ThrowIfNull(writeLine);
         ArgumentNullException.ThrowIfNull(writeError);
 
-        HandoffResolvedInstance instance;
+        CliResolvedInstance instance;
         try
         {
-            instance = HandoffCliInstanceResolver.Resolve(options.InstallDir, _getEnv, _workingDirectory);
+            instance = CliInstanceResolver.Resolve(options.InstallDir, _getEnv, _workingDirectory);
         }
         catch (Exception ex) when (ex is InvalidOperationException or DirectoryNotFoundException or ArgumentException or NotSupportedException or FormatException)
         {
@@ -80,7 +81,7 @@ public sealed class HandoffCommand
 
         using (instance)
         {
-            var isWebLive = HandoffCliInstanceResolver.IsLiveWebInstanceRunning(instance, _livenessChecker, out var liveState);
+            var isWebLive = CliInstanceResolver.IsLiveWebInstanceRunning(instance, _livenessChecker, out var liveState);
 
             try
             {
@@ -133,7 +134,7 @@ public sealed class HandoffCommand
     }
 
     private static async Task<int> ExecuteStatusAsync(
-        HandoffResolvedInstance instance,
+        CliResolvedInstance instance,
         bool isWebLive,
         InstanceLifecycleState? liveState,
         IServiceProvider sp,
@@ -208,7 +209,7 @@ public sealed class HandoffCommand
     }
 
     private static async Task<int> ExecuteBindingsAsync(
-        HandoffResolvedInstance instance,
+        CliResolvedInstance instance,
         IServiceProvider sp,
         Action<string> writeLine,
         CancellationToken cancellationToken)
@@ -270,7 +271,7 @@ public sealed class HandoffCommand
     }
 
     private async Task<int> ExecuteExportAsync(
-        HandoffResolvedInstance instance,
+        CliResolvedInstance instance,
         bool isWebLive,
         InstanceLifecycleState? liveState,
         HandoffOptions options,
@@ -347,7 +348,7 @@ public sealed class HandoffCommand
     }
 
     private async Task<int> ExecuteImportAsync(
-        HandoffResolvedInstance instance,
+        CliResolvedInstance instance,
         bool isWebLive,
         InstanceLifecycleState? liveState,
         HandoffOptions options,
@@ -507,7 +508,7 @@ public sealed class HandoffCommand
     }
 
     private int ExecuteReclaim(
-        HandoffResolvedInstance instance,
+        CliResolvedInstance instance,
         bool isWebLive,
         InstanceLifecycleState? liveState,
         HandoffOptions options,

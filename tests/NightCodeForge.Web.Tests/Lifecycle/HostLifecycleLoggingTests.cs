@@ -1001,6 +1001,100 @@ public class HostLifecycleLoggingTests : IDisposable
         Assert.Equal(typeof(GitPrerequisiteException).FullName, assessment.PreviousState.ExceptionType);
     }
 
+    [Fact]
+    public void Monitor_OnApplicationStarted_CapturesNormalizedDistinctListeningUrlsAndPreservesAcrossShutdown()
+    {
+        var store = CreateStateStore(new FakeProcessLivenessChecker(_ => false));
+        var logger = new CapturingLogger<HostLifecycleMonitor>();
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 11, 20, 22, 0, 0, TimeSpan.Zero));
+        using var lifetime = new FakeHostApplicationLifetime();
+        var server = CreateServerMock(
+            "http://0.0.0.0:5270/",
+            "http://LOCALHOST:5270",
+            "https://+:5271/",
+            "http://*:5272",
+            "http://[::]:5273/",
+            "http://[0:0:0:0:0:0:0:0]:5274/",
+            "   ");
+
+        using (var monitor = new HostLifecycleMonitor(store, CreateHostInfo(), logger, timeProvider, () => { }, _ => { }))
+        {
+            monitor.BeginStartup();
+            monitor.AttachHostLifetime(lifetime, server);
+
+            lifetime.TriggerStarted();
+
+            var runningAssessment = store.InspectPreviousRun(currentProcessId: 99999);
+            Assert.NotNull(runningAssessment.PreviousState);
+            Assert.Equal(InstanceLifecycleStatus.Running, runningAssessment.PreviousState!.Status);
+            Assert.Equal(
+                ["http://localhost:5270", "https://localhost:5271", "http://localhost:5272", "http://localhost:5273", "http://localhost:5274"],
+                runningAssessment.PreviousState.ListeningUrls);
+
+            lifetime.TriggerStopping();
+            var stoppingAssessment = store.InspectPreviousRun(currentProcessId: 99999);
+            Assert.Equal(InstanceLifecycleStatus.Stopping, stoppingAssessment.PreviousState!.Status);
+            Assert.Equal(
+                ["http://localhost:5270", "https://localhost:5271", "http://localhost:5272", "http://localhost:5273", "http://localhost:5274"],
+                stoppingAssessment.PreviousState.ListeningUrls);
+
+            lifetime.TriggerStopped();
+        }
+
+        var stoppedAssessment = store.InspectPreviousRun(currentProcessId: 99999);
+        Assert.Equal(PreviousInstanceAssessmentKind.StoppedCleanly, stoppedAssessment.Kind);
+        Assert.Equal(
+            ["http://localhost:5270", "https://localhost:5271", "http://localhost:5272", "http://localhost:5273", "http://localhost:5274"],
+            stoppedAssessment.PreviousState!.ListeningUrls);
+    }
+
+    [Fact]
+    public void StateStore_InspectPreviousRun_DeserializesLegacyJsonWithoutListeningUrls()
+    {
+        var store = CreateStateStore(new FakeProcessLivenessChecker(_ => false));
+        const string legacyJson = """
+            {
+              "ProcessId": 4242,
+              "SessionId": "legacy-sess",
+              "Version": "0.1.0",
+              "EnvironmentName": "Production",
+              "ContentRootPath": "/opt/ncf",
+              "ProcessStartedAtUtc": "2026-11-20T21:00:00+00:00",
+              "RecordedStartedAtUtc": "2026-11-20T21:00:01+00:00",
+              "Status": "StoppedCleanly"
+            }
+            """;
+        File.WriteAllText(store.StateFilePath, legacyJson);
+
+        var assessment = store.InspectPreviousRun(currentProcessId: 99999);
+
+        Assert.Equal(PreviousInstanceAssessmentKind.StoppedCleanly, assessment.Kind);
+        Assert.NotNull(assessment.PreviousState);
+        Assert.Null(assessment.PreviousState!.ListeningUrls);
+    }
+
+    [Fact]
+    public void Monitor_OnApplicationStarted_LogsWarningWhenPersistingListeningUrlsFails()
+    {
+        var collidingPath = Path.Combine(_tempDir, "readonly-state-dir");
+        Directory.CreateDirectory(collidingPath);
+        var store = new InstanceLifecycleStateStore(collidingPath, new FakeProcessLivenessChecker(_ => false));
+        var logger = new CapturingLogger<HostLifecycleMonitor>();
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 11, 20, 22, 0, 0, TimeSpan.Zero));
+        using var lifetime = new FakeHostApplicationLifetime();
+        var server = CreateServerMock("http://localhost:5270");
+
+        using (var monitor = new HostLifecycleMonitor(store, CreateHostInfo(), logger, timeProvider, () => { }, _ => { }))
+        {
+            monitor.AttachHostLifetime(lifetime, server);
+            lifetime.TriggerStarted();
+        }
+
+        Assert.Contains(
+            logger.Entries,
+            e => e.Level == LogLevel.Warning && e.Message.Contains("Failed to persist lifecycle state", StringComparison.Ordinal));
+    }
+
     private InstanceLifecycleStateStore CreateStateStore(IProcessLivenessChecker livenessChecker)
     {
         return new InstanceLifecycleStateStore(

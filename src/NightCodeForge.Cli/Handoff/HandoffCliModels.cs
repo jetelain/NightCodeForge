@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Configuration;
 using NightCodeForge.Core.Handoff;
 
 namespace NightCodeForge.Cli.Handoff;
@@ -34,22 +33,4 @@ public sealed class HandoffOptions
 
     // Reclaim options
     public bool Force { get; set; }
-}
-
-public sealed record HandoffResolvedInstance(
-    string InstallRoot,
-    string DefaultConnectionString,
-    string HangfireConnectionString,
-    string ConfigDirectory,
-    string LogsDirectory,
-    string LifecycleStateFilePath,
-    IConfiguration Configuration) : IDisposable
-{
-    public void Dispose()
-    {
-        if (Configuration is IDisposable disposable)
-        {
-            disposable.Dispose();
-        }
-    }
 }

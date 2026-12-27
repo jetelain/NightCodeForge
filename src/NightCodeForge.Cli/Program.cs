@@ -1,9 +1,12 @@
 namespace NightCodeForge.Cli;
 
+using System.Globalization;
 using System.Text;
 using NightCodeForge.Cli.Commands;
 using NightCodeForge.Cli.Common;
 using NightCodeForge.Cli.Handoff;
+using NightCodeForge.Cli.Server;
+using NightCodeForge.Cli.Web;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Services;
@@ -48,9 +51,9 @@ public static class Program
             if (firstArg.Equals("init", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a is "--help" or "-h" or "help"))
+                if (IsHelpRequested(remainingArgs))
                 {
-                    PrintUsage();
+                    PrintInitHelp();
                     return 0;
                 }
 
@@ -58,7 +61,7 @@ public static class Program
                 if (options == null)
                 {
                     Console.Error.WriteLine($"[ncf] Error: {error}\n");
-                    PrintUsage();
+                    PrintInitHelp();
                     return 2;
                 }
 
@@ -69,9 +72,9 @@ public static class Program
             if (firstArg.Equals("audit", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a is "--help" or "-h" or "help"))
+                if (IsHelpRequested(remainingArgs))
                 {
-                    PrintUsage();
+                    PrintAuditHelp();
                     return 0;
                 }
 
@@ -79,7 +82,7 @@ public static class Program
                 if (options == null)
                 {
                     Console.Error.WriteLine($"[ncf] Error: {error}\n");
-                    PrintUsage();
+                    PrintAuditHelp();
                     return 2;
                 }
 
@@ -92,9 +95,9 @@ public static class Program
                 firstArg.Equals("analyze-transcript", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a is "--help" or "-h" or "help"))
+                if (IsHelpRequested(remainingArgs))
                 {
-                    PrintUsage();
+                    PrintTranscriptHelp();
                     return 0;
                 }
 
@@ -102,7 +105,7 @@ public static class Program
                 if (options == null)
                 {
                     Console.Error.WriteLine($"[ncf] Error: {error}\n");
-                    PrintUsage();
+                    PrintTranscriptHelp();
                     return 2;
                 }
 
@@ -118,7 +121,7 @@ public static class Program
                                            a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
                     (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
                 {
-                    PrintUsage();
+                    PrintSkillsHelp();
                     return 0;
                 }
 
@@ -126,7 +129,7 @@ public static class Program
                 if (options == null)
                 {
                     Console.Error.WriteLine($"[ncf] Error: {error}\n");
-                    PrintUsage();
+                    PrintSkillsHelp();
                     return 2;
                 }
 
@@ -142,7 +145,7 @@ public static class Program
                                            a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
                     (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
                 {
-                    PrintUsage();
+                    PrintHandoffHelp();
                     return 0;
                 }
 
@@ -150,12 +153,105 @@ public static class Program
                 if (options == null)
                 {
                     Console.Error.WriteLine($"[ncf] Error: {error}\n");
-                    PrintUsage();
+                    PrintHandoffHelp();
                     return 2;
                 }
 
                 var handoffCommand = new HandoffCommand();
                 return await handoffCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("server", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintServerHelp();
+                    return 0;
+                }
+
+                var options = ParseServerOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintServerHelp();
+                    return 2;
+                }
+
+                var serverCommand = ServerCommand.CreateDefault();
+                return await serverCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("web", StringComparison.OrdinalIgnoreCase) ||
+                firstArg.Equals("ui", StringComparison.OrdinalIgnoreCase) ||
+                firstArg.Equals("open", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintWebHelp();
+                    return 0;
+                }
+
+                var options = ParseWebOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintWebHelp();
+                    return 2;
+                }
+
+                var webCommand = WebCommand.CreateDefault();
+                return await webCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("installer", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (IsHelpRequestedBeforeSeparator(remainingArgs))
+                {
+                    PrintInstallerHelp();
+                    return 0;
+                }
+
+                var options = ParseInstallerOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintInstallerHelp();
+                    return 2;
+                }
+
+                var installerCommand = InstallerCommand.CreateDefault();
+                return await installerCommand.ExecuteInstallerAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("upgrade", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintUpgradeHelp();
+                    return 0;
+                }
+
+                var options = ParseUpgradeOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintUpgradeHelp();
+                    return 2;
+                }
+
+                var installerCommand = InstallerCommand.CreateDefault();
+                return await installerCommand.ExecuteUpgradeAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
             Console.Error.WriteLine($"[ncf] Unknown command: '{firstArg}'\n");
@@ -607,7 +703,8 @@ public static class Program
         ref int index,
         string flagName,
         out string? value,
-        out string? error)
+        out string? error,
+        bool allowLeadingDashValue = false)
     {
         value = null;
         error = null;
@@ -632,7 +729,9 @@ public static class Program
             return false;
         }
 
-        if (index + 1 >= args.Length || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].Trim().StartsWith('-'))
+        if (index + 1 >= args.Length ||
+            string.IsNullOrWhiteSpace(args[index + 1]) ||
+            (!allowLeadingDashValue && args[index + 1].Trim().StartsWith('-')))
         {
             error = $"Missing value for '{flagName}' option.";
             return true;
@@ -664,50 +763,485 @@ public static class Program
         }
     }
 
+    public static ServerOptions? ParseServerOptions(string[] args, out string? error)
+    {
+        error = null;
+        if (args.Length == 0)
+        {
+            error = "Missing server subcommand (expected: status, start, stop, restart, or logs).";
+            return null;
+        }
+
+        var subcommandRaw = args[0].Trim();
+        ServerSubcommand subcommand;
+        if (subcommandRaw.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = ServerSubcommand.Status;
+        }
+        else if (subcommandRaw.Equals("start", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = ServerSubcommand.Start;
+        }
+        else if (subcommandRaw.Equals("stop", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = ServerSubcommand.Stop;
+        }
+        else if (subcommandRaw.Equals("restart", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = ServerSubcommand.Restart;
+        }
+        else if (subcommandRaw.Equals("logs", StringComparison.OrdinalIgnoreCase))
+        {
+            subcommand = ServerSubcommand.Logs;
+        }
+        else
+        {
+            error = $"Unknown server subcommand '{subcommandRaw}'. Expected: status, start, stop, restart, or logs.";
+            return null;
+        }
+
+        var options = new ServerOptions { Subcommand = subcommand };
+        for (var i = 1; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            if (string.IsNullOrWhiteSpace(arg))
+            {
+                error = $"Unexpected empty argument for 'server {subcommandRaw}'.";
+                return null;
+            }
+
+            if (TryReadValueOption(args, ref i, "--install-dir", out var installDirVal, out var readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.InstallDir = installDirVal;
+            }
+            else if (subcommand == ServerSubcommand.Status &&
+                     arg.Equals("--json", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Json = true;
+            }
+            else if (subcommand is ServerSubcommand.Start or ServerSubcommand.Stop or ServerSubcommand.Restart &&
+                     TryReadValueOption(args, ref i, "--timeout", out var timeoutVal, out readErr, allowLeadingDashValue: true))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                if (!int.TryParse(timeoutVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimeout) ||
+                    parsedTimeout <= 0)
+                {
+                    error = $"Invalid value '{timeoutVal}' for '--timeout'. Expected a positive integer (seconds).";
+                    return null;
+                }
+
+                options.TimeoutSeconds = parsedTimeout;
+            }
+            else if (subcommand is ServerSubcommand.Start or ServerSubcommand.Restart &&
+                     arg.Equals("--no-wait", StringComparison.OrdinalIgnoreCase))
+            {
+                options.NoWait = true;
+            }
+            else if (subcommand == ServerSubcommand.Start &&
+                     arg.Equals("--foreground", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Foreground = true;
+            }
+            else if (subcommand is ServerSubcommand.Stop or ServerSubcommand.Restart &&
+                     arg.Equals("--force", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Force = true;
+            }
+            else if (subcommand == ServerSubcommand.Logs &&
+                     TryReadValueOption(args, ref i, "--tail", out var tailVal, out readErr, allowLeadingDashValue: true))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                if (!int.TryParse(tailVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTail) ||
+                    parsedTail < 0)
+                {
+                    error = $"Invalid value '{tailVal}' for '--tail'. Expected a non-negative integer (0 for entire file).";
+                    return null;
+                }
+
+                options.TailLines = parsedTail;
+            }
+            else if (subcommand == ServerSubcommand.Logs &&
+                     (arg.Equals("--follow", StringComparison.OrdinalIgnoreCase) ||
+                      arg.Equals("-f", StringComparison.Ordinal)))
+            {
+                options.Follow = true;
+            }
+            else if (subcommand == ServerSubcommand.Logs &&
+                     arg.Equals("--launcher", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Launcher = true;
+            }
+            else if (arg.StartsWith('-'))
+            {
+                error = $"Unrecognized option '{arg}' for 'server {subcommandRaw}'.";
+                return null;
+            }
+            else
+            {
+                error = $"Unexpected extra argument '{arg}' for 'server {subcommandRaw}'.";
+                return null;
+            }
+        }
+
+        if (options.Foreground && options.NoWait)
+        {
+            error = "Cannot combine '--foreground' with '--no-wait'.";
+            return null;
+        }
+
+        return options;
+    }
+
+    public static WebOptions? ParseWebOptions(string[] args, out string? error)
+    {
+        error = null;
+        var options = new WebOptions();
+        var pageSet = false;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            if (string.IsNullOrWhiteSpace(arg))
+            {
+                error = "Argument cannot be empty.";
+                return null;
+            }
+
+            if (TryReadValueOption(args, ref i, "--install-dir", out var installDirVal, out var readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.InstallDir = installDirVal;
+            }
+            else if (TryReadValueOption(args, ref i, "--timeout", out var timeoutVal, out readErr, allowLeadingDashValue: true))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                if (!int.TryParse(timeoutVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimeout) ||
+                    parsedTimeout <= 0)
+                {
+                    error = $"Invalid value '{timeoutVal}' for '--timeout'. Expected a positive integer (seconds).";
+                    return null;
+                }
+
+                options.TimeoutSeconds = parsedTimeout;
+            }
+            else if (arg.Equals("--no-start", StringComparison.OrdinalIgnoreCase))
+            {
+                options.NoStart = true;
+            }
+            else if (arg.Equals("--no-open", StringComparison.OrdinalIgnoreCase) ||
+                     arg.Equals("--print-url", StringComparison.OrdinalIgnoreCase))
+            {
+                options.NoOpen = true;
+            }
+            else if (arg.Equals("--root", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Root = true;
+            }
+            else if (arg.StartsWith('-'))
+            {
+                error = $"Unrecognized option '{arg}' for 'web'.";
+                return null;
+            }
+            else
+            {
+                if (pageSet)
+                {
+                    error = $"Unexpected extra argument '{arg}' for 'web'.";
+                    return null;
+                }
+
+                options.Page = arg;
+                pageSet = true;
+            }
+        }
+
+        return options;
+    }
+
+    public static InstallerOptions? ParseInstallerOptions(string[] args, out string? error)
+    {
+        error = null;
+        var options = new InstallerOptions();
+        var afterSeparator = false;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var raw = args[i];
+            var arg = raw.Trim();
+
+            if (!afterSeparator && arg == "--")
+            {
+                afterSeparator = true;
+                continue;
+            }
+
+            if (!afterSeparator &&
+                TryReadValueOption(args, ref i, "--install-dir", out var installDirVal, out var readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.InstallDir = installDirVal;
+                continue;
+            }
+
+            options.ForwardedArgs.Add(raw);
+        }
+
+        return options;
+    }
+
+    public static UpgradeOptions? ParseUpgradeOptions(string[] args, out string? error)
+    {
+        error = null;
+        var options = new UpgradeOptions();
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            if (string.IsNullOrWhiteSpace(arg))
+            {
+                error = "Argument cannot be empty.";
+                return null;
+            }
+
+            if (TryReadValueOption(args, ref i, "--install-dir", out var installDirVal, out var readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.InstallDir = installDirVal;
+            }
+            else if (TryReadValueOption(args, ref i, "--bundle", out var bundleVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.BundlePath = bundleVal;
+                options.AirGapped = true;
+            }
+            else if (arg.Equals(InstallerCommand.FlagIncludeOllamaRouter, StringComparison.OrdinalIgnoreCase))
+            {
+                options.IncludeOllamaRouter = true;
+            }
+            else if (arg.Equals(InstallerCommand.FlagPrerelease, StringComparison.OrdinalIgnoreCase))
+            {
+                options.Prerelease = true;
+            }
+            else if (arg.Equals(InstallerCommand.FlagAirGapped, StringComparison.OrdinalIgnoreCase))
+            {
+                options.AirGapped = true;
+            }
+            else if (arg.Equals(InstallerCommand.FlagQuiet, StringComparison.OrdinalIgnoreCase))
+            {
+                options.Quiet = true;
+            }
+            else
+            {
+                error = $"Unrecognized option '{arg}' for 'upgrade'.";
+                return null;
+            }
+        }
+
+        return options;
+    }
+
+    private static bool IsHelpRequested(string[] args) =>
+        args.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                      a.Equals("-h", StringComparison.OrdinalIgnoreCase) ||
+                      a.Equals("help", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsHelpRequestedBeforeSeparator(string[] args)
+    {
+        foreach (var raw in args)
+        {
+            var arg = raw.Trim();
+            if (arg == "--")
+            {
+                return false;
+            }
+
+            if (arg.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("-h", StringComparison.OrdinalIgnoreCase) ||
+                (args.Length == 1 && arg.Equals("help", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void PrintUsage()
     {
-        Console.WriteLine(@"NightCodeForge CLI (ncf) — Deterministic repository preparation & readiness audit
+        Console.WriteLine(@"NightCodeForge CLI (ncf) — Deterministic repository preparation, server control & web launcher
 
 USAGE:
-  ncf init [path] [options]        Prepare repository: gitignore, editorconfig, stack detection, format, skills
-  ncf audit [path]                 Audit repository readiness across the 5 pillars (green/yellow/red scorecard)
-  ncf skills [install] [path] [options]  Install NightCodeForge agent skills (workspace or global scope)
-  ncf skills list                  List embedded NightCodeForge agent skills
-  ncf skills show [name]           Display embedded SKILL.md content to standard output
-  ncf transcript [path] [options]  Standard analysis of execution transcript(s) for friction, metrics & recommendations
-  ncf handoff <subcommand> [opts]  Sovereign Desktop <-> Laptop handoff (status, export, import, bindings, reclaim)
-  ncf --version                    Display version information
-  ncf --help                       Display this help message
+  ncf <command> [options]
 
-INIT OPTIONS:
+COMMANDS:
+  init [path] [options]            Prepare repository: gitignore, editorconfig, stack, format, skills
+  audit [path]                     Audit repository readiness across the 5 pillars (0/1/2 exit codes)
+  skills [install|list|show]       Install, list, or display embedded NightCodeForge agent skills
+  transcript [path] [options]      Analyze execution transcript(s) for friction, metrics & advice
+  handoff <subcommand> [options]   Sovereign Desktop <-> Laptop handoff (status/export/import/bindings/reclaim)
+  server <subcommand> [options]    Control local NightCodeForge host (status/start/stop/restart/logs)
+  web [page] [options]             Open NightCodeForge Web UI (aliases: ui, open)
+  installer [options] [-- args]    Launch the NightCodeForge Installer GUI or forward CLI args
+  upgrade [options]                Run an in-place upgrade via NightCodeForge Installer
+  --version, -v                    Display version information
+  --help, -h                       Display this help message
+
+Run 'ncf <command> --help' for detailed options on any command.
+");
+    }
+
+    private static void PrintInitHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf init [path] [options]
+
+OPTIONS:
   [path]                           Path to the repository (default: current directory)
   --dry-run                        Preview changes without writing to disk or formatting
   --skip-format                    Skip the initial format pass
-  --stack <name>                   Explicit technology stack override (dotnet, node, python, rust, go)
+  --stack <name>                   Explicit stack override (dotnet, node, python, rust, go)
+  --help, -h                       Display this help message
+");
+    }
 
-SKILLS OPTIONS:
-  [path]                           Repository root for workspace install into .agents/skills/ (default: current directory)
+    private static void PrintAuditHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf audit [path]
+
+OPTIONS:
+  [path]                           Path to the repository (default: current directory)
+  --help, -h                       Display this help message
+
+EXIT CODES:
+  0                                Healthy — all 5 pillars passed verification
+  1                                Warnings — advisory warnings present
+  2                                Blockers — critical issues detected
+");
+    }
+
+    private static void PrintSkillsHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf skills [install] [path] [options]
+  ncf skills list
+  ncf skills show [name]
+
+OPTIONS:
+  [path]                           Repository root for .agents/skills/ (default: current directory)
   --global, -g                     Install globally into ~/.gemini/config/skills/ and ~/.agents/skills/
   --dir, -d <path>                 Install into a custom destination directory
   --dry-run                        Preview skill writes without modifying disk
+  --help, -h                       Display this help message
+");
+    }
 
-TRANSCRIPT OPTIONS:
+    private static void PrintTranscriptHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf transcript [path] [options]
+
+ALIASES:
+  analyze, analyze-transcript
+
+OPTIONS:
   [path]                           Path to transcript markdown file or directory (default: current directory)
   --verbose, -v                    Display detailed breakdowns including top read files and turn details
   --json                           Output analysis in machine-readable JSON format
   --limit <N>                      Analyze at most the N most recent transcripts (default: 50; 0 for all)
+  --help, -h                       Display this help message
+");
+    }
 
-HANDOFF SUBCOMMANDS & OPTIONS:
+    private static void PrintHandoffHelp()
+    {
+        Console.WriteLine(@"USAGE:
   ncf handoff status [--install-dir <path>]
   ncf handoff bindings [--install-dir <path>]
   ncf handoff export [--install-dir <path>] [--output <path>] [--send-to <peer>] [--dirty-policy <include|skip|abort>] [--backup-only]
   ncf handoff import [<bundlePath> | --from-taildrop] [--install-dir <path>] [--auto-bind] [--default-repo-root <path>] [--force-overwrite-active] [--resume] [--stage]
   ncf handoff reclaim [--install-dir <path>] [--force]
 
-AUDIT EXIT CODES:
-  0                                🟢 Healthy — all 5 pillars passed verification
-  1                                🟡 Warnings — advisory warnings present (isolation heuristics, version drift)
-  2                                🔴 Blockers — critical issues detected (build failure, failing tests, dirty git)
+OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintServerHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf server status [--install-dir <path>] [--json]
+  ncf server start [--install-dir <path>] [--timeout <sec>] [--no-wait] [--foreground]
+  ncf server stop [--install-dir <path>] [--timeout <sec>] [--force]
+  ncf server restart [--install-dir <path>] [--timeout <sec>] [--no-wait] [--force]
+  ncf server logs [--install-dir <path>] [--tail <N>] [--follow|-f] [--launcher]
+
+OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --json                           Output server status in camelCase JSON (status only)
+  --timeout <sec>                  Wait timeout in seconds (start default: 30, stop default: 10)
+  --no-wait                        Return immediately after launching detached process
+  --foreground                     Run server attached to the current console
+  --force                          Skip graceful HTTP shutdown and terminate processes directly
+  --tail <N>                       Show last N lines (default: 50; 0 for entire file)
+  --follow, -f                     Stream appended lines (handles truncation and daily rotation)
+  --launcher                       Inspect launcher.log instead of nightcodeforge-*.log
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintWebHelp()
+    {
+        Console.WriteLine($@"USAGE:
+  ncf web [page] [options]
+
+ALIASES:
+  ui, open
+
+PAGES:
+  {string.Join(", ", WebPageCatalog.SupportedPageNames)}
+
+OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --no-start                       Fail instead of auto-starting when the server is unhealthy
+  --no-open, --print-url           Print the resolved URL without opening a browser
+  --root                           Do not auto-prefix the route with the current repo workspace ID
+  --timeout <sec>                  Auto-start readiness timeout in seconds (default: 30)
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintInstallerHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf installer [--install-dir <path>] [-- <installerArgs...>]
+
+DESCRIPTION:
+  Launches the NightCodeForge Installer GUI detached by default.
+  When CLI flags (upgrade, --upgrade, uninstall, --uninstall, --help, -h) are forwarded,
+  runs attached and returns the installer exit code.
+
+OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --help, -h                       Display this help message (use '-- --help' for installer help)
+");
+    }
+
+    private static void PrintUpgradeHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf upgrade [options]
+
+OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --include-ollamarouter           Upgrade OllamaRouter alongside NightCodeForge
+  --prerelease                     Include pre-release versions
+  --air-gapped                     Perform offline upgrade without network access
+  --bundle <path>                  Path to offline upgrade bundle directory (implies --air-gapped)
+  --quiet                          Reduce installer output verbosity
+  --help, -h                       Display this help message
 ");
     }
 }

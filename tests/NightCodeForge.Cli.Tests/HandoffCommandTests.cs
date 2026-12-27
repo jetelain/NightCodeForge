@@ -270,7 +270,8 @@ public sealed class HandoffCommandTests : IDisposable
             HandoffCliInstanceResolver.Resolve(
                 explicitInstallDir: null,
                 key => key is "LOCALAPPDATA" or "HOME" ? missingHomeRoot : null,
-                currentDirectory: _tempDir));
+                currentDirectory: _tempDir,
+                registryInstallLocationLookup: () => null));
     }
 
     [Fact]

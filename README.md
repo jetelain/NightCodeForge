@@ -101,6 +101,11 @@ ncf skills install --global
 # In your target repository:
 ncf init        # Deterministic preparation (idempotent)
 ncf audit       # 5-pillar readiness scorecard (🟢 / 🟡 / 🔴)
+
+# Manage your local NightCodeForge instance & open the Web UI:
+ncf server status   # Check health, URL, PID, launcher state (--json supported)
+ncf server start    # Start detached and wait for readiness (also stop / restart / logs)
+ncf web review      # Auto-start if needed & open the current repo's Review Room (aliases: ui, open)
 ```
 
 ### What `ncf init` Does Deterministically

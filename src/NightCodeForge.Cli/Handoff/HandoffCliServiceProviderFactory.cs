@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Cli.Common;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Infrastructure;
 using NightCodeForge.Infrastructure.Handoff;
@@ -17,7 +18,7 @@ namespace NightCodeForge.Cli.Handoff;
 public static class HandoffCliServiceProviderFactory
 {
     public static ServiceProvider Create(
-        HandoffResolvedInstance instance,
+        CliResolvedInstance instance,
         Action<IServiceCollection>? configureOverrides = null)
     {
         ArgumentNullException.ThrowIfNull(instance);
