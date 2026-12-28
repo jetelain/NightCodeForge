@@ -25,8 +25,8 @@ public class TailscaleOptions
     /// <summary><c>https</c> or <c>http</c>.</summary>
     public string Protocol { get; set; } = HttpsProtocol;
 
-    /// <summary>Tailscale service name (e.g. <c>svc:ncf</c>). Empty/null selects Device Mode.</summary>
-    public string? ServiceName { get; set; } = DefaultServiceName;
+    /// <summary>Tailscale service name (e.g. <c>svc:ncf</c>). Empty/null selects Device Mode (default).</summary>
+    public string? ServiceName { get; set; }
 
     /// <summary>Whether the service is advertised after being configured (Service Mode only).</summary>
     public bool Advertise { get; set; } = true;
@@ -88,7 +88,8 @@ public record TailscaleStatusSnapshot(
     string? TailscaleIpv4,
     string? LoopbackTarget,
     string? MagicDnsUrl,
-    string? LastErrorMessage = null);
+    string? LastErrorMessage = null,
+    bool IsTaggedNode = false);
 
 /// <summary>Local Kestrel endpoint that <c>tailscale serve</c> proxies to.</summary>
 /// <param name="Scheme">Kestrel scheme (<c>http</c> or <c>https</c>).</param>

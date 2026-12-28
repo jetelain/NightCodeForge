@@ -130,6 +130,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public async Task ClearingServiceNameInput_InServiceMode_KeepsInputMounted_AndShowsValidationErrorOnSave()
     {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
         _options = new TailscaleOptions { ServiceName = "svc:ncf", ListenPort = 443 };
         var cut = Render<TailscaleSettingsCard>();
 
@@ -154,7 +155,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public async Task InvalidListenPort_ShowsValidationError_WithoutSaving()
     {
-        _options = new TailscaleOptions { ServiceName = "svc:ncf", ListenPort = 443 };
+        _options = new TailscaleOptions { ServiceName = null, ListenPort = 443 };
         var cut = Render<TailscaleSettingsCard>();
 
         var portInput = cut.Find("[data-testid='tailscale-listen-port-input']");
@@ -173,7 +174,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public async Task SaveAndApply_WhenDaemonOfflineAfterApply_ShowsWarningToast()
     {
-        _options = new TailscaleOptions { AutoServe = false, ServiceName = "svc:ncf", ListenPort = 443 };
+        _options = new TailscaleOptions { AutoServe = false, ServiceName = null, ListenPort = 443 };
         _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new TailscaleStatusSnapshot(
                 TailscaleDaemonState.DaemonOfflineOrUnauthenticated,
@@ -197,6 +198,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public void OnInitialized_PrefersServeServiceEffectiveOptions_OverStaleOptionsMonitor()
     {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
         _options = new TailscaleOptions { AutoServe = false, ServiceName = "svc:ncf", ListenPort = 443 };
         _serveServiceMock.Setup(s => s.GetCurrentOptions())
             .Returns(new TailscaleOptions { AutoServe = true, ServiceName = "svc:custom", ListenPort = 8443 });
@@ -210,6 +212,8 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public void RendersFirstTimeSetupNotice_WithIncomingTrafficAndAdminConsoleServiceLinks()
     {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
+        _options = new TailscaleOptions { ServiceName = TailscaleOptions.DefaultServiceName };
         var cut = Render<TailscaleSettingsCard>();
 
         var notice = cut.Find("[data-testid='tailscale-setup-notice']");
@@ -226,6 +230,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public void ModeSwitching_TogglesBetweenServiceAndDeviceMode()
     {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
         _options = new TailscaleOptions { ServiceName = "svc:ncf" };
         var cut = Render<TailscaleSettingsCard>();
 
@@ -252,6 +257,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public async Task SaveAndApply_CallsConfigurationWriterAndServeService()
     {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
         _options = new TailscaleOptions
         {
             AutoServe = false,
@@ -284,6 +290,175 @@ public class TailscaleSettingsCardTests : BunitContext
 
         Assert.Contains(_toastService.Toasts, t => t.Title.Contains("Tailscale Configuration Applied"));
     }
+
+    [Fact]
+    public void UntaggedNode_HidesDedicatedServiceOption_AndDefaultsToDeviceMode()
+    {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: false);
+        _options = new TailscaleOptions();
+
+        var cut = Render<TailscaleSettingsCard>();
+
+        var deviceCard = cut.Find("[data-testid='tailscale-mode-device']");
+        Assert.Contains("active", deviceCard.ClassList);
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-mode-service']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-service-name-input']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-advertise-toggle']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-admin-services-link']"));
+    }
+
+    [Fact]
+    public async Task UntaggedNode_WithLegacyServiceName_FallsBackToDeviceMode_AndSavesNullServiceName()
+    {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: false);
+        _options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443 };
+
+        var cut = Render<TailscaleSettingsCard>();
+
+        var deviceCard = cut.Find("[data-testid='tailscale-mode-device']");
+        Assert.Contains("active", deviceCard.ClassList);
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-mode-service']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-service-name-input']"));
+
+        var saveBtn = cut.Find("[data-testid='tailscale-save-btn']");
+        await cut.InvokeAsync(() => saveBtn.Click());
+
+        _configWriterMock.Verify(
+            w => w.SaveTailscaleOptionsAsync(
+                It.Is<TailscaleOptions>(o => o.AutoServe && o.ServiceName == null && o.ListenPort == 443),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        _serveServiceMock.Verify(
+            s => s.ApplyConfigurationAsync(
+                It.Is<TailscaleOptions>(o => o.AutoServe && o.ServiceName == null && o.ListenPort == 443),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void TaggedNode_DefaultsToDeviceMode_AndRevealsServiceControlsWhenSelected()
+    {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
+        _options = new TailscaleOptions();
+
+        var cut = Render<TailscaleSettingsCard>();
+
+        var deviceCard = cut.Find("[data-testid='tailscale-mode-device']");
+        var serviceCard = cut.Find("[data-testid='tailscale-mode-service']");
+        Assert.Contains("active", deviceCard.ClassList);
+        Assert.DoesNotContain("active", serviceCard.ClassList);
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-service-name-input']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-advertise-toggle']"));
+
+        serviceCard.Click();
+
+        Assert.Contains("active", cut.Find("[data-testid='tailscale-mode-service']").ClassList);
+        Assert.NotNull(cut.Find("[data-testid='tailscale-service-name-input']"));
+        Assert.Equal(TailscaleOptions.DefaultServiceName, cut.Find("[data-testid='tailscale-service-name-input']").GetAttribute("value"));
+        Assert.NotNull(cut.Find("[data-testid='tailscale-advertise-toggle']"));
+    }
+
+    [Fact]
+    public async Task DeviceMode_SaveAndApply_PersistsNullServiceName()
+    {
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: true);
+        _options = new TailscaleOptions { AutoServe = false, ServiceName = null, ListenPort = 8443 };
+
+        var cut = Render<TailscaleSettingsCard>();
+        cut.Find("[data-testid='tailscale-autoserve-toggle']").Change(true);
+        await cut.InvokeAsync(() => cut.Find("[data-testid='tailscale-save-btn']").Click());
+
+        _configWriterMock.Verify(
+            w => w.SaveTailscaleOptionsAsync(
+                It.Is<TailscaleOptions>(o => o.AutoServe && o.ServiceName == null && o.ListenPort == 8443),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        _serveServiceMock.Verify(
+            s => s.ApplyConfigurationAsync(
+                It.Is<TailscaleOptions>(o => o.AutoServe && o.ServiceName == null && o.ListenPort == 8443),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task OnInitialized_WhenDaemonOfflineWithConfiguredServiceName_PreservesServiceNameOnSave()
+    {
+        SetupSnapshot(TailscaleDaemonState.DaemonOfflineOrUnauthenticated, isTaggedNode: false);
+        _options = new TailscaleOptions { AutoServe = false, ServiceName = "svc:ncf", ListenPort = 443 };
+
+        var cut = Render<TailscaleSettingsCard>();
+
+        // Service Mode card is hidden while daemon is offline (tag state unknown)
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-mode-service']"));
+
+        cut.Find("[data-testid='tailscale-autoserve-toggle']").Change(true);
+        await cut.InvokeAsync(() => cut.Find("[data-testid='tailscale-save-btn']").Click());
+
+        _configWriterMock.Verify(
+            w => w.SaveTailscaleOptionsAsync(
+                It.Is<TailscaleOptions>(o => o.AutoServe && o.ServiceName == "svc:ncf" && o.ListenPort == 443),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task RefreshStatus_WhenTaggedNodeTransitionsThroughOfflineAndBack_RestoresServiceMode()
+    {
+        SetupSnapshot(TailscaleDaemonState.Active, isTaggedNode: true);
+        _options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443 };
+
+        var cut = Render<TailscaleSettingsCard>();
+        Assert.Contains("active", cut.Find("[data-testid='tailscale-mode-service']").ClassList);
+
+        // Temporarily offline -> hides Service Mode without wiping ServiceName
+        SetupSnapshot(TailscaleDaemonState.DaemonOfflineOrUnauthenticated, isTaggedNode: false);
+        await cut.InvokeAsync(() => cut.FindAll("button").First(b => b.TextContent.Contains("Refresh Status")).Click());
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-mode-service']"));
+
+        // Back online and tagged -> restores Service Mode automatically
+        SetupSnapshot(TailscaleDaemonState.Active, isTaggedNode: true);
+        await cut.InvokeAsync(() => cut.FindAll("button").First(b => b.TextContent.Contains("Refresh Status")).Click());
+        Assert.Contains("active", cut.Find("[data-testid='tailscale-mode-service']").ClassList);
+        Assert.Equal("svc:ncf", cut.Find("[data-testid='tailscale-service-name-input']").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task RefreshStatus_WhenNodeBecomesUntagged_ClearsServiceModeAndServiceName()
+    {
+        SetupSnapshot(TailscaleDaemonState.Active, isTaggedNode: true);
+        _options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443 };
+
+        var cut = Render<TailscaleSettingsCard>();
+        Assert.Contains("active", cut.Find("[data-testid='tailscale-mode-service']").ClassList);
+
+        SetupSnapshot(TailscaleDaemonState.Inactive, isTaggedNode: false);
+        await cut.InvokeAsync(() => cut.FindAll("button").First(b => b.TextContent.Contains("Refresh Status")).Click());
+
+        Assert.Contains("active", cut.Find("[data-testid='tailscale-mode-device']").ClassList);
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-mode-service']"));
+
+        await cut.InvokeAsync(() => cut.Find("[data-testid='tailscale-save-btn']").Click());
+        _configWriterMock.Verify(
+            w => w.SaveTailscaleOptionsAsync(
+                It.Is<TailscaleOptions>(o => o.ServiceName == null),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    private void SetupSnapshot(TailscaleDaemonState state, bool isTaggedNode) =>
+        _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(
+                state,
+                "tailscale 1.76.0",
+                "mybox.tail1234.ts.net",
+                "tail1234.ts.net",
+                "100.101.102.103",
+                "127.0.0.1:5270",
+                null,
+                null,
+                IsTaggedNode: isTaggedNode));
 
     [Fact]
     public async Task CopyMagicDnsUrl_InvokesClipboard()
@@ -326,7 +501,7 @@ public class TailscaleSettingsCardTests : BunitContext
     [Fact]
     public async Task SaveAndApply_WhenAirGappedModeEnabled_ShowsWarningToastInsteadOfGreenSuccessToast()
     {
-        _options = new TailscaleOptions { AutoServe = false, ServiceName = "svc:ncf", ListenPort = 443 };
+        _options = new TailscaleOptions { AutoServe = false, ServiceName = null, ListenPort = 443 };
         _securityOptions = new SecurityOptions { AirGappedMode = true };
         _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new TailscaleStatusSnapshot(

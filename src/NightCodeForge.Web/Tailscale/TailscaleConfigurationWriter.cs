@@ -43,6 +43,8 @@ public class TailscaleConfigurationWriter : ITailscaleConfigurationWriter
                 var tailscaleNode = JsonSerializer.SerializeToNode(options, UserConfigJsonFile.JsonOptions) as JsonObject;
                 if (tailscaleNode != null)
                 {
+                    // Write "" instead of null so WhenWritingNull does not omit ServiceName and let lower-priority config layers bleed through.
+                    tailscaleNode[nameof(TailscaleOptions.ServiceName)] = options.GetNormalizedServiceName() ?? string.Empty;
                     root[TailscaleOptions.SectionName] = tailscaleNode;
                 }
             },

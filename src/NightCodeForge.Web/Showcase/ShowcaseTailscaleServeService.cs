@@ -38,5 +38,6 @@ public sealed class ShowcaseTailscaleServeService : ITailscaleServeService
             TailscaleIpv4: null,
             LoopbackTarget: null,
             MagicDnsUrl: null,
-            LastErrorMessage: null));
+            LastErrorMessage: null,
+            IsTaggedNode: false));
 }

@@ -19,6 +19,7 @@ namespace NightCodeForge.Web.Tests;
 public class TailscaleServeTests
 {
     private const string RunningStatus = """{"BackendState":"Running","Self":{"DNSName":"mybox.tail1234.ts.net.","TailscaleIPs":["100.101.102.103","fd7a:115c:a1e0::ab12"]},"CurrentTailnet":{"Name":"tail1234.ts.net"}}""";
+    private const string TaggedRunningStatus = """{"BackendState":"Running","Self":{"DNSName":"mybox.tail1234.ts.net.","TailscaleIPs":["100.101.102.103","fd7a:115c:a1e0::ab12"],"Tags":["tag:ncf"]},"CurrentTailnet":{"Name":"tail1234.ts.net"}}""";
     private const string LoginStatus = """{"BackendState":"NeedsLogin"}""";
 
     private sealed class FakeCli : ITailscaleCliRunner
@@ -92,8 +93,8 @@ public class TailscaleServeTests
     [Fact]
     public async Task ServiceMode_GeneratesResetServeAndAdvertiseCommands()
     {
-        var cli = new FakeCli();
-        var svc = Create(new TailscaleOptions { AutoServe = true }, cli, ["http://127.0.0.1:5270"]);
+        var cli = new FakeCli { Status = TaggedRunningStatus };
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = TailscaleOptions.DefaultServiceName }, cli, ["http://127.0.0.1:5270"]);
 
         await svc.ApplyConfigurationAsync(CancellationToken.None);
 
@@ -103,21 +104,52 @@ public class TailscaleServeTests
     }
 
     [Fact]
-    public async Task DeviceMode_WhenServiceNameEmpty_ServesWithoutService()
+    public async Task DeviceMode_WhenServiceNameEmpty_ServesInBackgroundWithoutService()
     {
         var cli = new FakeCli();
         var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = null, ListenPort = 8443 }, cli, ["http://localhost:5270"]);
 
         await svc.ApplyConfigurationAsync(CancellationToken.None);
 
-        Assert.Equal(["version", "status --json", "serve reset", "serve --https=8443 127.0.0.1:5270"], cli.Calls);
+        Assert.Equal(["version", "status --json", "serve reset", "serve --bg --https=8443 127.0.0.1:5270"], cli.Calls);
+    }
+
+    [Fact]
+    public async Task DefaultOptions_UsesDeviceModeInBackground()
+    {
+        var options = new TailscaleOptions { AutoServe = true };
+        Assert.Null(options.ServiceName);
+
+        var cli = new FakeCli();
+        var svc = Create(options, cli, ["http://127.0.0.1:5270"]);
+
+        await svc.ApplyConfigurationAsync(CancellationToken.None);
+
+        Assert.Equal(["version", "status --json", "serve reset", "serve --bg --https=443 127.0.0.1:5270"], cli.Calls);
+    }
+
+    [Fact]
+    public async Task ServiceMode_OnUntaggedNode_ThrowsTailscaleServeException_WithoutInvokingServe()
+    {
+        var cli = new FakeCli { Status = RunningStatus };
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = TailscaleOptions.DefaultServiceName }, cli, ["http://127.0.0.1:5270"]);
+
+        var ex = await Assert.ThrowsAsync<TailscaleServeException>(() => svc.ApplyConfigurationAsync(CancellationToken.None));
+
+        Assert.Equal(TailscaleServeHostedService.UntaggedNodeServiceModeErrorMessage, ex.Message);
+        Assert.DoesNotContain(cli.Calls, c => c.StartsWith("serve"));
+
+        var snapshot = await svc.GetStatusSnapshotAsync(CancellationToken.None);
+        Assert.Equal(TailscaleDaemonState.Inactive, snapshot.State);
+        Assert.False(snapshot.IsTaggedNode);
+        Assert.Equal(TailscaleServeHostedService.UntaggedNodeServiceModeErrorMessage, snapshot.LastErrorMessage);
     }
 
     [Fact]
     public async Task AdvertiseDisabled_SkipsAdvertise()
     {
-        var cli = new FakeCli();
-        var svc = Create(new TailscaleOptions { AutoServe = true, Advertise = false }, cli, ["http://localhost:5270"]);
+        var cli = new FakeCli { Status = TaggedRunningStatus };
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = TailscaleOptions.DefaultServiceName, Advertise = false }, cli, ["http://localhost:5270"]);
 
         await svc.ApplyConfigurationAsync(CancellationToken.None);
 
@@ -173,20 +205,33 @@ public class TailscaleServeTests
 
         await svc.ApplyConfigurationAsync(CancellationToken.None);
 
-        Assert.Contains("serve --https=443 127.0.0.1:6001", cli.Calls);
+        Assert.Contains("serve --bg --https=443 127.0.0.1:6001", cli.Calls);
     }
 
     [Fact]
     public async Task StopAsync_ServiceMode_DrainsClearsAndResets()
     {
-        var cli = new FakeCli();
-        var svc = Create(new TailscaleOptions { AutoServe = true }, cli, ["http://localhost:5270"]);
+        var cli = new FakeCli { Status = TaggedRunningStatus };
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = TailscaleOptions.DefaultServiceName }, cli, ["http://localhost:5270"]);
         await svc.ApplyConfigurationAsync(CancellationToken.None);
         cli.Calls.Clear();
 
         await svc.StopAsync(CancellationToken.None);
 
         Assert.Equal(["serve drain svc:ncf", "serve clear svc:ncf", "serve reset"], cli.Calls);
+    }
+
+    [Fact]
+    public async Task StopAsync_DeviceMode_ResetsWithoutDrainOrClear()
+    {
+        var cli = new FakeCli();
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = null }, cli, ["http://localhost:5270"]);
+        await svc.ApplyConfigurationAsync(CancellationToken.None);
+        cli.Calls.Clear();
+
+        await svc.StopAsync(CancellationToken.None);
+
+        Assert.Equal(["serve reset"], cli.Calls);
     }
 
     [Fact]
@@ -241,7 +286,7 @@ public class TailscaleServeTests
     [Fact]
     public async Task ProtocolAndServiceName_AreNormalizedToLowercaseAndTrimmed()
     {
-        var cli = new FakeCli();
+        var cli = new FakeCli { Status = TaggedRunningStatus };
         var svc = Create(
             new TailscaleOptions { AutoServe = true, Protocol = " HTTPS ", ServiceName = " svc:ncf ", ListenPort = 443 },
             cli,
@@ -370,9 +415,81 @@ public class TailscaleServeTests
     }
 
     [Fact]
+    public void StatusParser_ExtractsNodeTags_AndDetectsTaggedNodes()
+    {
+        Assert.Empty(TailscaleStatusParser.GetNodeTags(RunningStatus));
+        Assert.False(TailscaleStatusParser.IsNodeTagged(RunningStatus));
+
+        Assert.Equal(["tag:ncf"], TailscaleStatusParser.GetNodeTags(TaggedRunningStatus));
+        Assert.True(TailscaleStatusParser.IsNodeTagged(TaggedRunningStatus));
+
+        const string multiTagJson = """{"BackendState":"Running","Self":{"Tags":[" tag:web ","","   ","tag:ncf"]}}""";
+        Assert.Equal(["tag:web", "tag:ncf"], TailscaleStatusParser.GetNodeTags(multiTagJson));
+        Assert.True(TailscaleStatusParser.IsNodeTagged(multiTagJson));
+
+        const string nullOrEmptyTags = """{"BackendState":"Running","Self":{"Tags":null}}""";
+        Assert.Empty(TailscaleStatusParser.GetNodeTags(nullOrEmptyTags));
+        Assert.False(TailscaleStatusParser.IsNodeTagged(nullOrEmptyTags));
+
+        const string whitespaceTags = """{"BackendState":"Running","Self":{"Tags":["   ",""]}}""";
+        Assert.Empty(TailscaleStatusParser.GetNodeTags(whitespaceTags));
+        Assert.False(TailscaleStatusParser.IsNodeTagged(whitespaceTags));
+
+        Assert.Empty(TailscaleStatusParser.GetNodeTags("not-json"));
+        Assert.False(TailscaleStatusParser.IsNodeTagged("not-json"));
+        Assert.Empty(TailscaleStatusParser.GetNodeTags(""));
+        Assert.False(TailscaleStatusParser.IsNodeTagged(""));
+
+        const string selfNullJson = """{"BackendState":"Running","Self":null}""";
+        Assert.Empty(TailscaleStatusParser.GetNodeTags(selfNullJson));
+        Assert.False(TailscaleStatusParser.IsNodeTagged(selfNullJson));
+
+        const string mixedTypesJson = """{"BackendState":"Running","Self":{"Tags":[123,null,"tag:ok",true]}}""";
+        Assert.Equal(["tag:ok"], TailscaleStatusParser.GetNodeTags(mixedTypesJson));
+        Assert.True(TailscaleStatusParser.IsNodeTagged(mixedTypesJson));
+    }
+
+    [Fact]
+    public async Task ApplyConfigurationAsync_OverrideServiceModeOnUntaggedNode_DoesNotPoisonOverrideOrTearDownActiveRoute()
+    {
+        var cli = new FakeCli { Status = RunningStatus };
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = null, ListenPort = 443 }, cli, ["http://127.0.0.1:5270"]);
+        await svc.ApplyConfigurationAsync(CancellationToken.None);
+        cli.Calls.Clear();
+
+        var ex = await Assert.ThrowsAsync<TailscaleServeException>(() =>
+            svc.ApplyConfigurationAsync(
+                new TailscaleOptions { AutoServe = true, ServiceName = TailscaleOptions.DefaultServiceName, ListenPort = 443 },
+                CancellationToken.None));
+
+        Assert.Equal(TailscaleServeHostedService.UntaggedNodeServiceModeErrorMessage, ex.Message);
+        Assert.DoesNotContain(cli.Calls, c => c.StartsWith("serve"));
+        Assert.Null(svc.GetCurrentOptions().ServiceName);
+
+        var snapshot = await svc.GetStatusSnapshotAsync(CancellationToken.None);
+        Assert.Equal(TailscaleDaemonState.Active, snapshot.State);
+        Assert.False(snapshot.IsTaggedNode);
+    }
+
+    [Fact]
+    public async Task GetStatusSnapshotAsync_WhenUnauthenticatedWithTags_ReturnsIsTaggedNodeFalse()
+    {
+        var cli = new FakeCli
+        {
+            Status = """{"BackendState":"NeedsLogin","Self":{"Tags":["tag:ncf"]}}"""
+        };
+        var svc = Create(new TailscaleOptions { AutoServe = false }, cli, ["http://127.0.0.1:5270"]);
+
+        var snapshot = await svc.GetStatusSnapshotAsync(CancellationToken.None);
+
+        Assert.Equal(TailscaleDaemonState.DaemonOfflineOrUnauthenticated, snapshot.State);
+        Assert.False(snapshot.IsTaggedNode);
+    }
+
+    [Fact]
     public async Task GetStatusSnapshotAsync_WhenActive_ReturnsFullTelemetryAndMagicDnsUrl()
     {
-        var cli = new FakeCli();
+        var cli = new FakeCli { Status = TaggedRunningStatus };
         var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf" }, cli, ["http://127.0.0.1:5270"]);
         await svc.ApplyConfigurationAsync(CancellationToken.None);
 
@@ -385,6 +502,21 @@ public class TailscaleServeTests
         Assert.Equal("100.101.102.103", snapshot.TailscaleIpv4);
         Assert.Equal("127.0.0.1:5270", snapshot.LoopbackTarget);
         Assert.Equal("https://ncf.tail1234.ts.net", snapshot.MagicDnsUrl);
+        Assert.True(snapshot.IsTaggedNode);
+    }
+
+    [Fact]
+    public async Task GetStatusSnapshotAsync_DeviceMode_ReturnsNodeMagicDnsUrl_AndIsTaggedNodeFalse()
+    {
+        var cli = new FakeCli { Status = RunningStatus };
+        var svc = Create(new TailscaleOptions { AutoServe = true, ServiceName = null }, cli, ["http://127.0.0.1:5270"]);
+        await svc.ApplyConfigurationAsync(CancellationToken.None);
+
+        var snapshot = await svc.GetStatusSnapshotAsync(CancellationToken.None);
+
+        Assert.Equal(TailscaleDaemonState.Active, snapshot.State);
+        Assert.Equal("https://mybox.tail1234.ts.net", snapshot.MagicDnsUrl);
+        Assert.False(snapshot.IsTaggedNode);
     }
 
     [Fact]
@@ -421,7 +553,7 @@ public class TailscaleServeTests
         // Calling with in-memory override turns it on immediately
         await svc.ApplyConfigurationAsync(new TailscaleOptions { AutoServe = true, ServiceName = null, ListenPort = 8443 }, CancellationToken.None);
 
-        Assert.Contains("serve --https=8443 127.0.0.1:5270", cli.Calls);
+        Assert.Contains("serve --bg --https=8443 127.0.0.1:5270", cli.Calls);
         Assert.True(svc.GetCurrentOptions().AutoServe);
         Assert.Equal(8443, svc.GetCurrentOptions().ListenPort);
 
@@ -433,7 +565,7 @@ public class TailscaleServeTests
     [Fact]
     public async Task OnOptionsChanged_WhenMatchingAlreadyAppliedOptions_SkipsRedundantTeardownAndReapply()
     {
-        var cli = new FakeCli();
+        var cli = new FakeCli { Status = TaggedRunningStatus };
         Action<TailscaleOptions, string?>? changeCallback = null;
         var currentOptions = new TailscaleOptions { AutoServe = false };
 
@@ -463,7 +595,7 @@ public class TailscaleServeTests
         currentOptions = new TailscaleOptions { AutoServe = true, ServiceName = null, ListenPort = 9443 };
         changeCallback(currentOptions, Options.DefaultName);
 
-        Assert.Contains("serve --https=9443 127.0.0.1:5270", cli.Calls);
+        Assert.Contains("serve --bg --https=9443 127.0.0.1:5270", cli.Calls);
     }
 
     [Fact]
@@ -529,6 +661,54 @@ public class TailscaleServeTests
     }
 
     [Fact]
+    public async Task ConfigurationWriter_DeviceMode_OverridesLowerPriorityServiceName()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ncf_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var baseSettingsPath = Path.Combine(tempDir, "base.json");
+            await File.WriteAllTextAsync(baseSettingsPath, """
+            {
+                "Tailscale": {
+                    "AutoServe": true,
+                    "ServiceName": "svc:ncf",
+                    "ListenPort": 443
+                }
+            }
+            """);
+
+            var hostEnv = new Mock<IHostEnvironment>();
+            hostEnv.SetupGet(e => e.ContentRootPath).Returns(tempDir);
+            var writer = new TailscaleConfigurationWriter(hostEnv.Object, NullLogger<TailscaleConfigurationWriter>.Instance);
+
+            await writer.SaveTailscaleOptionsAsync(new TailscaleOptions
+            {
+                AutoServe = true,
+                ServiceName = null,
+                ListenPort = 443
+            });
+
+            var userConfigPath = Path.Combine(tempDir, "config", "config.json");
+            var config = new ConfigurationBuilder()
+                .AddJsonFile(baseSettingsPath, optional: false)
+                .AddJsonFile(userConfigPath, optional: false)
+                .Build();
+
+            var bound = config.GetSection(TailscaleOptions.SectionName).Get<TailscaleOptions>();
+            Assert.NotNull(bound);
+            Assert.Null(bound.GetNormalizedServiceName());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void QrCodeSvgGenerator_ProducesValidSvg_AndHandlesEmpty()
     {
         Assert.Empty(QrCodeSvgGenerator.GenerateSvg(""));
@@ -549,7 +729,7 @@ public class TailscaleServeTests
         try
         {
             var ownershipStore = new NightCodeForge.Infrastructure.Handoff.FileInstanceOwnershipStore(tempDir);
-            var cli = new FakeCli();
+            var cli = new FakeCli { Status = TaggedRunningStatus };
             Action<TailscaleOptions, string?>? changeCallback = null;
             var options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443, Advertise = true };
 
@@ -690,7 +870,7 @@ public class TailscaleServeTests
         try
         {
             var ownershipStore = new NightCodeForge.Infrastructure.Handoff.FileInstanceOwnershipStore(tempDir);
-            var cli = new FakeCli();
+            var cli = new FakeCli { Status = TaggedRunningStatus };
             var options = new TailscaleOptions { AutoServe = true, ServiceName = "svc:ncf", ListenPort = 443, Advertise = true };
             var secOptions = new SecurityOptions { AirGappedMode = true };
             Action<SecurityOptions, string?>? secChangeCallback = null;

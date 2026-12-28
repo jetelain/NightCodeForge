@@ -214,26 +214,6 @@
                 Exposition Mode
             </label>
             <div class="ts-modes-grid">
-                <!-- Dedicated Service Mode -->
-                <div class="ts-mode-card @(_isServiceMode ? "active" : "")"
-                     @onclick="SelectServiceMode"
-                     data-testid="tailscale-mode-service">
-                    <div class="ts-mode-header">
-                        <input type="radio" 
-                               name="expositionMode" 
-                               id="mode-service" 
-                               checked="@_isServiceMode" 
-                               @onchange="SelectServiceMode" />
-                        <label for="mode-service" class="ts-mode-name">
-                            🌟 Dedicated Tailscale Service (@TailscaleOptions.DefaultServiceName)
-                        </label>
-                        <span class="forge-badge badge-teal ts-recommended-badge">Recommended</span>
-                    </div>
-                    <p class="ts-mode-desc">
-                        Publishes NightCodeForge under an isolated MagicDNS subdomain (<code class="font-mono">https://ncf.&lt;tailnet&gt;.ts.net</code>). Avoids port conflicts with other local services.
-                    </p>
-                </div>
-
                 <!-- Device Node Mode -->
                 <div class="ts-mode-card @(!_isServiceMode ? "active" : "")"
                      @onclick="SelectDeviceMode"
@@ -247,17 +227,40 @@
                         <label for="mode-device" class="ts-mode-name">
                             💻 Device Node Mode
                         </label>
+                        <span class="forge-badge badge-teal ts-recommended-badge">Default</span>
                     </div>
                     <p class="ts-mode-desc">
                         Publishes directly under this machine's host MagicDNS name (<code class="font-mono">https://&lt;node-name&gt;.&lt;tailnet&gt;.ts.net</code>).
                     </p>
                 </div>
+
+                @if (IsServiceModeAvailable)
+                {
+                    <!-- Dedicated Service Mode (tagged nodes only) -->
+                    <div class="ts-mode-card @(_isServiceMode ? "active" : "")"
+                         @onclick="SelectServiceMode"
+                         data-testid="tailscale-mode-service">
+                        <div class="ts-mode-header">
+                            <input type="radio" 
+                                   name="expositionMode" 
+                                   id="mode-service" 
+                                   checked="@_isServiceMode" 
+                                   @onchange="SelectServiceMode" />
+                            <label for="mode-service" class="ts-mode-name">
+                                🌟 Dedicated Tailscale Service (@TailscaleOptions.DefaultServiceName)
+                            </label>
+                        </div>
+                        <p class="ts-mode-desc">
+                            Publishes NightCodeForge under an isolated MagicDNS subdomain (<code class="font-mono">https://ncf.&lt;tailnet&gt;.ts.net</code>). Available on tagged Tailscale nodes; avoids port conflicts with other local services.
+                        </p>
+                    </div>
+                }
             </div>
         </div>
 
         <div class="ts-inputs-grid">
-            <!-- Service Name (Service Mode only) -->
-            @if (_isServiceMode)
+            <!-- Service Name (Service Mode only, tagged nodes) -->
+            @if (IsServiceModeAvailable && _isServiceMode)
             {
                 <div>
                     <label class="forge-field-label ts-field-label">
@@ -307,7 +310,7 @@
             </div>
         </div>
 
-        @if (_isServiceMode)
+        @if (IsServiceModeAvailable && _isServiceMode)
         {
             <!-- Auto-Advertise Toggle -->
             <div class="ts-toggle-box-sm">
@@ -339,21 +342,24 @@
                     <strong class="ts-setup-strong">Allow Incoming Connections (Tailscale Tray Icon):</strong>
                     Open the Tailscale icon in your system tray / menu bar on this host and ensure <strong class="ts-setup-strong">Allow incoming connections</strong> is enabled so devices on your tailnet can reach this machine.
                 </li>
-                <li>
-                    <strong class="ts-setup-strong">Enable the Service in the Tailscale Admin Console (First-Time Service Setup):</strong>
-                    When using Dedicated Tailscale Service mode (e.g. <code class="font-mono">@(_isServiceMode && !string.IsNullOrWhiteSpace(_editableOptions.ServiceName) ? _editableOptions.ServiceName.Trim() : TailscaleOptions.DefaultServiceName)</code>) for the first time, you must create and approve the service in the
-                    <a href="@TailscaleOptions.AdminConsoleServicesUrl"
-                       target="_blank"
-                       rel="noopener noreferrer"
-                       class="ts-setup-link"
-                       data-testid="tailscale-admin-services-link">Tailscale Admin Console (Services)</a>
-                    — see the
-                    <a href="@TailscaleOptions.TailscaleServicesDocsUrl"
-                       target="_blank"
-                       rel="noopener noreferrer"
-                       class="ts-setup-link"
-                       data-testid="tailscale-services-docs-link">Tailscale Services documentation</a>.
-                </li>
+                @if (IsServiceModeAvailable && _isServiceMode)
+                {
+                    <li>
+                        <strong class="ts-setup-strong">Enable the Service in the Tailscale Admin Console (First-Time Service Setup):</strong>
+                        When using Dedicated Tailscale Service mode (e.g. <code class="font-mono">@(!string.IsNullOrWhiteSpace(_editableOptions.ServiceName) ? _editableOptions.ServiceName.Trim() : TailscaleOptions.DefaultServiceName)</code>) for the first time, you must create and approve the service in the
+                        <a href="@TailscaleOptions.AdminConsoleServicesUrl"
+                           target="_blank"
+                           rel="noopener noreferrer"
+                           class="ts-setup-link"
+                           data-testid="tailscale-admin-services-link">Tailscale Admin Console (Services)</a>
+                        — see the
+                        <a href="@TailscaleOptions.TailscaleServicesDocsUrl"
+                           target="_blank"
+                           rel="noopener noreferrer"
+                           class="ts-setup-link"
+                           data-testid="tailscale-services-docs-link">Tailscale Services documentation</a>.
+                    </li>
+                }
             </ol>
         </div>
     </div>
@@ -365,17 +371,25 @@
     private string? _qrSvg;
     private string? _errorMessage;
     private bool _isSaving;
-    private bool _isServiceMode = true;
+    private bool _isServiceMode;
+
+    private bool IsServiceModeAvailable => _snapshot?.IsTaggedNode == true;
+    private bool IsConfirmedUntaggedNode =>
+        _snapshot is { State: TailscaleDaemonState.Active or TailscaleDaemonState.Inactive, IsTaggedNode: false };
 
     protected override async Task OnInitializedAsync()
     {
         _editableOptions = (ServeService.GetCurrentOptions() ?? OptionsMonitor.CurrentValue).Clone();
-        _isServiceMode = !string.IsNullOrWhiteSpace(_editableOptions.ServiceName);
         await RefreshStatusAsync();
     }
 
     private void SelectServiceMode()
     {
+        if (!IsServiceModeAvailable)
+        {
+            return;
+        }
+
         _isServiceMode = true;
         if (string.IsNullOrWhiteSpace(_editableOptions.ServiceName))
         {
@@ -394,11 +408,30 @@
         try
         {
             _snapshot = await ServeService.GetStatusSnapshotAsync();
+            SyncModeFromSnapshot();
             UpdateQrSvg();
         }
         catch (Exception ex)
         {
             _errorMessage = $"Failed to query Tailscale daemon: {ex.Message}";
+        }
+    }
+
+    private void SyncModeFromSnapshot()
+    {
+        if (IsServiceModeAvailable)
+        {
+            _isServiceMode = !string.IsNullOrWhiteSpace(_editableOptions.ServiceName);
+        }
+        else if (IsConfirmedUntaggedNode)
+        {
+            _isServiceMode = false;
+            _editableOptions.ServiceName = null;
+        }
+        else
+        {
+            // Tag status is unknown (offline / Applying); hide Service Mode UI without wiping a configured ServiceName.
+            _isServiceMode = false;
         }
     }
 
@@ -435,6 +468,12 @@
                 return;
             }
 
+            if (_isServiceMode && !IsServiceModeAvailable)
+            {
+                _errorMessage = TailscaleServeHostedService.UntaggedNodeServiceModeErrorMessage;
+                return;
+            }
+
             if (_isServiceMode && string.IsNullOrWhiteSpace(_editableOptions.ServiceName))
             {
                 _errorMessage = "Service name is required when Dedicated Tailscale Service mode is selected.";
@@ -442,7 +481,18 @@
             }
 
             var toSave = _editableOptions.Clone();
-            toSave.ServiceName = _isServiceMode ? toSave.GetNormalizedServiceName() : null;
+            if (IsServiceModeAvailable)
+            {
+                toSave.ServiceName = _isServiceMode ? toSave.GetNormalizedServiceName() : null;
+            }
+            else if (IsConfirmedUntaggedNode)
+            {
+                toSave.ServiceName = null;
+            }
+            else
+            {
+                toSave.ServiceName = toSave.GetNormalizedServiceName();
+            }
 
             await ConfigWriter.SaveTailscaleOptionsAsync(toSave);
             await ServeService.ApplyConfigurationAsync(toSave);

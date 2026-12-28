@@ -10,6 +10,8 @@ public static class TailscaleStatusParser
 {
     public const string RunningBackendState = "Running";
     private const string ServicePrefix = "svc:";
+    private const string SelfPropertyName = "Self";
+    private const string TagsPropertyName = "Tags";
 
     public static bool IsAuthenticated(string statusJson)
     {
@@ -32,6 +34,47 @@ public static class TailscaleStatusParser
         }
     }
 
+    /// <summary>Returns this node's ACL tags (e.g. <c>tag:ncf</c>) from <c>Self.Tags</c>, or empty if untagged.</summary>
+    public static IReadOnlyList<string> GetNodeTags(string statusJson)
+    {
+        if (string.IsNullOrWhiteSpace(statusJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(statusJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty(SelfPropertyName, out var self)
+                || self.ValueKind != JsonValueKind.Object
+                || !self.TryGetProperty(TagsPropertyName, out var tagsElement)
+                || tagsElement.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var tags = new List<string>();
+            foreach (var item in tagsElement.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String
+                    && item.GetString()?.Trim() is { Length: > 0 } tag)
+                {
+                    tags.Add(tag);
+                }
+            }
+
+            return tags;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Returns whether this node has at least one ACL tag assigned in <c>Self.Tags</c>.</summary>
+    public static bool IsNodeTagged(string statusJson) => GetNodeTags(statusJson).Count > 0;
+
     /// <summary>Returns this node's MagicDNS name without trailing dot, or null if unknown.</summary>
     public static string? GetNodeDnsName(string statusJson)
     {
@@ -44,7 +87,7 @@ public static class TailscaleStatusParser
         {
             using var doc = JsonDocument.Parse(statusJson);
             if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("Self", out var self)
+                && doc.RootElement.TryGetProperty(SelfPropertyName, out var self)
                 && self.ValueKind == JsonValueKind.Object
                 && self.TryGetProperty("DNSName", out var dns)
                 && dns.ValueKind == JsonValueKind.String
@@ -92,7 +135,7 @@ public static class TailscaleStatusParser
         {
             using var doc = JsonDocument.Parse(statusJson);
             if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("Self", out var self)
+                && doc.RootElement.TryGetProperty(SelfPropertyName, out var self)
                 && self.ValueKind == JsonValueKind.Object
                 && self.TryGetProperty("TailscaleIPs", out var ips)
                 && ips.ValueKind == JsonValueKind.Array)

@@ -33,12 +33,16 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     public const string AirGappedBlockedMessage =
         "Tailscale Serve remote access is blocked because Air-Gapped mode (Security:AirGappedMode) is enabled.";
 
+    public const string UntaggedNodeServiceModeErrorMessage =
+        "Dedicated Tailscale Service mode requires this device to be a tagged Tailscale node (with at least one ACL tag). Switch to Device Node Mode or tag this device in the Tailscale Admin Console.";
+
     private const int ProbeTimeoutSeconds = 10;
     private const int ConfigureTimeoutSeconds = 30;
     private const int DrainTimeoutSeconds = 3;
     private const int DefaultHttpPort = 80;
     private const string UrlsConfigurationKey = "Urls";
     private const string ServiceFlagPrefix = "--service=";
+    private const string BackgroundFlag = "--bg";
 
     private readonly IOptionsMonitor<TailscaleOptions> _options;
     private readonly IServer _server;
@@ -131,7 +135,8 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            await ApplyUnderGateAsync(cancellationToken);
+            var options = _optionsOverride ?? _options.CurrentValue;
+            await ApplyUnderGateAsync(options, cancellationToken);
         }
         finally
         {
@@ -146,8 +151,9 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            _optionsOverride = overrideOptions.Clone();
-            await ApplyUnderGateAsync(cancellationToken);
+            var candidate = overrideOptions.Clone();
+            await ApplyUnderGateAsync(candidate, cancellationToken);
+            _optionsOverride = candidate;
         }
         finally
         {
@@ -155,17 +161,17 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         }
     }
 
-    private async Task ApplyUnderGateAsync(CancellationToken cancellationToken)
+    private async Task ApplyUnderGateAsync(TailscaleOptions options, CancellationToken cancellationToken)
     {
         try
         {
             _currentState = TailscaleDaemonState.Applying;
             _lastErrorMessage = null;
-            await ApplyCoreAsync(cancellationToken);
+            await ApplyCoreAsync(options, cancellationToken);
         }
         catch (Exception ex)
         {
-            _currentState = TailscaleDaemonState.Inactive;
+            _currentState = _routeActive ? TailscaleDaemonState.Active : TailscaleDaemonState.Inactive;
             _lastErrorMessage = ex.Message;
             throw;
         }
@@ -181,7 +187,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         {
             return new TailscaleStatusSnapshot(
                 TailscaleDaemonState.Applying,
-                null, null, null, null, loopback, null, null);
+                null, null, null, null, loopback, null, null, IsTaggedNode: false);
         }
 
         var versionResult = await _cli.RunAsync(["version"], ProbeTimeoutSeconds, cancellationToken);
@@ -191,6 +197,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
 
         var statusResult = await _cli.RunAsync(["status", "--json"], ProbeTimeoutSeconds, cancellationToken);
         var isAuthenticated = statusResult.Succeeded && TailscaleStatusParser.IsAuthenticated(statusResult.StandardOutput);
+        var isTaggedNode = isAuthenticated && TailscaleStatusParser.IsNodeTagged(statusResult.StandardOutput);
 
         string? nodeDns = isAuthenticated ? TailscaleStatusParser.GetNodeDnsName(statusResult.StandardOutput) : null;
         string? tailnetDomain = isAuthenticated ? TailscaleStatusParser.GetTailnetDomain(statusResult.StandardOutput) : null;
@@ -239,7 +246,8 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
             tailscaleIp,
             loopback,
             magicDnsUrl,
-            errorMessage);
+            errorMessage,
+            IsTaggedNode: isTaggedNode);
     }
 
     public void Dispose()
@@ -296,7 +304,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
                     }
 
                     _logger.LogInformation("Instance returned to Active ownership; re-applying Tailscale serve configuration.");
-                    await ApplyUnderGateAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                    await ApplyUnderGateAsync(_optionsOverride ?? _options.CurrentValue, _lifetime.ApplicationStopping).ConfigureAwait(false);
                 }
             }
             finally
@@ -368,7 +376,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
                 }
 
                 _optionsOverride = null;
-                await ApplyUnderGateAsync(_lifetime.ApplicationStopping);
+                await ApplyUnderGateAsync(monitorOptions, _lifetime.ApplicationStopping);
             }
             finally
             {
@@ -435,7 +443,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
                 if (_serverStarted && !_ownershipStore.IsStandby && currentOptions.AutoServe && !_routeActive)
                 {
                     _logger.LogInformation("Security:AirGappedMode was disabled at runtime; re-applying Tailscale serve configuration.");
-                    await ApplyUnderGateAsync(_lifetime.ApplicationStopping).ConfigureAwait(false);
+                    await ApplyUnderGateAsync(currentOptions, _lifetime.ApplicationStopping).ConfigureAwait(false);
                 }
             }
             finally
@@ -453,17 +461,15 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         }
     }
 
-    private async Task ApplyCoreAsync(CancellationToken ct)
+    private async Task ApplyCoreAsync(TailscaleOptions options, CancellationToken ct)
     {
-        var options = _optionsOverride ?? _options.CurrentValue;
-
-        if (_routeActive)
-        {
-            await TeardownAsync(ct);
-        }
-
         if (_securityOptions.CurrentValue.AirGappedMode)
         {
+            if (_routeActive)
+            {
+                await TeardownAsync(ct);
+            }
+
             _logger.LogWarning("Security:AirGappedMode is enabled; suppressing Tailscale serve activation.");
             _lastAppliedOptions = options.Clone();
             _currentState = TailscaleDaemonState.Inactive;
@@ -473,6 +479,11 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
 
         if (_ownershipStore.IsStandby)
         {
+            if (_routeActive)
+            {
+                await TeardownAsync(ct);
+            }
+
             _logger.LogInformation("Instance ownership is Standby; suppressing Tailscale serve activation without mutating TailscaleOptions.AutoServe.");
             _lastAppliedOptions = options.Clone();
             _currentState = TailscaleDaemonState.Inactive;
@@ -481,6 +492,11 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
 
         if (!options.AutoServe)
         {
+            if (_routeActive)
+            {
+                await TeardownAsync(ct);
+            }
+
             _lastAppliedOptions = options.Clone();
             _currentState = TailscaleDaemonState.Inactive;
             return;
@@ -489,6 +505,11 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         var version = await _cli.RunAsync(["version"], ProbeTimeoutSeconds, ct);
         if (!version.Succeeded)
         {
+            if (_routeActive)
+            {
+                await TeardownAsync(ct);
+            }
+
             _currentState = TailscaleDaemonState.DaemonOfflineOrUnauthenticated;
             _lastErrorMessage = $"Tailscale CLI is not available in PATH ({version.StandardError})";
             _logger.LogWarning(
@@ -500,6 +521,11 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         var status = await _cli.RunAsync(["status", "--json"], ProbeTimeoutSeconds, ct);
         if (!status.Succeeded || !TailscaleStatusParser.IsAuthenticated(status.StandardOutput))
         {
+            if (_routeActive)
+            {
+                await TeardownAsync(ct);
+            }
+
             _currentState = TailscaleDaemonState.DaemonOfflineOrUnauthenticated;
             _lastErrorMessage = "Tailscale is not connected to a tailnet (run 'tailscale up').";
             _logger.LogWarning(
@@ -508,9 +534,19 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
             return;
         }
 
-        var target = TailscaleTargetResolver.Resolve(ResolveAddresses());
         var serviceName = options.GetNormalizedServiceName();
+        if (serviceName is not null && !TailscaleStatusParser.IsNodeTagged(status.StandardOutput))
+        {
+            throw new TailscaleServeException(UntaggedNodeServiceModeErrorMessage);
+        }
+
+        var target = TailscaleTargetResolver.Resolve(ResolveAddresses());
         var protocol = options.GetNormalizedProtocol();
+
+        if (_routeActive)
+        {
+            await TeardownAsync(ct);
+        }
 
         // Defensive pre-flight cleanup of stale routes left by abnormal terminations.
         await RunRequiredAsync(["serve", "reset"], ConfigureTimeoutSeconds, ct);
@@ -532,7 +568,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
         }
         else
         {
-            await RunRequiredAsync(["serve", listen, target.ToServeTarget()], ConfigureTimeoutSeconds, ct);
+            await RunRequiredAsync(["serve", BackgroundFlag, listen, target.ToServeTarget()], ConfigureTimeoutSeconds, ct);
             _routeActive = true;
             _activeServiceName = null;
         }
