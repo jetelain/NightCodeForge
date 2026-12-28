@@ -67,7 +67,10 @@ public sealed class Step1190GitIsolationTests : IDisposable
             Mock.Of<IGitMirrorSyncService>(),
             new Mock<IWorkspaceLockProvider>().Object,
             processRunnerMock.Object,
-            NullLogger<GitWorkspaceManager>.Instance);
+            NullLogger<GitWorkspaceManager>.Instance)
+        {
+            DirectoryExistsOverride = _ => false
+        };
 
         var workspace = new Workspace
         {
@@ -91,6 +94,55 @@ public sealed class Step1190GitIsolationTests : IDisposable
                 s.ArgumentList.Contains("-d") &&
                 s.ArgumentList.Contains("/home/dev/.nightcodeforge/wks/510/task-42"))),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task WorktreeDirectoryExists_ContainerSandboxWhenWslUncRootReachableAndWorktreeMissing_ShortCircuitsWithoutWslTestD()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var mockGitRunner = new Mock<IGitCliRunner>();
+        var wslMetaMock = new Mock<IWslMetadataService>();
+        wslMetaMock.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
+        wslMetaMock.Setup(w => w.GetDefaultUserName("Ubuntu")).Returns("dev");
+
+        var processRunnerMock = new Mock<IProcessRunner>();
+        var pathResolver = new WorkspacePathResolver(wslMetaMock.Object, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var manager = new GitWorkspaceManager(
+            mockGitRunner.Object,
+            pathResolver,
+            wslMetaMock.Object,
+            Mock.Of<IGitMirrorSyncService>(),
+            new Mock<IWorkspaceLockProvider>().Object,
+            processRunnerMock.Object,
+            NullLogger<GitWorkspaceManager>.Instance)
+        {
+            DirectoryExistsOverride = path => string.Equals(path.TrimEnd('\\'), @"\\wsl.localhost\Ubuntu", StringComparison.OrdinalIgnoreCase)
+        };
+
+        var workspace = new Workspace
+        {
+            Id = 510,
+            Name = "Missing Container Worktree",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            WslDistribution = "Ubuntu",
+            Ext4MirrorPath = "/home/dev/.nightcodeforge/wks/510/clone",
+            RepositoryPath = _tempDir,
+            DefaultBaseBranch = "main"
+        };
+
+        await Assert.ThrowsAsync<WorktreeNotFoundException>(() =>
+            manager.GenerateLiveDiffAsync(workspace, 42, "main"));
+
+        processRunnerMock.Verify(
+            p => p.Run(It.Is<ProcessStartSpec>(s =>
+                s.FileName == "wsl.exe" &&
+                s.ArgumentList != null &&
+                s.ArgumentList.Contains("test"))),
+            Times.Never);
     }
 
     [Fact]

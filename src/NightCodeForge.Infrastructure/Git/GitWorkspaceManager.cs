@@ -42,7 +42,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
     internal bool? IsWindowsOverride { get; set; }
 
+    internal Func<string, bool>? DirectoryExistsOverride { get; set; }
+
     private bool IsWindows => IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
+    private bool DirectoryExists(string path) => (DirectoryExistsOverride ?? Directory.Exists)(path);
 
     /// <inheritdoc />
     public async Task EnsureRepositoryValidAsync(string repoPath, CancellationToken cancellationToken = default)
@@ -1674,11 +1678,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             {
                 var rel = worktreePath.Length > 1 ? worktreePath[1..].TrimStart('/', '\\') : string.Empty;
                 var expanded = string.IsNullOrEmpty(rel) ? userProfile : Path.Combine(userProfile, rel);
-                return Directory.Exists(expanded);
+                return DirectoryExists(expanded);
             }
         }
 
-        if (Directory.Exists(worktreePath))
+        if (DirectoryExists(worktreePath))
         {
             return true;
         }
@@ -1690,13 +1694,13 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 var hostPath = ResolveHostAccessiblePath(worktreePath, workspace.WslDistribution);
                 if (!string.Equals(hostPath, worktreePath, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (Directory.Exists(hostPath))
+                    if (DirectoryExists(hostPath))
                     {
                         return true;
                     }
 
                     var uncRoot = Path.GetPathRoot(hostPath);
-                    if (!string.IsNullOrWhiteSpace(uncRoot) && Directory.Exists(uncRoot))
+                    if (!string.IsNullOrWhiteSpace(uncRoot) && DirectoryExists(uncRoot))
                     {
                         return false;
                     }

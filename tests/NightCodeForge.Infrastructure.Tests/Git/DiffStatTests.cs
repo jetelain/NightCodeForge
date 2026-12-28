@@ -224,7 +224,11 @@ public class DiffStatTests : IDisposable
             NullLogger<GitWorkspaceManager>.Instance);
 
         string? tempLinuxMirrorRoot = null;
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            manager.DirectoryExistsOverride = _ => false;
+        }
+        else
         {
             tempLinuxMirrorRoot = Path.Combine(Path.GetTempPath(), $"ncf-diffstat-{Guid.NewGuid():N}", "wks", "918");
             Directory.CreateDirectory(Path.Combine(tempLinuxMirrorRoot, "clone"));
@@ -442,7 +446,11 @@ public class DiffStatTests : IDisposable
             NullLogger<GitWorkspaceManager>.Instance);
 
         string? tempLinuxMirrorRoot = null;
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            manager.DirectoryExistsOverride = _ => false;
+        }
+        else
         {
             tempLinuxMirrorRoot = Path.Combine(Path.GetTempPath(), $"ncf-diffstat-dnf-{Guid.NewGuid():N}", "wks", "920");
             Directory.CreateDirectory(Path.Combine(tempLinuxMirrorRoot, "clone"));
@@ -648,7 +656,10 @@ public class DiffStatTests : IDisposable
             new Mock<IGitMirrorSyncService>().Object,
             new Mock<IWorkspaceLockProvider>().Object,
             mockProcessRunner.Object,
-            NullLogger<GitWorkspaceManager>.Instance);
+            NullLogger<GitWorkspaceManager>.Instance)
+        {
+            DirectoryExistsOverride = _ => false
+        };
 
         var wslWorkspace = new Workspace
         {
