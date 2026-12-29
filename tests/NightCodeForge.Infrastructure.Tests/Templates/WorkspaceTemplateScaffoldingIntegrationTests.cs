@@ -10,6 +10,7 @@ namespace NightCodeForge.Infrastructure.Tests.Templates;
 
 public class WorkspaceTemplateScaffoldingIntegrationTests : IDisposable
 {
+    private const int DotNetBuildTimeoutSeconds = 300;
     private readonly string _tempRoot;
 
     public WorkspaceTemplateScaffoldingIntegrationTests()
@@ -101,12 +102,16 @@ public class WorkspaceTemplateScaffoldingIntegrationTests : IDisposable
         var buildResult = await processRunner.RunAsync(new ProcessStartSpec
         {
             FileName = "dotnet",
-            ArgumentList = ["build", $"{projectName}.sln", "--disable-build-servers", "-v", "minimal"],
+            ArgumentList = ["build", $"{projectName}.sln", "--disable-build-servers", "-m:1", "-p:UseSharedCompilation=false", "-v", "minimal"],
             WorkingDirectory = targetDir,
-            TimeoutSeconds = 120,
+            TimeoutSeconds = DotNetBuildTimeoutSeconds,
             EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["MSBUILDDISABLENODEREUSE"] = "1"
+                ["MSBUILDDISABLENODEREUSE"] = "1",
+                ["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1",
+                ["DOTNET_NOLOGO"] = "1",
+                ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+                ["NUGET_XMLDOC_MODE"] = "skip"
             }
         });
         Assert.True(

@@ -112,13 +112,13 @@ public class SystemProcessRunner : IProcessRunner
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, spec.TimeoutSeconds)));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
-            var stdoutTask = spec.OnStandardOutput == null
-                ? process.StandardOutput.ReadToEndAsync(linkedCts.Token)
-                : ReadStreamWithCallbacksAsync(process.StandardOutput, spec.OnStandardOutput, linkedCts.Token);
+            var stdoutBuffer = new StringBuilder();
+            var stderrBuffer = new StringBuilder();
+            var stdoutLock = new object();
+            var stderrLock = new object();
 
-            var stderrTask = spec.OnStandardError == null
-                ? process.StandardError.ReadToEndAsync(linkedCts.Token)
-                : ReadStreamWithCallbacksAsync(process.StandardError, spec.OnStandardError, linkedCts.Token);
+            var stdoutTask = ReadStreamIntoBufferAsync(process.StandardOutput, stdoutBuffer, stdoutLock, spec.OnStandardOutput, linkedCts.Token);
+            var stderrTask = ReadStreamIntoBufferAsync(process.StandardError, stderrBuffer, stderrLock, spec.OnStandardError, linkedCts.Token);
 
             try
             {
@@ -127,24 +127,31 @@ public class SystemProcessRunner : IProcessRunner
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 TryKillProcessTree(process, spec.FileName, "timed-out process");
-                await DrainTasksSafelyAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+                await DrainTasksSafelyAsync(TimeSpan.FromSeconds(TimeoutStreamDrainSeconds), stdoutTask, stderrTask).ConfigureAwait(false);
+
+                var partialStdout = Sanitize(SnapshotBuffer(stdoutBuffer, stdoutLock));
+                var partialStderr = Sanitize(SnapshotBuffer(stderrBuffer, stderrLock));
+                var timeoutMessage = $"Process timed out after {spec.TimeoutSeconds}s.";
+                var combinedStderr = string.IsNullOrWhiteSpace(partialStderr)
+                    ? timeoutMessage
+                    : $"{timeoutMessage}\n{partialStderr.Trim()}";
 
                 return new ProcessExecutionResult(
                     WorkflowDefaults.ProcessTimeoutExitCode,
-                    string.Empty,
-                    $"Process timed out after {spec.TimeoutSeconds}s.");
+                    partialStdout,
+                    combinedStderr);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 TryKillProcessTree(process, spec.FileName, "cancelled process");
-                await DrainTasksSafelyAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+                await DrainTasksSafelyAsync(TimeSpan.FromSeconds(TimeoutStreamDrainSeconds), stdoutTask, stderrTask).ConfigureAwait(false);
                 throw;
             }
 
             await DrainTasksSafelyAsync(stdoutTask, stderrTask).ConfigureAwait(false);
 
-            var stdout = Sanitize(stdoutTask.IsCompletedSuccessfully ? await stdoutTask : string.Empty);
-            var stderr = Sanitize(stderrTask.IsCompletedSuccessfully ? await stderrTask : string.Empty);
+            var stdout = Sanitize(SnapshotBuffer(stdoutBuffer, stdoutLock));
+            var stderr = Sanitize(SnapshotBuffer(stderrBuffer, stderrLock));
 
             return new ProcessExecutionResult(process.ExitCode, stdout, stderr);
         }
@@ -261,6 +268,30 @@ public class SystemProcessRunner : IProcessRunner
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Failed to kill {Reason} '{FileName}'", reason, fileName);
+        }
+    }
+
+    private static async Task DrainTasksSafelyAsync(TimeSpan timeout, params Task[] tasks)
+    {
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // A killed process may have left a grandchild holding a pipe handle open; do not hang caller.
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when process times out or is cancelled; stream copies are aborted cleanly.
+        }
+        catch (IOException)
+        {
+            // Expected when a killed process closes its pipes mid-read.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected if process stream handles are disposed during teardown.
         }
     }
 
@@ -385,29 +416,57 @@ public class SystemProcessRunner : IProcessRunner
         return psi;
     }
 
-    private static async Task<string> ReadStreamWithCallbacksAsync(
+    private static string SnapshotBuffer(StringBuilder buffer, object bufferLock)
+    {
+        lock (bufferLock)
+        {
+            return buffer.ToString();
+        }
+    }
+
+    private static async Task ReadStreamIntoBufferAsync(
         StreamReader reader,
+        StringBuilder buffer,
+        object bufferLock,
         Action<string>? callback,
         CancellationToken cancellationToken)
     {
-        var sb = new StringBuilder();
         try
         {
+            if (callback != null)
+            {
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                    if (line == null) break;
+
+                    lock (bufferLock)
+                    {
+                        buffer.AppendLine(line);
+                    }
+
+                    callback(line);
+                }
+
+                return;
+            }
+
+            var chunk = new char[4096];
             while (!cancellationToken.IsCancellationRequested)
             {
-                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                if (line == null) break;
+                var read = await reader.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+                if (read == 0) break;
 
-                sb.AppendLine(line);
-                callback?.Invoke(line);
+                lock (bufferLock)
+                {
+                    buffer.Append(chunk, 0, read);
+                }
             }
         }
         catch (OperationCanceledException)
         {
-            // Expected when process execution is cancelled by the caller.
+            // Expected when process execution times out or is cancelled by the caller.
         }
-
-        return sb.ToString();
     }
 
     private static string Sanitize(string? output)

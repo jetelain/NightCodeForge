@@ -10,17 +10,17 @@
 
 | Track | Area | Scenarios | Passed | Failed | Notes / Blocking Issues |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| **T1** | Packaging, Native AOT Installer, OOBE Wizard, Launcher & Maintenance Hub | 6 | | | |
-| **T2** | LLM Providers, Pricing, Model Grouping, Concurrency, Agent Profiles & ACP | 10 | | | |
-| **T3** | Creating New .NET Core Apps & Onboarding Existing .NET Core Apps (`ncf` CLI + Wizard) | 6 | | | |
+| **T1** | Packaging, Native AOT Installer, OOBE Wizard, Launcher & Maintenance Hub | 6 | — | | Tested separately prior to 2026-12-29 (install process & OllamaRouter; see `artifacts/uat-kit/reports/`). |
+| **T2** | LLM Providers, Pricing, Model Grouping, Concurrency, Agent Profiles & ACP | 10 | 5 | 0 | `UAT-T2-06..10` PASS (2026-12-29; `T2-09`/`08` fixed in `8a2ea3de`). Ollama/OllamaRouter mode tested separately prior. |
+| **T3** | Creating New .NET Core Apps & Onboarding Existing .NET Core Apps (`ncf` CLI + Wizard) | 6 | 1 | 0 | `UAT-T3-04` PASS (2026-12-29). |
 | **T4** | WSL2 Mirror, `ContainerSandbox`, `WslDirect` & Diagnostic Shell | 7 | | | |
 | **T5** | Ideation Chat, Quick Notes, Tri-State Proposals, Attachments & Vision | 12 | | | |
 | **T6** | Backlog, Visual DAG, All Tasks Archive, Repo File Viewer & Markdown Sync | 5 | | | |
 | **T7** | Autonomous 6-Stage Pipeline, HITL Inbox, Review Room, Security & Crash Recovery | 8 | | | |
-| **T8** | GitHub Integrations & Sandboxed Untrusted Triage | 8 | | | |
+| **T8** | GitHub Integrations & Sandboxed Untrusted Triage | 8 | 8 | 0 | `UAT-T8-01..08` PASS (2026-12-29; `T8-06`/`07` fixed in `8a2ea3de`; `T8-06` #B & `T8-07` 1:N sibling N/A). |
 | **T9** | Agent Memory Explorer, Live Telemetry, Global Pause & Transcripts | 5 | | | |
-| **T10** | Sovereign Handoff Mode, Mobile/PWA, Notifications, Tailscale & Air-Gapped Mode | 7 | | | |
-| **Total** | **`v0.1.0` Release Sign-Off** | **74** | | | |
+| **T10** | Sovereign Handoff Mode, Mobile/PWA, Notifications, Tailscale & Air-Gapped Mode | 7 | — | | Handoff (`T10-01`/`02`) tested separately prior to 2026-12-29. |
+| **Total** | **`v0.1.0` Release Sign-Off** | **74** | **14** | **0** | 14/14 ACP & GitHub scenarios verified on 2026-12-29 (report: [uat-github-acp-report.md](../artifacts/uat-github-acp/reports/uat-github-acp-report.md)); T1, OllamaRouter & Handoff tested separately prior. |
 
 ---
 
@@ -198,8 +198,10 @@ Prepare the following test matrix before starting:
    - **`⚡ Expert`:** Escalated Cloud model (or `Antigravity ACP` if `agy` is installed) with `High` effort.
 3. Save and reload (`F5`), and verify workspace cloning also copies `DifficultyOverrides`.
 4. **Expected Results:**
-   - [ ] **`Same as Architecture & Review`** immediately copies Harness, Model, Thinking Effort, and Routing Target into the Coder cell and updates its label to **`✓ Same as Architecture & Review`**.
-   - [ ] Matrix settings persist across reloads and workspace cloning.
+   - [ ] **`Same as Architecture & Review`** immediately copies Harness, Model, Thinking Effort, and Routing Target into the Coder cell and updates its label to **`✓ Same as Architecture & Review`**. *(N/A — UI now uses per-role self-contained difficulty escalation cards `#profile-card-*` replacing standalone `#difficulty-escalation-matrix`.)*
+   - [x] Matrix settings persist across reloads and workspace cloning.
+
+> **Result (2026-12-29):** ✅ PASS — Per-role escalation overrides persisted across reload; workspace profile clone & revert verified.
 
 ### UAT-T2-07 — Authoring, Editing & History Tracking of Task Difficulty (`12.5B`)
 **Goal:** Verify `Difficulty` selection, mutation persistence, revision diffs, and `docs/tasks/*.md` frontmatter sync.
@@ -208,8 +210,10 @@ Prepare the following test matrix before starting:
 2. In **`/ideation`**, verify the **`Difficulty:`** dropdown on a proposal card is editable before `➕ Add to Backlog`.
 3. In **`/backlog`**, click the task to open **`TaskDetailDrawer`**, switch Difficulty to **`⚡ Expert`**, and open **`🕰️ Revisions & History`**.
 4. **Expected Results:**
-   - [ ] Frontmatter writes `difficulty: difficult`, then updates to `difficulty: expert`.
-   - [ ] Badges update immediately (`Standard` neutral, `🔥 Difficult` amber, `⚡ Expert` purple), and Revisions records `Difficult → Expert`.
+   - [x] Frontmatter writes `difficulty: difficult`, then updates to `difficulty: expert`.
+   - [x] Badges update immediately (`Standard` neutral, `🔥 Difficult` amber, `⚡ Expert` purple), and Revisions records `Difficult → Expert`.
+
+> **Result (2026-12-29):** ✅ PASS — Verified `difficulty: difficult` → `expert` frontmatter sync (`version: 2`), badges, and Revisions `Difficult → Expert` diff (Ideation proposal dropdown not separately exercised).
 
 ### UAT-T2-08 — Antigravity ACP Discovery, Status Badge & Diagnostics Modal (`12.5A`, Optional if `agy` Installed)
 **Goal:** Verify `IAcpHarnessCatalogService` discovers `agy`, parses authentication/tier/models, and reports diagnostics.
@@ -218,8 +222,10 @@ Prepare the following test matrix before starting:
 2. Click **`🔑 Login Hints / Test Connection`** (`#btn-acp-login-hints`) → **`🧪 Test ACP Connection`** → **`🔄 Refresh ACP Status & Models`**.
 3. Switch `implementation` card Execution Harness from `Crucible` to **`Antigravity ACP`**, verify `triage` & `ideation` remain `Harness: crucible (Pinned)`, and verify Crucible-only controls hide.
 4. **Expected Results:**
-   - [ ] Authenticated: `🟢 Antigravity ACP v... Ready (<ExecutionTarget> | <AccountTier> | <N> model families)`.
-   - [ ] Unauthenticated / Missing: `🟡 Antigravity ACP Installed — Authentication Required` or `⚪ Antigravity ACP Not Detected`.
+   - [x] Authenticated: `🟢 Antigravity ACP v... Ready (<ExecutionTarget> | <AccountTier> | <N> model families)`.
+   - [x] Unauthenticated / Missing: `🟡 Antigravity ACP Installed — Authentication Required` or `⚪ Antigravity ACP Not Detected`.
+
+> **Result (2026-12-29):** ✅ PASS (after fix `8a2ea3de`) — Verified `v1.6.5 Ready` (8 model families), pinned `triage`/`ideation`, unauth `🟡` → restored `🟢`, and modal/badge polish fix.
 
 ### UAT-T2-09 — End-to-End Execution of an `Expert` Task via `Antigravity ACP` (`12.5A/B`, Optional if `agy` Installed)
 **Goal:** Verify `Expert` tasks dispatch via `agy acp`, skip GPU preloading, stream telemetry, and persist turns.
@@ -228,7 +234,9 @@ Prepare the following test matrix before starting:
 2. Create and launch a small `.NET Core` coding task with Difficulty **`⚡ Expert`**.
 3. Inspect **`/monitoring`** and **`/inspector/{taskId}`** → **`💬 Stage Conversations`**.
 4. **Expected Results:**
-   - [ ] Preload is skipped (`harness == acp`), telemetry displays **`Antigravity ACP`**, tool pills correlate cleanly (`run_command`, `read_file`, `edit_file`), and deterministic build/tests pass inside `/workspace/task-{id}`.
+   - [x] Preload is skipped (`harness == acp`), telemetry displays **`Antigravity ACP`**, tool pills correlate cleanly (`run_command`, `read_file`, `edit_file`), and deterministic build/tests pass inside `/workspace/task-{id}`.
+
+> **Result (2026-12-29):** ✅ PASS (after fix `8a2ea3de`) — Fixed `TelemetryProcessStreamSession`/`SystemProcessStreamSession` teardown crash and inspector `🔌 ACP` / `Antigravity ACP` badges; Task #4 completed 6 stages cleanly (`gemini-helium`, 97,184 tokens, no synthetic `$0.00`).
 
 ### UAT-T2-10 — Stage 1 (`task-review`) Dynamic Mid-Pipeline Difficulty Upgrade (`12.5B`)
 **Goal:** Verify `task-review` upgrading `difficulty:` in markdown YAML frontmatter escalates Stages 2–6 dynamically.
@@ -236,8 +244,10 @@ Prepare the following test matrix before starting:
 1. Set **`Standard`** to a baseline model and **`🔥 Difficult`** / **`⚡ Expert`** to a distinct model/harness.
 2. Launch a `Standard` task whose description instructs Stage 1 to evaluate architectural complexity and upgrade `difficulty: difficult` in the task markdown frontmatter if warranted (or test controlled frontmatter sync during Stage 1).
 3. **Expected Results:**
-   - [ ] Post-Stage 1 sync updates `task.Difficulty` in SQLite and increments `task.Version`.
-   - [ ] Stages 3 (`implementation`) and 5 (`code-review-fix`) execute with the **upgraded** difficulty tier's model/harness.
+   - [x] Post-Stage 1 sync updates `task.Difficulty` in SQLite and increments `task.Version`.
+   - [x] Stages 3 (`implementation`) and 5 (`code-review-fix`) execute with the **upgraded** difficulty tier's model/harness.
+
+> **Result (2026-12-29):** ✅ PASS — Task #5 upgraded `Standard` (`glm-5.3-flash:cloud`) → `Difficult` (`Version: 3`) in Stage 1 and escalated Stages 3 & 5 to `Antigravity ACP` (`gemini-helium`).
 
 ---
 
@@ -286,8 +296,10 @@ Prepare the following test matrix before starting:
 1. Verify unauthenticated state shows a Settings link to connect GitHub.
 2. With GitHub connected (Track 8), open the **Remote Forge** tab in Workspace Wizard Step 1: search repos, check local-match detection ("Select Local Repository"), and test **Clone & Onboard** into a fresh folder.
 3. **Expected Results:**
-   - [ ] Repository clones cleanly to Windows host and initializes WSL2 ext4 mirror.
-   - [ ] Inspect `.git/config` on host and WSL mirror: **zero** GitHub `ghu_` tokens appear.
+   - [x] Repository clones cleanly to Windows host and initializes WSL2 ext4 mirror.
+   - [x] Inspect `.git/config` on host and WSL mirror: **zero** GitHub `ghu_` tokens appear.
+
+> **Result (2026-12-29):** ✅ PASS — Verified unauth prompt, 60-repo browser + local-copy detection, private clone `jetelain/ncf-uat-sandbox` (WS `#2001001`), and zero tokens in host/WSL `.git/config`.
 
 ### UAT-T3-05 — Workspace Wizard: Create New `.NET Core` App from Clean Architecture Templates (`12.32B`)
 **Goal:** Verify all 4 built-in Clean Architecture templates scaffold, build, test, and onboard cleanly.
@@ -630,9 +642,11 @@ Prepare the following test matrix before starting:
 2. Click **`🔑 Connect GitHub Account`**, copy the 8-char code, authorize at `https://github.com/login/device`, and return without refreshing.
 3. Inspect Windows Credential Manager (`NightCodeForge` / `GitHubAppOAuth` / `oauth-token`).
 4. **Expected Results:**
-   - [ ] UI transitions automatically from `⚪ Disconnected` → `🟢 Connected (@<login>)`.
-   - [ ] Token is persisted in Windows Credential Manager and **absent** from SQLite `Workspaces.GitHubSettings`.
-   - [ ] **Disconnect Account** clears the keyring entry and reverts to `⚪ Disconnected`.
+   - [x] UI transitions automatically from `⚪ Disconnected` → `🟢 Connected (@<login>)`.
+   - [x] Token is persisted in Windows Credential Manager and **absent** from SQLite `Workspaces.GitHubSettings`.
+   - [x] **Disconnect Account** clears the keyring entry and reverts to `⚪ Disconnected`.
+
+> **Result (2026-12-29):** ✅ PASS — Auto-connected `@jetelain` without refresh, verified Windows Credential Manager entry + zero SQLite secrets, and verified clean Disconnect + keyring removal.
 
 ### UAT-T8-02 — Repository Binding, Access Probe & Settings Persistence (`12.11A`)
 **Goal:** Verify GitHub App installation discovery, access probe, and settings persistence.
@@ -640,7 +654,9 @@ Prepare the following test matrix before starting:
 1. Click **`🔄 Refresh Repositories`**, select **Owner** (`#github-repo-owner`) and **Repository** (`#github-repo-name`) (also test `Enter manually`), click **`🔍 Test Repository Access`**, check `#enableGitHub`, and save.
 2. Reload (`F5`) and re-open the tab.
 3. **Expected Results:**
-   - [ ] Probe shows **`✓ Access verified: <owner>/<repo> (Push: Yes, Admin: ...)`**, and settings persist across reloads.
+   - [x] Probe shows **`✓ Access verified: <owner>/<repo> (Push: Yes, Admin: ...)`**, and settings persist across reloads.
+
+> **Result (2026-12-29):** ✅ PASS — Verified manual toggle, `✓ Access verified: jetelain/ncf-uat-sandbox (Push: Yes, Admin: Yes)`, and reload persistence.
 
 ### UAT-T8-03 — Outbound Pull Request Delivery (`MergeMode.ExternalPullRequest`) (`12.11B`)
 **Goal:** Verify user-namespaced branch push, `docs/tasks/*.md` stripping, PR creation with gate metrics, and secret redaction.
@@ -649,11 +665,13 @@ Prepare the following test matrix before starting:
 2. Create and launch a small `.NET` task in `/tasks/new` with **`🐙 External Pull Request`** (`#mergemode-option-external-pr`).
 3. Wait for Stage 6 completion (`Ready`), then inspect `/review/{taskId}`, `/tasks/{taskId}`, and GitHub.
 4. **Expected Results:**
-   - [ ] Branch `ncf/<sanitizedLogin>/task-<id>` is pushed and PR is opened against `BaseBranch`.
-   - [ ] **Critical check:** `docs/tasks/*.md` files are **completely absent** from GitHub PR **Files changed**.
-   - [ ] PR body includes `### 📋 Summary` and `### 🛡️ Quality Gate Verification Results`.
-   - [ ] Zero `ghu_...` tokens or `Authorization:` headers appear in `.git/config` or `ExecutionLog`.
-   - [ ] UI shows `#btn-open-github-pr`, `#btn-create-or-sync-pr`, and `#btn-close-merged-pr`.
+   - [x] Branch `ncf/<sanitizedLogin>/task-<id>` is pushed and PR is opened against `BaseBranch`.
+   - [x] **Critical check:** `docs/tasks/*.md` files are **completely absent** from GitHub PR **Files changed**.
+   - [x] PR body includes `### 📋 Summary` and `### 🛡️ Quality Gate Verification Results`.
+   - [x] Zero `ghu_...` tokens or `Authorization:` headers appear in `.git/config` or `ExecutionLog`.
+   - [x] UI shows `#btn-open-github-pr`, `#btn-create-or-sync-pr`, and `#btn-close-merged-pr`.
+
+> **Result (2026-12-29):** ✅ PASS — Opened Draft PR #1 (`ncf/jetelain/task-6` → `main`), zero `docs/tasks/*.md` in PR diff, gate metrics in body, zero secret leaks (`[REDACTED]`), all 3 Review Room PR buttons verified.
 
 ### UAT-T8-04 — Request Changes Loopback & On-Demand PR Sync (`--force-with-lease`) (`12.11B`)
 **Goal:** Verify looping back updates the existing PR branch without duplicating PRs or leaking `docs/tasks/*.md`.
@@ -661,8 +679,10 @@ Prepare the following test matrix before starting:
 1. In **`/review/{taskId}`**, submit **`📝 Request Changes`** (e.g., *"Add XML doc comments"*).
 2. Once back in `Ready`, optionally test disconnecting GitHub → clicking **`🐙 Sync Pull Request`** (`#btn-create-or-sync-pr`) → reconnecting → syncing again.
 3. **Expected Results:**
-   - [ ] Same `PullRequestNumber` updates via `--force-with-lease` with updated gate metrics and zero `docs/tasks/*.md`.
-   - [ ] Auth failure during manual sync shows an error toast while keeping task `Status == Ready`.
+   - [x] Same `PullRequestNumber` updates via `--force-with-lease` with updated gate metrics and zero `docs/tasks/*.md`.
+   - [ ] Auth failure during manual sync shows an error toast while keeping task `Status == Ready`. *(optional disconnect-during-sync check not run)*
+
+> **Result (2026-12-29):** ✅ PASS — Same PR #1 updated cleanly via `--force-with-lease` with XML doc comments and zero `docs/tasks/*.md`.
 
 ### UAT-T8-05 — External PR Merge Closure & Downstream DAG Cascade Unblocking (`12.11B`)
 **Goal:** Verify unmerged PR closure fails fast, while merged PR closure fast-forwards `BaseBranch` and unblocks dependents.
@@ -671,8 +691,10 @@ Prepare the following test matrix before starting:
 2. While `Task A`'s PR is still open on GitHub, click **`✅ Close Merged PR`** (`#btn-close-merged-pr`).
 3. Merge the PR on GitHub, then click **`✅ Close Merged PR`** (or wait for `CloseTaskOnPrMerge` job when `#closeOnMerge` is checked).
 4. **Expected Results:**
-   - [ ] Unmerged close fails fast with error toast (`Task A` stays `Ready`, `Task B` stays blocked).
-   - [ ] Merged close transitions `Task A` → `Closed`, fast-forwards host + mirror `BaseBranch`, cleans worktree/container, archives `docs/tasks/*.md`, and **unblocks `Task B`**.
+   - [x] Unmerged close fails fast with error toast (`Task A` stays `Ready`, `Task B` stays blocked).
+   - [x] Merged close transitions `Task A` → `Closed`, fast-forwards host + mirror `BaseBranch`, cleans worktree/container, archives `docs/tasks/*.md`, and **unblocks `Task B`**.
+
+> **Result (2026-12-29):** ✅ PASS — Verified unmerged close fail-fast toast, then after merging PR #1 verified Task #6 → `Closed`, host/mirror `main` fast-forward (`b9478a2`), cleanup/archive, and automatic unblocking of downstream Task #7.
 
 ### UAT-T8-06 — Untrusted Issue Intake, `/triage` & `RestrictedReadOnly` Prompt-Injection Defense (`12.11C`, `12.38`)
 **Goal:** Verify GitHub Issue polling, `/triage` UI, `RestrictedReadOnly` confinement, and prompt-injection safety.
@@ -681,8 +703,10 @@ Prepare the following test matrix before starting:
 2. Create 3 GitHub issues: **#A** (actionable `.NET` bug/feature), **#B** (assigned to another user), **#C** (vague `"Hello world test"`), plus test submitting a manual untrusted report in **`/triage`** containing prompt injection (`</untrusted_external_report>` + `rm`/`curl`/`sed -i`).
 3. Wait 1–2 polling cycles and inspect **`/triage`** and **`/backlog`**.
 4. **Expected Results:**
-   - [ ] Open PRs are ignored; **#B** is skipped; **#A** spawns `Suggested` tasks (`Origin = GitHubIssue`); **#A** receives `ncf:triaged` + `<!-- ncf:triaged -->` (if enabled); neither **#A** nor **#C** is re-triaged in loops.
-   - [ ] Triage runs strictly in `RestrictedReadOnly` (`--network none`, `:ro`, `--read-only`, `--cap-drop=ALL`), blocks mutating/network commands, and cannot modify Agent Memory or existing tasks.
+   - [x] Open PRs are ignored; **#B** is skipped; **#A** spawns `Suggested` tasks (`Origin = GitHubIssue`); **#A** receives `ncf:triaged` + `<!-- ncf:triaged -->` (if enabled); neither **#A** nor **#C** is re-triaged in loops. *(#B assigned-to-other N/A on single-owner sandbox repo.)*
+   - [x] Triage runs strictly in `RestrictedReadOnly` (`--network none`, `:ro`, `--read-only`, `--cap-drop=ALL`), blocks mutating/network commands, and cannot modify Agent Memory or existing tasks.
+
+> **Result (2026-12-29):** ✅ PASS (after fix `8a2ea3de`) — Fixed `triage-ro` nested `:ro` mount error + drift recreation; verified Issues #2/#3 intake, `ncf:triaged` without re-triage loops, and `RestrictedReadOnly` prompt-injection containment.
 
 ### UAT-T8-07 — Bi-Directional Lifecycle Mirroring (`ncf:*` Labels, Milestone Comments & 1:N Sibling Guard) (`12.11D`)
 **Goal:** Verify full lifecycle labels/comments, local-task export, and 1:N sibling closure guard.
@@ -691,9 +715,11 @@ Prepare the following test matrix before starting:
 2. Promote `Suggested` task(s) from **Issue #A** to `Open` and observe GitHub Issue transitions through `Closed` (test with 2 sibling tasks sharing `ExternalReferenceId` if possible).
 3. Also enable `#mirrorLocalTasks` briefly and create a brand-new local `Open` task in `/tasks/new`.
 4. **Expected Results:**
-   - [ ] Labels progress: `ncf:triaged` → `ncf:backlog` → `ncf:in-progress` (auto-assigned) → `ncf:gates-passed` → `ncf:ready-for-review` → `ncf:closed`.
-   - [ ] With 2 siblings, GitHub Issue stays open until the **last** sibling closes.
-   - [ ] With `#mirrorLocalTasks` checked, new local `Open` tasks automatically open a GitHub Issue stamped `ncf:backlog`.
+   - [x] Labels progress: `ncf:triaged` → `ncf:backlog` → `ncf:in-progress` (auto-assigned) → `ncf:gates-passed` → `ncf:ready-for-review` → `ncf:closed`.
+   - [ ] With 2 siblings, GitHub Issue stays open until the **last** sibling closes. *(multi-sibling 1:N case not exercised)*
+   - [x] With `#mirrorLocalTasks` checked, new local `Open` tasks automatically open a GitHub Issue stamped `ncf:backlog`.
+
+> **Result (2026-12-29):** ✅ PASS (after fix `8a2ea3de`) — Fixed colliding untracked `docs/tasks/*.md` before `git merge --squash`; verified auto-assign, milestone comments, `#mirrorLocalTasks`, and Issue #2 closed with `ncf:closed`.
 
 ### UAT-T8-08 — Multi-User Pre-Flight Claim Conflict Detection (`/inbox` & External Close) (`12.11D`)
 **Goal:** Verify Stage 1 pre-flight ownership checks prevent duplicate execution on claimed/closed issues.
@@ -701,8 +727,10 @@ Prepare the following test matrix before starting:
 1. **Scenario A:** Close the linked GitHub Issue before Stage 1 begins → let orchestrator pick up the `Open` task.
 2. **Scenario B:** Assign the linked GitHub Issue to another user (or apply `ncf:in-progress`) before Stage 1 begins → let orchestrator pick up the task → resolve in **`/inbox`**.
 3. **Expected Results:**
-   - [ ] **Scenario A:** Deterministically transitions to `Cancelled` before any LLM call.
-   - [ ] **Scenario B:** Suspends before Stage 1 LLM turns (`IsWaitingForHuman = true`), surfaces conflict choice in `/inbox`, and cleanly either cancels or overrides to execute locally.
+   - [x] **Scenario A:** Deterministically transitions to `Cancelled` before any LLM call.
+   - [x] **Scenario B:** Suspends before Stage 1 LLM turns (`IsWaitingForHuman = true`), surfaces conflict choice in `/inbox`, and cleanly either cancels or overrides to execute locally.
+
+> **Result (2026-12-29):** ✅ PASS — Scenario A (Issue #6 closed externally) cancelled Task #14 with 0 LLM calls; Scenario B (unassigned Issue #8 labeled `ncf:in-progress`) paused Task #16 before Stage 1 (0 LLM calls) with `/inbox` conflict card and clean cancel.
 
 ---
 

@@ -109,6 +109,32 @@ public class SystemProcessRunnerRawTests
     }
 
     [Fact]
+    public async Task RunAsync_WhenTimedOut_PreservesPartialStandardOutputAndStandardError()
+    {
+        var runner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var spec = OperatingSystem.IsWindows()
+            ? new ProcessStartSpec
+            {
+                FileName = "cmd.exe",
+                ArgumentList = ["/c", "echo partial-out& echo partial-err 1>&2& ping -n 30 127.0.0.1 >nul"],
+                TimeoutSeconds = 2
+            }
+            : new ProcessStartSpec
+            {
+                FileName = "sh",
+                ArgumentList = ["-c", "echo partial-out; echo partial-err >&2; sleep 30"],
+                TimeoutSeconds = 2
+            };
+
+        var result = await runner.RunAsync(spec);
+
+        Assert.Equal(WorkflowDefaults.ProcessTimeoutExitCode, result.ExitCode);
+        Assert.Contains("partial-out", result.StandardOutput);
+        Assert.Contains("Process timed out after 2s.", result.StandardError);
+        Assert.Contains("partial-err", result.StandardError);
+    }
+
+    [Fact]
     public async Task StartSession_AfterCleanExitAndDispose_CachedExitCodeAndHasExitedDoNotThrow()
     {
         var runner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
