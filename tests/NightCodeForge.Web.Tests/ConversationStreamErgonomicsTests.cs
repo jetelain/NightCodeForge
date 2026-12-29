@@ -428,6 +428,7 @@ public class ConversationStreamErgonomicsTests : BunitContext
             Mock.Of<IIdeationConversationCoordinator>(),
             NullLogger<TaskMutationService>.Instance));
         Services.AddSingleton<IWorkflowRepository>(workflowRepo);
+        Services.AddSingleton<IWorkspaceRepository>(new InMemoryWorkspaceRepository());
         Services.AddSingleton(TestHubConnectionHelper.Create());
         Services.AddSingleton(Mock.Of<IDevQueueService>());
         Services.AddSingleton(reviewServiceMock.Object);

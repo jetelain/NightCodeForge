@@ -2255,10 +2255,14 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var badge = cut.Find("#acp-status-badge");
         Assert.Contains("Antigravity ACP v1.5.3 Ready", badge.TextContent);
         Assert.Contains("Google AI Ultra", badge.TextContent);
+        Assert.NotNull(badge.ParentElement);
+        Assert.Empty(badge.ParentElement!.QuerySelectorAll(".status-dot"));
 
         cut.Find("#btn-acp-login-hints").Click();
         var modal = cut.Find("#acp-login-modal");
         Assert.Contains("wsl -e ~/.local/bin/agy login", modal.TextContent);
+        Assert.DoesNotContain("`agy acp`", modal.TextContent);
+        Assert.Equal("agy acp", modal.QuerySelector(".acp-login-title code")?.TextContent);
 
         _acpCatalogService.Status = new AcpCatalogProviderStatus(
             KnownAcpCatalogIds.Antigravity,

@@ -28,8 +28,8 @@
                 @* Note: native tooltips do not cover touch devices; status remains conveyed on touch by icon overlays (not color alone). *@
                 <span class="visually-hidden" aria-hidden="true">@accessibleDescription</span>
                 <div class="step-header">
-                    <span class="step-badge @(stage.IsAgentic ? "badge-gpu" : "badge-cpu")">
-                        @(stage.IsAgentic ? "⚡ GPU" : "⚙️ CPU")
+                    <span class="step-badge @StageHarnessPresentationHelper.GetStepperBadgeCssClass(stage.Kind, stage.HarnessId)">
+                        @StageHarnessPresentationHelper.FormatStepperBadgeLabel(stage.Kind, stage.HarnessId)
                     </span>
                 </div>
                 <div class="step-icon-circle">
@@ -89,6 +89,8 @@
     [Parameter] public TaskOverallStatus? OverallStatus { get; set; }
     [Parameter] public bool IsWaitingForHuman { get; set; }
     [Parameter] public IEnumerable<Conversation>? Conversations { get; set; }
+    [Parameter] public IEnumerable<StageExecutionRecord>? ExecutionRecords { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, string>? ConfiguredHarnessByStageId { get; set; }
     [Parameter] public EventCallback<string> OnStageSelected { get; set; }
 
     public class StageStepItem
@@ -98,6 +100,7 @@
         public string DisplayName { get; set; } = "";
         public string Icon { get; set; } = "⚙️";
         public WorkflowStageKind Kind { get; set; } = WorkflowStageKind.Agentic;
+        public string? HarnessId { get; set; }
         public bool IsAgentic => Kind == WorkflowStageKind.Agentic;
         public StageExecutionStatus Status { get; set; } = StageExecutionStatus.Pending;
         public string StatusText { get; set; } = "Pending";
@@ -123,6 +126,9 @@
                     DisplayName = s.DisplayName,
                     Icon = string.IsNullOrWhiteSpace(s.Icon) ? (s.Kind == WorkflowStageKind.Agentic ? "⚡" : "⚙️") : s.Icon,
                     Kind = s.Kind,
+                    HarnessId = s.Kind == WorkflowStageKind.Agentic
+                        ? StageHarnessPresentationHelper.ResolveStageHarnessId(s.StageId, Conversations, ExecutionRecords, ConfiguredHarnessByStageId)
+                        : null,
                     Status = StageExecutionStatus.Pending,
                     StatusText = "Pending"
                 })

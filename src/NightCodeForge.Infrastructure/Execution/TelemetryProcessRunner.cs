@@ -475,7 +475,7 @@ public class TelemetryProcessRunner : IProcessRunner
         var sw = Stopwatch.StartNew();
 
         var innerSession = _innerRunner.StartSession(spec);
-        return new TelemetryProcessStreamSession(innerSession, runningRecord, _telemetryService, sw, envSecrets);
+        return new TelemetryProcessStreamSession(innerSession, runningRecord, _telemetryService, _logger, sw, envSecrets);
     }
 
     private static bool IsPersistentInteractiveShellSession(ProcessStartSpec spec)
@@ -584,23 +584,27 @@ public class TelemetryProcessRunner : IProcessRunner
         private readonly IProcessStreamSession _innerSession;
         private readonly ShellCommandRecord _record;
         private readonly IOperationsTelemetryService _telemetryService;
+        private readonly ILogger<TelemetryProcessRunner> _logger;
         private readonly Stopwatch _sw;
         private readonly IReadOnlyList<string> _envSecrets;
+        private readonly object _outputLock = new();
         private readonly StringBuilder _outBuilder = new();
         private readonly StringBuilder _errBuilder = new();
-        private bool _completed;
-        private bool _wasKilled;
+        private int _completed;
+        private volatile bool _wasKilled;
 
         public TelemetryProcessStreamSession(
             IProcessStreamSession innerSession,
             ShellCommandRecord record,
             IOperationsTelemetryService telemetryService,
+            ILogger<TelemetryProcessRunner> logger,
             Stopwatch sw,
             IReadOnlyList<string> envSecrets)
         {
             _innerSession = innerSession;
             _record = record;
             _telemetryService = telemetryService;
+            _logger = logger;
             _sw = sw;
             _envSecrets = envSecrets;
         }
@@ -620,13 +624,19 @@ public class TelemetryProcessRunner : IProcessRunner
                     if (chunk.Kind == ProcessStreamKind.StandardOutput)
                     {
                         var redactedText = RedactTelemetryOutput(chunk.Text, _envSecrets);
-                        if (_outBuilder.Length < 10_000) _outBuilder.Append(redactedText);
+                        lock (_outputLock)
+                        {
+                            if (_outBuilder.Length < 10_000) _outBuilder.Append(redactedText);
+                        }
                         _telemetryService.UpdateShellCommandOutput(_record.CommandId, redactedText, false);
                     }
                     else if (chunk.Kind == ProcessStreamKind.StandardError)
                     {
                         var redactedText = RedactTelemetryOutput(chunk.Text, _envSecrets);
-                        if (_errBuilder.Length < 10_000) _errBuilder.Append(redactedText);
+                        lock (_outputLock)
+                        {
+                            if (_errBuilder.Length < 10_000) _errBuilder.Append(redactedText);
+                        }
                         _telemetryService.UpdateShellCommandOutput(_record.CommandId, redactedText, true);
                     }
 
@@ -668,11 +678,11 @@ public class TelemetryProcessRunner : IProcessRunner
         {
             try
             {
-                _innerSession.Dispose();
+                FinishTelemetry();
             }
             finally
             {
-                FinishTelemetry();
+                _innerSession.Dispose();
             }
         }
 
@@ -680,21 +690,32 @@ public class TelemetryProcessRunner : IProcessRunner
         {
             try
             {
-                await _innerSession.DisposeAsync();
+                FinishTelemetry();
             }
             finally
             {
-                FinishTelemetry();
+                await _innerSession.DisposeAsync();
             }
         }
 
         private void FinishTelemetry()
         {
-            if (_completed) return;
-            _completed = true;
+            if (Interlocked.Exchange(ref _completed, 1) == 1) return;
             _sw.Stop();
 
-            var innerCode = _innerSession.ExitCode;
+            int? innerCode = null;
+            try
+            {
+                innerCode = _innerSession.ExitCode;
+            }
+            catch (ObjectDisposedException ex)
+            {
+                _logger.LogDebug(ex, "Unable to read exit code for shell command {CommandId}; inner session is already disposed.", _record.CommandId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogDebug(ex, "Unable to read exit code for shell command {CommandId}; inner process is unavailable.", _record.CommandId);
+            }
             int exitCode;
             ShellCommandStatus status;
 
@@ -715,12 +736,20 @@ public class TelemetryProcessRunner : IProcessRunner
                 status = ShellCommandStatus.Failed;
             }
 
+            string outputPreview;
+            string errorPreview;
+            lock (_outputLock)
+            {
+                outputPreview = Truncate(_outBuilder.ToString(), 2_000);
+                errorPreview = Truncate(_errBuilder.ToString(), 2_000);
+            }
+
             var completedRecord = _record with
             {
                 DurationMs = _sw.Elapsed.TotalMilliseconds,
                 ExitCode = exitCode,
-                OutputPreview = Truncate(_outBuilder.ToString(), 2_000),
-                ErrorPreview = Truncate(_errBuilder.ToString(), 2_000),
+                OutputPreview = outputPreview,
+                ErrorPreview = errorPreview,
                 Status = status
             };
 

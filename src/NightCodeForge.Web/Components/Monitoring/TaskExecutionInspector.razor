@@ -1,4 +1,5 @@
 @namespace NightCodeForge.Web.Components.Monitoring
+@using Microsoft.Extensions.Logging
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Core.Repositories
@@ -10,6 +11,8 @@
 @implements IDisposable
 @inject ITaskRepository TaskRepository
 @inject IWorkflowRepository WorkflowRepository
+@inject IWorkspaceRepository WorkspaceRepository
+@inject ILogger<TaskExecutionInspector> Logger
 @inject IServiceProvider ServiceProvider
 @inject OrchestratorHubClientConnection HubClient
 @inject IJSRuntime JSRuntime
@@ -163,6 +166,8 @@
                                  OverallStatus="_task.Status"
                                  IsWaitingForHuman="_task.IsWaitingForHuman"
                                  Conversations="_conversations"
+                                 ExecutionRecords="_task.ExecutionRecords"
+                                 ConfiguredHarnessByStageId="_configuredHarnessByStageId"
                                  OnStageSelected="HandlePipelineStageSelected" />
             </div>
         }
@@ -210,6 +215,8 @@
                     <StageRunSelector Conversations="@_conversations"
                                       SelectedConversation="@_selectedConversation"
                                       WorkflowStages="@_workflowStages"
+                                      ExecutionRecords="@_task!.ExecutionRecords"
+                                      ConfiguredHarnessByStageId="_configuredHarnessByStageId"
                                       Task="@_task"
                                       OnConversationSelected="HandleConversationSelected" />
                 </div>
@@ -459,6 +466,7 @@
 
     private ForgeTask? _task;
     private List<StageDefinition>? _workflowStages;
+    private IReadOnlyDictionary<string, string>? _configuredHarnessByStageId;
     private List<Conversation> _conversations = new();
     private Conversation? _selectedConversation;
     private TaskDiffResult? _diffResult;
@@ -484,6 +492,7 @@
     private int? _joinedTaskId;
     private bool _disposed;
     private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private TerminalConsole? _terminalRef;
     private PipelineStepper? _stepperRef;
 
@@ -644,10 +653,20 @@
                     }
 
                     _workflowStages = _task.Workflow?.Stages?.OrderBy(s => s.SequenceOrder).ToList();
+                    _configuredHarnessByStageId = _workflowStages is { Count: > 0 }
+                        ? await StageHarnessPresentationHelper.LoadConfiguredHarnessMapAsync(
+                            WorkspaceRepository,
+                            _workflowStages,
+                            _task.WorkspaceId,
+                            _task.Difficulty,
+                            Logger,
+                            _disposeCts.Token)
+                        : null;
                 }
                 else
                 {
                     _workflowStages = null;
+                    _configuredHarnessByStageId = null;
                     if (!TaskInspectorPresentationHelper.ShouldShowGitDiffTab(_task) && _activeTab == "diff")
                     {
                         _activeTab = "conversations";
@@ -1210,6 +1229,8 @@
             HubClient.OnShellCommandCompleted -= HandleShellCommandCompleted;
         }
 
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
         _loadGate.Dispose();
     }
 

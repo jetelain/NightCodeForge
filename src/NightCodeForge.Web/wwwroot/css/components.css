@@ -315,6 +315,7 @@ textarea.forge-input { min-height: 100px; resize: vertical; }
 }
 .step-badge.badge-gpu { background: var(--tint-indigo-md); border: 1px solid var(--accent-indigo); color: var(--text-indigo); }
 .step-badge.badge-cpu { background: var(--tint-teal-sm); border: 1px solid var(--accent-teal); color: var(--text-teal); }
+.step-badge.badge-acp { background: var(--tint-purple-sm); border: 1px solid var(--accent-purple); color: var(--text-purple-soft); }
 
 .forge-badge {
     display: inline-flex;
@@ -349,6 +350,7 @@ textarea.forge-input { min-height: 100px; resize: vertical; }
 .badge-purple { background: var(--tint-purple-sm); border: 1px solid var(--accent-purple); color: var(--text-purple-soft); }
 .badge-gpu { background: var(--tint-indigo-md); border: 1px solid var(--border-indigo); color: var(--text-indigo); }
 .badge-cpu { background: var(--tint-teal-sm); border: 1px solid var(--border-teal); color: var(--text-teal); }
+.badge-acp { background: var(--tint-purple-sm); border: 1px solid var(--accent-purple); color: var(--text-purple-soft); }
 
 .badge-status {
     display: inline-flex;

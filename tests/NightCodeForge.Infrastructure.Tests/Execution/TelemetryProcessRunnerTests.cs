@@ -483,4 +483,176 @@ public class TelemetryProcessRunnerTests
         Assert.DoesNotContain(secret, completed!.OutputPreview);
         Assert.DoesNotContain(secret, completed.ErrorPreview);
     }
+
+    [Fact]
+    public void StartSession_Dispose_FinishesTelemetryBeforeDisposingInnerSession()
+    {
+        var spec = new ProcessStartSpec { FileName = "agy", Arguments = "acp" };
+        var innerDisposed = false;
+        var callOrder = new List<string>();
+
+        var innerSession = new Mock<IProcessStreamSession>();
+        innerSession.Setup(s => s.ExitCode).Returns(() =>
+        {
+            if (innerDisposed)
+            {
+                throw new InvalidOperationException("No process is associated with this object.");
+            }
+            return 0;
+        });
+        innerSession.Setup(s => s.Dispose()).Callback(() =>
+        {
+            innerDisposed = true;
+            callOrder.Add("inner-dispose");
+        });
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSession.Object);
+
+        ShellCommandRecord? completed = null;
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r =>
+            {
+                callOrder.Add("telemetry-completed");
+                completed = r;
+            });
+
+        var session = _runner.StartSession(spec);
+        session.Dispose();
+
+        Assert.Equal(["telemetry-completed", "inner-dispose"], callOrder);
+        Assert.NotNull(completed);
+        Assert.Equal(0, completed!.ExitCode);
+        Assert.Equal(ShellCommandStatus.Completed, completed.Status);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task StartSession_DisposeAsync_FinishesTelemetryBeforeDisposingInnerSession()
+    {
+        var spec = new ProcessStartSpec { FileName = "agy", Arguments = "acp" };
+        var innerDisposed = false;
+        var callOrder = new List<string>();
+
+        var innerSession = new Mock<IProcessStreamSession>();
+        innerSession.Setup(s => s.ExitCode).Returns(() =>
+        {
+            if (innerDisposed)
+            {
+                throw new InvalidOperationException("No process is associated with this object.");
+            }
+            return 42;
+        });
+        innerSession.Setup(s => s.DisposeAsync())
+            .Callback(() =>
+            {
+                innerDisposed = true;
+                callOrder.Add("inner-dispose-async");
+            })
+            .Returns(ValueTask.CompletedTask);
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSession.Object);
+
+        ShellCommandRecord? completed = null;
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r =>
+            {
+                callOrder.Add("telemetry-completed");
+                completed = r;
+            });
+
+        await using (var session = _runner.StartSession(spec))
+        {
+            // Simulate ACP teardown without iterating ReadAllAsync
+        }
+
+        Assert.Equal(["telemetry-completed", "inner-dispose-async"], callOrder);
+        Assert.NotNull(completed);
+        Assert.Equal(42, completed!.ExitCode);
+        Assert.Equal(ShellCommandStatus.Failed, completed.Status);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task StartSession_DisposeAsync_WhenInnerExitCodeThrowsInvalidOperation_StillRecordsFailureAndDisposesInner()
+    {
+        var spec = new ProcessStartSpec { FileName = "agy", Arguments = "acp" };
+        var innerSession = new Mock<IProcessStreamSession>();
+        innerSession.Setup(s => s.ExitCode).Throws(new InvalidOperationException("No process is associated with this object."));
+        innerSession.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSession.Object);
+
+        ShellCommandRecord? completed = null;
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => completed = r);
+
+        var session = _runner.StartSession(spec);
+        await session.DisposeAsync();
+        await session.DisposeAsync(); // Idempotent
+
+        Assert.NotNull(completed);
+        Assert.Equal(-1, completed!.ExitCode);
+        Assert.Equal(ShellCommandStatus.Failed, completed.Status);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Once);
+        innerSession.Verify(s => s.DisposeAsync(), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task StartSession_DisposeAsync_WhenInnerExitCodeThrowsObjectDisposed_StillRecordsFailureAndDisposesInner()
+    {
+        var spec = new ProcessStartSpec { FileName = "agy", Arguments = "acp" };
+        var innerSession = new Mock<IProcessStreamSession>();
+        innerSession.Setup(s => s.ExitCode).Throws(new ObjectDisposedException("Process"));
+        innerSession.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSession.Object);
+
+        ShellCommandRecord? completed = null;
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => completed = r);
+
+        var session = _runner.StartSession(spec);
+        await session.DisposeAsync();
+
+        Assert.NotNull(completed);
+        Assert.Equal(-1, completed!.ExitCode);
+        Assert.Equal(ShellCommandStatus.Failed, completed.Status);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Once);
+        innerSession.Verify(s => s.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public void StartSession_Dispose_WhenTelemetryThrows_StillDisposesInnerSession()
+    {
+        var spec = new ProcessStartSpec { FileName = "agy", Arguments = "acp" };
+        var innerSession = new Mock<IProcessStreamSession>();
+        innerSession.Setup(s => s.ExitCode).Returns(0);
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSession.Object);
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Throws(new InvalidOperationException("Telemetry sink failed"));
+
+        var session = _runner.StartSession(spec);
+        Assert.Throws<InvalidOperationException>(() => session.Dispose());
+
+        innerSession.Verify(s => s.Dispose(), Times.Once);
+    }
+
+    [Fact]
+    public async Task StartSession_DisposeAsync_WhenTelemetryThrows_StillDisposesInnerSession()
+    {
+        var spec = new ProcessStartSpec { FileName = "agy", Arguments = "acp" };
+        var innerSession = new Mock<IProcessStreamSession>();
+        innerSession.Setup(s => s.ExitCode).Returns(0);
+        innerSession.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        _innerRunner.Setup(r => r.StartSession(spec)).Returns(innerSession.Object);
+        _telemetryService.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Throws(new InvalidOperationException("Telemetry sink failed"));
+
+        var session = _runner.StartSession(spec);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await session.DisposeAsync());
+
+        innerSession.Verify(s => s.DisposeAsync(), Times.Once);
+    }
 }

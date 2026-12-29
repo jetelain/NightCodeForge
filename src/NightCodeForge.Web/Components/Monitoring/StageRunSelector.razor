@@ -28,7 +28,8 @@
             {
                 var stageId = group.Key;
                 var runs = group.Value;
-                var isDeterministic = runs.FirstOrDefault()?.StageKind == WorkflowStageKind.Deterministic;
+                var stageKind = runs.FirstOrDefault()?.StageKind ?? WorkflowStageKind.Agentic;
+                var harnessId = StageHarnessPresentationHelper.ResolveStageHarnessId(stageId, runs, ExecutionRecords, ConfiguredHarnessByStageId);
 
                 <div style="border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.65rem 0.85rem; background: var(--bg-input);">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem; flex-wrap: wrap; gap: 0.35rem;">
@@ -36,8 +37,8 @@
                             <span style="font-weight: 600; font-size: 0.84rem; color: var(--text-primary);">
                                 @FormatStageName(stageId)
                             </span>
-                            <span class="forge-badge @(isDeterministic ? "badge-teal" : "badge-indigo")" style="font-size: 0.68rem;">
-                                @(isDeterministic ? "Deterministic CPU" : "Agentic GPU")
+                            <span class="forge-badge @StageHarnessPresentationHelper.GetStageComputeBadgeCssClass(stageKind, harnessId)" style="font-size: 0.68rem;">
+                                @TaskDifficultyPresentationHelper.FormatStageComputeLabel(stageKind, harnessId)
                             </span>
                         </div>
                     </div>
@@ -74,6 +75,8 @@
     [Parameter] public Conversation? SelectedConversation { get; set; }
     [Parameter] public EventCallback<Conversation> OnConversationSelected { get; set; }
     [Parameter] public IReadOnlyList<StageDefinition>? WorkflowStages { get; set; }
+    [Parameter] public IEnumerable<StageExecutionRecord>? ExecutionRecords { get; set; }
+    [Parameter] public IReadOnlyDictionary<string, string>? ConfiguredHarnessByStageId { get; set; }
     [Parameter] public ForgeTask? Task { get; set; }
 
     private async Task SelectConversation(Conversation conversation)

@@ -22,6 +22,8 @@ public partial class TriageService : ITriageService
     private const int MaxTriageTaskTitleLength = 200;
     private const string AllowedToolsConfigProperty = "AllowedTools";
     private const string TriageContainerBasePrefix = "ncf-sandbox-";
+    private const string CloneSubDirectoryName = "clone";
+    private const string VirtualCloneMountPath = $"{SandboxMountTable.WorkspaceVirtualRoot}/{CloneSubDirectoryName}";
 
     private static readonly IReadOnlyList<string> UntrustedTriagePermittedTools = DefaultAgentTools.Triage;
 
@@ -660,12 +662,26 @@ Please inspect the codebase and review <existing_workspace_tasks> (plus get_task
 
         // Stage 0 Untrusted Intake Triage explicitly omits /workspace/attachments from MountTable
         // and mounts local workspace memory strictly read-only (it can read it, never write it).
-        var memoryEntries = new List<VirtualMountEntry>();
+        // Do NOT bind-mount clone/ or the parent wks/{id} directory at /workspace:ro alongside nested
+        // /workspace/* mounts: runc fails with exit code 125 trying to mkdir mountpoints inside a :ro
+        // host bind-mount, and mounting wks/{id} would expose attachments/ and sibling task-* worktrees.
+        var hostClonePath = _pathResolver.ToHostPath(rawRoot);
+        var entries = new List<VirtualMountEntry>
+        {
+            new(
+                virtualSubPath: CloneSubDirectoryName,
+                virtualMountPath: VirtualCloneMountPath,
+                hostDirectoryPath: string.IsNullOrWhiteSpace(hostClonePath) ? rawRoot : hostClonePath,
+                wslTargetDirectoryPath: VirtualMountEntry.ToDefaultWslPath(rawRoot),
+                isReadOnly: true,
+                allowWriteInReadOnlyScope: false)
+        };
+
         if (workspace.Id > 0)
         {
             var rawMemoryPath = _pathResolver.GetWorkspaceMemoryPath(workspace.Id).TrimEnd('/', '\\').Replace('\\', '/');
             var hostMemoryPath = _pathResolver.ToHostPath(rawMemoryPath);
-            memoryEntries.Add(new VirtualMountEntry(
+            entries.Add(new VirtualMountEntry(
                 virtualSubPath: AgentMemoryConstants.LocalMemoryDirectoryName,
                 virtualMountPath: AgentMemoryConstants.VirtualLocalMemoryPath,
                 hostDirectoryPath: string.IsNullOrWhiteSpace(hostMemoryPath) ? rawMemoryPath : hostMemoryPath,
@@ -674,14 +690,9 @@ Please inspect the codebase and review <existing_workspace_tasks> (plus get_task
                 allowWriteInReadOnlyScope: false));
         }
 
-        var mountTable = SandboxMountTable.ForWorkspace(
-            hostWorkingDirectory: rawRoot,
-            wslWorkingDirectory: VirtualMountEntry.ToDefaultWslPath(rawRoot),
-            isReadOnly: true,
-            taskId: null,
-            additionalEntries: memoryEntries,
-            hostAttachmentsDirectory: null,
-            wslAttachmentsDirectory: null);
+        var mountTable = new SandboxMountTable(
+            virtualRootPath: SandboxMountTable.WorkspaceVirtualRoot,
+            entries: entries);
 
         var baseContainerName = !string.IsNullOrWhiteSpace(workspace.ContainerName)
             ? workspace.ContainerName
@@ -692,6 +703,7 @@ Please inspect the codebase and review <existing_workspace_tasks> (plus get_task
             SandboxSecurityTier.RestrictedReadOnly,
             taskId: null,
             mountTable: mountTable,
+            defaultWorkingDirectory: VirtualCloneMountPath,
             scopeCacheKey: SandboxScopeDescriptor.BuildTriageCacheKey(workspace.Id, SandboxSecurityTier.RestrictedReadOnly));
 
         // Distinct container (ncf-sandbox-{id}-triage-ro): never share the Ideation -ro container (writable memory, attachments).

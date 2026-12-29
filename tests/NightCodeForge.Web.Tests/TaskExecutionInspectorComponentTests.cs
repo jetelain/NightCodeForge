@@ -45,6 +45,7 @@ public class TaskExecutionInspectorComponentTests : BunitContext
             Mock.Of<NightCodeForge.Core.Interfaces.IIdeationConversationCoordinator>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskMutationService>.Instance));
         Services.AddSingleton<IWorkflowRepository>(_workflowRepository);
+        Services.AddSingleton<IWorkspaceRepository>(new InMemoryWorkspaceRepository());
         Services.AddSingleton(_hubConnection);
         Services.AddSingleton<IDevQueueService>(_devQueueService);
         Services.AddSingleton<ITaskReviewService>(_taskReviewService);

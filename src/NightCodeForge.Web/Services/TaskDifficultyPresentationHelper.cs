@@ -86,12 +86,12 @@ public static class TaskDifficultyPresentationHelper
     public static string FormatStageComputeLabel(WorkflowStageKind stageKind, string? harnessId) =>
         stageKind == WorkflowStageKind.Deterministic
             ? DeterministicComputeLabel
-            : (string.Equals(harnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase)
+            : (StageHarnessPresentationHelper.IsAcpHarness(harnessId)
                 ? AntigravityAcpComputeLabel
                 : AgenticGpuComputeLabel);
 
     public static string FormatHarnessShortLabel(string? harnessId) =>
-        string.Equals(harnessId, StandardHarnessIds.Acp, StringComparison.OrdinalIgnoreCase)
+        StageHarnessPresentationHelper.IsAcpHarness(harnessId)
             ? AntigravityAcpComputeLabel
             : "Crucible";
 

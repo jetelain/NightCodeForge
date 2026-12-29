@@ -165,7 +165,7 @@ public static class AgentProfileAcpPresentationHelper
     {
         if (isRefreshing)
         {
-            return new AntigravityStatusBadge("waiting", "badge-indigo", "Probing Antigravity ACP CLI...");
+            return new AntigravityStatusBadge("waiting", "badge-indigo", "⏳ Probing Antigravity ACP CLI...");
         }
 
         if (status == null || !status.IsInstalled)
@@ -248,7 +248,7 @@ public static class AgentProfileAcpPresentationHelper
 
         return new AgentProfile
         {
-            Id = $"ws-{workspaceId}:{globalProfile.Id}",
+            Id = AgentProfile.FormatWorkspaceProfileId(workspaceId, globalProfile.Id),
             WorkspaceId = workspaceId,
             Name = $"{globalProfile.Name} ({workspaceName ?? "Workspace"})",
             HarnessId = IsStageHarnessSelectable(globalProfile.Id) ? globalProfile.HarnessId : StandardHarnessIds.Crucible,

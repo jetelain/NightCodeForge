@@ -95,6 +95,12 @@ public class AgentProfile
     }
 
     /// <summary>
+    /// Formats the canonical workspace-scoped agent profile identifier (<c>ws-{workspaceId}:{profileId}</c>).
+    /// </summary>
+    public static string FormatWorkspaceProfileId(int workspaceId, string profileId) =>
+        $"ws-{workspaceId}:{profileId}";
+
+    /// <summary>
     /// Determines whether this profile targets <paramref name="stageId"/> by exact ID,
     /// workspace-scoped ID (<c>ws-{id}:{stageId}</c>), stage suffix (<c>:{stageId}</c>),
     /// or <see cref="StageDirectives"/> key.
@@ -112,7 +118,7 @@ public class AgentProfile
         }
 
         if (workspaceId.HasValue &&
-            string.Equals(Id, $"ws-{workspaceId.Value}:{stageId}", StringComparison.OrdinalIgnoreCase))
+            string.Equals(Id, FormatWorkspaceProfileId(workspaceId.Value, stageId), StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

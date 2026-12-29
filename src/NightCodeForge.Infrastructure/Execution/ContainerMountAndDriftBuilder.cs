@@ -220,10 +220,20 @@ public class ContainerMountAndDriftBuilder
                     continue;
                 }
 
+                var effectiveReadOnly = ResolveEffectiveReadOnly(entry, options.IsRestrictedReadOnly) || isAttachmentsEntry;
+                if (options.IsRestrictedReadOnly &&
+                    effectiveReadOnly &&
+                    HasNestedContainerMountUnder(entry.VirtualMountPath, options))
+                {
+                    // Avoid binding a :ro parent directory (e.g. /workspace) over nested child mounts:
+                    // runc cannot mkdir missing mountpoints inside a read-only host bind mount.
+                    continue;
+                }
+
                 AddMount(
                     ResolveHostPath(sourcePath, options),
                     entry.VirtualMountPath,
-                    isReadOnly: ResolveEffectiveReadOnly(entry, options.IsRestrictedReadOnly) || isAttachmentsEntry);
+                    isReadOnly: effectiveReadOnly);
             }
         }
 
@@ -451,6 +461,73 @@ public class ContainerMountAndDriftBuilder
         }
 
         return mounts;
+    }
+
+    private static bool HasNestedContainerMountUnder(string parentContainerPath, ContainerExecutorOptions options)
+    {
+        var normParent = NormalizeContainerPath(parentContainerPath);
+        if (string.IsNullOrEmpty(normParent))
+        {
+            return false;
+        }
+
+        var prefix = normParent == "/" ? "/" : normParent + "/";
+
+        bool IsStrictlyUnder(string? candidatePath)
+        {
+            if (string.IsNullOrWhiteSpace(candidatePath))
+            {
+                return false;
+            }
+
+            var normCandidate = NormalizeContainerPath(candidatePath);
+            return !string.IsNullOrEmpty(normCandidate) &&
+                   !normCandidate.Equals(normParent, StringComparison.OrdinalIgnoreCase) &&
+                   normCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (options.MountTable != null &&
+            options.MountTable.Entries.Any(entry =>
+            {
+                var sourcePath = options.UseWsl && !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+                    ? entry.WslTargetDirectoryPath
+                    : entry.HostDirectoryPath;
+                return !string.IsNullOrWhiteSpace(sourcePath) && IsStrictlyUnder(entry.VirtualMountPath);
+            }))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.AttachmentsPath) &&
+            IsStrictlyUnder(AttachmentConstants.VirtualAttachmentsMountPath))
+        {
+            return true;
+        }
+
+        if (options.AdditionalVolumeMounts != null &&
+            options.AdditionalVolumeMounts.Any(mount =>
+            {
+                if (string.IsNullOrWhiteSpace(mount.HostPath))
+                {
+                    return false;
+                }
+
+                if (!options.MountHostDotnetTools &&
+                    string.Equals(
+                        NormalizeContainerPath(mount.ContainerPath),
+                        ContainerExecutorOptions.HostDotnetToolsContainerPath,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                return IsStrictlyUnder(mount.ContainerPath);
+            }))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -936,6 +1013,12 @@ public class ContainerMountAndDriftBuilder
             ? options.ContainerWorkspacePath
             : "/workspace";
         var normWks = NormalizeContainerPath(containerWks);
+        var expectedHasWks = expectedMounts.Any(m =>
+            string.Equals(NormalizeContainerPath(m.ContainerPath), normWks, StringComparison.OrdinalIgnoreCase));
+        if (!expectedHasWks && actual.ContainsKey(normWks))
+        {
+            problems.Add($"{containerWks} (expected absent)");
+        }
 
         if (!string.IsNullOrWhiteSpace(options.HostWorkspacePath) &&
             actual.TryGetValue(normWks, out var wks))

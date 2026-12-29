@@ -14,6 +14,9 @@ namespace NightCodeForge.Infrastructure.Git;
 /// </summary>
 public class GitWorkspaceManager : IGitWorkspaceManager
 {
+    private const string TasksRelativePath = $"{TaskSyncConstants.DocsSegment}/{TaskSyncConstants.TasksSegment}";
+    private const int CleanBatchSize = 50;
+
     private readonly IGitCliRunner _gitCliRunner;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IWslMetadataService _wslMetadataService;
@@ -896,6 +899,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             }
         }
 
+        // Remove only untracked files under docs/tasks that are also carried by branchName,
+        // so repos without docs/tasks/ in .gitignore do not abort squash-merge while preserving
+        // unrelated untracked draft task markdown files and all other untracked files.
+        await CleanCollidingTaskMarkdownFilesAsync(canonicalPath, branchName, workspace.WslDistribution, cancellationToken);
+
         // Capture pre-squash SHA on base branch for deterministic rollback capability
         var preRev = await ExecuteGitAsync(canonicalPath, ["rev-parse", "HEAD"], workspace.WslDistribution, cancellationToken: cancellationToken);
         var preSquashSha = preRev.StandardOutput.Trim();
@@ -940,6 +948,36 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         // Worktree Preservation Rule: worktree remains intact until closed transition succeeds
         return squashSha;
+    }
+
+    private async Task CleanCollidingTaskMarkdownFilesAsync(
+        string canonicalPath,
+        string branchName,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        var lsTreeResult = await ExecuteGitAsync(
+            canonicalPath,
+            ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", branchName, "--", TasksRelativePath],
+            wslDistribution,
+            cancellationToken: cancellationToken);
+
+        var branchTaskPaths = lsTreeResult.StandardOutput
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (branchTaskPaths.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var batch in branchTaskPaths.Chunk(CleanBatchSize))
+        {
+            var args = new List<string>(3 + batch.Length) { "clean", "-fd", "--" };
+            args.AddRange(batch);
+            await ExecuteGitAsync(canonicalPath, args, wslDistribution, cancellationToken: cancellationToken);
+        }
     }
 
     public static readonly Version GitRelativeWorktreeMinimumVersion = new(2, 45, 0);

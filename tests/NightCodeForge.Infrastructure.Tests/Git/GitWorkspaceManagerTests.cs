@@ -950,6 +950,61 @@ public class GitWorkspaceManagerTests : IDisposable
         Assert.True(Directory.Exists(wt217Path));
     }
 
+    [Fact]
+    public async Task SquashAndMergeAsync_WithCollidingUntrackedDocsTasksFiles_CleansOnlyCollidingBranchPathsAndPreservesOtherUntrackedFiles()
+    {
+        // Bug 5 (UAT-T8-07): repositories without docs/tasks/ in .gitignore accumulate untracked markdown sync
+        // files in clone/. SquashAndMergeAsync must clean only paths carried by the merged branch under docs/tasks
+        // and preserve unrelated untracked draft task markdown files as well as other untracked files.
+        var wtPath = await _manager.EnsureWorktreeAsync(_workspace, 218, "main");
+        const string activeTaskRelPath = "docs/tasks/2026-12-29-add-power-method.md";
+        const string archivedTaskRelPath = "docs/tasks/archive/2026-12-29-add-divide-method.md";
+        const string unrelatedDraftRelPath = "docs/tasks/unrelated-draft.md";
+
+        _repo.CreateFile("feature_218.txt", "power implementation", wtPath);
+        _repo.CreateFile(activeTaskRelPath, "# committed task", wtPath);
+        _repo.CreateFile(archivedTaskRelPath, "# committed archived task", wtPath);
+        await _manager.CreateWipCheckpointAsync(_workspace, 218, "Stage2", "Add power method and synced task docs");
+
+        // Place colliding untracked files under docs/tasks/, an unrelated untracked draft under docs/tasks/,
+        // and an unrelated untracked file at repo root.
+        _repo.CreateFile(activeTaskRelPath, "# stale untracked task");
+        _repo.CreateFile(archivedTaskRelPath, "# stale untracked archived task");
+        _repo.CreateFile(unrelatedDraftRelPath, "# keep this unrelated draft");
+        _repo.CreateFile("keep-me.txt", "do not delete");
+
+        var squashSha = await _manager.SquashAndMergeAsync(_workspace, 218, "main", "feat: add power method");
+
+        Assert.False(string.IsNullOrWhiteSpace(squashSha));
+        Assert.True(File.Exists(Path.Combine(_repo.RepositoryPath, "feature_218.txt")));
+        Assert.Equal("# committed task", await File.ReadAllTextAsync(Path.Combine(_repo.RepositoryPath, activeTaskRelPath)));
+        Assert.Equal("# committed archived task", await File.ReadAllTextAsync(Path.Combine(_repo.RepositoryPath, archivedTaskRelPath)));
+        Assert.True(File.Exists(Path.Combine(_repo.RepositoryPath, unrelatedDraftRelPath)));
+        Assert.Equal("# keep this unrelated draft", await File.ReadAllTextAsync(Path.Combine(_repo.RepositoryPath, unrelatedDraftRelPath)));
+        Assert.True(File.Exists(Path.Combine(_repo.RepositoryPath, "keep-me.txt")));
+        Assert.Equal("do not delete", await File.ReadAllTextAsync(Path.Combine(_repo.RepositoryPath, "keep-me.txt")));
+    }
+
+    [Fact]
+    public async Task SquashAndMergeAsync_WhenBranchHasNoDocsTasksFiles_PreservesUntrackedDocsTasksDrafts()
+    {
+        var wtPath = await _manager.EnsureWorktreeAsync(_workspace, 219, "main");
+        const string unrelatedDraftRelPath = "docs/tasks/unrelated-draft-219.md";
+
+        _repo.CreateFile("feature_219.txt", "implementation without docs/tasks", wtPath);
+        await _manager.CreateWipCheckpointAsync(_workspace, 219, "Stage2", "Add feature 219");
+
+        _repo.CreateFile(unrelatedDraftRelPath, "# preserve when branch has no docs/tasks");
+        _repo.CreateFile("keep-me-219.txt", "keep");
+
+        var squashSha = await _manager.SquashAndMergeAsync(_workspace, 219, "main", "feat: task 219");
+
+        Assert.False(string.IsNullOrWhiteSpace(squashSha));
+        Assert.True(File.Exists(Path.Combine(_repo.RepositoryPath, "feature_219.txt")));
+        Assert.Equal("# preserve when branch has no docs/tasks", await File.ReadAllTextAsync(Path.Combine(_repo.RepositoryPath, unrelatedDraftRelPath)));
+        Assert.Equal("keep", await File.ReadAllTextAsync(Path.Combine(_repo.RepositoryPath, "keep-me-219.txt")));
+    }
+
     public void Dispose()
     {
         _repo.Dispose();

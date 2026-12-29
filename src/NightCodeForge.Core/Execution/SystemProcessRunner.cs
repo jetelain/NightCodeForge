@@ -427,14 +427,45 @@ public class SystemProcessRunner : IProcessRunner
         private readonly ILogger _logger;
         private readonly Channel<ProcessStreamChunk> _channel;
         private readonly CancellationTokenSource _cts = new();
+        private readonly object _exitStateLock = new();
         private Task? _stdoutTask;
         private Task? _stderrTask;
         private Task? _exitMonitorTask;
         private int _startedPumps;
+        private int _disposeStarted;
         private bool _isDisposed;
+        private int? _cachedExitCode;
+        private bool _cachedHasExited;
 
-        public int? ExitCode => _process.HasExited ? _process.ExitCode : null;
-        public bool HasExited => _process.HasExited;
+        public int? ExitCode
+        {
+            get
+            {
+                lock (_exitStateLock)
+                {
+                    if (!_isDisposed)
+                    {
+                        CaptureExitStateSafely();
+                    }
+                    return _cachedHasExited ? _cachedExitCode : null;
+                }
+            }
+        }
+
+        public bool HasExited
+        {
+            get
+            {
+                lock (_exitStateLock)
+                {
+                    if (!_isDisposed)
+                    {
+                        CaptureExitStateSafely();
+                    }
+                    return _cachedHasExited;
+                }
+            }
+        }
         public StreamWriter StandardInput => _process.StandardInput;
         public StreamReader StandardOutput => _process.StandardOutput;
         public StreamReader StandardError => _process.StandardError;
@@ -496,11 +527,20 @@ public class SystemProcessRunner : IProcessRunner
             try
             {
                 await _process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+                int? exitCode;
+                lock (_exitStateLock)
+                {
+                    if (!_isDisposed)
+                    {
+                        CaptureExitStateSafely();
+                    }
+                    exitCode = _cachedExitCode;
+                }
                 if (_stdoutTask != null && _stderrTask != null)
                 {
                     await Task.WhenAll(_stdoutTask, _stderrTask).ConfigureAwait(false);
                 }
-                await _channel.Writer.WriteAsync(new ProcessStreamChunk(ProcessStreamKind.Exit, string.Empty, _process.ExitCode), token).ConfigureAwait(false);
+                await _channel.Writer.WriteAsync(new ProcessStreamChunk(ProcessStreamKind.Exit, string.Empty, exitCode ?? -1), token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !token.IsCancellationRequested)
             {
@@ -552,38 +592,74 @@ public class SystemProcessRunner : IProcessRunner
             try
             {
                 await _process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-                return _process.ExitCode;
+                lock (_exitStateLock)
+                {
+                    if (!_isDisposed)
+                    {
+                        CaptureExitStateSafely();
+                    }
+                    return _cachedExitCode ?? -1;
+                }
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 Kill();
-                return 124;
+                return WorkflowDefaults.ProcessTimeoutExitCode;
+            }
+        }
+
+        private void CaptureExitStateSafely()
+        {
+            try
+            {
+                if (_process.HasExited)
+                {
+                    _cachedHasExited = true;
+                    _cachedExitCode = _process.ExitCode;
+                }
+            }
+            catch (ObjectDisposedException ex)
+            {
+                _logger.LogDebug(ex, "Process exit state unavailable during stream session capture (process already disposed).");
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogDebug(ex, "Process exit state unavailable during stream session capture (no process associated).");
             }
         }
 
         public void Kill()
         {
-            try
+            lock (_exitStateLock)
             {
-                if (!_process.HasExited)
+                if (_isDisposed) return;
+
+                try
                 {
-                    _process.Kill(entireProcessTree: true);
+                    if (!_process.HasExited)
+                    {
+                        _process.Kill(entireProcessTree: true);
+                    }
+                    CaptureExitStateSafely();
                 }
-            }
-            catch (InvalidOperationException)
-            {
-                // Process already terminated
-            }
-            catch (Exception)
-            {
-                // Best-effort process kill during session disposal
+                catch (ObjectDisposedException ex)
+                {
+                    _logger.LogDebug(ex, "Process kill skipped during session disposal (process already disposed).");
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _logger.LogDebug(ex, "Process kill skipped during session disposal (no process associated or already terminated).");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Best-effort process kill failed during session disposal.");
+                }
             }
         }
 
         public void Dispose()
         {
-            if (_isDisposed) return;
-            _isDisposed = true;
+            if (Interlocked.Exchange(ref _disposeStarted, 1) == 1) return;
 
             try
             {
@@ -594,8 +670,15 @@ public class SystemProcessRunner : IProcessRunner
                 // CTS may already be disposed during concurrent or multi-pass teardown.
             }
             Kill();
-            _cts.Dispose();
-            _process.Dispose();
+
+            lock (_exitStateLock)
+            {
+                if (_isDisposed) return;
+                CaptureExitStateSafely();
+                _isDisposed = true;
+                _cts.Dispose();
+                _process.Dispose();
+            }
         }
 
         public ValueTask DisposeAsync()

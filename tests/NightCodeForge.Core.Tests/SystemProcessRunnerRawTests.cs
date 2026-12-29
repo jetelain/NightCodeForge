@@ -107,4 +107,68 @@ public class SystemProcessRunnerRawTests
         Assert.Contains("Process timed out after 2s.", result.StandardError);
         Assert.Contains("partial-err", result.StandardError);
     }
+
+    [Fact]
+    public async Task StartSession_AfterCleanExitAndDispose_CachedExitCodeAndHasExitedDoNotThrow()
+    {
+        var runner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var spec = OperatingSystem.IsWindows()
+            ? new ProcessStartSpec
+            {
+                FileName = "cmd.exe",
+                ArgumentList = ["/c", "exit 7"],
+                TimeoutSeconds = 15
+            }
+            : new ProcessStartSpec
+            {
+                FileName = "sh",
+                ArgumentList = ["-c", "exit 7"],
+                TimeoutSeconds = 15
+            };
+
+        var session = runner.StartSession(spec);
+        var exitCode = await session.WaitForExitAsync();
+        Assert.Equal(7, exitCode);
+
+        await session.DisposeAsync();
+        await session.DisposeAsync(); // Idempotent
+
+        var postDisposeHasExited = session.HasExited;
+        var postDisposeExitCode = session.ExitCode;
+
+        Assert.True(postDisposeHasExited);
+        Assert.Equal(7, postDisposeExitCode);
+    }
+
+    [Fact]
+    public async Task StartSession_AfterForcedKillAndDispose_ExitCodeAndHasExitedDoNotThrow()
+    {
+        var runner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
+        var spec = OperatingSystem.IsWindows()
+            ? new ProcessStartSpec
+            {
+                FileName = "cmd.exe",
+                ArgumentList = ["/c", "ping -n 30 127.0.0.1 >nul"],
+                TimeoutSeconds = 30
+            }
+            : new ProcessStartSpec
+            {
+                FileName = "sleep",
+                ArgumentList = ["30"],
+                TimeoutSeconds = 30
+            };
+
+        var session = runner.StartSession(spec);
+        session.Kill();
+        session.Dispose();
+
+        var ex = Record.Exception(() =>
+        {
+            _ = session.HasExited;
+            _ = session.ExitCode;
+        });
+
+        Assert.Null(ex);
+        await session.DisposeAsync();
+    }
 }

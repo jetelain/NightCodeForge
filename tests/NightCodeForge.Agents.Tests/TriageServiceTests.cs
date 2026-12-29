@@ -530,6 +530,26 @@ public class TriageServiceTests : IDisposable
         Assert.Equal($"ncf-sandbox-{_workspace.Id}-triage-ro", ContainerNameFor(scope));
         Assert.DoesNotContain(CanonicalToolNames.Write, DefaultAgentTools.Triage);
         Assert.DoesNotContain(CanonicalToolNames.Edit, DefaultAgentTools.Triage);
+
+        // Bug 4 (UAT-T8-06): never emit a :ro /workspace parent mount alongside nested /workspace/* mounts.
+        Assert.DoesNotContain(scope.MountTable.Entries, e => e.VirtualMountPath == SandboxMountTable.WorkspaceVirtualRoot);
+        var cloneEntry = Assert.Single(scope.MountTable.Entries, e => e.VirtualMountPath == "/workspace/clone");
+        Assert.True(cloneEntry.IsReadOnly);
+        Assert.False(cloneEntry.AllowWriteInReadOnlyScope);
+        Assert.Equal("/workspace/clone", scope.DefaultWorkingDirectory);
+
+        var resolver = new SandboxPathResolver(scope);
+        var expectedReadme = Path.GetFullPath(Path.Combine(_tempDir, "README.md"));
+        Assert.Equal(expectedReadme, Path.GetFullPath(resolver.ResolveHostPath("README.md")));
+        Assert.Equal(expectedReadme, Path.GetFullPath(resolver.ResolveHostPath("/workspace/clone/README.md")));
+        Assert.Equal(expectedReadme, Path.GetFullPath(resolver.ResolveHostPath("/clone/README.md")));
+        Assert.Equal("/workspace/clone", resolver.ResolveBashWorkingDirectory(null, ExecutionTier.ContainerSandbox));
+        Assert.Equal("/workspace/clone", resolver.ResolveBashWorkingDirectory(".", ExecutionTier.ContainerSandbox));
+        Assert.Equal("/workspace/clone", resolver.ResolveBashWorkingDirectory("/workspace", ExecutionTier.ContainerSandbox));
+        Assert.EndsWith($".nightcodeforge/wks/{_workspace.Id}/memory/MEMORY.md", resolver.ResolveHostPath("/workspace/memory/MEMORY.md").Replace('\\', '/'));
+        Assert.Throws<UnauthorizedAccessException>(() => resolver.ResolveHostPath("/workspace/memory/MEMORY.md", forWrite: true));
+        Assert.Throws<UnauthorizedAccessException>(() => resolver.ResolveHostPath("/workspace"));
+        Assert.Throws<UnauthorizedAccessException>(() => resolver.ResolveHostPath("/workspace/attachments/file.png"));
     }
 
     private static string ContainerNameFor(SandboxScopeDescriptor scope) =>

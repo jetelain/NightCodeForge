@@ -358,6 +358,7 @@ public class InspectorSecurityFindingsTests : BunitContext
             Mock.Of<IIdeationConversationCoordinator>(),
             NullLogger<TaskMutationService>.Instance));
         inspectorCtx.Services.AddSingleton<IWorkflowRepository>(new InMemoryWorkflowRepository([TestWorkflowFixtures.CreateStandardWorkflow()]));
+        inspectorCtx.Services.AddSingleton<IWorkspaceRepository>(new InMemoryWorkspaceRepository());
         inspectorCtx.Services.AddSingleton(TestHubConnectionHelper.Create());
         inspectorCtx.Services.AddSingleton<IDevQueueService>(Mock.Of<IDevQueueService>());
         inspectorCtx.Services.AddSingleton<ITaskReviewService>(reviewMock.Object);
