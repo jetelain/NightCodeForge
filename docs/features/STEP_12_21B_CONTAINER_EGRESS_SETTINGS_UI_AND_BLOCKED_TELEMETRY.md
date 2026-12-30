@@ -13,9 +13,9 @@
 
 ## 1. Executive Objective
 
-With the Envoy sidecar and `iptables` redirection engine in place ([Step 12.21A](STEP_12_21A_ENVOY_EGRESS_PROXY_SIDECAR_AND_IPTABLES_REDIRECTION.md)), this step (Part 2 of Step 12.21) provides real-time egress audit telemetry and the in-app **Container Egress Whitelist** management UI:
-1. **Real-Time Egress Audit Service (`IEnvoyEgressAuditService`):** Parse Envoy's structured JSON stdout access logs (`ALLOWED` / `BLOCKED`, `protocol`, `sni`, `destination`, `timestamp`) and stream high-priority security alerts into NightCodeForge's live operations telemetry (`/monitoring`) whenever a container sandbox attempts an unauthorized outbound connection.
-2. **In-App Configuration UI (`ContainerEgressSettingsTab.razor`):** Provide a `/settings` tab for selecting egress profiles (`Strict Air-Gapped`, `Package Registries Only`, `Enterprise Intranet Only`, `Custom`), switching between `Transparent` and `Explicit HTTP_PROXY` modes, testing domain patterns, and inspecting recent outbound connection logs.
+With the **optional** Envoy sidecar and `iptables` redirection engine in place ([Step 12.21A](STEP_12_21A_ENVOY_EGRESS_PROXY_SIDECAR_AND_IPTABLES_REDIRECTION.md)), this step (Part 2 of Step 12.21) provides real-time egress audit telemetry and the in-app **Container Egress Whitelist** management UI. Container egress restriction remains **disabled by default** so containers keep broad network access until users or administrators explicitly opt in via `/settings`:
+1. **Real-Time Egress Audit Service (`IEnvoyEgressAuditService`):** Parse Envoy's structured JSON stdout access logs (`ALLOWED` / `BLOCKED`, `protocol`, `sni`, `destination`, `timestamp`) and stream high-priority security alerts into NightCodeForge's live operations telemetry (`/monitoring`) whenever an opted-in container sandbox attempts an unauthorized outbound connection.
+2. **In-App Configuration UI (`ContainerEgressSettingsTab.razor`):** Provide a `/settings` tab defaulting to `Unrestricted (Default — Broad Network Access)` where users or administrators can opt in to restricting containers by choosing egress profiles (`Strict Air-Gapped`, `Package Registries Only`, `Enterprise Intranet Only`, `Custom`), switching between `Transparent` and `Explicit HTTP_PROXY` modes, testing domain patterns, and inspecting recent outbound connection logs.
 
 ---
 
@@ -32,9 +32,10 @@ With the Envoy sidecar and `iptables` redirection engine in place ([Step 12.21A]
 
 ### 2.2 In-App Settings UI (`ContainerEgressSettingsTab.razor`)
 In accordance with [AGENTS.md](../../AGENTS.md), all domain matching, profile resolution, and log parsing reside in `NightCodeForge.Core` services:
+- **Opt-In Enable Toggle & Default Unrestricted State:** Explicit enable control defaulting to disabled / `Unrestricted (Default — Broad Network Access)`, clearly explaining that containers retain broad network access with zero Envoy sidecar overhead until enabled by a user or administrator.
 - **Redirection Mode Selector:** Radio toggle between `Transparent (Istio-style iptables, Recommended)` and `Explicit HTTP_PROXY (Fallback)`, with a badge showing whether the host Docker daemon supports `--cap-add=NET_ADMIN`.
-- **Profile Selector & Domain List:** Preset selector (`Strict Air-Gapped`, `Package Registries Only`, `Enterprise Intranet Only`, `Custom`), editable table of allowed domain patterns (`*.nuget.org`, `github.com`), and an interactive **"Test Domain"** input showing whether a given FQDN is allowed or blocked.
-- **Live Egress Audit Stream:** Table of recent outbound connections from `IEnvoyEgressAuditService`, highlighting `BLOCKED` attempts in red.
+- **Profile Selector & Domain List:** Preset selector (`Unrestricted`, `Strict Air-Gapped`, `Package Registries Only`, `Enterprise Intranet Only`, `Custom`), editable table of allowed domain patterns (`*.nuget.org`, `github.com`), and an interactive **"Test Domain"** input showing whether a given FQDN is allowed or blocked.
+- **Live Egress Audit Stream:** Table of recent outbound connections from `IEnvoyEgressAuditService`, highlighting `BLOCKED` attempts in red, and showing a clear inactive/informational empty state when egress restriction is disabled.
 
 ---
 
@@ -43,5 +44,5 @@ In accordance with [AGENTS.md](../../AGENTS.md), all domain matching, profile re
 - [ ] Implement `IEnvoyEgressAuditService` parsing Envoy JSON stdout logs and publishing `EgressBlockedEvent` alerts to `IOperationsTelemetryService` / `/monitoring`.
 - [ ] Create `src/NightCodeForge.Web/Components/Settings/ContainerEgressSettingsTab.razor` and register it in `Settings.razor`.
 - [ ] Add unit tests in `NightCodeForge.Core.Tests` for `EnvoyEgressAuditService` JSON log parsing and blocked-event notification.
-- [ ] Add bUnit tests in `NightCodeForge.Web.Tests` for `ContainerEgressSettingsTab.razor` profile switching, domain tester, and audit table rendering.
+- [ ] Add bUnit tests in `NightCodeForge.Web.Tests` for `ContainerEgressSettingsTab.razor` verifying rendering of the default disabled/unrestricted state as well as enabled profile switching, domain tester, and audit table rendering.
 
