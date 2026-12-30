@@ -128,7 +128,9 @@ public sealed class Step1163BenchmarkContainerAcceptanceTests : IDisposable
         return new ContainerEnvironmentFactory(
             processRunner,
             providerOptions,
-            Options.Create(new SecurityOptions()),
+            new ContainerNetworkSafetyConfigurator(
+                Options.Create(new SecurityOptions()),
+                new NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService(NullLogger<NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>.Instance)),
             pathResolver,
             runtimeDetector,
             stackBuilder,

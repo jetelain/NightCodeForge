@@ -231,7 +231,7 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
         var factory = new ContainerEnvironmentFactory(
             new Mock<IProcessRunner>().Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
-            Options.Create(new SecurityOptions()),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -563,6 +563,8 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
         runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n" + (isOffline ? "npm_config_offline=true\nNPM_CONFIG_OFFLINE=true\n" : string.Empty), string.Empty));
         runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+        runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
 
         return ContainerMountAndDriftBuilder.DetectContainerDriftAsync(runnerMock.Object, options);

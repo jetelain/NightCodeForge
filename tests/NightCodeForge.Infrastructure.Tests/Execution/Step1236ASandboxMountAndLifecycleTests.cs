@@ -107,7 +107,7 @@ public class Step1236ASandboxMountAndLifecycleTests
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
-            Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new NightCodeForge.Core.Security.SecurityOptions())),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -442,7 +442,7 @@ public class Step1236ASandboxMountAndLifecycleTests
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
-            Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new NightCodeForge.Core.Security.SecurityOptions())),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),

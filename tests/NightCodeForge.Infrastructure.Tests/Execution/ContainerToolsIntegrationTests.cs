@@ -536,7 +536,9 @@ public class ContainerToolsIntegrationTests : IDisposable
         var factory = new ContainerEnvironmentFactory(
             processRunner,
             envOptions,
-            Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+            new ContainerNetworkSafetyConfigurator(
+                Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
+                new NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService(NullLogger<NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>.Instance)),
             pathResolverMock.Object,
             runtimeDetector,
             stackBuilder,

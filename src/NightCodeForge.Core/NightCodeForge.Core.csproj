@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="NightCodeForge.Core.Tests" />
+    <InternalsVisibleTo Include="NightCodeForge.Infrastructure.Tests" />
+    <InternalsVisibleTo Include="NightCodeForge.Web.Tests" />
   </ItemGroup>
 
 </Project>

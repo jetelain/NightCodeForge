@@ -141,6 +141,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         Setup("{{range .Config.Env}}{{.}}\n{{end}}", effectiveEnvOut);
         Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
+        Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}", string.Empty);
         return runner;
     }
 }

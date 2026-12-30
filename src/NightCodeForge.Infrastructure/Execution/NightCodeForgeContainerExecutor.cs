@@ -226,6 +226,9 @@ ENV CARGO_HOME=/cache/cargo
     public const int DefaultIdleContainerTimeoutMinutes = 30;
     public const string RestrictedReadOnlyUserUidGid = "1000:1000";
     public const string CustomEnvHashLabelKey = "ncf.custom-env.sha256";
+    public const string ContainerMdfetchSafetyConfigPath = NightCodeForge.Core.Services.Security.MarkdownFetchSafetyConstants.ContainerConfigPath;
+    public const string MdfetchSafetyConfigEnvVarName = NightCodeForge.Core.Services.Security.MarkdownFetchSafetyConstants.SafetyConfigEnvVarName;
+    public const string MdfetchSafetyHashLabelKey = "ncf.mdfetch-safety.sha256";
 
     public string ContainerNameOrId { get; set; } = "ncf-sandbox";
     public string? ContainerImage { get; set; } = DefaultAgentBaseImage;
@@ -323,6 +326,8 @@ ENV CARGO_HOME=/cache/cargo
     public string? NugetPackageCachePath { get; set; } = "~/.nuget/packages";
     public string? NugetConfigPath { get; set; }
     public string? NugetFallbackPackagesPath { get; set; }
+    public string? MdfetchSafetyConfigPath { get; set; }
+    public string? MdfetchSafetyConfigHash { get; set; }
     public string? NpmCachePath { get; set; } = "~/.npm";
     public string? PnpmCachePath { get; set; } = "~/.local/share/pnpm/store";
     public string? UvCachePath { get; set; } = "~/.cache/uv";

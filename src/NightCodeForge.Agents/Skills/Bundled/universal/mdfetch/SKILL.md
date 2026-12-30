@@ -62,6 +62,7 @@ mdfetch "https://example.com/files/sheet.xlsx" -o "docs/sheet.md"
 | `--no-filter-hidden-text` | | Disable filtering of hidden HTML elements. | |
 | `--detect-prompt-injection` | | Detect adversarial prompt injection in fetched content. | `true` |
 | `--no-detect-prompt-injection` | | Disable prompt injection detection. | |
+| `--safety-config <path>` | | Path to the JSON safety configuration file (whitelist &amp; SSRF policy). | `/etc/nightcodeforge/mdfetch-safety.json` (in NCF sandboxes) |
 | `--help` | `-h`, `-?` | Display usage and help message. | |
 
 ---
@@ -72,7 +73,7 @@ mdfetch "https://example.com/files/sheet.xlsx" -o "docs/sheet.md"
 - **Hidden Text Filtering** (on by default): Strips invisible text/elements (`display:none`, `visibility:hidden`, `[hidden]`, `[aria-hidden="true"]`, offscreen text, zero-width spaces).
 - **Prompt Injection Detection** (on by default): Rejects content attempting jailbreaks, system instruction overrides, or token injections.
 - **URL Whitelisting**: Restricts requests to whitelisted hosts/patterns configured via the safety configuration.
-- **Protected Safety Configuration**: In container environments, a read-only configuration at `/etc/mdfetch/safety.json` (or `%ProgramData%\MarkdownFetch\safety.json` on Windows, or fallback `MDFETCH_SAFETY_CONFIG`) can enforce safety guards and whitelist policies that agents cannot disable or tamper with. System configuration takes priority over environment variables.
+- **Protected Safety Configuration**: NightCodeForge mounts `~/.nightcodeforge/mdfetch-safety.json` read-only at `/etc/nightcodeforge/mdfetch-safety.json` and sets `MDFETCH_SAFETY_CONFIG=/etc/nightcodeforge/mdfetch-safety.json` inside standard container sandboxes (and passes `--safety-config <path>` when invoking `mdfetch` via `MarkdownFetchCommandBuilder`). Note: if a system-level `/etc/mdfetch/safety.json` (or `%ProgramData%\MarkdownFetch\safety.json` on Windows) is also present, system configuration takes precedence over `MDFETCH_SAFETY_CONFIG`.
 
 ---
 

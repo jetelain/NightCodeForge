@@ -1,0 +1,476 @@
+@namespace NightCodeForge.Web.Components.Settings
+@using Microsoft.AspNetCore.Components.Web
+@using NightCodeForge.Core.Exceptions
+@using NightCodeForge.Core.Services.Security
+@using NightCodeForge.Web.Services
+@inject IMarkdownFetchSafetyService MarkdownFetchSafetyService
+@inject ToastService ToastService
+@inject ILogger<MdfetchSecuritySettingsTab> Logger
+
+<div class="forge-card mt-3 mdfetch-card" id="mdfetch-security-settings-tab">
+    <div class="mdfetch-header">
+        <div>
+            <div class="mdfetch-title-row">
+                <span class="mdfetch-icon">🌐</span>
+                <h3 class="mdfetch-title">mdfetch URL Governance &amp; SSRF Protection</h3>
+                <span id="mdfetch-mode-badge"
+                      class="forge-badge @(_enforceWhitelist ? "badge-amber" : "badge-teal") mdfetch-mode-badge">
+                    @(_enforceWhitelist ? "Whitelist Enforced" : "Broad Access (Default)")
+                </span>
+            </div>
+            <p class="mdfetch-subtitle">
+                Configure opt-in documentation URL whitelisting and SSRF guardrails for <code class="font-mono">mdfetch</code>.
+                Config path: <code class="font-mono" id="mdfetch-config-filepath">@_configFilePath</code>
+            </p>
+        </div>
+
+        <div class="mdfetch-header-actions">
+            <button type="button"
+                    id="btn-save-mdfetch-settings"
+                    class="forge-btn forge-btn-primary"
+                    @onclick="SaveConfigAsync"
+                    disabled="@(_isSaving || _loadFailed)">
+                @(_isSaving ? "Saving..." : "💾 Save Configuration")
+            </button>
+        </div>
+    </div>
+
+    @if (_loadFailed)
+    {
+        <div class="mdfetch-warning-banner" id="mdfetch-corrupt-config-banner" role="alert">
+            <span>
+                ⚠️ Existing <code class="font-mono">mdfetch-safety.json</code> could not be loaded or is corrupted. Saving is disabled to prevent accidentally overwriting your policy with defaults.
+            </span>
+            <button type="button"
+                    id="btn-reset-corrupt-mdfetch-config"
+                    class="forge-btn forge-btn-secondary forge-btn-xs"
+                    @onclick="ResetCorruptConfigToDefaults">
+                Reset to Defaults &amp; Enable Save
+            </button>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_validationError))
+    {
+        <div class="mdfetch-error-banner" id="mdfetch-settings-error" role="alert">
+            <span>⚠️ @_validationError</span>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_successMessage))
+    {
+        <div class="mdfetch-success-banner" id="mdfetch-settings-success" role="status">
+            <span>✅ @_successMessage</span>
+        </div>
+    }
+
+    <!-- Section 1: Opt-In Whitelist Toggle & Safety Policy -->
+    <div class="forge-subcard mdfetch-section-card" id="section-mdfetch-policy">
+        <div class="mdfetch-section-header">
+            <div>
+                <h4 class="mdfetch-section-title">🛡️ Whitelist Mode &amp; Safety Toggles</h4>
+                <p class="mdfetch-section-desc">
+                    Broad HTTP/HTTPS access is enabled by default so documentation fetching works out of the box. Enable whitelist enforcement to restrict fetching strictly to approved patterns.
+                </p>
+            </div>
+            <span class="forge-badge badge-indigo">SSRF Baseline</span>
+        </div>
+
+        <div class="mdfetch-toggle-grid">
+            <label class="forge-checkbox-tile mdfetch-checkbox-tile" for="mdfetch-enforce-whitelist-toggle">
+                <input id="mdfetch-enforce-whitelist-toggle"
+                       type="checkbox"
+                       @bind="_enforceWhitelist"
+                       @bind:after="ClearTestResult" />
+                <div>
+                    <div class="mdfetch-checkbox-title">Enforce URL Whitelist</div>
+                    <div class="mdfetch-checkbox-desc">
+                        Off by default: broad HTTP/HTTPS access is kept until enabled. When turned on, only URLs matching an allowed pattern below can be fetched.
+                    </div>
+                </div>
+            </label>
+
+            <label class="forge-checkbox-tile mdfetch-checkbox-tile mdfetch-checkbox-locked" for="mdfetch-block-metadata-toggle">
+                <input id="mdfetch-block-metadata-toggle"
+                       type="checkbox"
+                       checked
+                       disabled />
+                <div>
+                    <div class="mdfetch-checkbox-title">Block Cloud Metadata (169.254.169.254)</div>
+                    <div class="mdfetch-checkbox-desc">
+                        Locked and always active. Cloud metadata endpoints (<code class="font-mono">169.254.169.254</code>) and non-HTTP schemes are permanently blocked even when wildcard patterns are configured.
+                    </div>
+                </div>
+            </label>
+
+            <label class="forge-checkbox-tile mdfetch-checkbox-tile" for="mdfetch-sanitize-markdown-toggle">
+                <input id="mdfetch-sanitize-markdown-toggle"
+                       type="checkbox"
+                       @bind="_sanitizeMarkdown"
+                       @bind:after="ClearTestResult" />
+                <div>
+                    <div class="mdfetch-checkbox-title">Sanitize Markdown</div>
+                    <div class="mdfetch-checkbox-desc">
+                        Strip unsafe HTML and active markup from fetched documentation output before returning it to agents.
+                    </div>
+                </div>
+            </label>
+
+            <label class="forge-checkbox-tile mdfetch-checkbox-tile" for="mdfetch-allow-private-ip-toggle">
+                <input id="mdfetch-allow-private-ip-toggle"
+                       type="checkbox"
+                       @bind="_allowPrivateIpAccess"
+                       @bind:after="ClearTestResult" />
+                <div>
+                    <div class="mdfetch-checkbox-title">Allow Private IP Access</div>
+                    <div class="mdfetch-checkbox-desc">
+                        Permit RFC1918 and loopback IP literals (unless matched by blocked CIDR ranges). Cloud metadata remains permanently blocked.
+                    </div>
+                </div>
+            </label>
+        </div>
+
+        <div class="mdfetch-fields-grid">
+            <div class="form-group">
+                <label class="form-label" for="mdfetch-max-size-kb-input">Max Content Size (KB)</label>
+                <input id="mdfetch-max-size-kb-input"
+                       type="number"
+                       min="1"
+                       max="@MaxAllowedKilobytes"
+                       class="forge-input font-mono"
+                       @bind="_maxContentLengthKb"
+                       @bind:after="ClearTestResult" />
+                <span class="form-hint">Maximum response payload size accepted by <code class="font-mono">mdfetch</code> (default 2048 KB / 2 MB).</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Section 2: Allowed URL Patterns -->
+    <div class="forge-subcard mdfetch-section-card" id="section-mdfetch-patterns">
+        <div class="mdfetch-section-header">
+            <div>
+                <h4 class="mdfetch-section-title">📋 Allowed URL Patterns</h4>
+                <p class="mdfetch-section-desc">
+                    Supports exact URLs and wildcards such as <code class="font-mono">https://docs.corp.internal/*</code>,
+                    <code class="font-mono">https://*.internal-domain.com/*</code>, and
+                    <code class="font-mono">http://localhost:8080/api/*</code>.
+                </p>
+            </div>
+            <span class="forge-badge badge-gray" id="mdfetch-pattern-count">@_allowedUrlPatterns.Count pattern(s)</span>
+        </div>
+
+        <div class="mdfetch-add-row">
+            <input id="mdfetch-new-pattern-input"
+                   type="text"
+                   class="forge-input font-mono mdfetch-flex-input"
+                   placeholder="https://docs.corp.internal/*"
+                   @bind="_newPatternInput"
+                   @bind:event="oninput"
+                   @onkeydown="HandlePatternKeyDown" />
+            <button type="button"
+                    id="mdfetch-add-pattern-btn"
+                    class="forge-btn forge-btn-secondary"
+                    @onclick="AddPattern">
+                ➕ Add Pattern
+            </button>
+        </div>
+
+        @if (_allowedUrlPatterns.Count == 0)
+        {
+            <div class="mdfetch-empty-state" id="mdfetch-patterns-empty">
+                No URL patterns configured yet.
+                @if (_enforceWhitelist)
+                {
+                    <span> Whitelist enforcement is enabled, so all HTTP/HTTPS requests will be blocked until at least one pattern is added.</span>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="mdfetch-table-wrapper">
+                <table class="mdfetch-patterns-table" id="mdfetch-patterns-table">
+                    <thead>
+                        <tr>
+                            <th>Pattern</th>
+                            <th class="mdfetch-actions-col">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var i = 0; i < _allowedUrlPatterns.Count; i++)
+                        {
+                            var pattern = _allowedUrlPatterns[i];
+                            <tr data-pattern-row="@pattern">
+                                <td class="font-mono mdfetch-pattern-cell">@pattern</td>
+                                <td class="mdfetch-actions-col">
+                                    <button type="button"
+                                            class="forge-btn forge-btn-xs forge-btn-outline mdfetch-remove-btn"
+                                            data-remove-pattern="@pattern"
+                                            @onclick="() => RemovePattern(pattern)">
+                                        Remove
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+
+    <!-- Section 3: Interactive Test URL Bar -->
+    <div class="forge-subcard mdfetch-section-card" id="section-mdfetch-tester">
+        <div class="mdfetch-section-header">
+            <div>
+                <h4 class="mdfetch-section-title">🧪 Test URL Policy</h4>
+                <p class="mdfetch-section-desc">
+                    Evaluate any URL against your current settings (including unsaved edits) and always-active SSRF deny rules.
+                </p>
+            </div>
+        </div>
+
+        <div class="mdfetch-add-row">
+            <input id="mdfetch-test-url-input"
+                   type="text"
+                   class="forge-input font-mono mdfetch-flex-input"
+                   placeholder="https://docs.corp.internal/guide/getting-started"
+                   @bind="_testUrlInput"
+                   @bind:event="oninput"
+                   @bind:after="ClearTestResult"
+                   @onkeydown="HandleTestUrlKeyDown" />
+            <button type="button"
+                    id="mdfetch-test-url-btn"
+                    class="forge-btn forge-btn-secondary"
+                    @onclick="TestUrl">
+                Test URL
+            </button>
+        </div>
+
+        @if (_testResult is not null)
+        {
+            <div class="mdfetch-test-result" id="mdfetch-test-result" role="status" aria-live="polite">
+                <span id="mdfetch-test-result-badge"
+                      class="forge-badge @(_testResult.IsAllowed ? "badge-emerald" : "badge-crimson")">
+                    @(_testResult.IsAllowed ? "Allowed" : "Blocked by Policy")
+                </span>
+                <span id="mdfetch-test-result-reason" class="mdfetch-test-reason">@_testResult.Reason</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const long MaxAllowedKilobytes = long.MaxValue / MarkdownFetchSafetyConstants.BytesPerKilobyte;
+    private const string EnterKey = "Enter";
+
+    private bool _enforceWhitelist;
+    private List<string> _allowedUrlPatterns = [];
+    private List<string> _blockedCidrRanges = [.. MarkdownFetchSafetyConstants.DefaultBlockedCidrRanges];
+    private bool _allowPrivateIpAccess;
+    private bool _sanitizeMarkdown = true;
+    private long _maxContentLengthKb = MarkdownFetchSafetyConstants.DefaultMaxContentLengthBytes / MarkdownFetchSafetyConstants.BytesPerKilobyte;
+    private string _configFilePath = string.Empty;
+
+    private string _newPatternInput = string.Empty;
+    private string _testUrlInput = string.Empty;
+    private MarkdownFetchUrlEvaluationResult? _testResult;
+
+    private bool _isSaving;
+    private bool _loadFailed;
+    private string? _validationError;
+    private string? _successMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _configFilePath = MarkdownFetchSafetyService.GetSafetyConfigFilepath();
+        await LoadConfigAsync();
+    }
+
+    private async Task LoadConfigAsync()
+    {
+        try
+        {
+            var config = await MarkdownFetchSafetyService.GetConfigAsync();
+            ApplyConfig(config);
+            _loadFailed = false;
+            _validationError = null;
+        }
+        catch (MarkdownFetchSafetyConfigurationException ex)
+        {
+            _loadFailed = true;
+            _validationError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unexpected error loading mdfetch safety configuration.");
+            _loadFailed = true;
+            _validationError = ex.Message;
+        }
+    }
+
+    private void ApplyConfig(MarkdownFetchSafetyConfig config)
+    {
+        _enforceWhitelist = config.EnforceWhitelist;
+        _allowedUrlPatterns = [.. config.AllowedUrlPatterns];
+        _blockedCidrRanges = [.. config.BlockedCidrRanges];
+        _allowPrivateIpAccess = config.AllowPrivateIpAccess;
+        _sanitizeMarkdown = config.SanitizeMarkdown;
+        _maxContentLengthKb = Math.Max(1, config.MaxContentLengthBytes / MarkdownFetchSafetyConstants.BytesPerKilobyte);
+        _testResult = null;
+    }
+
+    private void ResetCorruptConfigToDefaults()
+    {
+        ApplyConfig(new MarkdownFetchSafetyConfig());
+        _loadFailed = false;
+        _validationError = null;
+        _successMessage = "Defaults loaded. Click Save Configuration to replace the corrupted file.";
+    }
+
+    private void ClearTestResult()
+    {
+        _testResult = null;
+    }
+
+    private bool TryBuildDraftConfig(out MarkdownFetchSafetyConfig draft, out string? error)
+    {
+        if (_maxContentLengthKb <= 0 || _maxContentLengthKb > MaxAllowedKilobytes)
+        {
+            draft = new MarkdownFetchSafetyConfig();
+            error = $"Max Content Size (KB) must be between 1 and {MaxAllowedKilobytes}.";
+            return false;
+        }
+
+        draft = new MarkdownFetchSafetyConfig
+        {
+            EnforceWhitelist = _enforceWhitelist,
+            AllowedUrlPatterns = [.. _allowedUrlPatterns],
+            BlockedCidrRanges = [.. _blockedCidrRanges],
+            AllowPrivateIpAccess = _allowPrivateIpAccess,
+            SanitizeMarkdown = _sanitizeMarkdown,
+            MaxContentLengthBytes = checked(_maxContentLengthKb * MarkdownFetchSafetyConstants.BytesPerKilobyte)
+        };
+        error = null;
+        return true;
+    }
+
+    private void HandlePatternKeyDown(KeyboardEventArgs args)
+    {
+        if (string.Equals(args.Key, EnterKey, StringComparison.Ordinal))
+        {
+            AddPattern();
+        }
+    }
+
+    private void HandleTestUrlKeyDown(KeyboardEventArgs args)
+    {
+        if (string.Equals(args.Key, EnterKey, StringComparison.Ordinal))
+        {
+            TestUrl();
+        }
+    }
+
+    private void AddPattern()
+    {
+        _validationError = null;
+        _successMessage = null;
+
+        var candidate = _newPatternInput.Trim();
+        if (string.IsNullOrEmpty(candidate))
+        {
+            _validationError = "Enter a URL pattern before adding.";
+            return;
+        }
+
+        try
+        {
+            var probe = new MarkdownFetchSafetyConfig
+            {
+                EnforceWhitelist = _enforceWhitelist,
+                AllowedUrlPatterns = [candidate],
+                BlockedCidrRanges = [.. _blockedCidrRanges],
+                AllowPrivateIpAccess = _allowPrivateIpAccess,
+                SanitizeMarkdown = _sanitizeMarkdown,
+                MaxContentLengthBytes = MarkdownFetchSafetyConstants.DefaultMaxContentLengthBytes
+            };
+            MarkdownFetchSafetyService.ValidateConfig(probe);
+
+            if (!_allowedUrlPatterns.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+            {
+                _allowedUrlPatterns.Add(candidate);
+            }
+
+            _newPatternInput = string.Empty;
+            _testResult = null;
+        }
+        catch (MarkdownFetchSafetyConfigurationException ex)
+        {
+            _validationError = ex.Message;
+        }
+    }
+
+    private void RemovePattern(string pattern)
+    {
+        _validationError = null;
+        _successMessage = null;
+        _allowedUrlPatterns.RemoveAll(p => string.Equals(p, pattern, StringComparison.OrdinalIgnoreCase));
+        _testResult = null;
+    }
+
+    private void TestUrl()
+    {
+        _validationError = null;
+        if (!TryBuildDraftConfig(out var draft, out var error))
+        {
+            _testResult = null;
+            _validationError = error;
+            return;
+        }
+
+        try
+        {
+            _testResult = MarkdownFetchSafetyService.EvaluateUrl(_testUrlInput, draft);
+        }
+        catch (MarkdownFetchSafetyConfigurationException ex)
+        {
+            _testResult = null;
+            _validationError = ex.Message;
+        }
+    }
+
+    private async Task SaveConfigAsync()
+    {
+        if (_isSaving || _loadFailed) return;
+        _isSaving = true;
+        _validationError = null;
+        _successMessage = null;
+
+        try
+        {
+            if (!TryBuildDraftConfig(out var draft, out var error))
+            {
+                _validationError = error;
+                ToastService.Show("Invalid mdfetch Configuration", error!, ToastLevel.Error);
+                return;
+            }
+
+            await MarkdownFetchSafetyService.SaveConfigAsync(draft);
+            _successMessage = "Saved mdfetch safety configuration.";
+            ToastService.Show("mdfetch Configuration Saved", _successMessage, ToastLevel.Success);
+        }
+        catch (MarkdownFetchSafetyConfigurationException ex)
+        {
+            _validationError = ex.Message;
+            ToastService.Show("Invalid mdfetch Configuration", ex.Message, ToastLevel.Error);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unexpected failure saving mdfetch safety configuration.");
+            _validationError = ex.Message;
+            ToastService.Show("Failed Saving mdfetch Configuration", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+}

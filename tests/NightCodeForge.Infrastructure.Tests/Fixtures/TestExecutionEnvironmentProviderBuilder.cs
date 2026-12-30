@@ -124,11 +124,20 @@ public class TestExecutionEnvironmentProviderBuilder
         return mock.Object;
     }
 
+    public static IContainerNetworkSafetyConfigurator CreateNetworkSafetyConfigurator(IOptions<SecurityOptions> securityOptions)
+    {
+        var mock = new Mock<IContainerNetworkSafetyConfigurator>();
+        mock.SetupGet(n => n.SecurityOptions).Returns(securityOptions.Value);
+        mock.Setup(n => n.EnsureMdfetchSafetyConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("/tmp/mdfetch-safety.json", "test-sha256"));
+        return mock.Object;
+    }
+
     public IContainerEnvironmentFactory BuildContainerFactory() =>
         new ContainerEnvironmentFactory(
             ProcessRunner,
             Options,
-            SecurityOptions,
+            CreateNetworkSafetyConfigurator(SecurityOptions),
             PathResolver,
             RuntimeDetector,
             StackImageBuilder,

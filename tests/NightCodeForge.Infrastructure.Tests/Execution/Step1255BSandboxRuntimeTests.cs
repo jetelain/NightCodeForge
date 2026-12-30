@@ -422,6 +422,7 @@ public sealed class Step1255BSandboxRuntimeTests : IDisposable
         Setup("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
         Setup("{{range .Config.Env}}{{.}}\n{{end}}", $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n");
         Setup(CustomEnvLabelInspectToken, labelValue + "\n");
+        Setup("{{if .Config.Labels}}{{index .Config.Labels \"" + ContainerExecutorOptions.MdfetchSafetyHashLabelKey + "\"}}{{end}}", string.Empty);
         return runner;
     }
 }

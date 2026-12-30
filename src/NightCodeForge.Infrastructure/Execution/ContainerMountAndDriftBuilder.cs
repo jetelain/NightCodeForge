@@ -99,6 +99,7 @@ public partial class ContainerMountAndDriftBuilder
     private const string TmpfsInspectFormat = "{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}";
     private const string EnvInspectFormat = "{{range .Config.Env}}{{.}}\n{{end}}";
     private const string CustomEnvHashLabelInspectFormat = "{{if .Config.Labels}}{{index .Config.Labels \"" + ContainerExecutorOptions.CustomEnvHashLabelKey + "\"}}{{end}}";
+    private const string MdfetchSafetyHashLabelInspectFormat = "{{if .Config.Labels}}{{index .Config.Labels \"" + ContainerExecutorOptions.MdfetchSafetyHashLabelKey + "\"}}{{end}}";
     private const string GoTemplateNoValueMarker = "<no value>";
     private const string ReadonlyRootfsInspectFormat = "{{.HostConfig.ReadonlyRootfs}}";
     private const string NoneNetworkMode = "none";
@@ -778,6 +779,15 @@ public partial class ContainerMountAndDriftBuilder
                 isReadOnly: true);
         }
 
+        // 6. mdfetch-safety.json mount (read-only)
+        if (ShouldMountMdfetchSafetyConfig(options))
+        {
+            AddMount(
+                ResolveHostPath(options.MdfetchSafetyConfigPath!, options),
+                ContainerExecutorOptions.ContainerMdfetchSafetyConfigPath,
+                isReadOnly: true);
+        }
+
         return mounts;
     }
 
@@ -1312,6 +1322,70 @@ public partial class ContainerMountAndDriftBuilder
             return $"Environment mismatch: custom environment label '{ContainerExecutorOptions.CustomEnvHashLabelKey}' changed.";
         }
 
+        if (ShouldMountMdfetchSafetyConfig(options))
+        {
+            var mdfetchEnvDrift = EvaluateRequiredEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.MdfetchSafetyConfigEnvVarName,
+                ContainerExecutorOptions.ContainerMdfetchSafetyConfigPath);
+            if (mdfetchEnvDrift != null)
+            {
+                return mdfetchEnvDrift;
+            }
+
+            var expectedMdfetchHash = options.MdfetchSafetyConfigHash?.Trim() ?? string.Empty;
+            var mdfetchLabelResult = await runInspect(BuildDockerProcessSpec(
+                options,
+                ["inspect", "-f", MdfetchSafetyHashLabelInspectFormat, options.ContainerNameOrId],
+                timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+            if (mdfetchLabelResult == null || mdfetchLabelResult.ExitCode != 0)
+            {
+                return $"Failed to inspect mdfetch safety label '{ContainerExecutorOptions.MdfetchSafetyHashLabelKey}' of container (exit code {mdfetchLabelResult?.ExitCode ?? -1}): {mdfetchLabelResult?.StandardError}";
+            }
+
+            var actualMdfetchHash = (mdfetchLabelResult.StandardOutput ?? string.Empty).Trim();
+            if (string.Equals(actualMdfetchHash, GoTemplateNoValueMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                actualMdfetchHash = string.Empty;
+            }
+
+            if (!string.Equals(actualMdfetchHash, expectedMdfetchHash, StringComparison.Ordinal))
+            {
+                return $"mdfetch safety config mismatch: label '{ContainerExecutorOptions.MdfetchSafetyHashLabelKey}' changed ('{actualMdfetchHash}' vs '{expectedMdfetchHash}').";
+            }
+        }
+        else
+        {
+            var staleMdfetchEnvDrift = EvaluateForbiddenEnvVarDrift(
+                envResult.StandardOutput,
+                ContainerExecutorOptions.MdfetchSafetyConfigEnvVarName,
+                ContainerExecutorOptions.ContainerMdfetchSafetyConfigPath);
+            if (staleMdfetchEnvDrift != null)
+            {
+                return staleMdfetchEnvDrift;
+            }
+
+            var mdfetchLabelResult = await runInspect(BuildDockerProcessSpec(
+                options,
+                ["inspect", "-f", MdfetchSafetyHashLabelInspectFormat, options.ContainerNameOrId],
+                timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+            if (mdfetchLabelResult == null || mdfetchLabelResult.ExitCode != 0)
+            {
+                return $"Failed to inspect mdfetch safety label '{ContainerExecutorOptions.MdfetchSafetyHashLabelKey}' of container (exit code {mdfetchLabelResult?.ExitCode ?? -1}): {mdfetchLabelResult?.StandardError}";
+            }
+
+            var actualMdfetchHash = (mdfetchLabelResult.StandardOutput ?? string.Empty).Trim();
+            if (string.Equals(actualMdfetchHash, GoTemplateNoValueMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                actualMdfetchHash = string.Empty;
+            }
+
+            if (!string.IsNullOrEmpty(actualMdfetchHash))
+            {
+                return $"mdfetch safety config mismatch: stale label '{ContainerExecutorOptions.MdfetchSafetyHashLabelKey}' present ('{actualMdfetchHash}').";
+            }
+        }
+
         return null;
     }
 
@@ -1640,6 +1714,24 @@ public partial class ContainerMountAndDriftBuilder
                  !string.IsNullOrEmpty(staleFallbackMount.Source))
         {
             problems.Add($"{nugetFallbackDest} (expected absent)");
+        }
+
+        var mdfetchConfigDest = NormalizeContainerPath(ContainerExecutorOptions.ContainerMdfetchSafetyConfigPath);
+        if (ShouldMountMdfetchSafetyConfig(options))
+        {
+            if (actual.TryGetValue(mdfetchConfigDest, out var actualMdfetchMount))
+            {
+                var expectedMdfetchSource = NormalizeMountSourcePath(ResolveHostPath(options.MdfetchSafetyConfigPath!, options), options.UseWsl);
+                if (!string.Equals(actualMdfetchMount.Source, expectedMdfetchSource, StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"{mdfetchConfigDest} (source '{actualMdfetchMount.Source}' vs '{expectedMdfetchSource}')");
+                }
+            }
+        }
+        else if (actual.TryGetValue(mdfetchConfigDest, out var staleMdfetchMount) &&
+                 !string.IsNullOrEmpty(staleMdfetchMount.Source))
+        {
+            problems.Add($"{mdfetchConfigDest} (expected absent)");
         }
 
         if (problems.Count > 0)
@@ -2324,6 +2416,16 @@ public partial class ContainerMountAndDriftBuilder
             args.AddRange(["-e", $"{extraKey}={extraValue}"]);
         }
 
+        if (ShouldMountMdfetchSafetyConfig(options))
+        {
+            args.AddRange(["-e", $"{ContainerExecutorOptions.MdfetchSafetyConfigEnvVarName}={ContainerExecutorOptions.ContainerMdfetchSafetyConfigPath}"]);
+            var mdfetchHash = options.MdfetchSafetyConfigHash?.Trim();
+            if (!string.IsNullOrEmpty(mdfetchHash))
+            {
+                args.AddRange(["--label", $"{ContainerExecutorOptions.MdfetchSafetyHashLabelKey}={mdfetchHash}"]);
+            }
+        }
+
         var image = !string.IsNullOrWhiteSpace(options.ContainerImage)
             ? options.ContainerImage
             : ContainerExecutorOptions.DefaultAgentBaseImage;
@@ -2579,6 +2681,18 @@ public partial class ContainerMountAndDriftBuilder
     {
         ArgumentNullException.ThrowIfNull(options);
         return !string.IsNullOrWhiteSpace(options.NugetConfigPath) &&
+               !options.IsRestrictedReadOnly &&
+               options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <c>mdfetch-safety.json</c> should be bind-mounted read-only into the container.
+    /// Excluded from <c>RestrictedReadOnly</c> (<c>--read-only</c> rootfs) and <c>SystemNightwatch</c> scopes, mirroring <see cref="ShouldMountNuGetConfig"/>.
+    /// </summary>
+    public static bool ShouldMountMdfetchSafetyConfig(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return !string.IsNullOrWhiteSpace(options.MdfetchSafetyConfigPath) &&
                !options.IsRestrictedReadOnly &&
                options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;
     }

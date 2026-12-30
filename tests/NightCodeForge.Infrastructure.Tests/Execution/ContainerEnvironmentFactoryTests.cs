@@ -15,6 +15,7 @@ public class ContainerEnvironmentFactoryTests
     private readonly Mock<IProcessRunner> _processRunnerMock = new();
     private readonly IOptions<ExecutionEnvironmentProviderOptions> _providerOptions;
     private readonly IOptions<SecurityOptions> _securityOptions = Options.Create(new SecurityOptions());
+    private readonly IContainerNetworkSafetyConfigurator _networkSafetyConfigurator;
     private readonly Mock<IWorkspacePathResolver> _pathResolverMock = new();
     private readonly Mock<IContainerRuntimeDetector> _runtimeDetectorMock = new();
     private readonly Mock<IContainerStackImageBuilder> _stackImageBuilderMock = new();
@@ -75,12 +76,15 @@ public class ContainerEnvironmentFactoryTests
             .Returns("1000:1000");
         _identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .Returns("1000:1000");
+        _networkSafetyConfigurator = NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(_securityOptions);
     }
 
     private ContainerEnvironmentFactory CreateSut(IOptions<SecurityOptions>? securityOptions = null, bool? isWindowsOverride = null) => new(
         _processRunnerMock.Object,
         _providerOptions,
-        securityOptions ?? _securityOptions,
+        securityOptions != null
+            ? NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(securityOptions)
+            : _networkSafetyConfigurator,
         _pathResolverMock.Object,
         _runtimeDetectorMock.Object,
         _stackImageBuilderMock.Object,
@@ -95,16 +99,16 @@ public class ContainerEnvironmentFactoryTests
     [Fact]
     public void Constructor_WhenAnyDependencyIsNull_ThrowsArgumentNullException()
     {
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(null!, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, null!, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(null!, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, null!, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
         Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, null!, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, null!, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, null!, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, null!, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, null!, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, null!, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, null!, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, null!));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, null!, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, null!, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, null!, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, null!, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, null!, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, null!, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _networkSafetyConfigurator, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, null!));
     }
 
     [Fact]
@@ -394,7 +398,7 @@ public class ContainerEnvironmentFactoryTests
         var absentSut = new ContainerEnvironmentFactory(
             absentRunner.Object,
             _providerOptions,
-            _securityOptions,
+            _networkSafetyConfigurator,
             _pathResolverMock.Object,
             _runtimeDetectorMock.Object,
             _stackImageBuilderMock.Object,

@@ -81,3 +81,17 @@ public class SecurityConfigurationException : Exception
     {
     }
 }
+
+/// <summary>
+/// Exception thrown when <c>mdfetch</c> safety configuration values or persisted JSON are invalid.
+/// </summary>
+public class MarkdownFetchSafetyConfigurationException : SecurityConfigurationException
+{
+    public MarkdownFetchSafetyConfigurationException(string message) : base(message)
+    {
+    }
+
+    public MarkdownFetchSafetyConfigurationException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}

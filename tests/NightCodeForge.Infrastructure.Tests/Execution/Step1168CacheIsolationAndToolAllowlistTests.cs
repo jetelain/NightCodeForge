@@ -483,7 +483,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
             var factory = new ContainerEnvironmentFactory(
                 processRunner.Object,
                 Options.Create(new ExecutionEnvironmentProviderOptions { UseNamedVolumePackageCaches = true }),
-                Options.Create(new SecurityOptions()),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
                 pathResolver.Object,
                 runtimeDetector.Object,
                 stackImageBuilder.Object,
@@ -637,7 +637,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
             var factory = new ContainerEnvironmentFactory(
                 processRunner.Object,
                 Options.Create(new ExecutionEnvironmentProviderOptions()),
-                Options.Create(new SecurityOptions()),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
                 pathResolver.Object,
                 runtimeDetector.Object,
                 stackImageBuilder.Object,
@@ -763,6 +763,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
         Setup("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
         Setup(EnvInspectFormat, envOut);
         Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
+        Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}", string.Empty);
         return runner;
     }
 }

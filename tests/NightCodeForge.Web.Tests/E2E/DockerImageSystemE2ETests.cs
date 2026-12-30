@@ -324,7 +324,9 @@ public sealed class DockerImageSystemE2ETests
             var factory = new ContainerEnvironmentFactory(
                 ctx.Runner,
                 ctx.ExecutionOptions,
-                ctx.SecurityOptions,
+                new ContainerNetworkSafetyConfigurator(
+                    ctx.SecurityOptions,
+                    new NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService(NullLogger<NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>.Instance)),
                 ctx.PathResolver,
                 ctx.RuntimeDetector,
                 ctx.StackImageBuilder,

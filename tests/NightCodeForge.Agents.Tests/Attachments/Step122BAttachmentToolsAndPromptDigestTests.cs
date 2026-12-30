@@ -606,10 +606,15 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .Returns<ContainerRuntimeCapabilities, bool, bool, string?, string?>((_, ro, _, _, _) => "1000:1000");
 
+        var networkSafetyMock = new Mock<IContainerNetworkSafetyConfigurator>();
+        networkSafetyMock.SetupGet(n => n.SecurityOptions).Returns(new SecurityOptions());
+        networkSafetyMock.Setup(n => n.EnsureMdfetchSafetyConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("/tmp/mdfetch-safety.json", "test-sha256"));
+
         var envFactory = new ContainerEnvironmentFactory(
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
-            Options.Create(new SecurityOptions()),
+            networkSafetyMock.Object,
             pathResolver,
             runtimeMock.Object,
             stackBuilderMock.Object,

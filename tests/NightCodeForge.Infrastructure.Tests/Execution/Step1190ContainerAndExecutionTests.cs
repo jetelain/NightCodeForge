@@ -230,7 +230,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             {
                 DefaultWslDistribution = "Ubuntu"
             }),
-            Options.Create(new SecurityOptions()),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -312,7 +312,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             {
                 DefaultWslDistribution = "Ubuntu"
             }),
-            Options.Create(new SecurityOptions()),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -600,6 +600,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", effectiveEnvOut);
         SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
+        SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}", string.Empty);
         return runner;
     }
 }

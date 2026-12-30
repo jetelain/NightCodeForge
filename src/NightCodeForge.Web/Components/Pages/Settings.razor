@@ -101,6 +101,12 @@
             🛡️ Security &amp; Guardrails
         </button>
         <button type="button"
+                id="settings-global-mdfetch-tab-btn"
+                class="forge-btn @(_activeGlobalTab == "mdfetch" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn"
+                @onclick='() => _activeGlobalTab = "mdfetch"'>
+            🌐 mdfetch Whitelist
+        </button>
+        <button type="button"
                 id="settings-global-access-tab-btn"
                 class="forge-btn @(_activeGlobalTab == "access" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn"
                 @onclick='() => _activeGlobalTab = "access"'>
@@ -148,6 +154,9 @@
                 break;
             case "security":
                 <SecuritySettingsTab WorkspaceId="@null" />
+                break;
+            case "mdfetch":
+                <MdfetchSecuritySettingsTab />
                 break;
             case "access":
                 <AccessAndSessionsTab />
@@ -266,6 +275,7 @@ else
         "tailscale",
         "notifications",
         "security",
+        "mdfetch",
         "access"
     };
 

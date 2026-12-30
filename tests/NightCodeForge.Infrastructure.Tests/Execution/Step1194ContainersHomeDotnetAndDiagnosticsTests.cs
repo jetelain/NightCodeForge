@@ -61,7 +61,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             var factory = new ContainerEnvironmentFactory(
                 runnerMock.Object,
                 providerOptions,
-                Options.Create(new SecurityOptions()),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
                 pathResolverMock.Object,
                 NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
                 NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -596,6 +596,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
         SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", new ProcessExecutionResult(0, string.Empty, string.Empty));
+        SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}", new ProcessExecutionResult(0, string.Empty, string.Empty));
         return runner;
     }
 }

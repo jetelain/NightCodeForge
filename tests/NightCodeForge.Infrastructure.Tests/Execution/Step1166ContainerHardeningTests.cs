@@ -87,6 +87,10 @@ public sealed class Step1166ContainerHardeningTests
                 .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, string.Empty, string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}"))))
+                .Returns(new ProcessExecutionResult(0, string.Empty, string.Empty));
             return runner;
         }
 
@@ -254,6 +258,8 @@ public sealed class Step1166ContainerHardeningTests
                 nullInspectToken == "env" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
             SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}",
                 nullInspectToken == "customEnvLabel" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
+            SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}",
+                nullInspectToken == "mdfetchSafetyLabel" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
 
             return runner;
         }

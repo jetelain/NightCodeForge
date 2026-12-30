@@ -192,7 +192,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
         var factory = new ContainerEnvironmentFactory(
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", WslExecutable = "wsl.exe" }),
-            Options.Create(new SecurityOptions { AirGappedMode = false }),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions { AirGappedMode = false })),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -266,7 +266,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
         var factory = new ContainerEnvironmentFactory(
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", WslExecutable = "wsl.exe" }),
-            Options.Create(new SecurityOptions { AirGappedMode = true }),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions { AirGappedMode = true })),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -611,7 +611,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
         var factory = new ContainerEnvironmentFactory(
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", WslExecutable = "wsl.exe" }),
-            Options.Create(new SecurityOptions { AirGappedMode = false }),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions { AirGappedMode = false })),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),

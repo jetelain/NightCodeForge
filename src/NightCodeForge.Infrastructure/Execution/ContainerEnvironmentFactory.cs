@@ -34,7 +34,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
     private readonly IProcessRunner _processRunner;
     private readonly ExecutionEnvironmentProviderOptions _options;
-    private readonly SecurityOptions _securityOptions;
+    private readonly IContainerNetworkSafetyConfigurator _networkSafetyConfigurator;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IContainerRuntimeDetector _runtimeDetector;
     private readonly IContainerStackImageBuilder _stackImageBuilder;
@@ -50,7 +50,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     public ContainerEnvironmentFactory(
         IProcessRunner processRunner,
         IOptions<ExecutionEnvironmentProviderOptions> options,
-        IOptions<SecurityOptions> securityOptions,
+        IContainerNetworkSafetyConfigurator networkSafetyConfigurator,
         IWorkspacePathResolver pathResolver,
         IContainerRuntimeDetector runtimeDetector,
         IContainerStackImageBuilder stackImageBuilder,
@@ -61,7 +61,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value ?? new ExecutionEnvironmentProviderOptions();
-        _securityOptions = (securityOptions ?? throw new ArgumentNullException(nameof(securityOptions))).Value ?? new SecurityOptions();
+        _networkSafetyConfigurator = networkSafetyConfigurator ?? throw new ArgumentNullException(nameof(networkSafetyConfigurator));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
         _stackImageBuilder = stackImageBuilder ?? throw new ArgumentNullException(nameof(stackImageBuilder));
@@ -346,7 +346,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         if (scope.MountAcpHostPaths &&
             scope.SecurityTier != SandboxSecurityTier.RestrictedReadOnly &&
             scope.ScopeKind != SandboxScopeKind.SystemNightwatch &&
-            !_securityOptions.AirGappedMode)
+            !_networkSafetyConfigurator.SecurityOptions.AirGappedMode)
         {
             var (hasAgyBinary, hasGeminiDir) = await ProbeAcpHostPathsOnceAsync(useWsl, targetDistro, cancellationToken);
             var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -386,6 +386,15 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
         var attachmentsPath = ResolveContainerAttachmentsPath(scope, useWsl, effectiveDistro);
         var isRestrictedReadOnly = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
+        string? mdfetchSafetyConfigPath = null;
+        string? mdfetchSafetyConfigHash = null;
+        if (!isRestrictedReadOnly && scope.ScopeKind != SandboxScopeKind.SystemNightwatch)
+        {
+            (mdfetchSafetyConfigPath, mdfetchSafetyConfigHash) = await _networkSafetyConfigurator
+                .EnsureMdfetchSafetyConfigAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var resolvedUser = _userIdentityResolver.ResolveUserIdentity(
             runtime,
             isRestrictedReadOnly,
@@ -416,6 +425,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             MountPackageCaches = true,
             NugetConfigPath = nugetConfigPath,
             NugetFallbackPackagesPath = nugetFallbackPackagesPath,
+            MdfetchSafetyConfigPath = mdfetchSafetyConfigPath,
+            MdfetchSafetyConfigHash = mdfetchSafetyConfigHash,
             MountHostDotnetTools = mountHostDotnetTools,
             AllowedDotnetTools = scope.AllowedDotnetTools,
             PackageCacheOverrides = scope.PackageCacheOverrides,
@@ -442,7 +453,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             ExpandTildeInMounts = true,
             ProtectCloneWorkingTree = scope.ProtectCloneWorkingTree && scope.ScopeKind != SandboxScopeKind.SystemNightwatch,
             DisableNetwork = scope.DisableNetwork,
-            AirGappedMode = _securityOptions.AirGappedMode,
+            AirGappedMode = _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
             BlockedHosts = scope.BlockedHosts?.ToList() ?? new List<string>(),
             UserUidGid = resolvedUser
         };
@@ -457,7 +468,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 targetDistro,
                 _options.WslExecutable,
                 runtime.ContainerCliExecutable,
-                _securityOptions.AirGappedMode,
+                _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -480,7 +491,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 resolvedStackSpec?.Platform,
                 resolvedStackSpec?.AndroidApiLevels,
                 bootstrapImageTag: bootstrapImageTag,
-                _securityOptions.AirGappedMode,
+                _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
                 cancellationToken).ConfigureAwait(false);
 
             if (!sdkResult.Succeeded)
@@ -720,7 +731,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             return null;
         }
 
-        if (scope.DisableNetwork || _securityOptions.AirGappedMode)
+        if (scope.DisableNetwork || _networkSafetyConfigurator.SecurityOptions.AirGappedMode)
         {
             var sanitizedDir = ResolveSanitizedNuGetConfigDirectory();
             var offlineConfigPath = Path.Combine(sanitizedDir, NuGetOfflineConfigFileName);

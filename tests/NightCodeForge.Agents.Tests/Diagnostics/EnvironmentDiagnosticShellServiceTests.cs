@@ -57,10 +57,15 @@ public class EnvironmentDiagnosticShellServiceTests
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .Returns("1000:1000");
 
+        var networkSafetyMock = new Mock<IContainerNetworkSafetyConfigurator>();
+        networkSafetyMock.SetupGet(n => n.SecurityOptions).Returns(new SecurityOptions());
+        networkSafetyMock.Setup(n => n.EnsureMdfetchSafetyConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("/tmp/mdfetch-safety.json", "test-sha256"));
+
         return new ContainerEnvironmentFactory(
             processRunner,
             Options.Create(providerOptions ?? new ExecutionEnvironmentProviderOptions()),
-            Options.Create(new SecurityOptions()),
+            networkSafetyMock.Object,
             pathResolver ?? resolverMock.Object,
             runtimeMock.Object,
             stackBuilderMock.Object,

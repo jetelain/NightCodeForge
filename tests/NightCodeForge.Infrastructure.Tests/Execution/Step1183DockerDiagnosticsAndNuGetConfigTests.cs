@@ -57,7 +57,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
                 DefaultWslDistribution = useWsl ? "Ubuntu-24.04" : null,
                 WslExecutable = "wsl.exe"
             }),
-            Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions { AirGappedMode = airGappedMode })),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
@@ -146,6 +146,8 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         SetupInspect("{{range .Config.Env}}{{.}}\n{{end}}",
             new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
         SetupInspect("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}",
+            new ProcessExecutionResult(0, string.Empty, string.Empty));
+        SetupInspect("{{if .Config.Labels}}{{index .Config.Labels \"ncf.mdfetch-safety.sha256\"}}{{end}}",
             new ProcessExecutionResult(0, string.Empty, string.Empty));
 
         return runner;
@@ -1151,7 +1153,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
                 DefaultWslDistribution = "Ubuntu-24.04",
                 WslExecutable = "wsl.exe"
             }),
-            Options.Create(new SecurityOptions()),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),

@@ -225,7 +225,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             var factory = new ContainerEnvironmentFactory(
                 processRunner.Object,
                 Options.Create(new ExecutionEnvironmentProviderOptions()),
-                Options.Create(new SecurityOptions()),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions())),
                 pathResolver,
                 NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
                 NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),

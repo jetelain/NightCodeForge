@@ -264,7 +264,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var cut = Render<Settings>();
 
         var globalTabs = cut.FindAll(".settings-tabs button");
-        Assert.Equal(12, globalTabs.Count);
+        Assert.Equal(13, globalTabs.Count);
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Local LLM Optimizations"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Agent Profiles"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Workflows & Stages"));
@@ -276,6 +276,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Remote & Tailscale"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Web Notifications"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Security & Guardrails"));
+        Assert.Contains(globalTabs, b => b.TextContent.Contains("mdfetch Whitelist"));
         Assert.DoesNotContain(globalTabs, b => b.TextContent.Contains("A/B Testing"));
     }
 

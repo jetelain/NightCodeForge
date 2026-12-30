@@ -245,6 +245,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ICompanionToolInstaller, Execution.CompanionToolInstaller>();
         services.TryAddSingleton<IDevSkimSastRunner, Execution.DevSkimSastRunner>();
         services.TryAddSingleton<IDiffGuardConfigManager, Execution.DiffGuardConfigManager>();
+        services.TryAddSingleton<NightCodeForge.Core.Services.Security.IMarkdownFetchSafetyService, NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>();
+        services.TryAddSingleton<Execution.IContainerNetworkSafetyConfigurator, Execution.ContainerNetworkSafetyConfigurator>();
         services.TryAddSingleton<IHostUserIdentityResolver, Execution.HostUserIdentityResolver>();
         services.TryAddSingleton<IWorkspacePathResolver, Execution.WorkspacePathResolver>();
         services.TryAddSingleton<Execution.BareHostExecutionEnvironment>();
