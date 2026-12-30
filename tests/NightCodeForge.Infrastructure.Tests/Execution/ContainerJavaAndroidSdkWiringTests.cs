@@ -140,6 +140,7 @@ public sealed class ContainerJavaAndroidSdkWiringTests
             ? envOut
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         Setup("{{range .Config.Env}}{{.}}\n{{end}}", effectiveEnvOut);
+        Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
         return runner;
     }
 }

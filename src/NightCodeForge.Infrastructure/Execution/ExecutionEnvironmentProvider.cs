@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Infrastructure.Execution;
@@ -94,6 +95,7 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
     private readonly IContainerEnvironmentFactory _containerEnvironmentFactory;
     private readonly IWslMetadataService _wslMetadataService;
     private readonly ICompanionToolInstaller _companionToolInstaller;
+    private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly ILogger<ExecutionEnvironmentProvider> _logger;
     private readonly ConcurrentDictionary<string, CachedEnvironmentEntry> _cachedEnvironments = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Stack, bool UseWsl, string Distro), bool> _verifiedWslCompanionToolStacks = new();
@@ -109,6 +111,7 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         IContainerEnvironmentFactory containerEnvironmentFactory,
         IWslMetadataService wslMetadataService,
         ICompanionToolInstaller companionToolInstaller,
+        IServiceScopeFactory serviceScopeFactory,
         ILogger<ExecutionEnvironmentProvider> logger)
     {
         _bareHost = bareHost ?? throw new ArgumentNullException(nameof(bareHost));
@@ -117,6 +120,7 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         _containerEnvironmentFactory = containerEnvironmentFactory ?? throw new ArgumentNullException(nameof(containerEnvironmentFactory));
         _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
         _companionToolInstaller = companionToolInstaller ?? throw new ArgumentNullException(nameof(companionToolInstaller));
+        _serviceScopeFactory = serviceScopeFactory ?? throw new ArgumentNullException(nameof(serviceScopeFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -126,11 +130,6 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-
-        if (scope.ExecutionMode == ExecutionMode.BareHost)
-        {
-            return _bareHost;
-        }
 
         var effectiveTaskId = scope.TaskId is > 0 ? scope.TaskId : null;
         var cacheKey = !string.IsNullOrWhiteSpace(scope.ScopeCacheKey)
@@ -159,11 +158,6 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(workspace);
-
-        if (workspace.ExecutionMode == ExecutionMode.BareHost)
-        {
-            return _bareHost;
-        }
 
         var effectiveTaskId = taskId is > 0 ? taskId : null;
         var scopeKind = effectiveTaskId.HasValue ? SandboxScopeKind.TaskWorktree : SandboxScopeKind.WorkspaceClone;
@@ -195,11 +189,6 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
     {
         ArgumentNullException.ThrowIfNull(scope);
 
-        if (scope.ExecutionMode == ExecutionMode.BareHost)
-        {
-            return _bareHost;
-        }
-
         var effectiveTaskId = scope.TaskId is > 0 ? scope.TaskId : null;
         var cacheKey = !string.IsNullOrWhiteSpace(scope.ScopeCacheKey)
             ? scope.ScopeCacheKey
@@ -207,9 +196,9 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
         using var _ = await AcquireKeyLockAsync(cacheKey, cancellationToken).ConfigureAwait(false);
 
-        if (_cachedEnvironments.TryRemove(cacheKey, out var removed) && removed.Environment is IDisposable disposable)
+        if (_cachedEnvironments.TryRemove(cacheKey, out var removed))
         {
-            disposable.Dispose();
+            DisposeIfNotSingletonBareHost(removed.Environment);
         }
 
         if (scope.ExecutionMode == ExecutionMode.ContainerSandbox)
@@ -229,20 +218,15 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
     {
         ArgumentNullException.ThrowIfNull(workspace);
 
-        if (workspace.ExecutionMode == ExecutionMode.BareHost)
-        {
-            return _bareHost;
-        }
-
         var effectiveTaskId = taskId is > 0 ? taskId : null;
         var scopeKind = effectiveTaskId.HasValue ? SandboxScopeKind.TaskWorktree : SandboxScopeKind.WorkspaceClone;
         var cacheKey = SandboxScopeDescriptor.BuildCacheKey(scopeKind, workspace.Id, effectiveTaskId, securityTier);
 
         using var _ = await AcquireKeyLockAsync(cacheKey, cancellationToken).ConfigureAwait(false);
 
-        if (_cachedEnvironments.TryRemove(cacheKey, out var removed) && removed.Environment is IDisposable disposable)
+        if (_cachedEnvironments.TryRemove(cacheKey, out var removed))
         {
-            disposable.Dispose();
+            DisposeIfNotSingletonBareHost(removed.Environment);
         }
 
         if (workspace.ExecutionMode == ExecutionMode.ContainerSandbox)
@@ -408,9 +392,9 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
         using var _ = await AcquireKeyLockAsync(cacheKey, cancellationToken).ConfigureAwait(false);
 
-        if (_cachedEnvironments.TryRemove(cacheKey, out var entry) && entry.Environment is IDisposable disposable)
+        if (_cachedEnvironments.TryRemove(cacheKey, out var entry))
         {
-            disposable.Dispose();
+            DisposeIfNotSingletonBareHost(entry.Environment);
         }
 
         if (scope.ExecutionMode == ExecutionMode.ContainerSandbox)
@@ -419,10 +403,46 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         }
     }
 
+    /// <inheritdoc />
+    public async Task InvalidateWorkspaceEnvironmentsAsync(int workspaceId, CancellationToken cancellationToken = default)
+    {
+        if (workspaceId <= 0)
+        {
+            return;
+        }
+
+        var lockKeys = GetAllWorkspaceLockKeys(workspaceId).ToList();
+        if (lockKeys.Count == 0)
+        {
+            return;
+        }
+
+        var lockKeySet = lockKeys.ToHashSet(StringComparer.Ordinal);
+        using var _ = await AcquireMultiKeyLocksAsync(lockKeys, cancellationToken).ConfigureAwait(false);
+        DiscardMatchingCachedEnvironmentsUnderLock(e => lockKeySet.Contains(e.CacheKey));
+        _logger.LogInformation("Invalidated cached execution environments for Workspace #{WorkspaceId}.", workspaceId);
+    }
+
+    /// <inheritdoc />
+    public async Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default)
+    {
+        var allKeys = _cachedEnvironments.Keys.ToList();
+        if (allKeys.Count == 0)
+        {
+            return;
+        }
+
+        using var _ = await AcquireMultiKeyLocksAsync(allKeys, cancellationToken).ConfigureAwait(false);
+        var keySet = allKeys.ToHashSet(StringComparer.Ordinal);
+        DiscardMatchingCachedEnvironmentsUnderLock(e => keySet.Contains(e.CacheKey));
+        _logger.LogInformation("Invalidated all cached execution environments ({Count} entries).", keySet.Count);
+    }
+
     private WslExecutionEnvironment CreateWslEnvironmentForWorkspace(
         Workspace workspace,
         int? effectiveTaskId,
-        string? resolvedDistribution)
+        string? resolvedDistribution,
+        SandboxScopeDescriptor enrichedScope)
     {
         string defaultWorkingDir;
         if (effectiveTaskId.HasValue)
@@ -436,11 +456,14 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
                 : workspace.RepositoryPath;
         }
 
+        var baseEnv = BuildCustomEnvironmentDictionary(enrichedScope);
         return new WslExecutionEnvironment(
             _processRunner,
             distribution: resolvedDistribution,
             defaultWorkingDirectory: defaultWorkingDir,
-            logger: _logger);
+            logger: _logger,
+            baseEnvironmentVariables: baseEnv,
+            scope: enrichedScope);
     }
 
     private WslExecutionEnvironment CreateWslEnvironmentForScope(
@@ -469,11 +492,124 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
                     : scope.DefaultWorkingDirectory);
         }
 
+        var baseEnv = BuildCustomEnvironmentDictionary(scope);
         return new WslExecutionEnvironment(
             _processRunner,
             distribution: resolvedDistribution,
             defaultWorkingDirectory: defaultWorkingDir,
-            logger: _logger);
+            logger: _logger,
+            baseEnvironmentVariables: baseEnv,
+            scope: scope);
+    }
+
+    private IExecutionEnvironment CreateBareHostEnvironmentForScope(SandboxScopeDescriptor enrichedScope)
+    {
+        var baseEnv = BuildCustomEnvironmentDictionary(enrichedScope);
+        var hasRefMounts = enrichedScope.MountTable.Entries.Any(e =>
+            SandboxMountTable.IsVirtualReferenceMountPath(e.VirtualMountPath));
+        return baseEnv is { Count: > 0 } || hasRefMounts
+            ? _bareHost.CreateScopedEnvironment(baseEnv, enrichedScope)
+            : _bareHost;
+    }
+
+    private static IReadOnlyDictionary<string, string>? BuildCustomEnvironmentDictionary(SandboxScopeDescriptor scope)
+    {
+        if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch ||
+            scope.IsTriageScope() ||
+            scope.CustomEnvironmentVariables.Count == 0)
+        {
+            return null;
+        }
+
+        var dict = new Dictionary<string, string>(scope.CustomEnvironmentVariables.Count, StringComparer.Ordinal);
+        foreach (var entry in scope.CustomEnvironmentVariables)
+        {
+            dict[entry.Name] = entry.Value;
+        }
+
+        return dict;
+    }
+
+    private static SandboxScopeDescriptor StripCustomizations(SandboxScopeDescriptor scope)
+    {
+        var sanitizedEntries = scope.MountTable.Entries
+            .Where(e => !SandboxMountTable.IsVirtualReferenceMountPath(e.VirtualMountPath))
+            .ToList();
+
+        if (sanitizedEntries.Count == scope.MountTable.Entries.Count &&
+            scope.CustomEnvironmentVariables.Count == 0 &&
+            string.IsNullOrEmpty(scope.CustomEnvironmentHash))
+        {
+            return scope;
+        }
+
+        return scope with
+        {
+            MountTable = new SandboxMountTable(
+                scope.MountTable.VirtualRootPath,
+                sanitizedEntries,
+                scope.MountTable.SandboxTmpMount,
+                scope.MountTable.NonContainerFallbackWorkingDirectory),
+            CustomEnvironmentVariables = Array.Empty<ResolvedSandboxEnvVar>(),
+            CustomEnvironmentHash = string.Empty
+        };
+    }
+
+    private async Task<SandboxScopeDescriptor> EnrichScopeWithCustomizationsAsync(
+        SandboxScopeDescriptor scope,
+        CancellationToken cancellationToken)
+    {
+        if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch || scope.IsTriageScope())
+        {
+            return StripCustomizations(scope);
+        }
+
+        using var diScope = _serviceScopeFactory.CreateScope();
+        var resolver = diScope.ServiceProvider.GetRequiredService<ISandboxCustomizationResolver>();
+        var resolved = await resolver.ResolveAsync(scope, cancellationToken).ConfigureAwait(false);
+
+        if (resolved.IsDisabledForScope)
+        {
+            return StripCustomizations(scope);
+        }
+
+        if (resolved.MissingSecrets.Count > 0)
+        {
+            var workspaceLabel = !string.IsNullOrWhiteSpace(scope.Workspace?.Name)
+                ? $"'{scope.Workspace.Name}' (#{scope.WorkspaceId ?? scope.Workspace.Id})"
+                : $"#{scope.WorkspaceId ?? 0}";
+            var missingKeys = string.Join(", ", resolved.MissingSecrets.Select(s => s.Name));
+            throw new SandboxCustomizationValidationException(
+                $"Workspace {workspaceLabel} cannot start its sandbox because required secret environment variable(s) are missing from the OS keyring: {missingKeys}. Set or delete them in Sandbox Customization settings before retrying.");
+        }
+
+        var entries = scope.MountTable.Entries
+            .Where(e => !SandboxMountTable.IsVirtualReferenceMountPath(e.VirtualMountPath))
+            .ToList();
+
+        foreach (var refMount in resolved.ReferenceMounts)
+        {
+            entries.Add(new VirtualMountEntry(
+                virtualSubPath: $"{SandboxMountTable.VirtualRefsDirectoryName}/{refMount.Alias}",
+                virtualMountPath: refMount.VirtualMountPath,
+                hostDirectoryPath: refMount.HostDirectoryPath,
+                wslTargetDirectoryPath: refMount.WslTargetDirectoryPath,
+                isReadOnly: true,
+                allowWriteInReadOnlyScope: false));
+        }
+
+        var enrichedMountTable = new SandboxMountTable(
+            scope.MountTable.VirtualRootPath,
+            entries,
+            scope.MountTable.SandboxTmpMount,
+            scope.MountTable.NonContainerFallbackWorkingDirectory);
+
+        return scope with
+        {
+            MountTable = enrichedMountTable,
+            CustomEnvironmentVariables = resolved.EnvironmentVariables,
+            CustomEnvironmentHash = resolved.EnvironmentFingerprintSha256
+        };
     }
 
     private string? ResolveWslDistribution(string? explicitDistribution)
@@ -533,38 +669,40 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         int? effectiveTaskId,
         CancellationToken cancellationToken)
     {
-        await EnsureWorktreeNormalizedIfNeededAsync(scope.Workspace, scope.ExecutionMode, effectiveTaskId, cancellationToken);
+        var enrichedScope = await EnrichScopeWithCustomizationsAsync(scope, cancellationToken).ConfigureAwait(false);
+        await EnsureWorktreeNormalizedIfNeededAsync(enrichedScope.Workspace, enrichedScope.ExecutionMode, effectiveTaskId, cancellationToken);
 
         IExecutionEnvironment created;
-        if (scope.ExecutionMode == ExecutionMode.WslDirect)
+        if (enrichedScope.ExecutionMode == ExecutionMode.WslDirect)
         {
-            var targetDistro = ResolveWslDistribution(scope.WslDistribution);
-            if (scope.MountHostDotnetTools)
+            var targetDistro = ResolveWslDistribution(enrichedScope.WslDistribution);
+            if (enrichedScope.MountHostDotnetTools)
             {
-                var detectedStack = DetectStackForWsl(scope.HostWorkspacePath, scope.Ext4MirrorPath, scope.RepositoryPath);
+                var detectedStack = DetectStackForWsl(enrichedScope.HostWorkspacePath, enrichedScope.Ext4MirrorPath, enrichedScope.RepositoryPath);
                 await EnsureWslCompanionToolsOnceAsync(detectedStack, useWsl: true, targetDistro, cancellationToken);
             }
 
-            created = CreateWslEnvironmentForScope(scope, targetDistro);
+            created = CreateWslEnvironmentForScope(enrichedScope, targetDistro);
         }
-        else if (scope.ExecutionMode == ExecutionMode.ContainerSandbox)
+        else if (enrichedScope.ExecutionMode == ExecutionMode.ContainerSandbox)
         {
-            created = await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(scope, cancellationToken);
+            created = await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(enrichedScope, cancellationToken);
         }
         else
         {
-            created = _bareHost;
+            created = CreateBareHostEnvironmentForScope(enrichedScope);
         }
 
-        if (scope.ExecutionMode is ExecutionMode.WslDirect or ExecutionMode.ContainerSandbox)
+        if (enrichedScope.ExecutionMode is ExecutionMode.WslDirect or ExecutionMode.ContainerSandbox ||
+            !ReferenceEquals(created, _bareHost))
         {
             _cachedEnvironments[cacheKey] = new CachedEnvironmentEntry(
                 cacheKey,
-                scope.WorkspaceId,
-                scope.SecurityTier,
+                enrichedScope.WorkspaceId,
+                enrichedScope.SecurityTier,
                 effectiveTaskId,
                 created,
-                scope);
+                enrichedScope);
         }
 
         return created;
@@ -577,6 +715,11 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         int? effectiveTaskId,
         CancellationToken cancellationToken)
     {
+        var baseScope = workspace.ExecutionMode == ExecutionMode.ContainerSandbox
+            ? _containerEnvironmentFactory.BuildWorkspaceScope(workspace, securityTier, effectiveTaskId)
+            : SandboxScopeDescriptor.ForWorkspace(workspace, securityTier, effectiveTaskId, mountTable: null);
+        var enrichedScope = await EnrichScopeWithCustomizationsAsync(baseScope, cancellationToken).ConfigureAwait(false);
+
         await EnsureWorktreeNormalizedIfNeededAsync(workspace, workspace.ExecutionMode, effectiveTaskId, cancellationToken);
 
         IExecutionEnvironment created;
@@ -585,24 +728,21 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
             var targetDistro = ResolveWslDistribution(workspace.WslDistribution);
             var detectedStack = DetectStackForWsl(null, workspace.Ext4MirrorPath, workspace.RepositoryPath);
             await EnsureWslCompanionToolsOnceAsync(detectedStack, useWsl: true, targetDistro, cancellationToken);
-            created = CreateWslEnvironmentForWorkspace(workspace, effectiveTaskId, targetDistro);
+            created = CreateWslEnvironmentForWorkspace(workspace, effectiveTaskId, targetDistro, enrichedScope);
         }
         else if (workspace.ExecutionMode == ExecutionMode.ContainerSandbox)
         {
-            created = await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(
-                workspace,
-                securityTier,
-                effectiveTaskId,
-                cancellationToken);
+            created = await _containerEnvironmentFactory.CreateContainerEnvironmentAsync(enrichedScope, cancellationToken);
         }
         else
         {
-            created = _bareHost;
+            created = CreateBareHostEnvironmentForScope(enrichedScope);
         }
 
-        if (workspace.ExecutionMode is ExecutionMode.WslDirect or ExecutionMode.ContainerSandbox)
+        if (workspace.ExecutionMode is ExecutionMode.WslDirect or ExecutionMode.ContainerSandbox ||
+            !ReferenceEquals(created, _bareHost))
         {
-            var attachedScope = (created as NightCodeForgeContainerExecutor)?.Options.Scope;
+            var attachedScope = (created as NightCodeForgeContainerExecutor)?.Options.Scope ?? enrichedScope;
             _cachedEnvironments[cacheKey] = new CachedEnvironmentEntry(
                 cacheKey,
                 workspace.Id,
@@ -700,6 +840,22 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         }
     }
 
+    private IEnumerable<string> GetAllWorkspaceLockKeys(int workspaceId)
+    {
+        foreach (var key in GetWorkspaceBaseLockKeys(workspaceId))
+        {
+            yield return key;
+        }
+
+        foreach (var entry in _cachedEnvironments.Values)
+        {
+            if (entry.WorkspaceId == workspaceId)
+            {
+                yield return entry.CacheKey;
+            }
+        }
+    }
+
     private void DiscardMatchingCachedEnvironmentsUnderLock(Func<CachedEnvironmentEntry, bool> predicate)
     {
         var matchingKeys = _cachedEnvironments.Values
@@ -709,10 +865,18 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
         foreach (var key in matchingKeys)
         {
-            if (_cachedEnvironments.TryRemove(key, out var entry) && entry.Environment is IDisposable disposable)
+            if (_cachedEnvironments.TryRemove(key, out var entry))
             {
-                disposable.Dispose();
+                DisposeIfNotSingletonBareHost(entry.Environment);
             }
+        }
+    }
+
+    private void DisposeIfNotSingletonBareHost(IExecutionEnvironment environment)
+    {
+        if (!ReferenceEquals(environment, _bareHost) && environment is IDisposable disposable)
+        {
+            disposable.Dispose();
         }
     }
 

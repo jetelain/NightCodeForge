@@ -287,12 +287,18 @@ public partial class CrucibleAgentHarness : IAgentHarness
         }
 
         // 3. Discover context: AGENTS.md, Skills (Microsoft Agent Framework), Symbols
+        var effectivePromptScope = context.SandboxScope ?? SandboxScopeDescriptor.ForWorkspace(
+            workspace,
+            canonicalScopeIsReadOnly ? SandboxSecurityTier.RestrictedReadOnly : SandboxSecurityTier.Standard,
+            taskId: persistedTaskId > 0 ? persistedTaskId : null,
+            mountTable: null);
         var promptContext = await _workspaceContext.BuildPromptContextAsync(
             workspace,
             workspacePath,
             permittedTools,
             toolset.SkillsService,
             context.ProjectConfig,
+            effectivePromptScope,
             cancellationToken);
 
         string discoveredSymbols = string.Empty;
@@ -353,7 +359,8 @@ public partial class CrucibleAgentHarness : IAgentHarness
             supportsVision: supportsVision,
             workspaceMemory: promptContext.WorkspaceMemory,
             memoryCatalog: promptContext.MemoryCatalog,
-            memoryGuidelines: ResolveMemoryGuidelines(promptContext, isTriageSession, canonicalScopeIsReadOnly));
+            memoryGuidelines: ResolveMemoryGuidelines(promptContext, isTriageSession, canonicalScopeIsReadOnly),
+            sandboxContext: isTriageSession ? null : promptContext.SandboxContext);
 
         // 6. Assemble the agent and its middlewares.
         string latestSerializedState = SerializeSession(chatHistory);

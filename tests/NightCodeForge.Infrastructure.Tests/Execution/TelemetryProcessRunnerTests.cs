@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Execution;
 using Xunit;
@@ -20,7 +21,46 @@ public class TelemetryProcessRunnerTests
         _runner = new TelemetryProcessRunner(
             _innerRunner.Object,
             _telemetryService.Object,
+            SecretRedactor.CreatePatternOnly(),
             NullLogger<TelemetryProcessRunner>.Instance);
+    }
+
+    [Fact]
+    public async Task RunAsync_RedactsNonSuffixCustomSandboxSecret_FromTelemetryOutputAndErrors()
+    {
+        const string customSecret = "DEVEXPRESS-LIC-998877665544332211";
+        var secretStoreMock = new Mock<ISandboxSecretStore>();
+        secretStoreMock.Setup(s => s.GetKnownActiveSecrets()).Returns([customSecret]);
+        var redactor = new SecretRedactor(
+            new Mock<IApiKeySecretStore>().Object,
+            new Mock<IGitHubTokenStore>().Object,
+            secretStoreMock.Object);
+
+        var inner = new Mock<IProcessRunner>();
+        inner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(
+                1,
+                $"Using ACME_LICENSE={customSecret}",
+                $"License rejected: {customSecret}"));
+
+        ShellCommandRecord? completed = null;
+        var telemetry = new Mock<IOperationsTelemetryService>();
+        telemetry.Setup(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()))
+            .Callback<ShellCommandRecord>(r => completed = r);
+
+        var runner = new TelemetryProcessRunner(
+            inner.Object,
+            telemetry.Object,
+            redactor,
+            NullLogger<TelemetryProcessRunner>.Instance);
+
+        await runner.RunAsync(new ProcessStartSpec { FileName = "dotnet", Arguments = "build" });
+
+        Assert.NotNull(completed);
+        Assert.DoesNotContain(customSecret, completed!.OutputPreview ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(customSecret, completed.ErrorPreview ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", completed.OutputPreview ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", completed.ErrorPreview ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]

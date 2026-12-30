@@ -435,6 +435,7 @@ public class StartupRecoveryIntegrationTests : IDisposable
                 containerFactory,
                 new Mock<IWslMetadataService>().Object,
                 new Mock<ICompanionToolInstaller>().Object,
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
                 NullLogger<ExecutionEnvironmentProvider>.Instance);
 
             var env = await envProvider.GetEnvironmentAsync(workspace, taskId: task.Id);

@@ -411,6 +411,10 @@ public class ExecutionEnvironmentTests
             {
                 return new ProcessExecutionResult(0, "false\n", string.Empty);
             }
+            if (args.Contains("inspect") && args.Contains(".Config.Labels"))
+            {
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            }
             if (args.Contains("inspect") && args.Contains(".HostConfig.NetworkMode"))
             {
                 return new ProcessExecutionResult(0, "bridge\n", string.Empty);
@@ -688,6 +692,10 @@ public class ExecutionEnvironmentTests
             if (args.Contains("inspect") && args.Contains(".HostConfig.ReadonlyRootfs"))
             {
                 return new ProcessExecutionResult(0, "false\n", string.Empty);
+            }
+            if (args.Contains("inspect") && args.Contains(".Config.Labels"))
+            {
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
             }
             if (args.Contains("inspect") && args.Contains(".HostConfig.NetworkMode"))
             {

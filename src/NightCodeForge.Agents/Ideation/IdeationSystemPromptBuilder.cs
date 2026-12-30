@@ -121,6 +121,10 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
                 ? profile.SystemPrompt
                 : AgentProfile.DefaultIdeationSystemPrompt);
 
+        var sandboxContextSection = string.IsNullOrWhiteSpace(promptContext.SandboxContext)
+            ? string.Empty
+            : "\n\n" + promptContext.SandboxContext.Trim();
+
         var skillsSection = string.IsNullOrEmpty(promptContext.SkillsCatalog)
             ? string.Empty
             : "\n\n" + promptContext.SkillsCatalog;
@@ -130,7 +134,7 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
         var hotspotsSection = string.IsNullOrWhiteSpace(hotspotsDigest) ? string.Empty : hotspotsDigest + "\n\n";
 
         return $@"{basePersona}
-{environmentSection.ToString().TrimEnd()}
+{environmentSection.ToString().TrimEnd()}{sandboxContextSection}
 {promptContext.ProjectContext}{skillsSection}{memorySection}
 
 {backlogSection}{attachmentsSection}{hotspotsSection}{TaskGuidanceText}";

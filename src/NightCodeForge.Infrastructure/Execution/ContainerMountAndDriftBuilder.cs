@@ -98,6 +98,8 @@ public partial class ContainerMountAndDriftBuilder
     private const string ExtraHostsInspectFormat = "{{range .HostConfig.ExtraHosts}}{{.}};{{end}}";
     private const string TmpfsInspectFormat = "{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}";
     private const string EnvInspectFormat = "{{range .Config.Env}}{{.}}\n{{end}}";
+    private const string CustomEnvHashLabelInspectFormat = "{{if .Config.Labels}}{{index .Config.Labels \"" + ContainerExecutorOptions.CustomEnvHashLabelKey + "\"}}{{end}}";
+    private const string GoTemplateNoValueMarker = "<no value>";
     private const string ReadonlyRootfsInspectFormat = "{{.HostConfig.ReadonlyRootfs}}";
     private const string NoneNetworkMode = "none";
     private const string ReadOnlyTmpfsOption = "ro";
@@ -286,6 +288,80 @@ public partial class ContainerMountAndDriftBuilder
         return validated;
     }
 
+    private static bool IsRestrictedCustomizationScope(ContainerExecutorOptions options) =>
+        options.Scope?.ScopeKind == SandboxScopeKind.SystemNightwatch ||
+        options.Scope?.IsTriageScope() == true;
+
+    internal static IReadOnlyList<ResolvedSandboxEnvVar> NormalizeAndValidateCustomEnvironmentVariables(
+        ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (IsRestrictedCustomizationScope(options) ||
+            options.CustomEnvironmentVariables == null ||
+            options.CustomEnvironmentVariables.Count == 0)
+        {
+            return Array.Empty<ResolvedSandboxEnvVar>();
+        }
+
+        var validated = new List<ResolvedSandboxEnvVar>(options.CustomEnvironmentVariables.Count);
+        foreach (var entry in options.CustomEnvironmentVariables)
+        {
+            if (entry == null)
+            {
+                throw new ArgumentException("Custom environment variable entry must not be null.", nameof(options));
+            }
+
+            if (string.IsNullOrEmpty(entry.Name) || !EnvVarKeyValidationRegex().IsMatch(entry.Name))
+            {
+                throw new ArgumentException(
+                    $"Invalid environment variable name '{entry.Name}'. Names must match [A-Za-z_][A-Za-z0-9_]*.",
+                    nameof(options));
+            }
+
+            if (entry.Value == null)
+            {
+                throw new ArgumentException(
+                    $"Environment variable '{entry.Name}' value must not be null.",
+                    nameof(options));
+            }
+
+            if (entry.Value.AsSpan().IndexOfAny('\0', '\r', '\n') >= 0)
+            {
+                throw new ArgumentException(
+                    $"Environment variable '{entry.Name}' value must not contain NUL, CR, or LF characters.",
+                    nameof(options));
+            }
+
+            validated.Add(entry);
+        }
+
+        validated.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
+        return validated;
+    }
+
+    private static string ResolveExpectedCustomEnvironmentHash(ContainerExecutorOptions options) =>
+        IsRestrictedCustomizationScope(options) || string.IsNullOrWhiteSpace(options.CustomEnvironmentHash)
+            ? string.Empty
+            : options.CustomEnvironmentHash.Trim();
+
+    private static Dictionary<string, string>? BuildSecretEnvironmentVariablesForDockerRun(ContainerExecutorOptions options)
+    {
+        var customEnv = NormalizeAndValidateCustomEnvironmentVariables(options);
+        Dictionary<string, string>? secrets = null;
+        foreach (var entry in customEnv)
+        {
+            if (!entry.IsSecret)
+            {
+                continue;
+            }
+
+            secrets ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            secrets[entry.Name] = entry.Value;
+        }
+
+        return secrets;
+    }
+
     /// <summary>
     /// Returns <see langword="true"/> when the specified package cache should use a Docker/Podman named volume
     /// instead of a host bind mount.
@@ -400,14 +476,21 @@ public partial class ContainerMountAndDriftBuilder
         }
 
         // 1A. Declarative SandboxMountTable mounts (e.g. /nightcodeforge/wks, /nightcodeforge/ncf-logs, or explicit mount table entries)
+        var isRestrictedCustomizationScope = IsRestrictedCustomizationScope(options);
         if (options.MountTable != null &&
             (string.IsNullOrWhiteSpace(options.HostWorkspacePath) ||
              string.Equals(options.MountTable.VirtualRootPath, SandboxMountTable.NightwatchVirtualRoot, StringComparison.OrdinalIgnoreCase)))
         {
             foreach (var entry in options.MountTable.Entries)
             {
+                var normEntryPath = NormalizeContainerPath(entry.VirtualMountPath);
+                if (isRestrictedCustomizationScope && SandboxMountTable.IsVirtualReferenceMountPath(normEntryPath))
+                {
+                    continue;
+                }
+
                 var isAttachmentsEntry = string.Equals(
-                    NormalizeContainerPath(entry.VirtualMountPath),
+                    normEntryPath,
                     AttachmentConstants.VirtualAttachmentsMountPath,
                     StringComparison.OrdinalIgnoreCase);
 
@@ -425,7 +508,8 @@ public partial class ContainerMountAndDriftBuilder
                     continue;
                 }
 
-                var effectiveReadOnly = ResolveEffectiveReadOnly(entry, options.IsRestrictedReadOnly) || isAttachmentsEntry;
+                var isReferenceMount = SandboxMountTable.IsVirtualReferenceMountPath(normEntryPath);
+                var effectiveReadOnly = ResolveEffectiveReadOnly(entry, options.IsRestrictedReadOnly) || isAttachmentsEntry || isReferenceMount;
                 if (options.IsRestrictedReadOnly &&
                     effectiveReadOnly &&
                     HasNestedContainerMountUnder(entry.VirtualMountPath, options))
@@ -504,8 +588,15 @@ public partial class ContainerMountAndDriftBuilder
 
                     var resolvedSource = ResolveHostPath(sourcePath, options);
                     var normSource = resolvedSource.Replace('\\', '/').TrimEnd('/');
+                    var normEntryMountPath = NormalizeContainerPath(entry.VirtualMountPath);
+                    var isReferenceMount = SandboxMountTable.IsVirtualReferenceMountPath(normEntryMountPath);
+                    if (isRestrictedCustomizationScope && isReferenceMount)
+                    {
+                        continue;
+                    }
+
                     var isAttachmentsMount = string.Equals(
-                        NormalizeContainerPath(entry.VirtualMountPath),
+                        normEntryMountPath,
                         AttachmentConstants.VirtualAttachmentsMountPath,
                         StringComparison.OrdinalIgnoreCase);
 
@@ -515,10 +606,10 @@ public partial class ContainerMountAndDriftBuilder
                     }
 
                     var isMemoryMount = string.Equals(
-                        NormalizeContainerPath(entry.VirtualMountPath),
+                        normEntryMountPath,
                         NormalizeContainerPath(AgentMemoryConstants.VirtualLocalMemoryPath),
                         StringComparison.OrdinalIgnoreCase);
-                    var effectiveReadOnly = ResolveEffectiveReadOnly(entry, options.IsRestrictedReadOnly) || isAttachmentsMount;
+                    var effectiveReadOnly = ResolveEffectiveReadOnly(entry, options.IsRestrictedReadOnly) || isAttachmentsMount || isReferenceMount;
 
                     var isInsideHostWorkspace =
                         normSource.Equals(normHost, StringComparison.OrdinalIgnoreCase) ||
@@ -529,8 +620,9 @@ public partial class ContainerMountAndDriftBuilder
                         normSource.Equals(normCloneResolved, StringComparison.OrdinalIgnoreCase);
 
                     // Skip subpaths already exposed identically through the parent /workspace bind mount
-                    // (but always keep explicit read-only /workspace/attachments mount even in RestrictedReadOnly mode).
+                    // (but always keep explicit read-only /workspace/attachments and /workspace/refs/* mounts even in RestrictedReadOnly mode).
                     if (!isAttachmentsMount &&
+                        !isReferenceMount &&
                         !(isMemoryMount && options.IsRestrictedReadOnly) &&
                         (isInsideHostWorkspace || isCanonicalClone) &&
                         effectiveReadOnly == options.IsRestrictedReadOnly)
@@ -842,6 +934,12 @@ public partial class ContainerMountAndDriftBuilder
     {
         var maskedPaths = GetDotnetToolsMaskPaths(options);
         var validatedExtraEnv = NormalizeAndValidateExtraEnvironmentVariables(options.ExtraEnvironmentVariables);
+        var validatedCustomEnv = NormalizeAndValidateCustomEnvironmentVariables(options);
+        var secretCustomEnvNames = validatedCustomEnv
+            .Where(e => e.IsSecret)
+            .Select(e => e.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        var expectedCustomEnvHash = ResolveExpectedCustomEnvironmentHash(options);
 
         var mountResult = await runInspect(BuildDockerProcessSpec(
             options,
@@ -1182,11 +1280,36 @@ public partial class ContainerMountAndDriftBuilder
 
         foreach (var (extraKey, extraValue) in validatedExtraEnv)
         {
+            if (secretCustomEnvNames.Contains(extraKey))
+            {
+                continue;
+            }
+
             var extraEnvDrift = EvaluateRequiredEnvVarDrift(envResult.StandardOutput, extraKey, extraValue);
             if (extraEnvDrift != null)
             {
                 return extraEnvDrift;
             }
+        }
+
+        var customEnvLabelResult = await runInspect(BuildDockerProcessSpec(
+            options,
+            ["inspect", "-f", CustomEnvHashLabelInspectFormat, options.ContainerNameOrId],
+            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+        if (customEnvLabelResult == null || customEnvLabelResult.ExitCode != 0)
+        {
+            return $"Failed to inspect custom environment label '{ContainerExecutorOptions.CustomEnvHashLabelKey}' of container (exit code {customEnvLabelResult?.ExitCode ?? -1}): {customEnvLabelResult?.StandardError}";
+        }
+
+        var actualCustomEnvHash = (customEnvLabelResult.StandardOutput ?? string.Empty).Trim();
+        if (string.Equals(actualCustomEnvHash, GoTemplateNoValueMarker, StringComparison.OrdinalIgnoreCase))
+        {
+            actualCustomEnvHash = string.Empty;
+        }
+
+        if (!string.Equals(actualCustomEnvHash, expectedCustomEnvHash, StringComparison.Ordinal))
+        {
+            return $"Environment mismatch: custom environment label '{ContainerExecutorOptions.CustomEnvHashLabelKey}' changed.";
         }
 
         return null;
@@ -1435,6 +1558,11 @@ public partial class ContainerMountAndDriftBuilder
 
                 if (dest.StartsWith("/usr/lib/", StringComparison.OrdinalIgnoreCase) &&
                     dest.Contains("-linux-gnu", StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"{dest} (expected absent)");
+                }
+
+                if (SandboxMountTable.IsVirtualReferenceMountPath(dest))
                 {
                     problems.Add($"{dest} (expected absent)");
                 }
@@ -2163,8 +2291,36 @@ public partial class ContainerMountAndDriftBuilder
             args.AddRange(["--security-opt", "no-new-privileges:true"]);
         }
 
+        var validatedCustomEnv = NormalizeAndValidateCustomEnvironmentVariables(options);
+        var customEnvNames = validatedCustomEnv
+            .Select(e => e.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        var expectedCustomEnvHash = ResolveExpectedCustomEnvironmentHash(options);
+        if (!string.IsNullOrEmpty(expectedCustomEnvHash))
+        {
+            args.AddRange(["--label", $"{ContainerExecutorOptions.CustomEnvHashLabelKey}={expectedCustomEnvHash}"]);
+        }
+
+        foreach (var customEnv in validatedCustomEnv)
+        {
+            if (customEnv.IsSecret)
+            {
+                // Key-only forwarding: secret value is supplied exclusively via ProcessStartSpec.EnvironmentVariables.
+                args.AddRange(["-e", customEnv.Name]);
+            }
+            else
+            {
+                args.AddRange(["-e", $"{customEnv.Name}={customEnv.Value}"]);
+            }
+        }
+
         foreach (var (extraKey, extraValue) in NormalizeAndValidateExtraEnvironmentVariables(options.ExtraEnvironmentVariables))
         {
+            if (customEnvNames.Contains(extraKey))
+            {
+                continue;
+            }
+
             args.AddRange(["-e", $"{extraKey}={extraValue}"]);
         }
 
@@ -2237,6 +2393,7 @@ public partial class ContainerMountAndDriftBuilder
     public static ProcessStartSpec BuildDockerRunProcessSpec(ContainerExecutorOptions options)
     {
         var runArgs = BuildDockerRunArgs(options);
+        var secretEnv = BuildSecretEnvironmentVariablesForDockerRun(options);
 
         if (options.UseWsl)
         {
@@ -2252,7 +2409,10 @@ public partial class ContainerMountAndDriftBuilder
             {
                 FileName = options.WslExecutable,
                 ArgumentList = wslArgs,
-                TimeoutSeconds = options.DefaultTimeoutSeconds
+                TimeoutSeconds = options.DefaultTimeoutSeconds,
+                EnvironmentVariables = secretEnv is { Count: > 0 }
+                    ? WslEnvHelper.BuildForwardedEnvironment(secretEnv)
+                    : null
             };
         }
 
@@ -2260,7 +2420,8 @@ public partial class ContainerMountAndDriftBuilder
         {
             FileName = options.ShellExecutable,
             ArgumentList = runArgs,
-            TimeoutSeconds = options.DefaultTimeoutSeconds
+            TimeoutSeconds = options.DefaultTimeoutSeconds,
+            EnvironmentVariables = secretEnv
         };
     }
 

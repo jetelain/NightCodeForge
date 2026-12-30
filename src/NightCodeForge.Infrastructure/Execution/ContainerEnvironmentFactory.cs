@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
@@ -229,6 +230,37 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 EnsureHostWorkspaceMountpoint(scope.HostWorkspacePath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro);
             }
         }
+        var isRestrictedCustomizationScope =
+            scope.ScopeKind == SandboxScopeKind.SystemNightwatch ||
+            scope.IsTriageScope();
+
+        if (isRestrictedCustomizationScope)
+        {
+            var sanitizedEntries = scope.MountTable.Entries
+                .Where(e => !SandboxMountTable.IsVirtualReferenceMountPath(e.VirtualMountPath))
+                .ToList();
+            if (sanitizedEntries.Count != scope.MountTable.Entries.Count ||
+                scope.CustomEnvironmentVariables.Count > 0 ||
+                !string.IsNullOrEmpty(scope.CustomEnvironmentHash))
+            {
+                scope = scope with
+                {
+                    MountTable = new SandboxMountTable(
+                        scope.MountTable.VirtualRootPath,
+                        sanitizedEntries,
+                        scope.MountTable.SandboxTmpMount,
+                        scope.MountTable.NonContainerFallbackWorkingDirectory),
+                    CustomEnvironmentVariables = Array.Empty<ResolvedSandboxEnvVar>(),
+                    CustomEnvironmentHash = string.Empty
+                };
+            }
+        }
+        else
+        {
+            await PrepareReferenceMountsAsync(scope, useWsl, targetDistro, effectiveDistro, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var runtime = await _runtimeDetector.DetectAsync(useWsl, targetDistro, _options.WslExecutable, cancellationToken)
             .ConfigureAwait(false);
 
@@ -391,6 +423,12 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             AdditionalVolumeMounts = additionalMounts,
             ExtraPathDirectories = extraPathDirectories,
             ExtraEnvironmentVariables = scope.ExtraEnvironmentVariables,
+            CustomEnvironmentVariables = isRestrictedCustomizationScope
+                ? Array.Empty<ResolvedSandboxEnvVar>()
+                : scope.CustomEnvironmentVariables,
+            CustomEnvironmentHash = isRestrictedCustomizationScope
+                ? string.Empty
+                : scope.CustomEnvironmentHash,
             AutoStartContainer = true,
             IsRestrictedReadOnly = isRestrictedReadOnly,
             UseWsl = useWsl,
@@ -1114,6 +1152,157 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         return rawMemoryDir;
+    }
+
+    private async Task PrepareReferenceMountsAsync(
+        SandboxScopeDescriptor scope,
+        bool useWsl,
+        string? targetDistro,
+        string? effectiveDistro,
+        CancellationToken cancellationToken)
+    {
+        var refEntries = scope.MountTable.Entries
+            .Where(e => SandboxMountTable.IsVirtualReferenceMountPath(e.VirtualMountPath))
+            .ToList();
+
+        var activeAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in refEntries)
+        {
+            var alias = ExtractReferenceMountAlias(entry.VirtualMountPath);
+            if (!string.IsNullOrWhiteSpace(alias))
+            {
+                activeAliases.Add(alias);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(scope.HostWorkspacePath))
+        {
+            var refsRootPath = $"{scope.HostWorkspacePath.TrimEnd('/', '\\').Replace('\\', '/')}/{SandboxMountTable.VirtualRefsDirectoryName}";
+            var hostAccessibleRefsRoot = ResolveHostPath(refsRootPath, effectiveDistro);
+            if (string.IsNullOrWhiteSpace(hostAccessibleRefsRoot))
+            {
+                hostAccessibleRefsRoot = refsRootPath;
+            }
+
+            if (activeAliases.Count > 0)
+            {
+                if (AgentMemoryReparseGuard.IsReparsePoint(hostAccessibleRefsRoot))
+                {
+                    throw new SandboxCustomizationValidationException(
+                        $"Reference mount stub directory '{hostAccessibleRefsRoot}' cannot be a symbolic link or reparse point.");
+                }
+
+                foreach (var alias in activeAliases.OrderBy(a => a, StringComparer.OrdinalIgnoreCase))
+                {
+                    EnsureHostWorkspaceMountpoint(
+                        scope.HostWorkspacePath,
+                        $"{SandboxMountTable.VirtualRefsDirectoryName}/{alias}",
+                        effectiveDistro);
+                }
+            }
+
+            PruneStaleReferenceMountStubs(hostAccessibleRefsRoot, activeAliases);
+        }
+
+        foreach (var entry in refEntries)
+        {
+            var alias = ExtractReferenceMountAlias(entry.VirtualMountPath);
+            var backingPath = useWsl && !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+                ? entry.WslTargetDirectoryPath
+                : entry.HostDirectoryPath;
+
+            if (string.IsNullOrWhiteSpace(backingPath))
+            {
+                throw new SandboxCustomizationValidationException(
+                    $"Reference mount '{alias}' has no backing directory path configured.");
+            }
+
+            var hostAccessibleBacking = ResolveHostPath(entry.HostDirectoryPath, effectiveDistro);
+            var existsOnHost = !string.IsNullOrWhiteSpace(hostAccessibleBacking) && Directory.Exists(hostAccessibleBacking);
+            var exists = existsOnHost;
+
+            if (!exists && useWsl)
+            {
+                var wslTarget = !string.IsNullOrWhiteSpace(entry.WslTargetDirectoryPath)
+                    ? entry.WslTargetDirectoryPath
+                    : Git.WslPathConverter.ToWslPath(backingPath);
+                exists = await ProbeWslPathExistsAsync(
+                    targetDistro,
+                    $"test -d {ShellQuoting.QuotePosix(wslTarget)}",
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!exists)
+            {
+                throw new SandboxCustomizationValidationException(
+                    $"Reference mount '{alias}' backing directory does not exist: '{backingPath}'.");
+            }
+        }
+    }
+
+    private static string ExtractReferenceMountAlias(string virtualMountPath)
+    {
+        var normalized = VirtualMountEntry.NormalizeVirtualPath(virtualMountPath);
+        var prefix = SandboxMountTable.VirtualRefsRoot + "/";
+        return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? normalized[prefix.Length..].Trim('/')
+            : normalized;
+    }
+
+    private void PruneStaleReferenceMountStubs(string hostAccessibleRefsRoot, IReadOnlySet<string> activeAliases)
+    {
+        if (string.IsNullOrWhiteSpace(hostAccessibleRefsRoot) || !Directory.Exists(hostAccessibleRefsRoot))
+        {
+            return;
+        }
+
+        if (AgentMemoryReparseGuard.IsReparsePoint(hostAccessibleRefsRoot))
+        {
+            _containerLogger.LogWarning(
+                "Skipped pruning reference mount stubs under '{RefsRoot}' because it is a symbolic link or reparse point.",
+                hostAccessibleRefsRoot);
+            return;
+        }
+
+        IEnumerable<string> subDirs;
+        try
+        {
+            subDirs = Directory.EnumerateDirectories(hostAccessibleRefsRoot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            _containerLogger.LogWarning(ex, "Failed to enumerate reference mount stub directory '{RefsRoot}' for pruning.", hostAccessibleRefsRoot);
+            return;
+        }
+
+        foreach (var subDir in subDirs)
+        {
+            var leafName = Path.GetFileName(subDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrWhiteSpace(leafName) || activeAliases.Contains(leafName))
+            {
+                continue;
+            }
+
+            if (AgentMemoryReparseGuard.IsReparsePoint(subDir))
+            {
+                _containerLogger.LogWarning(
+                    "Skipped removing stale reference mount stub '{StubDir}' because it is a symbolic link or reparse point.",
+                    subDir);
+                continue;
+            }
+
+            try
+            {
+                Directory.Delete(subDir, recursive: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                _containerLogger.LogWarning(
+                    ex,
+                    "Failed to prune stale reference mount stub directory '{StubDir}'.",
+                    subDir);
+            }
+        }
     }
 
     internal async Task EnsureHostPackageCacheDirectoriesOnceAsync(

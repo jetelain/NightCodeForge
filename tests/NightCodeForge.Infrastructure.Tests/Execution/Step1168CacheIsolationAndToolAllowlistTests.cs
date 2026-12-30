@@ -762,6 +762,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
         Setup("{{.HostConfig.NetworkMode}}", "bridge\n");
         Setup("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
         Setup(EnvInspectFormat, envOut);
+        Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
         return runner;
     }
 }

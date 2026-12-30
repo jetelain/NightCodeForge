@@ -25,6 +25,9 @@ public sealed record AgentPromptContext(string ProjectContext, string SkillsCata
 
     /// <summary>True when the session can write memory files (write/edit permitted), so role guidelines apply.</summary>
     public bool CanWriteMemory { get; init; }
+
+    /// <summary>Lean, secret-free &lt;sandbox_context&gt; section describing active refs and custom env var names; empty when none.</summary>
+    public string SandboxContext { get; init; } = string.Empty;
 }
 
 /// <summary>Dynamic memory sections of a prompt (Layer 3 content).</summary>
@@ -52,6 +55,7 @@ public interface IAgentWorkspaceContextService
         IReadOnlyList<string> permittedTools,
         IWorkspaceSkillsService skillsService,
         WorkspaceProjectConfig? projectConfigOverride,
+        SandboxScopeDescriptor? sandboxScope,
         CancellationToken cancellationToken);
 
     /// <summary>Deterministic symbol map prompt matching the given task text.</summary>
@@ -115,6 +119,7 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
     private readonly IBacklogPlanningContext _backlogContext;
     private readonly ITranscriptAnalysisService _transcriptAnalysisService;
     private readonly IAgentMemoryTurnTracker _memoryTracker;
+    private readonly ISandboxCustomizationResolver _sandboxCustomizationResolver;
     private readonly ILogger<AgentWorkspaceContextService> _logger;
 
     public AgentWorkspaceContextService(
@@ -125,6 +130,7 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         IBacklogPlanningContext backlogContext,
         ITranscriptAnalysisService transcriptAnalysisService,
         IAgentMemoryTurnTracker memoryTracker,
+        ISandboxCustomizationResolver sandboxCustomizationResolver,
         ILogger<AgentWorkspaceContextService> logger)
     {
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
@@ -134,6 +140,7 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         _backlogContext = backlogContext ?? throw new ArgumentNullException(nameof(backlogContext));
         _transcriptAnalysisService = transcriptAnalysisService ?? throw new ArgumentNullException(nameof(transcriptAnalysisService));
         _memoryTracker = memoryTracker ?? throw new ArgumentNullException(nameof(memoryTracker));
+        _sandboxCustomizationResolver = sandboxCustomizationResolver ?? throw new ArgumentNullException(nameof(sandboxCustomizationResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -255,6 +262,7 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
         IReadOnlyList<string> permittedTools,
         IWorkspaceSkillsService skillsService,
         WorkspaceProjectConfig? projectConfigOverride,
+        SandboxScopeDescriptor? sandboxScope,
         CancellationToken cancellationToken)
     {
         var agentsRules = await _agentsMdService.IngestRulesAsync(repoPath, cancellationToken);
@@ -276,12 +284,33 @@ public sealed class AgentWorkspaceContextService : IAgentWorkspaceContextService
             (permittedTools.Contains(CanonicalToolNames.Write, StringComparer.OrdinalIgnoreCase) ||
              permittedTools.Contains(CanonicalToolNames.Edit, StringComparer.OrdinalIgnoreCase));
 
+        var effectiveScope = sandboxScope ?? SandboxScopeDescriptor.ForWorkspace(
+            workspace,
+            SandboxSecurityTier.Standard,
+            taskId: null,
+            mountTable: null);
+        var sandboxContext = await BuildSandboxContextAsync(effectiveScope, cancellationToken);
+
         return new AgentPromptContext(projectContext, skillsCatalog, skills.Select(s => s.Name).ToList())
         {
             WorkspaceMemory = memory.WorkspaceMemory ?? string.Empty,
             MemoryCatalog = memory.MemoryCatalog ?? string.Empty,
-            CanWriteMemory = canWriteMemory
+            CanWriteMemory = canWriteMemory,
+            SandboxContext = sandboxContext
         };
+    }
+
+    private async Task<string> BuildSandboxContextAsync(
+        SandboxScopeDescriptor scope,
+        CancellationToken cancellationToken)
+    {
+        if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch || scope.IsTriageScope())
+        {
+            return string.Empty;
+        }
+
+        var resolved = await _sandboxCustomizationResolver.ResolveAsync(scope, cancellationToken);
+        return SandboxContextPromptFormatter.Format(resolved);
     }
 
     public Task<AgentMemoryPrompt> BuildMemoryPromptAsync(int workspaceId, string repoPath, CancellationToken cancellationToken) =>

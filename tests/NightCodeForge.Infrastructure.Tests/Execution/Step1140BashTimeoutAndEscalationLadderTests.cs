@@ -422,7 +422,9 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             _userIdentityMock.Object,
             _telemetryMock.Object);
 
-        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, null, It.IsAny<CancellationToken>()))
+        factoryMock.Setup(f => f.BuildWorkspaceScope(workspace, SandboxSecurityTier.Standard, null))
+            .Returns(SandboxScopeDescriptor.ForWorkspace(workspace, SandboxSecurityTier.Standard));
+        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(executor);
 
         var provider = new ExecutionEnvironmentProvider(
@@ -432,6 +434,7 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             factoryMock.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         // 1. Get environment (caches it)
@@ -470,7 +473,9 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             _userIdentityMock.Object,
             _telemetryMock.Object);
 
-        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, null, It.IsAny<CancellationToken>()))
+        factoryMock.Setup(f => f.BuildWorkspaceScope(workspace, SandboxSecurityTier.Standard, null))
+            .Returns(SandboxScopeDescriptor.ForWorkspace(workspace, SandboxSecurityTier.Standard));
+        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(standardExecutor);
 
         var provider = new ExecutionEnvironmentProvider(
@@ -480,6 +485,7 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             factoryMock.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         // Cache Standard tier first and backdate its LastExecutionTimestampUtc by 10 minutes
@@ -495,7 +501,9 @@ public class Step1140BashTimeoutAndEscalationLadderTests
             NullLogger<NightCodeForgeContainerExecutor>.Instance,
             _userIdentityMock.Object,
             _telemetryMock.Object);
-        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.RestrictedReadOnly, null, It.IsAny<CancellationToken>()))
+        factoryMock.Setup(f => f.BuildWorkspaceScope(workspace, SandboxSecurityTier.RestrictedReadOnly, null))
+            .Returns(SandboxScopeDescriptor.ForWorkspace(workspace, SandboxSecurityTier.RestrictedReadOnly));
+        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.RestrictedReadOnly), It.IsAny<CancellationToken>()))
             .ReturnsAsync(restrictedExecutor);
         _ = await provider.GetEnvironmentAsync(workspace, SandboxSecurityTier.RestrictedReadOnly, taskId: null);
 

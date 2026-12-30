@@ -334,7 +334,7 @@ public class Step1238TriageBacklogMutationAndHarnessTests : IDisposable
             new Mock<ITaskMarkdownSyncService>().Object,
             backlogContextMock.Object,
             new TranscriptAnalysisService(),
-            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NullLogger<AgentWorkspaceContextService>.Instance);
+            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance, NullLogger<AgentWorkspaceContextService>.Instance);
 
         var triageService = new TriageService(
             taskRepo,

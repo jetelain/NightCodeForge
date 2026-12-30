@@ -73,12 +73,21 @@ internal static partial class EnvironmentDoctorProbe
     [GeneratedRegex(@"^\s*\d+\.\d+\.\d+[^\s]*\s+\[.+\]", RegexOptions.CultureInvariant)]
     private static partial Regex SdkVersionLineRegex();
 
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ValidEnvVarNameRegex();
+
     internal const string IdentityMarker = "===NCF_DOC:IDENTITY===";
     internal const string TmpCachesMarker = "===NCF_DOC:TMP_CACHES===";
     internal const string MountsMarker = "===NCF_DOC:MOUNTS===";
     internal const string GitMarker = "===NCF_DOC:GIT===";
     internal const string ToolsMarker = "===NCF_DOC:TOOLS===";
     internal const string IcuMarker = "===NCF_DOC:ICU===";
+    internal const string CustomEnvMarker = "===NCF_DOC:CUSTOM_ENV===";
+    internal const string CustomEnvLinePrefix = "CUSTOM_ENV";
+    internal const string CustomEnvSetToken = "SET";
+    internal const string CustomEnvMissingToken = "MISSING";
+    internal const string CustomEnvCategory = "Environment";
+    internal const string CustomEnvCheckName = "Custom Environment Variables";
     internal const string WindowsNativeIcuToken = "windows-native";
     internal const string MountsSkippedKey = "MOUNTS_SKIPPED";
 
@@ -307,6 +316,19 @@ internal static partial class EnvironmentDoctorProbe
         sb.AppendLine("dotnet --list-sdks 2>&1");
         sb.AppendLine("dotnet nuget list source 2>&1");
 
+        // 7. Custom environment variable presence checks (never echo values)
+        var customEnvNames = GetExpectedCustomEnvVarNames(scope);
+        if (customEnvNames.Count > 0)
+        {
+            sb.AppendLine($"echo \"{CustomEnvMarker}\"");
+            foreach (var varName in customEnvNames)
+            {
+                var setPayload = ShellQuoting.QuotePosix($"{CustomEnvLinePrefix}|{varName}|{CustomEnvSetToken}");
+                var missingPayload = ShellQuoting.QuotePosix($"{CustomEnvLinePrefix}|{varName}|{CustomEnvMissingToken}");
+                sb.AppendLine($"[ -n \"${{{varName}+x}}\" ] && echo {setPayload} || echo {missingPayload}");
+            }
+        }
+
         return sb.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
     }
 
@@ -379,6 +401,19 @@ internal static partial class EnvironmentDoctorProbe
         statements.Add("Write-Output ('LC_ALL=' + $(if ($env:LC_ALL) { $env:LC_ALL } else { 'unset' }))");
         statements.Add($"Write-Output {QuotePs($"ICU_LIB={WindowsNativeIcuToken}")}");
         statements.Add("dotnet --list-sdks 2>&1; dotnet nuget list source 2>&1");
+        var customEnvNames = GetExpectedCustomEnvVarNames(scope);
+        if (customEnvNames.Count > 0)
+        {
+            statements.Add($"Write-Output {QuotePs(CustomEnvMarker)}");
+            foreach (var varName in customEnvNames)
+            {
+                var quotedName = QuotePs(varName);
+                statements.Add(
+                    $"if ($null -ne [Environment]::GetEnvironmentVariable({quotedName})) {{ Write-Output {QuotePs($"{CustomEnvLinePrefix}|{varName}|{CustomEnvSetToken}")} }} " +
+                    $"else {{ Write-Output {QuotePs($"{CustomEnvLinePrefix}|{varName}|{CustomEnvMissingToken}")} }}");
+            }
+        }
+
         statements.Add("exit 0");
 
         var scriptBody = string.Join("; ", statements);
@@ -479,6 +514,11 @@ internal static partial class EnvironmentDoctorProbe
             results.Add(ParseIcu(icuLines));
         }
 
+        if (sections.TryGetValue(CustomEnvMarker, out var customEnvLines))
+        {
+            results.Add(ParseCustomEnv(customEnvLines));
+        }
+
         if (exitCode != 0)
         {
             results.Add(new EnvironmentDoctorCheckItem(
@@ -539,6 +579,24 @@ internal static partial class EnvironmentDoctorProbe
             }
         }
 
+        if (scope.ScopeKind != SandboxScopeKind.SystemNightwatch && !scope.IsTriageScope())
+        {
+            foreach (var refEntry in scope.MountTable.Entries
+                .Where(e => SandboxMountTable.IsVirtualReferenceMountPath(e.VirtualMountPath))
+                .OrderBy(e => e.VirtualMountPath, StringComparer.OrdinalIgnoreCase))
+            {
+                if (selected.All(m => !string.Equals(m.ContainerPath, refEntry.VirtualMountPath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    selected.Add(new EnvironmentMountInfo(
+                        useWsl && !string.IsNullOrWhiteSpace(refEntry.WslTargetDirectoryPath)
+                            ? refEntry.WslTargetDirectoryPath
+                            : refEntry.HostDirectoryPath,
+                        refEntry.VirtualMountPath,
+                        IsReadOnly: true));
+                }
+            }
+        }
+
         if (context.IncludePlaywrightDeps)
         {
             EnsureNamedVolumeProbe(ContainerExecutorOptions.ContainerPlaywrightCachePath, isReadOnly: false);
@@ -570,7 +628,7 @@ internal static partial class EnvironmentDoctorProbe
         foreach (var rawLine in output.Replace("\r\n", "\n").Split('\n'))
         {
             var line = rawLine.TrimEnd();
-            if (line is IdentityMarker or TmpCachesMarker or MountsMarker or GitMarker or ToolsMarker or IcuMarker)
+            if (line is IdentityMarker or TmpCachesMarker or MountsMarker or GitMarker or ToolsMarker or IcuMarker or CustomEnvMarker)
             {
                 currentMarker = line;
                 if (!sections.ContainsKey(currentMarker))
@@ -1028,6 +1086,68 @@ internal static partial class EnvironmentDoctorProbe
         return new EnvironmentDoctorCheckItem(
             "Globalization",
             ".NET & ICU Readiness",
+            status,
+            summary,
+            string.Join('\n', lines));
+    }
+
+    private static IReadOnlyList<string> GetExpectedCustomEnvVarNames(SandboxScopeDescriptor scope)
+    {
+        if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch ||
+            scope.IsTriageScope() ||
+            scope.CustomEnvironmentVariables.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        return scope.CustomEnvironmentVariables
+            .Select(e => e.Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name) && ValidEnvVarNameRegex().IsMatch(name))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static EnvironmentDoctorCheckItem ParseCustomEnv(List<string> lines)
+    {
+        var setNames = new List<string>();
+        var missingNames = new List<string>();
+
+        foreach (var line in lines)
+        {
+            var parts = line.Split('|');
+            if (parts.Length < 3 || parts[0] != CustomEnvLinePrefix)
+            {
+                continue;
+            }
+
+            var name = parts[1].Trim();
+            var state = parts[2].Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            if (string.Equals(state, CustomEnvSetToken, StringComparison.OrdinalIgnoreCase))
+            {
+                setNames.Add(name);
+            }
+            else
+            {
+                missingNames.Add(name);
+            }
+        }
+
+        var status = missingNames.Count == 0
+            ? DoctorCheckStatus.Passed
+            : DoctorCheckStatus.Failed;
+        var summary = missingNames.Count == 0
+            ? $"All {setNames.Count} custom environment variable(s) are defined (values hidden)."
+            : $"Missing custom environment variable(s): {string.Join(", ", missingNames)} ({setNames.Count} set).";
+
+        return new EnvironmentDoctorCheckItem(
+            CustomEnvCategory,
+            CustomEnvCheckName,
             status,
             summary,
             string.Join('\n', lines));

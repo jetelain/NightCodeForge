@@ -514,7 +514,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             sp.GetRequiredService<ITaskMarkdownSyncService>(),
             backlogContext,
             new TranscriptAnalysisService(),
-            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NullLogger<AgentWorkspaceContextService>.Instance);
+            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance, NullLogger<AgentWorkspaceContextService>.Instance);
 
         var triageService = new TriageService(
             taskRepo,
@@ -654,7 +654,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             new TaskMarkdownSyncService(serviceProvider.GetRequiredService<IServiceScopeFactory>(), pathResolver, StaticActiveInstanceOwnershipStore.Instance, NullLogger<TaskMarkdownSyncService>.Instance),
             backlogContext,
             new TranscriptAnalysisService(),
-            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NullLogger<AgentWorkspaceContextService>.Instance);
+            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance, NullLogger<AgentWorkspaceContextService>.Instance);
 
         // 1. Verify IdeationConversationCoordinator injects <workspace_attachments> and citation rule
         var capturedIdeationRequests = new List<HarnessAgentRequest>();
@@ -1174,7 +1174,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             serviceProvider.GetRequiredService<ITaskMarkdownSyncService>(),
             backlogContext,
             new TranscriptAnalysisService(),
-            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NullLogger<AgentWorkspaceContextService>.Instance);
+            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance, NullLogger<AgentWorkspaceContextService>.Instance);
 
         var capturedIdeationPrompts = new List<string>();
         var ideationProfile = new AgentProfile

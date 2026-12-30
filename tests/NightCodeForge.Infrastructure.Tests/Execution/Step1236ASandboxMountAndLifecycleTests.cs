@@ -173,6 +173,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             factoryMock.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var nwScope = SandboxScopeDescriptor.ForNightwatch(
@@ -287,7 +288,7 @@ public class Step1236ASandboxMountAndLifecycleTests
         factoryMock.Setup(f => f.BuildWorkspaceScope(ws, SandboxSecurityTier.RestrictedReadOnly, null))
             .Returns(roScope);
 
-        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.RestrictedReadOnly, null, It.IsAny<CancellationToken>()))
+        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ++createCount == 1 ? firstEnv.Object : secondEnv.Object);
 
         IExecutionEnvironmentProvider provider = new ExecutionEnvironmentProvider(
@@ -297,6 +298,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             factoryMock.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var initial = await provider.GetEnvironmentAsync(ws, SandboxSecurityTier.RestrictedReadOnly);
@@ -480,6 +482,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             factory,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var envFromScope = await provider.GetEnvironmentAsync(builtScope);
@@ -533,6 +536,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             factoryMock.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         Assert.Same(env1, await provider.GetEnvironmentAsync(nwScope));

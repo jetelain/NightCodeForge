@@ -398,6 +398,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             factoryMock.Object,
             wslMock.Object,
             companionMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var ws = new Workspace
@@ -590,6 +591,7 @@ public sealed class Step1179WslDistroAndDotnetTests
                 factoryMock.Object,
                 wslMock.Object,
                 companionMock.Object,
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
                 NullLogger<ExecutionEnvironmentProvider>.Instance);
 
             var ws = new Workspace

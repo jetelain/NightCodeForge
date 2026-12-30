@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -28,9 +29,21 @@ public class TestExecutionEnvironmentProviderBuilder
     public IHostUserIdentityResolver UserIdentityResolver { get; set; } = CreateDefaultIdentityResolver();
     public IOperationsTelemetryService TelemetryService { get; set; } = new Mock<IOperationsTelemetryService>().Object;
     public ICompanionToolInstaller CompanionToolInstaller { get; set; } = new Mock<ICompanionToolInstaller>().Object;
+    public IServiceScopeFactory? ServiceScopeFactory { get; set; }
+    public ISandboxCustomizationResolver? SandboxCustomizationResolver { get; set; }
     public ILogger<NightCodeForgeContainerExecutor> Logger { get; set; } = NullLogger<NightCodeForgeContainerExecutor>.Instance;
     public ILogger<ExecutionEnvironmentProvider> ProviderLogger { get; set; } = NullLogger<ExecutionEnvironmentProvider>.Instance;
     public bool? IsWindowsOverride { get; set; }
+
+    public static IServiceScopeFactory CreateScopeFactory(ISandboxCustomizationResolver resolver)
+    {
+        var services = new ServiceCollection();
+        services.AddScoped(_ => resolver);
+        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+    }
+
+    public static IServiceScopeFactory CreateNoOpScopeFactory() =>
+        CreateScopeFactory(NoOpSandboxCustomizationResolver.Instance);
 
     public static IContainerRuntimeDetector CreateDefaultRuntimeDetector()
     {
@@ -131,6 +144,10 @@ public class TestExecutionEnvironmentProviderBuilder
     {
         var bareHost = BareHost ?? new BareHostExecutionEnvironment(ProcessRunner, PathResolver);
         var containerFactory = BuildContainerFactory();
+        var scopeFactory = ServiceScopeFactory ??
+            (SandboxCustomizationResolver != null
+                ? CreateScopeFactory(SandboxCustomizationResolver)
+                : CreateNoOpScopeFactory());
         return new ExecutionEnvironmentProvider(
             bareHost,
             ProcessRunner,
@@ -138,6 +155,7 @@ public class TestExecutionEnvironmentProviderBuilder
             containerFactory,
             WslMetadataService,
             CompanionToolInstaller,
+            scopeFactory,
             ProviderLogger);
     }
 }

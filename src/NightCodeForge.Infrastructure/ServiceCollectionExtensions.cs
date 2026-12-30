@@ -234,6 +234,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IProcessRunner>(sp => new Execution.TelemetryProcessRunner(
             sp.GetRequiredService<NightCodeForge.Core.Execution.SystemProcessRunner>(),
             sp.GetRequiredService<IOperationsTelemetryService>(),
+            sp.GetRequiredService<NightCodeForge.Core.Security.ISecretRedactor>(),
             sp.GetRequiredService<ILogger<Execution.TelemetryProcessRunner>>()));
         services.TryAddSingleton<IWslMetadataService, Execution.WslMetadataService>();
         services.TryAddSingleton<IContainerRuntimeDetector, Execution.ContainerRuntimeDetector>();
@@ -251,6 +252,7 @@ public static class ServiceCollectionExtensions
         services.TryAddTransient<Execution.WslExecutionEnvironment>();
         services.TryAddTransient<Execution.NightCodeForgeContainerExecutor>();
         services.TryAddSingleton<Execution.IContainerEnvironmentFactory, Execution.ContainerEnvironmentFactory>();
+        services.TryAddScoped<ISandboxCustomizationResolver, NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver>();
         services.TryAddSingleton<IExecutionEnvironmentProvider, Execution.ExecutionEnvironmentProvider>();
         services.TryAddSingleton<NightCodeForge.Core.Security.ISecretRedactor>(_ => NightCodeForge.Core.Security.SecretRedactor.CreatePatternOnly());
         services.TryAddSingleton<NightCodeForge.Core.Streaming.IAgentActivityStreamer, NightCodeForge.Core.Streaming.InMemoryAgentActivityStreamer>();

@@ -166,7 +166,10 @@ public sealed class SandboxCustomizationResolver : ISandboxCustomizationResolver
             {
                 var plainValue = def.PlainValue ?? throw new SandboxCustomizationValidationException(
                     $"Non-secret environment variable '{def.Name}' has a null PlainValue.");
-                resolved.Add(new ResolvedSandboxEnvVar(def.Name, plainValue, IsSecret: false, fromGlobal, def.Uid));
+                resolved.Add(new ResolvedSandboxEnvVar(def.Name, plainValue, IsSecret: false, fromGlobal, def.Uid)
+                {
+                    Description = def.Description
+                });
                 continue;
             }
 
@@ -185,7 +188,10 @@ public sealed class SandboxCustomizationResolver : ISandboxCustomizationResolver
                 continue;
             }
 
-            resolved.Add(new ResolvedSandboxEnvVar(def.Name, secretValue, IsSecret: true, fromGlobal, def.Uid));
+            resolved.Add(new ResolvedSandboxEnvVar(def.Name, secretValue, IsSecret: true, fromGlobal, def.Uid)
+            {
+                Description = def.Description
+            });
         }
 
         return (resolved, missing);

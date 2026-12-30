@@ -17,14 +17,39 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
     private readonly string? _distribution;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IProcessRunner _processRunner;
+    private readonly IReadOnlyDictionary<string, string>? _baseEnvironmentVariables;
+    private readonly SandboxScopeDescriptor? _scope;
 
     public ExecutionTier Tier => _tier;
+    public SandboxScopeDescriptor? Scope => _scope;
+
+    /// <summary>
+    /// Creates an isolated per-scope instance carrying <paramref name="baseEnvironmentVariables"/>
+    /// without mutating this singleton instance or the host process environment.
+    /// </summary>
+    internal BareHostExecutionEnvironment CreateScopedEnvironment(
+        IReadOnlyDictionary<string, string>? baseEnvironmentVariables,
+        SandboxScopeDescriptor scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        return new BareHostExecutionEnvironment(
+            _processRunner,
+            _tier,
+            _defaultWorkingDirectory,
+            _distribution,
+            _pathResolver,
+            baseEnvironmentVariables,
+            scope)
+        {
+            IsWindowsOverride = IsWindowsOverride
+        };
+    }
 
     [ActivatorUtilitiesConstructor]
     public BareHostExecutionEnvironment(
         IProcessRunner processRunner,
         IWorkspacePathResolver pathResolver)
-        : this(processRunner, ExecutionTier.BareHost, null, null, pathResolver)
+        : this(processRunner, ExecutionTier.BareHost, null, null, pathResolver, baseEnvironmentVariables: null, scope: null)
     {
     }
 
@@ -34,12 +59,28 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
         string? defaultWorkingDirectory,
         string? distribution,
         IWorkspacePathResolver pathResolver)
+        : this(processRunner, tier, defaultWorkingDirectory, distribution, pathResolver, baseEnvironmentVariables: null, scope: null)
+    {
+    }
+
+    public BareHostExecutionEnvironment(
+        IProcessRunner processRunner,
+        ExecutionTier tier,
+        string? defaultWorkingDirectory,
+        string? distribution,
+        IWorkspacePathResolver pathResolver,
+        IReadOnlyDictionary<string, string>? baseEnvironmentVariables,
+        SandboxScopeDescriptor? scope)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _tier = tier;
         _defaultWorkingDirectory = defaultWorkingDirectory;
         _distribution = distribution;
+        _baseEnvironmentVariables = baseEnvironmentVariables is { Count: > 0 }
+            ? new Dictionary<string, string>(baseEnvironmentVariables, StringComparer.Ordinal)
+            : null;
+        _scope = scope;
     }
 
     internal bool? IsWindowsOverride { get; set; }
@@ -98,11 +139,15 @@ public class BareHostExecutionEnvironment : IExecutionEnvironment
         cts.CancelAfter(timeout);
 
         var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var mergedEnv = WslEnvHelper.MergeEnvironmentVariables(
+            _baseEnvironmentVariables,
+            environmentVariables,
+            isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var spec = BuildProcessStartSpec(
             command,
             targetDir,
             (int)timeout.TotalSeconds,
-            environmentVariables,
+            mergedEnv,
             isWindows);
 
         var sw = Stopwatch.StartNew();

@@ -595,6 +595,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             ? envOut
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
+        SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", new ProcessExecutionResult(0, string.Empty, string.Empty));
         return runner;
     }
 }

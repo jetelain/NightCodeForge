@@ -255,6 +255,7 @@ public sealed class TestIdeationCoordinatorBuilder : IDisposable
                 sp.GetRequiredService<IBacklogPlanningContext>(),
                 sp.GetRequiredService<ITranscriptAnalysisService>(),
                 sp.GetRequiredService<NightCodeForge.Agents.Memory.IAgentMemoryTurnTracker>(),
+                NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance,
                 sp.GetRequiredService<ILogger<AgentWorkspaceContextService>>()));
         }
 

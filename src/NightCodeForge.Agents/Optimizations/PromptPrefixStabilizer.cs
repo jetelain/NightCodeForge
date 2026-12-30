@@ -76,7 +76,8 @@ public class PromptPrefixStabilizer
         string? taskAttachmentsDigest = null,
         bool? supportsVision = null,
         string? workspaceMemory = null,
-        string? memoryCatalog = null)
+        string? memoryCatalog = null,
+        string? sandboxContext = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("<task_scope>");
@@ -131,6 +132,14 @@ public class PromptPrefixStabilizer
             sb.AppendLine("</environment>");
         }
 
+        // Sandbox customizations (read-only /workspace/refs/* mounts and custom env var names) stay in Layer 3
+        // so Layer 1 and Layer 2 KV cache prefixes remain byte-identical across workspaces.
+        if (!string.IsNullOrWhiteSpace(sandboxContext))
+        {
+            sb.AppendLine();
+            sb.AppendLine(sandboxContext.Trim());
+        }
+
         if (!string.IsNullOrWhiteSpace(discoveredSymbols))
         {
             sb.AppendLine(discoveredSymbols);
@@ -154,11 +163,12 @@ public class PromptPrefixStabilizer
         bool? supportsVision = null,
         string? workspaceMemory = null,
         string? memoryCatalog = null,
-        string? memoryGuidelines = null)
+        string? memoryGuidelines = null,
+        string? sandboxContext = null)
     {
         var layer1 = BuildLayer1GlobalRules(projectGuidelines, skillsCatalog, customRulesPrompt, customRolePersona);
         var layer2 = BuildLayer2StagePersona(stagePersonaDirective, memoryGuidelines);
-        var layer3 = BuildLayer3TaskScope(taskScopeAndPlan, workingDirectory, discoveredSymbols, backlogDigest, taskAttachmentsDigest, supportsVision, workspaceMemory, memoryCatalog);
+        var layer3 = BuildLayer3TaskScope(taskScopeAndPlan, workingDirectory, discoveredSymbols, backlogDigest, taskAttachmentsDigest, supportsVision, workspaceMemory, memoryCatalog, sandboxContext);
         return new PromptLayers(layer1, layer2, layer3);
     }
 
@@ -177,7 +187,8 @@ public class PromptPrefixStabilizer
         bool? supportsVision = null,
         string? workspaceMemory = null,
         string? memoryCatalog = null,
-        string? memoryGuidelines = null)
+        string? memoryGuidelines = null,
+        string? sandboxContext = null)
     {
         var layers = BuildLayers(
             stagePersonaDirective,
@@ -194,7 +205,8 @@ public class PromptPrefixStabilizer
             supportsVision,
             workspaceMemory,
             memoryCatalog,
-            memoryGuidelines);
+            memoryGuidelines,
+            sandboxContext);
 
         var sb = new StringBuilder();
         sb.AppendLine(layers.Layer1GlobalRules);

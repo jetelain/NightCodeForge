@@ -562,6 +562,8 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
             .ReturnsAsync(new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
         runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n" + (isOffline ? "npm_config_offline=true\nNPM_CONFIG_OFFLINE=true\n" : string.Empty), string.Empty));
+        runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
 
         return ContainerMountAndDriftBuilder.DetectContainerDriftAsync(runnerMock.Object, options);
     }

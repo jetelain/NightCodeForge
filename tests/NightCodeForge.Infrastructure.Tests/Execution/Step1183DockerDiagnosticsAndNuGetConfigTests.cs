@@ -145,6 +145,8 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         SetupInspect("{{range .Config.Env}}{{.}}\n{{end}}",
             new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
+        SetupInspect("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}",
+            new ProcessExecutionResult(0, string.Empty, string.Empty));
 
         return runner;
     }
@@ -1673,6 +1675,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         var wrappedSystemRunner = new TelemetryProcessRunner(
             systemRunner2,
             telemetryMock.Object,
+            NightCodeForge.Core.Security.SecretRedactor.CreatePatternOnly(),
             NullLogger<TelemetryProcessRunner>.Instance);
 
         var systemLock1 = ContainerMountAndDriftBuilder.GetImageEnsureLock(systemRunner1, options);
@@ -1686,6 +1689,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         var wrappedMockRunner1 = new TelemetryProcessRunner(
             mockRunner1.Object,
             telemetryMock.Object,
+            NightCodeForge.Core.Security.SecretRedactor.CreatePatternOnly(),
             NullLogger<TelemetryProcessRunner>.Instance);
 
         var mockLock1 = ContainerMountAndDriftBuilder.GetImageEnsureLock(mockRunner1.Object, options);

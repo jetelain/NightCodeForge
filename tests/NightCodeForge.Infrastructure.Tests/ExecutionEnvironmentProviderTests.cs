@@ -16,6 +16,7 @@ public class ExecutionEnvironmentProviderTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddNightCodeForgeCoreAndInfrastructure();
+        services.AddScoped<ISandboxCustomizationResolver>(_ => NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance);
         using var provider = services.BuildServiceProvider();
 
         var envProvider = provider.GetRequiredService<IExecutionEnvironmentProvider>();
@@ -35,6 +36,7 @@ public class ExecutionEnvironmentProviderTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddNightCodeForgeCoreAndInfrastructure();
+        services.AddScoped<ISandboxCustomizationResolver>(_ => NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance);
         using var provider = services.BuildServiceProvider();
 
         var envProvider = provider.GetRequiredService<IExecutionEnvironmentProvider>();
@@ -55,6 +57,7 @@ public class ExecutionEnvironmentProviderTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddNightCodeForgeCoreAndInfrastructure();
+        services.AddScoped<ISandboxCustomizationResolver>(_ => NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance);
         using var provider = services.BuildServiceProvider();
 
         var envProvider = provider.GetRequiredService<IExecutionEnvironmentProvider>();
@@ -189,6 +192,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var scope = new SandboxScopeDescriptor(
@@ -264,6 +268,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var scope = new SandboxScopeDescriptor(
@@ -311,10 +316,10 @@ public class ExecutionEnvironmentProviderTests
         var eventsLock = new object();
 
         var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        containerFactory.Setup(f => f.BuildWorkspaceScope(It.IsAny<Workspace>(), It.IsAny<SandboxSecurityTier>(), It.IsAny<int?>()))
+            .Returns<Workspace, SandboxSecurityTier, int?>((ws, tier, tid) => SandboxScopeDescriptor.ForWorkspace(ws, tier, tid, mountTable: null));
         containerFactory.SetupSequence(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                7,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == 7),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(env1.Object)
             .Returns(() =>
@@ -348,6 +353,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -401,10 +407,10 @@ public class ExecutionEnvironmentProviderTests
         var eventsLock = new object();
 
         var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        containerFactory.Setup(f => f.BuildWorkspaceScope(It.IsAny<Workspace>(), It.IsAny<SandboxSecurityTier>(), It.IsAny<int?>()))
+            .Returns<Workspace, SandboxSecurityTier, int?>((ws, tier, tid) => SandboxScopeDescriptor.ForWorkspace(ws, tier, tid, mountTable: null));
         containerFactory.SetupSequence(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                null,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == null),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(initialExecutor)
             .Returns(() =>
@@ -438,6 +444,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -481,16 +488,14 @@ public class ExecutionEnvironmentProviderTests
         var concurrentTaskDisp = concurrentTaskEnv.As<IDisposable>();
 
         var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        containerFactory.Setup(f => f.BuildWorkspaceScope(It.IsAny<Workspace>(), It.IsAny<SandboxSecurityTier>(), It.IsAny<int?>()))
+            .Returns<Workspace, SandboxSecurityTier, int?>((ws, tier, tid) => SandboxScopeDescriptor.ForWorkspace(ws, tier, tid, mountTable: null));
         containerFactory.Setup(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                null,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == null),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(baseEnv.Object);
         containerFactory.Setup(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                99,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == 99),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(concurrentTaskEnv.Object);
 
@@ -501,6 +506,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -532,7 +538,9 @@ public class ExecutionEnvironmentProviderTests
         var cachedTaskEnv = await provider.GetEnvironmentAsync(workspace, SandboxSecurityTier.Standard, taskId: 99);
         Assert.Same(concurrentTaskEnv.Object, cachedTaskEnv);
         containerFactory.Verify(
-            f => f.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, 99, It.IsAny<CancellationToken>()),
+            f => f.CreateContainerEnvironmentAsync(
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == 99),
+                It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -575,6 +583,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace
@@ -623,22 +632,18 @@ public class ExecutionEnvironmentProviderTests
         var task2Disp = task2Env.As<IDisposable>();
 
         var containerFactory = new Mock<IContainerEnvironmentFactory>();
+        containerFactory.Setup(f => f.BuildWorkspaceScope(It.IsAny<Workspace>(), It.IsAny<SandboxSecurityTier>(), It.IsAny<int?>()))
+            .Returns<Workspace, SandboxSecurityTier, int?>((ws, tier, tid) => SandboxScopeDescriptor.ForWorkspace(ws, tier, tid, mountTable: null));
         containerFactory.Setup(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                null,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == null),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(baseEnv.Object);
         containerFactory.Setup(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                1,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == 1),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(task1Env.Object);
         containerFactory.Setup(f => f.CreateContainerEnvironmentAsync(
-                It.IsAny<Workspace>(),
-                SandboxSecurityTier.Standard,
-                2,
+                It.Is<SandboxScopeDescriptor>(s => s.SecurityTier == SandboxSecurityTier.Standard && s.TaskId == 2),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(task2Env.Object);
 
@@ -649,6 +654,7 @@ public class ExecutionEnvironmentProviderTests
             containerFactory.Object,
             new Mock<IWslMetadataService>().Object,
             new Mock<ICompanionToolInstaller>().Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateNoOpScopeFactory(),
             NullLogger<ExecutionEnvironmentProvider>.Instance);
 
         var workspace = new Workspace

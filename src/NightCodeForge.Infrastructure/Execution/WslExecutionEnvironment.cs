@@ -25,14 +25,17 @@ public class WslExecutionEnvironment : IExecutionEnvironment
     private readonly string? _defaultWorkingDirectory;
     private readonly IProcessRunner _processRunner;
     private readonly ILogger _logger;
+    private readonly IReadOnlyDictionary<string, string>? _baseEnvironmentVariables;
+    private readonly SandboxScopeDescriptor? _scope;
 
     public ExecutionTier Tier => ExecutionTier.WslDirect;
     public string? Distribution => _distribution;
     public string? DefaultWorkingDirectory => _defaultWorkingDirectory;
+    public SandboxScopeDescriptor? Scope => _scope;
 
     [ActivatorUtilitiesConstructor]
     public WslExecutionEnvironment(IProcessRunner processRunner, ILogger<WslExecutionEnvironment> logger)
-        : this(processRunner, distribution: null, defaultWorkingDirectory: null, logger)
+        : this(processRunner, distribution: null, defaultWorkingDirectory: null, logger, baseEnvironmentVariables: null, scope: null)
     {
     }
 
@@ -40,7 +43,7 @@ public class WslExecutionEnvironment : IExecutionEnvironment
         IProcessRunner processRunner,
         string? distribution,
         string? defaultWorkingDirectory)
-        : this(processRunner, distribution, defaultWorkingDirectory, NullLogger<WslExecutionEnvironment>.Instance)
+        : this(processRunner, distribution, defaultWorkingDirectory, NullLogger<WslExecutionEnvironment>.Instance, baseEnvironmentVariables: null, scope: null)
     {
     }
 
@@ -49,11 +52,26 @@ public class WslExecutionEnvironment : IExecutionEnvironment
         string? distribution,
         string? defaultWorkingDirectory,
         ILogger logger)
+        : this(processRunner, distribution, defaultWorkingDirectory, logger, baseEnvironmentVariables: null, scope: null)
+    {
+    }
+
+    public WslExecutionEnvironment(
+        IProcessRunner processRunner,
+        string? distribution,
+        string? defaultWorkingDirectory,
+        ILogger logger,
+        IReadOnlyDictionary<string, string>? baseEnvironmentVariables,
+        SandboxScopeDescriptor? scope)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _distribution = distribution;
         _defaultWorkingDirectory = defaultWorkingDirectory;
+        _baseEnvironmentVariables = baseEnvironmentVariables is { Count: > 0 }
+            ? new Dictionary<string, string>(baseEnvironmentVariables, StringComparer.Ordinal)
+            : null;
+        _scope = scope;
     }
 
     internal static ProcessStartSpec BuildProcessStartSpec(
@@ -150,12 +168,17 @@ public class WslExecutionEnvironment : IExecutionEnvironment
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
+        var mergedEnv = WslEnvHelper.MergeEnvironmentVariables(
+            _baseEnvironmentVariables,
+            environmentVariables,
+            StringComparer.Ordinal);
+
         var spec = BuildProcessStartSpec(
             command,
             targetDir,
             _distribution,
             (int)timeout.TotalSeconds,
-            environmentVariables,
+            mergedEnv,
             RuntimeInformation.IsOSPlatform(OSPlatform.Windows),
             _logger);
 

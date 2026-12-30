@@ -151,6 +151,7 @@ public sealed class ContainerDotnetToolsMountToggleTests
             Setup("{{.HostConfig.NetworkMode}}", "bridge\n");
             Setup("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
             Setup("{{range .Config.Env}}{{.}}\n{{end}}", $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n");
+            Setup("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
             return runner;
         }
 

@@ -40,6 +40,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
     private readonly IProcessRunner _innerRunner;
     private readonly IOperationsTelemetryService _telemetryService;
+    private readonly ISecretRedactor _secretRedactor;
     private readonly ILogger<TelemetryProcessRunner> _logger;
 
     internal IProcessRunner InnerRunner => _innerRunner;
@@ -47,10 +48,12 @@ public class TelemetryProcessRunner : IProcessRunner
     public TelemetryProcessRunner(
         IProcessRunner innerRunner,
         IOperationsTelemetryService telemetryService,
+        ISecretRedactor secretRedactor,
         ILogger<TelemetryProcessRunner> logger)
     {
         _innerRunner = innerRunner ?? throw new ArgumentNullException(nameof(innerRunner));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -145,7 +148,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
             spec.OnStandardOutput = line =>
             {
-                var redactedLine = RedactTelemetryOutput(line, _envSecrets);
+                var redactedLine = _owner.RedactTelemetryOutput(line, _envSecrets);
                 if (_outBuilder.Length < MaxBufferedOutputChars)
                 {
                     _outBuilder.AppendLine(redactedLine);
@@ -156,7 +159,7 @@ public class TelemetryProcessRunner : IProcessRunner
 
             spec.OnStandardError = line =>
             {
-                var redactedLine = RedactTelemetryOutput(line, _envSecrets);
+                var redactedLine = _owner.RedactTelemetryOutput(line, _envSecrets);
                 if (_errBuilder.Length < MaxBufferedOutputChars)
                 {
                     _errBuilder.AppendLine(redactedLine);
@@ -171,11 +174,11 @@ public class TelemetryProcessRunner : IProcessRunner
             _stopwatch.Stop();
 
             var outPreview = !string.IsNullOrEmpty(result.StandardOutput)
-                ? Truncate(RedactTelemetryOutput(result.StandardOutput, _envSecrets), MaxTelemetryPreviewLength)
+                ? Truncate(_owner.RedactTelemetryOutput(result.StandardOutput, _envSecrets), MaxTelemetryPreviewLength)
                 : Truncate(_outBuilder.ToString(), MaxTelemetryPreviewLength);
 
             var errPreview = !string.IsNullOrEmpty(result.StandardError)
-                ? Truncate(RedactTelemetryOutput(result.StandardError, _envSecrets), MaxTelemetryPreviewLength)
+                ? Truncate(_owner.RedactTelemetryOutput(result.StandardError, _envSecrets), MaxTelemetryPreviewLength)
                 : Truncate(_errBuilder.ToString(), MaxTelemetryPreviewLength);
 
             var completedRecord = _runningRecord with
@@ -193,7 +196,7 @@ public class TelemetryProcessRunner : IProcessRunner
         public void RecordFailed(Exception ex, bool isAsync)
         {
             _stopwatch.Stop();
-            var redactedError = RedactTelemetryOutput(ex.Message, _envSecrets);
+            var redactedError = _owner.RedactTelemetryOutput(ex.Message, _envSecrets);
             var failedRecord = _runningRecord with
             {
                 DurationMs = _stopwatch.Elapsed.TotalMilliseconds,
@@ -475,7 +478,7 @@ public class TelemetryProcessRunner : IProcessRunner
         var sw = Stopwatch.StartNew();
 
         var innerSession = _innerRunner.StartSession(spec);
-        return new TelemetryProcessStreamSession(innerSession, runningRecord, _telemetryService, _logger, sw, envSecrets);
+        return new TelemetryProcessStreamSession(innerSession, runningRecord, _telemetryService, _secretRedactor, _logger, sw, envSecrets);
     }
 
     private static bool IsPersistentInteractiveShellSession(ProcessStartSpec spec)
@@ -557,9 +560,13 @@ public class TelemetryProcessRunner : IProcessRunner
             : secrets.OrderByDescending(s => s.Length).ToList();
     }
 
-    private static string RedactTelemetryOutput(string text, IReadOnlyList<string> envSecrets)
+    private string RedactTelemetryOutput(string text, IReadOnlyList<string> envSecrets) =>
+        RedactTelemetryOutput(text, _secretRedactor, envSecrets);
+
+    private static string RedactTelemetryOutput(string text, ISecretRedactor secretRedactor, IReadOnlyList<string> envSecrets)
     {
         var redacted = GitCredentialRedactor.Redact(text);
+        redacted = secretRedactor.Redact(redacted);
         if (string.IsNullOrEmpty(redacted) || envSecrets.Count == 0)
         {
             return redacted;
@@ -584,6 +591,7 @@ public class TelemetryProcessRunner : IProcessRunner
         private readonly IProcessStreamSession _innerSession;
         private readonly ShellCommandRecord _record;
         private readonly IOperationsTelemetryService _telemetryService;
+        private readonly ISecretRedactor _secretRedactor;
         private readonly ILogger<TelemetryProcessRunner> _logger;
         private readonly Stopwatch _sw;
         private readonly IReadOnlyList<string> _envSecrets;
@@ -597,6 +605,7 @@ public class TelemetryProcessRunner : IProcessRunner
             IProcessStreamSession innerSession,
             ShellCommandRecord record,
             IOperationsTelemetryService telemetryService,
+            ISecretRedactor secretRedactor,
             ILogger<TelemetryProcessRunner> logger,
             Stopwatch sw,
             IReadOnlyList<string> envSecrets)
@@ -604,6 +613,7 @@ public class TelemetryProcessRunner : IProcessRunner
             _innerSession = innerSession;
             _record = record;
             _telemetryService = telemetryService;
+            _secretRedactor = secretRedactor;
             _logger = logger;
             _sw = sw;
             _envSecrets = envSecrets;
@@ -623,7 +633,7 @@ public class TelemetryProcessRunner : IProcessRunner
                 {
                     if (chunk.Kind == ProcessStreamKind.StandardOutput)
                     {
-                        var redactedText = RedactTelemetryOutput(chunk.Text, _envSecrets);
+                        var redactedText = RedactTelemetryOutput(chunk.Text, _secretRedactor, _envSecrets);
                         lock (_outputLock)
                         {
                             if (_outBuilder.Length < 10_000) _outBuilder.Append(redactedText);
@@ -632,7 +642,7 @@ public class TelemetryProcessRunner : IProcessRunner
                     }
                     else if (chunk.Kind == ProcessStreamKind.StandardError)
                     {
-                        var redactedText = RedactTelemetryOutput(chunk.Text, _envSecrets);
+                        var redactedText = RedactTelemetryOutput(chunk.Text, _secretRedactor, _envSecrets);
                         lock (_outputLock)
                         {
                             if (_errBuilder.Length < 10_000) _errBuilder.Append(redactedText);

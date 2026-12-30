@@ -173,5 +173,12 @@ public static class ReadOnlyCommandValidator
             scopeCacheKey,
             workingDirectory,
             defaultWorkingDirectory);
+
+        SandboxPathResolver.ValidateBashReferenceMountsAccess(
+            command,
+            mountTable,
+            scopeCacheKey,
+            workingDirectory,
+            defaultWorkingDirectory);
     }
 }

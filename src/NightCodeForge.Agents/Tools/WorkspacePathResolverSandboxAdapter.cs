@@ -421,6 +421,7 @@ public sealed partial class WorkspacePathResolverSandboxAdapter : ISandboxPathRe
         }
 
         SandboxPathResolver.ValidateBashAttachmentsAccess(command, MountTable, Scope.ScopeCacheKey);
+        SandboxPathResolver.ValidateBashReferenceMountsAccess(command, MountTable, Scope.ScopeCacheKey);
 
         if (targetTier == ExecutionTier.ContainerSandbox)
         {

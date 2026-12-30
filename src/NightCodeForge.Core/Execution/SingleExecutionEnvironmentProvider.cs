@@ -49,4 +49,10 @@ public class SingleExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
     public Task CleanupScopeEnvironmentAsync(SandboxScopeDescriptor scope, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
+
+    public Task InvalidateWorkspaceEnvironmentsAsync(int workspaceId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 }

@@ -491,6 +491,7 @@ public sealed class CrucibleConversationDecouplingTests : IDisposable
             TestBacklogContext.CreateDefault(),
             new TranscriptAnalysisService(),
             new NoopAgentMemoryTurnTracker(),
+            NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance,
             NullLogger<AgentWorkspaceContextService>.Instance);
 
         var coordinator = new InMemoryCrucibleConversationCoordinator(

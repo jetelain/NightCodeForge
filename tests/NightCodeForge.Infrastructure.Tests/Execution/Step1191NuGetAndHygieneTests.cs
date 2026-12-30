@@ -385,6 +385,10 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
                 {
                     return new ProcessExecutionResult(0, "false\n", string.Empty);
                 }
+                if (argLine.Contains(".Config.Labels", StringComparison.Ordinal))
+                {
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
                 if (argLine.Contains(".Config.Env", StringComparison.Ordinal))
                 {
                     return new ProcessExecutionResult(

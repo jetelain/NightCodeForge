@@ -8,6 +8,42 @@ namespace NightCodeForge.Infrastructure.Execution;
 internal static class WslEnvHelper
 {
     /// <summary>
+    /// Merges <paramref name="baseEnvironmentVariables"/> with per-call <paramref name="overrideEnvironmentVariables"/>
+    /// without mutating either input dictionary or the host process environment.
+    /// Per-call entries take precedence on key collision.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string>? MergeEnvironmentVariables(
+        IReadOnlyDictionary<string, string>? baseEnvironmentVariables,
+        IReadOnlyDictionary<string, string>? overrideEnvironmentVariables,
+        StringComparer comparer)
+    {
+        var hasBase = baseEnvironmentVariables is { Count: > 0 };
+        var hasOverrides = overrideEnvironmentVariables is { Count: > 0 };
+        if (!hasBase && !hasOverrides)
+        {
+            return null;
+        }
+
+        if (!hasBase)
+        {
+            return overrideEnvironmentVariables;
+        }
+
+        if (!hasOverrides)
+        {
+            return baseEnvironmentVariables;
+        }
+
+        var merged = new Dictionary<string, string>(baseEnvironmentVariables!, comparer);
+        foreach (var (key, value) in overrideEnvironmentVariables!)
+        {
+            merged[key] = value;
+        }
+
+        return merged;
+    }
+
+    /// <summary>
     /// Copies <paramref name="environmentVariables"/> and ensures each non-<c>WSLENV</c> key is
     /// included in <c>WSLENV</c> for Win32-to-WSL forwarding (<c>/u</c>).
     /// </summary>

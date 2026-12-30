@@ -599,6 +599,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             ? envOut
             : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", effectiveEnvOut);
+        SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}", string.Empty);
         return runner;
     }
 }

@@ -359,6 +359,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
             TestBacklogContext.CreateDefault(),
             new TranscriptAnalysisService(),
             new NoopAgentMemoryTurnTracker(),
+            NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance,
             NullLogger<AgentWorkspaceContextService>.Instance);
 
         var locations = contextService.ResolveLocations(wslNoMirrorWorkspace, taskId: 8, workspacePathOverride: null);

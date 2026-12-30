@@ -86,14 +86,15 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
 
         var (scope, _) = await ResolveTargetScopeAsync(target, cancellationToken);
         var env = await _environmentProvider.GetEnvironmentAsync(scope, cancellationToken);
+        var enrichedScope = ResolveEnrichedScope(scope, env);
 
         var normalizedInputCommand = command.Replace("\r", string.Empty).Trim();
-        var pathResolver = new SandboxPathResolver(scope);
+        var pathResolver = new SandboxPathResolver(enrichedScope);
         var translatedCommand = target.Pipeline == DiagnosticExecutionPipeline.AgentBashTool
             ? TryTranslateCommandForCorrelation(pathResolver, command, env.Tier, normalizedInputCommand)
             : normalizedInputCommand;
 
-        var expectedRawWorkDir = ResolveRawWorkingDirectory(target.WorkingDirectoryOverride, scope, env);
+        var expectedRawWorkDir = ResolveRawWorkingDirectory(target.WorkingDirectoryOverride, enrichedScope, env);
 
         var correlationLock = new object();
         string? trackedCommandId = null;
@@ -177,11 +178,11 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
             if (target.Pipeline == DiagnosticExecutionPipeline.AgentBashTool)
             {
                 var toolScope = new CanonicalToolScope(
-                    WorkspaceRoot: scope.VirtualRootPath,
-                    WorkspaceId: scope.WorkspaceId,
-                    TaskId: scope.TaskId,
-                    IsReadOnly: scope.IsReadOnly,
-                    SandboxScope: scope,
+                    WorkspaceRoot: enrichedScope.VirtualRootPath,
+                    WorkspaceId: enrichedScope.WorkspaceId,
+                    TaskId: enrichedScope.TaskId,
+                    IsReadOnly: enrichedScope.IsReadOnly,
+                    SandboxScope: enrichedScope,
                     SandboxPathResolver: pathResolver);
 
                 var bashModule = new SandboxBashToolModule(
@@ -277,10 +278,11 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
 
         var (scope, _) = await ResolveTargetScopeAsync(target, cancellationToken);
         var env = await _environmentProvider.GetEnvironmentAsync(scope, cancellationToken);
-        var expectedMounts = ResolveConfiguredMounts(scope, env);
+        var enrichedScope = ResolveEnrichedScope(scope, env);
+        var expectedMounts = ResolveConfiguredMounts(enrichedScope, env);
         var doctorContext = await BuildDoctorContextAsync(env, cancellationToken);
 
-        var script = EnvironmentDoctorProbe.BuildScript(scope, expectedMounts, env.Tier, doctorContext);
+        var script = EnvironmentDoctorProbe.BuildScript(enrichedScope, expectedMounts, env.Tier, doctorContext);
         var probeTarget = target with
         {
             Pipeline = DiagnosticExecutionPipeline.RawExecutionEnvironment,
@@ -288,8 +290,16 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         };
 
         var result = await ExecuteCommandAsync(probeTarget, script, cancellationToken);
-        return EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, scope, env.Tier);
+        return EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, enrichedScope, env.Tier);
     }
+
+    private static SandboxScopeDescriptor ResolveEnrichedScope(
+        SandboxScopeDescriptor baseScope,
+        IExecutionEnvironment env) =>
+        (env as NightCodeForgeContainerExecutor)?.Options.Scope
+        ?? (env as WslExecutionEnvironment)?.Scope
+        ?? (env as BareHostExecutionEnvironment)?.Scope
+        ?? baseScope;
 
     private static async Task<EnvironmentDoctorContext> BuildDoctorContextAsync(
         IExecutionEnvironment env,
@@ -490,7 +500,8 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
                 ConfiguredMounts: mounts);
         }
 
-        var scopeMounts = ResolveConfiguredMounts(scope, env);
+        var enrichedScope = ResolveEnrichedScope(scope, env);
+        var scopeMounts = ResolveConfiguredMounts(enrichedScope, env);
 
         if (env is WslExecutionEnvironment wslEnv)
         {

@@ -11,7 +11,10 @@ public sealed record ResolvedSandboxEnvVar(
     string Value,
     bool IsSecret,
     bool FromGlobal,
-    Guid DefinitionUid);
+    Guid DefinitionUid)
+{
+    public string? Description { get; init; }
+}
 
 /// <summary>
 /// Diagnostic record indicating an active secret variable whose value is absent from <see cref="ISandboxSecretStore"/>.

@@ -1177,12 +1177,18 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                     cancellationToken).ConfigureAwait(false);
             }
 
+            var ideationPromptScope = SandboxScopeDescriptor.ForWorkspace(
+                workspace,
+                effectiveProfile.SecurityTier,
+                taskId: null,
+                mountTable: null);
             var promptContext = await workspaceContext.BuildPromptContextAsync(
                 workspace,
                 locations.RepoPath,
                 permittedTools,
                 toolsetSession!.SkillsService,
                 projectConfigOverride: null,
+                ideationPromptScope,
                 cancellationToken).ConfigureAwait(false);
 
             toolsetSession.Tools.FileModule.MemoryWriteObserver = (write, ct) =>

@@ -83,6 +83,10 @@ public sealed class Step1166ContainerHardeningTests
                 .ReturnsAsync(new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}"))))
+                .Returns(new ProcessExecutionResult(0, string.Empty, string.Empty));
             return runner;
         }
 
@@ -248,6 +252,8 @@ public sealed class Step1166ContainerHardeningTests
                 nullInspectToken == "extraHosts" ? null : new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             SetupToken("{{range .Config.Env}}{{.}}\n{{end}}",
                 nullInspectToken == "env" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
+            SetupToken("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}",
+                nullInspectToken == "customEnvLabel" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
 
             return runner;
         }

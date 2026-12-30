@@ -89,5 +89,18 @@ public interface IExecutionEnvironmentProvider
     /// container when running in <see cref="NightCodeForge.Core.Domain.ExecutionMode.ContainerSandbox"/>.
     /// </summary>
     Task CleanupScopeEnvironmentAsync(SandboxScopeDescriptor scope, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Evicts and disposes all cached execution environments for <paramref name="workspaceId"/>
+    /// (base, <c>-ro</c>, <c>-triage-ro</c>, and task worktree scopes) without forcibly removing containers
+    /// so drift detection decides whether to recreate on next use.
+    /// </summary>
+    Task InvalidateWorkspaceEnvironmentsAsync(int workspaceId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Evicts and disposes all cached execution environments across all workspaces
+    /// without forcibly removing containers so drift detection decides whether to recreate on next use.
+    /// </summary>
+    Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default);
 }
 

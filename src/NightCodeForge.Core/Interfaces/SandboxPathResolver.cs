@@ -42,10 +42,43 @@ public interface ISandboxPathResolver
 /// </summary>
 public sealed partial class SandboxPathResolver : ISandboxPathResolver
 {
+    private const string WorkspacesRelativeMarker = ".nightcodeforge/wks/";
+    private const int MaxNestedShellDepth = 8;
+
     [GeneratedRegex(
         @"(?<=^|[\s'""=:;(\[{,+|&><`-])(?:/workspace/attachments|workspace/attachments|[^\s'""]*\.nightcodeforge/wks/\d+/attachments)(?=$|/|[\s'""=:;)\]}},|&><`])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant)]
     private static partial Regex AttachmentsReferenceRegex();
+
+    [GeneratedRegex(
+        @"(?<=^|[\s'""=:;(\[{,+|&><`-])(?:/workspace/refs|workspace/refs|[^\s'""]*\.nightcodeforge/wks/\d+/refs)(?=$|/|[\s'""=:;)\]}},|&><`])",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant)]
+    private static partial Regex ReferenceMountsRegex();
+
+    [GeneratedRegex(
+        @"open\s*\([^)]*(?:['""][wax][bt+]*['""]|['""]r\+[bt]*['""]|mode\s*=\s*['""][^'""]*[wax+])|\.(?:write_text|write_bytes)\s*\(|\b(?:os\.(?:unlink|remove|rename|replace|mkdir|makedirs|rmdir|chmod|chown|truncate|symlink|link)|shutil\.)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant)]
+    private static partial Regex PythonWritePrimitiveRegex();
+
+    [GeneratedRegex(
+        @"\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|rmdir(?:Sync)?|rename(?:Sync)?|mkdir(?:Sync)?|truncate(?:Sync)?|chmod(?:Sync)?|chown(?:Sync)?|copyFile(?:Sync)?|createWriteStream|openSync)\s*\(",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant)]
+    private static partial Regex NodeWritePrimitiveRegex();
+
+    [GeneratedRegex(
+        @"\b(?:File\.(?:write|delete|unlink|rename|truncate|chmod|chown|utime|symlink|link)|FileUtils\.|Dir\.(?:mkdir|rmdir|delete|unlink)|IO\.write)\b|File\.open\s*\([^)]*['""](?:[wax]|r\+)[bt+]*['""]",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant)]
+    private static partial Regex RubyWritePrimitiveRegex();
+
+    [GeneratedRegex(
+        @"\b(?:unlink|rename|mkdir|rmdir|chmod|chown|truncate|symlink|link)\b|\bopen\s*\([^)]*['""](?:>{1,2}|\+>|\+<|\+>>)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant)]
+    private static partial Regex PerlWritePrimitiveRegex();
+
+    private static readonly HashSet<string> NestedShellBinaries = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bash", "sh", "zsh", "dash"
+    };
 
     private static readonly HashSet<string> MutatingBashBinaries = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -189,7 +222,9 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                     throw new UnauthorizedAccessException(
                         $"Access denied: '{AttachmentConstants.VirtualAttachmentsMountPath}' is not mounted in scope '{Scope.ScopeCacheKey}'.");
                 }
-                if (!MountTable.TryMatchLongestPrefix(canonical, out _, out _))
+                if (!MountTable.TryMatchLongestPrefix(canonical, out var matchedWorkDirMount, out _) ||
+                    (SandboxMountTable.IsVirtualReferenceMountPath(canonical) &&
+                     !SandboxMountTable.IsVirtualReferenceMountPath(matchedWorkDirMount?.VirtualMountPath)))
                 {
                     throw new UnauthorizedAccessException(
                         $"Access denied: Path '{workingDirectory}' resolves outside the allowed workspace sandbox.");
@@ -220,7 +255,9 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                     throw new UnauthorizedAccessException(
                         $"Access denied: '{AttachmentConstants.VirtualAttachmentsMountPath}' is not mounted in scope '{Scope.ScopeCacheKey}'.");
                 }
-                if (!MountTable.TryMatchLongestPrefix(candidateVirtual, out _, out _))
+                if (!MountTable.TryMatchLongestPrefix(candidateVirtual, out var matchedCandidateMount, out _) ||
+                    (SandboxMountTable.IsVirtualReferenceMountPath(candidateVirtual) &&
+                     !SandboxMountTable.IsVirtualReferenceMountPath(matchedCandidateMount?.VirtualMountPath)))
                 {
                     throw new UnauthorizedAccessException(
                         $"Access denied: Path '{workingDirectory}' resolves outside the allowed workspace sandbox.");
@@ -271,6 +308,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
         }
 
         ValidateBashAttachmentsAccess(command, MountTable, Scope.ScopeCacheKey);
+        ValidateBashReferenceMountsAccess(command, MountTable, Scope.ScopeCacheKey);
 
         if (targetTier == ExecutionTier.ContainerSandbox)
         {
@@ -543,6 +581,13 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                 $"Access denied: Path '{originalPath}' is not mapped in the sandbox mount table and resolves outside the allowed workspace sandbox.");
         }
 
+        if (SandboxMountTable.IsVirtualReferenceMountPath(canonicalVirtualPath) &&
+            !SandboxMountTable.IsVirtualReferenceMountPath(matchedMount.VirtualMountPath))
+        {
+            throw new UnauthorizedAccessException(
+                $"Access denied: '{canonicalVirtualPath}' is not mounted in scope '{Scope.ScopeCacheKey}'.");
+        }
+
         if (forWrite && IsEffectivelyReadOnly(matchedMount))
         {
             throw new UnauthorizedAccessException(
@@ -587,6 +632,37 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
         var afterRoot = normalized.Length > virtualRoot.Length
             ? normalized[virtualRoot.Length..].TrimStart('/')
             : string.Empty;
+
+        // Prevent '..' traversal from silently escaping out of a /workspace/refs/<alias> mount into /workspace/*.
+        if (virtualRoot.Equals(SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            var refsPrefix = SandboxMountTable.VirtualRefsDirectoryName + "/";
+            if (afterRoot.StartsWith(refsPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var afterRefs = afterRoot[refsPrefix.Length..];
+                var slashAfterAlias = afterRefs.IndexOf('/');
+                if (slashAfterAlias > 0)
+                {
+                    var alias = afterRefs[..slashAfterAlias];
+                    var afterAlias = afterRefs[(slashAfterAlias + 1)..];
+                    if (alias is ".." or ".")
+                    {
+                        throw new UnauthorizedAccessException(
+                            $"Access denied: Path '{originalPath}' resolves outside the allowed workspace sandbox.");
+                    }
+
+                    if (!TryNormalizeRelativeSegments(afterAlias, out var cleanAfterAlias))
+                    {
+                        throw new UnauthorizedAccessException(
+                            $"Access denied: Path '{originalPath}' traverses outside read-only reference mount '{SandboxMountTable.BuildVirtualReferenceMountPath(alias)}'.");
+                    }
+
+                    return string.IsNullOrEmpty(cleanAfterAlias)
+                        ? SandboxMountTable.BuildVirtualReferenceMountPath(alias)
+                        : $"{SandboxMountTable.BuildVirtualReferenceMountPath(alias)}/{cleanAfterAlias}";
+                }
+            }
+        }
 
         if (!TryNormalizeRelativeSegments(afterRoot, out var cleanAfterRoot))
         {
@@ -634,7 +710,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
 
         if (Scope.WorkspaceId.HasValue)
         {
-            var wksMarker = $".nightcodeforge/wks/{Scope.WorkspaceId.Value}/";
+            var wksMarker = $"{WorkspacesRelativeMarker}{Scope.WorkspaceId.Value}/";
             var wksIdx = normalized.IndexOf(wksMarker, StringComparison.OrdinalIgnoreCase);
             if (wksIdx >= 0)
             {
@@ -654,6 +730,8 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
 
                 if (normalizedAfterMarker.Equals(AttachmentConstants.AttachmentsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
                     normalizedAfterMarker.StartsWith(AttachmentConstants.AttachmentsDirectoryName + "/", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedAfterMarker.Equals(SandboxMountTable.VirtualRefsDirectoryName, StringComparison.OrdinalIgnoreCase) ||
+                    normalizedAfterMarker.StartsWith(SandboxMountTable.VirtualRefsDirectoryName + "/", StringComparison.OrdinalIgnoreCase) ||
                     normalizedAfterMarker.Equals(AgentMemoryConstants.LocalMemoryDirectoryName, StringComparison.OrdinalIgnoreCase) ||
                     normalizedAfterMarker.StartsWith(AgentMemoryConstants.LocalMemoryDirectoryName + "/", StringComparison.OrdinalIgnoreCase) ||
                     (MountTable.HasSkillsMount &&
@@ -893,7 +971,64 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
     {
         var host = CombineAndValidateHostPath(mount.HostDirectoryPath, cleanRelativeSubPath, originalPath);
         RejectMemoryReparsePoints(mount, cleanRelativeSubPath, originalPath);
+        RejectReferenceMountSymlinkEscape(mount, cleanRelativeSubPath, originalPath);
         return host;
+    }
+
+    /// <summary>
+    /// Rejects symlinks or reparse points below a <c>/workspace/refs/&lt;alias&gt;</c> mount root whose resolved
+    /// target escapes outside the mount's backing directory (or cannot be verified as staying inside it).
+    /// </summary>
+    private static void RejectReferenceMountSymlinkEscape(VirtualMountEntry mount, string cleanRelativeSubPath, string originalPath)
+    {
+        if (!SandboxMountTable.IsVirtualReferenceMountPath(mount.VirtualMountPath))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(mount.HostDirectoryPath) || string.IsNullOrWhiteSpace(cleanRelativeSubPath))
+        {
+            return;
+        }
+
+        var current = mount.HostDirectoryPath;
+        var segments = cleanRelativeSubPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var segment in segments)
+        {
+            current = FormatHostPath(current, segment);
+            if (!AgentMemoryReparseGuard.IsReparsePoint(current))
+            {
+                continue;
+            }
+
+            FileSystemInfo? info = Directory.Exists(current)
+                ? new DirectoryInfo(current)
+                : (File.Exists(current) ? new FileInfo(current) : null);
+
+            if (info == null)
+            {
+                throw new UnauthorizedAccessException(
+                    $"Access denied: Path '{originalPath}' traverses a symbolic link or reparse point inside read-only reference mount '{mount.VirtualMountPath}'.");
+            }
+
+            FileSystemInfo? resolvedTarget;
+            try
+            {
+                resolvedTarget = info.ResolveLinkTarget(returnFinalTarget: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                throw new UnauthorizedAccessException(
+                    $"Access denied: Path '{originalPath}' traverses an unresolvable symbolic link inside read-only reference mount '{mount.VirtualMountPath}'.",
+                    ex);
+            }
+
+            if (resolvedTarget == null || !IsPathInsideDirectory(resolvedTarget.FullName, mount.HostDirectoryPath))
+            {
+                throw new UnauthorizedAccessException(
+                    $"Access denied: Path '{originalPath}' traverses a symbolic link escaping outside read-only reference mount '{mount.VirtualMountPath}'.");
+            }
+        }
     }
 
     /// <summary>
@@ -1151,11 +1286,10 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
             return true;
         }
 
-        const string wksSegment = ".nightcodeforge/wks/";
-        var wksIdx = normalized.IndexOf(wksSegment, StringComparison.OrdinalIgnoreCase);
+        var wksIdx = normalized.IndexOf(WorkspacesRelativeMarker, StringComparison.OrdinalIgnoreCase);
         if (wksIdx >= 0)
         {
-            var afterWks = normalized[(wksIdx + wksSegment.Length)..];
+            var afterWks = normalized[(wksIdx + WorkspacesRelativeMarker.Length)..];
             var slashIdx = afterWks.IndexOf('/');
             if (slashIdx > 0 &&
                 long.TryParse(afterWks[..slashIdx], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
@@ -1364,14 +1498,334 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
         return false;
     }
 
+    public static void ValidateBashReferenceMountsAccess(
+        string? command,
+        SandboxMountTable? mountTable,
+        string? scopeCacheKey = null,
+        string? workingDirectory = null,
+        string? defaultWorkingDirectory = null)
+    {
+        bool IsRefToken(string token) => IsReferenceMountToken(token, mountTable);
+
+        var workingDirIsRef = !string.IsNullOrWhiteSpace(workingDirectory) &&
+                              IsReferenceMountPathOrReference(workingDirectory, mountTable, defaultWorkingDirectory);
+
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return;
+        }
+
+        var hasRefReference = workingDirIsRef || ContainsReferenceMountReference(command, mountTable);
+        if (!hasRefReference)
+        {
+            return;
+        }
+
+        var initialVirtualWorkingDir = workingDirIsRef
+            ? NormalizeInitialVirtualSubPathDir(workingDirectory, defaultWorkingDirectory, SandboxMountTable.VirtualRefsDirectoryName)
+            : null;
+
+        if (TargetsProtectedMountForMutation(
+                command,
+                IsRefToken,
+                text => ContainsReferenceMountReference(text, mountTable),
+                SandboxMountTable.VirtualRefsDirectoryName,
+                SandboxMountTable.VirtualRefsRoot,
+                workingDirIsRef,
+                initialVirtualWorkingDir))
+        {
+            throw new UnauthorizedAccessException(
+                $"Access denied: Mount '{SandboxMountTable.VirtualRefsRoot}' is read-only.");
+        }
+    }
+
+    public static bool IsVirtualReferencePath(string? virtualPath) =>
+        IsVirtualWorkspaceSubPath(virtualPath, SandboxMountTable.VirtualRefsDirectoryName, SandboxMountTable.VirtualRefsRoot);
+
+    public static bool IsReferenceMountPathOrReference(
+        string? path,
+        SandboxMountTable? mountTable = null,
+        string? defaultWorkingDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var trimmed = path.Trim();
+        if (IsVirtualReferencePath(trimmed) || IsReferenceMountToken(trimmed, mountTable))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(defaultWorkingDirectory))
+        {
+            var norm = trimmed.Replace('\\', '/');
+            if (!IsRootedNonVirtualPath(trimmed, norm))
+            {
+                var combined = $"{defaultWorkingDirectory.TrimEnd('/')}/{norm.TrimStart('/')}";
+                if (IsVirtualReferencePath(combined))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static bool ContainsReferenceMountReference(string? command, SandboxMountTable? mountTable = null)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+
+        if (ReferenceMountsRegex().IsMatch(command) ||
+            ReferencesMountedReferenceBackingDir(command, mountTable))
+        {
+            return true;
+        }
+
+        foreach (var segment in SplitShellSegments(command))
+        {
+            foreach (var token in TokenizeShellSegment(segment))
+            {
+                if (IsReferenceMountToken(token, mountTable))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsVirtualWorkspaceSubPath(string? virtualPath, string directoryName, string virtualMountPath)
+    {
+        if (string.IsNullOrWhiteSpace(virtualPath))
+        {
+            return false;
+        }
+
+        var normalized = virtualPath.Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+        {
+            normalized = normalized[2..].TrimStart('/');
+        }
+
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return false;
+        }
+
+        var trimmed = normalized.Length > 1 ? normalized.TrimEnd('/') : normalized;
+        var withLeadingSlash = trimmed.StartsWith('/') ? trimmed : "/" + trimmed;
+
+        if (withLeadingSlash.Equals(virtualMountPath, StringComparison.OrdinalIgnoreCase) ||
+            withLeadingSlash.StartsWith(virtualMountPath + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var workspacePrefix = SandboxMountTable.WorkspaceVirtualRoot + "/";
+        if (withLeadingSlash.StartsWith(workspacePrefix, StringComparison.OrdinalIgnoreCase) &&
+            TryNormalizeRelativeSegments(withLeadingSlash[workspacePrefix.Length..], out var collapsedUnderWorkspace) &&
+            IsRelativeSubPath(collapsedUnderWorkspace, directoryName))
+        {
+            return true;
+        }
+
+        var wksIdx = normalized.IndexOf(WorkspacesRelativeMarker, StringComparison.OrdinalIgnoreCase);
+        if (wksIdx >= 0)
+        {
+            var afterWks = normalized[(wksIdx + WorkspacesRelativeMarker.Length)..];
+            var slashIdx = afterWks.IndexOf('/');
+            if (slashIdx > 0 &&
+                long.TryParse(afterWks[..slashIdx], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
+            {
+                var afterId = afterWks[(slashIdx + 1)..];
+                if (IsRelativeSubPath(afterId, directoryName))
+                {
+                    return true;
+                }
+
+                if (TryNormalizeRelativeSegments(afterId, out var collapsedAfterId) &&
+                    IsRelativeSubPath(collapsedAfterId, directoryName))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsRelativeSubPath(string? relativePath, string directoryName)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return false;
+        }
+
+        var normalized = relativePath.Trim().Replace('\\', '/').TrimStart('/');
+        return normalized.Equals(directoryName, StringComparison.OrdinalIgnoreCase) ||
+               normalized.StartsWith(directoryName + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool ReferencesMountedReferenceBackingDir(string command, SandboxMountTable? mountTable)
+    {
+        if (mountTable == null)
+        {
+            return false;
+        }
+
+        var normCommand = command.Replace('\\', '/');
+        foreach (var entry in mountTable.Entries)
+        {
+            if (!SandboxMountTable.IsVirtualReferenceMountPath(entry.VirtualMountPath))
+            {
+                continue;
+            }
+
+            if (ContainsPathPrefix(normCommand, entry.HostDirectoryPath) ||
+                ContainsPathPrefix(normCommand, entry.WslTargetDirectoryPath))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsReferenceMountToken(string token, SandboxMountTable? mountTable)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        if (TryExtractInlineRedirectTarget(token, out var inlineTarget))
+        {
+            token = inlineTarget;
+        }
+        else if (!token.StartsWith('/') && !token.StartsWith('\\'))
+        {
+            var eqIdx = token.IndexOf('=');
+            if (eqIdx > 0 && eqIdx < token.Length - 1)
+            {
+                token = token[(eqIdx + 1)..];
+            }
+        }
+
+        if (IsVirtualReferencePath(token) || ReferenceMountsRegex().IsMatch(token))
+        {
+            return true;
+        }
+
+        if (mountTable == null)
+        {
+            return false;
+        }
+
+        var normToken = token.Replace('\\', '/');
+        var hasDotSegments =
+            normToken.Contains("/../", StringComparison.Ordinal) ||
+            normToken.Contains("/./", StringComparison.Ordinal) ||
+            normToken.EndsWith("/..", StringComparison.Ordinal);
+        string? collapsedToken = null;
+        if (hasDotSegments && TryCollapseRootedPath(normToken, out var collapsed))
+        {
+            collapsedToken = collapsed;
+        }
+
+        foreach (var entry in mountTable.Entries)
+        {
+            if (!SandboxMountTable.IsVirtualReferenceMountPath(entry.VirtualMountPath))
+            {
+                continue;
+            }
+
+            if (ContainsPathPrefix(normToken, entry.HostDirectoryPath) ||
+                ContainsPathPrefix(normToken, entry.WslTargetDirectoryPath))
+            {
+                return true;
+            }
+
+            if (collapsedToken != null &&
+                (ContainsPathPrefix(collapsedToken, entry.HostDirectoryPath) ||
+                 ContainsPathPrefix(collapsedToken, entry.WslTargetDirectoryPath)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? NormalizeInitialVirtualSubPathDir(
+        string? workingDirectory,
+        string? defaultWorkingDirectory,
+        string directoryName)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            return null;
+        }
+
+        var norm = workingDirectory.Trim().Replace('\\', '/');
+        while (norm.StartsWith("./", StringComparison.Ordinal))
+        {
+            norm = norm[2..].TrimStart('/');
+        }
+
+        if (!IsRootedNonVirtualPath(workingDirectory.Trim(), norm) && !string.IsNullOrWhiteSpace(defaultWorkingDirectory))
+        {
+            norm = $"{defaultWorkingDirectory.TrimEnd('/')}/{norm.TrimStart('/')}";
+        }
+
+        var withSlash = norm.StartsWith('/') ? norm : "/" + norm;
+        if (withSlash.StartsWith(SandboxMountTable.WorkspaceVirtualRoot + "/", StringComparison.OrdinalIgnoreCase) &&
+            TryNormalizeRelativeSegments(withSlash[(SandboxMountTable.WorkspaceVirtualRoot.Length + 1)..], out var collapsed) &&
+            IsRelativeSubPath(collapsed, directoryName))
+        {
+            return $"{SandboxMountTable.WorkspaceVirtualRoot}/{collapsed}";
+        }
+
+        return null;
+    }
+
     private static bool TargetsAttachmentsForMutation(
         string command,
         SandboxMountTable? mountTable,
         bool workingDirectoryIsAttachments = false,
-        string? currentVirtualAttachmentsDir = null)
+        string? currentVirtualAttachmentsDir = null) =>
+        TargetsProtectedMountForMutation(
+            command,
+            token => IsAttachmentsToken(token, mountTable),
+            text => ContainsAttachmentsReference(text, mountTable),
+            AttachmentConstants.AttachmentsDirectoryName,
+            AttachmentConstants.VirtualAttachmentsMountPath,
+            workingDirectoryIsAttachments,
+            currentVirtualAttachmentsDir);
+
+    private static bool TargetsProtectedMountForMutation(
+        string command,
+        Func<string, bool> isProtectedToken,
+        Func<string, bool> containsProtectedReference,
+        string directoryName,
+        string defaultVirtualMountPath,
+        bool workingDirectoryIsProtected = false,
+        string? currentVirtualProtectedDir = null,
+        int nestingDepth = 0)
     {
-        bool inAttachmentsWorkingDir = workingDirectoryIsAttachments;
-        var activeVirtualDir = currentVirtualAttachmentsDir;
+        if (nestingDepth > MaxNestedShellDepth)
+        {
+            return true;
+        }
+
+        bool inProtectedWorkingDir = workingDirectoryIsProtected;
+        var activeVirtualDir = currentVirtualProtectedDir;
 
         foreach (var segment in SplitShellSegments(command))
         {
@@ -1381,20 +1835,20 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                 continue;
             }
 
-            // 1. Output redirections (> / >> / 1> / 1>>) targeting attachments
+            // 1. Output redirections (> / >> / 1> / 1>>) targeting protected mount
             for (int i = 0; i < tokens.Count; i++)
             {
                 var token = tokens[i];
                 if (IsRedirectOperatorToken(token))
                 {
                     if (i + 1 < tokens.Count &&
-                        TokenTargetsAttachments(tokens[i + 1], mountTable, inAttachmentsWorkingDir))
+                        TokenTargetsProtectedMount(tokens[i + 1], isProtectedToken, inProtectedWorkingDir))
                     {
                         return true;
                     }
                 }
                 else if (TryExtractInlineRedirectTarget(token, out var inlineTarget) &&
-                         TokenTargetsAttachments(inlineTarget, mountTable, inAttachmentsWorkingDir))
+                         TokenTargetsProtectedMount(inlineTarget, isProtectedToken, inProtectedWorkingDir))
                 {
                     return true;
                 }
@@ -1423,15 +1877,46 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                 string.Equals(binaryName, "pushd", StringComparison.OrdinalIgnoreCase))
             {
                 var targetDir = args.FirstOrDefault(a => !a.StartsWith('-'));
-                (inAttachmentsWorkingDir, activeVirtualDir) = ResolveWorkingDirectoryTransition(
+                (inProtectedWorkingDir, activeVirtualDir) = ResolveWorkingDirectoryTransition(
                     targetDir,
-                    mountTable,
-                    inAttachmentsWorkingDir,
+                    isProtectedToken,
+                    directoryName,
+                    defaultVirtualMountPath,
+                    inProtectedWorkingDir,
                     activeVirtualDir);
                 continue;
             }
 
-            if (!args.Any(a => TokenTargetsAttachments(a, mountTable, inAttachmentsWorkingDir)))
+            if (TryExtractNestedShellCommand(binaryName, args, out var nestedCommand))
+            {
+                if (TargetsProtectedMountForMutation(
+                        nestedCommand,
+                        isProtectedToken,
+                        containsProtectedReference,
+                        directoryName,
+                        defaultVirtualMountPath,
+                        inProtectedWorkingDir,
+                        activeVirtualDir,
+                        nestingDepth + 1))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (TryExtractInlineInterpreterCode(binaryName, args, out var interpreterKind, out var inlineCode))
+            {
+                var targetsProtected = inProtectedWorkingDir ||
+                                       containsProtectedReference(inlineCode) ||
+                                       args.Any(a => containsProtectedReference(a) || TokenTargetsProtectedMount(a, isProtectedToken, inProtectedWorkingDir));
+                if (targetsProtected && InlineCodeContainsWritePrimitive(interpreterKind, inlineCode))
+                {
+                    return true;
+                }
+            }
+
+            if (!args.Any(a => TokenTargetsProtectedMount(a, isProtectedToken, inProtectedWorkingDir)))
             {
                 continue;
             }
@@ -1468,12 +1953,12 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                     var arg = args[i];
                     if ((arg == "-t" || arg == "--target-directory") &&
                         i + 1 < args.Count &&
-                        TokenTargetsAttachments(args[i + 1], mountTable, inAttachmentsWorkingDir))
+                        TokenTargetsProtectedMount(args[i + 1], isProtectedToken, inProtectedWorkingDir))
                     {
                         return true;
                     }
                     if (arg.StartsWith("--target-directory=", StringComparison.Ordinal) &&
-                        TokenTargetsAttachments(arg["--target-directory=".Length..], mountTable, inAttachmentsWorkingDir))
+                        TokenTargetsProtectedMount(arg["--target-directory=".Length..], isProtectedToken, inProtectedWorkingDir))
                     {
                         return true;
                     }
@@ -1481,7 +1966,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
 
                 var positionalArgs = args.Where(a => !a.StartsWith('-')).ToList();
                 if (positionalArgs.Count >= 1 &&
-                    TokenTargetsAttachments(positionalArgs[^1], mountTable, inAttachmentsWorkingDir))
+                    TokenTargetsProtectedMount(positionalArgs[^1], isProtectedToken, inProtectedWorkingDir))
                 {
                     return true;
                 }
@@ -1491,10 +1976,12 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
         return false;
     }
 
-    private static (bool InAttachments, string? VirtualDir) ResolveWorkingDirectoryTransition(
+    private static (bool InProtected, string? VirtualDir) ResolveWorkingDirectoryTransition(
         string? targetDir,
-        SandboxMountTable? mountTable,
-        bool currentlyInAttachments,
+        Func<string, bool> isProtectedToken,
+        string directoryName,
+        string defaultVirtualMountPath,
+        bool currentlyInProtected,
         string? currentVirtualDir)
     {
         if (string.IsNullOrWhiteSpace(targetDir))
@@ -1502,12 +1989,12 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
             return (false, null);
         }
 
-        if (IsAttachmentsToken(targetDir, mountTable))
+        if (isProtectedToken(targetDir))
         {
-            return (true, NormalizeInitialVirtualAttachmentsDir(targetDir, null) ?? AttachmentConstants.VirtualAttachmentsMountPath);
+            return (true, NormalizeInitialVirtualSubPathDir(targetDir, null, directoryName) ?? defaultVirtualMountPath);
         }
 
-        if (!currentlyInAttachments)
+        if (!currentlyInProtected)
         {
             return (false, null);
         }
@@ -1524,7 +2011,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
             var workspacePrefix = SandboxMountTable.WorkspaceVirtualRoot + "/";
             if (combined.StartsWith(workspacePrefix, StringComparison.OrdinalIgnoreCase) &&
                 TryNormalizeRelativeSegments(combined[workspacePrefix.Length..], out var collapsed) &&
-                IsRelativeAttachmentsSubPath(collapsed))
+                IsRelativeSubPath(collapsed, directoryName))
             {
                 return (true, $"{SandboxMountTable.WorkspaceVirtualRoot}/{collapsed}");
             }
@@ -1537,19 +2024,22 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
             : (false, null);
     }
 
-    private static bool TokenTargetsAttachments(string token, SandboxMountTable? mountTable, bool inAttachmentsWorkingDir)
+    private static bool TokenTargetsProtectedMount(
+        string token,
+        Func<string, bool> isProtectedToken,
+        bool inProtectedWorkingDir)
     {
         if (string.IsNullOrWhiteSpace(token))
         {
             return false;
         }
 
-        if (IsAttachmentsToken(token, mountTable))
+        if (isProtectedToken(token))
         {
             return true;
         }
 
-        if (!inAttachmentsWorkingDir)
+        if (!inProtectedWorkingDir)
         {
             return false;
         }
@@ -1587,6 +2077,128 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                !norm.StartsWith('~') &&
                !IsRootedNonVirtualPath(trimmed, norm);
     }
+
+    private enum InlineInterpreterKind
+    {
+        Python,
+        Node,
+        Ruby,
+        Perl
+    }
+
+    private static bool TryExtractNestedShellCommand(
+        string binaryName,
+        IReadOnlyList<string> args,
+        out string nestedCommand)
+    {
+        nestedCommand = string.Empty;
+        if (!NestedShellBinaries.Contains(binaryName))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                break;
+            }
+
+            if (arg.StartsWith("-", StringComparison.Ordinal) &&
+                !arg.StartsWith("--", StringComparison.Ordinal) &&
+                arg.Contains('c') &&
+                i + 1 < args.Count)
+            {
+                nestedCommand = args[i + 1];
+                return !string.IsNullOrWhiteSpace(nestedCommand);
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractInlineInterpreterCode(
+        string binaryName,
+        IReadOnlyList<string> args,
+        out InlineInterpreterKind kind,
+        out string code)
+    {
+        kind = default;
+        code = string.Empty;
+
+        if (binaryName.Equals("python", StringComparison.OrdinalIgnoreCase) ||
+            binaryName.Equals("python3", StringComparison.OrdinalIgnoreCase) ||
+            (binaryName.StartsWith("python3.", StringComparison.OrdinalIgnoreCase) &&
+             binaryName.Length > "python3.".Length &&
+             char.IsDigit(binaryName["python3.".Length])))
+        {
+            kind = InlineInterpreterKind.Python;
+            return TryExtractFlagValue(args, "-c", out code);
+        }
+
+        if (binaryName.Equals("node", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = InlineInterpreterKind.Node;
+            return TryExtractFlagValue(args, "-e", out code) ||
+                   TryExtractFlagValue(args, "--eval", out code) ||
+                   TryExtractFlagValue(args, "-p", out code) ||
+                   TryExtractFlagValue(args, "--print", out code);
+        }
+
+        if (binaryName.Equals("ruby", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = InlineInterpreterKind.Ruby;
+            return TryExtractFlagValue(args, "-e", out code);
+        }
+
+        if (binaryName.Equals("perl", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = InlineInterpreterKind.Perl;
+            return TryExtractFlagValue(args, "-e", out code) ||
+                   TryExtractFlagValue(args, "-E", out code);
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractFlagValue(IReadOnlyList<string> args, string flag, out string value)
+    {
+        value = string.Empty;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                break;
+            }
+
+            if (string.Equals(arg, flag, StringComparison.Ordinal) && i + 1 < args.Count)
+            {
+                value = args[i + 1];
+                return true;
+            }
+
+            if (flag.StartsWith("--", StringComparison.Ordinal) &&
+                arg.StartsWith(flag + "=", StringComparison.Ordinal))
+            {
+                value = arg[(flag.Length + 1)..];
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool InlineCodeContainsWritePrimitive(InlineInterpreterKind kind, string code) =>
+        kind switch
+        {
+            InlineInterpreterKind.Python => PythonWritePrimitiveRegex().IsMatch(code),
+            InlineInterpreterKind.Node => NodeWritePrimitiveRegex().IsMatch(code),
+            InlineInterpreterKind.Ruby => RubyWritePrimitiveRegex().IsMatch(code),
+            InlineInterpreterKind.Perl => PerlWritePrimitiveRegex().IsMatch(code),
+            _ => false
+        };
 
     private static bool IsSedInPlaceFlag(string arg) =>
         arg.StartsWith("--in-place", StringComparison.Ordinal) ||

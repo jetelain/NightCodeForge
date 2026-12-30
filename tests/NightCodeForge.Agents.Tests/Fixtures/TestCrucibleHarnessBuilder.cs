@@ -113,7 +113,7 @@ public class TestCrucibleHarnessBuilder
             new Mock<ITaskMarkdownSyncService>().Object,
             BacklogContext,
             new TranscriptAnalysisService(),
-            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NullLogger<AgentWorkspaceContextService>.Instance);
+            new NightCodeForge.Agents.Tests.Fixtures.NoopAgentMemoryTurnTracker(), NightCodeForge.Core.Execution.NoOpSandboxCustomizationResolver.Instance, NullLogger<AgentWorkspaceContextService>.Instance);
 
         var agentFactory = new HarnessAgentFactory(
             factory,

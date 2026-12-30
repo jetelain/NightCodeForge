@@ -516,6 +516,8 @@ public sealed record SandboxScopeDescriptor
     public bool ReadOnlyPackageCaches { get; init; } = false;
     public IReadOnlyList<string>? ExtraPathDirectories { get; init; } = null;
     public IReadOnlyDictionary<string, string>? ExtraEnvironmentVariables { get; init; } = null;
+    public IReadOnlyList<ResolvedSandboxEnvVar> CustomEnvironmentVariables { get; init; } = Array.Empty<ResolvedSandboxEnvVar>();
+    public string CustomEnvironmentHash { get; init; } = string.Empty;
     public bool ProtectCloneWorkingTree { get; init; } = true;
     public bool DisableNetwork { get; init; } = false;
     public IReadOnlyList<string> BlockedHosts { get; init; } = Array.Empty<string>();

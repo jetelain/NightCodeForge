@@ -119,6 +119,10 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, "false\n", string.Empty));
             runner.Setup(r => r.RunAsync(
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{if .Config.Labels}}{{index .Config.Labels \"ncf.custom-env.sha256\"}}{{end}}")),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+            runner.Setup(r => r.RunAsync(
                     It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.HostConfig.NetworkMode}}")),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, "bridge\n", string.Empty));
