@@ -63,7 +63,7 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
             Name = "CliFilterAcceptance",
             RepositoryPath = _workspaceHostDir,
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage
+            ContainerImage = ContainerStackImageBuilder.DotnetImageTag
         };
 
         var mountTable = SandboxMountTable.ForWorkspace(
@@ -84,13 +84,13 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
         var execOptions = new ContainerExecutorOptions
         {
             ContainerNameOrId = _containerName,
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            ContainerImage = ContainerStackImageBuilder.DotnetImageTag,
             DefaultWorkingDirectory = "/workspace",
             DefaultTimeoutSeconds = 180,
             UseWsl = _useWsl,
             AutoStartContainer = true,
             ProtectCloneWorkingTree = false,
-            ExtraPathDirectories = ["/usr/lib/dotnet"],
+            ExtraPathDirectories = ["/usr/share/dotnet"],
             MountPackageCaches = true,
             ExpandTildeInMounts = true,
             HostWorkspacePath = _workspaceHostDir,

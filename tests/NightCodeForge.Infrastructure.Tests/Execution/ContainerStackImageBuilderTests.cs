@@ -168,7 +168,7 @@ public sealed class ContainerStackImageBuilderTests : IDisposable
         Assert.Contains("ENV CARGO_HOME=/cache/cargo", dockerfile);
         Assert.Contains("COPY --from=ncf-go-stage /usr/local/go /usr/local/go", dockerfile);
         Assert.Contains("ghcr.io/astral-sh/uv:latest", dockerfile);
-        Assert.Contains("RUN corepack enable\n", dockerfile);
+        Assert.Contains("RUN rm -f /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx && corepack enable\n", dockerfile);
         Assert.DoesNotContain("corepack enable || true", dockerfile);
     }
 

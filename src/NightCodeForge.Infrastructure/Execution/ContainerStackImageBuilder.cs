@@ -549,7 +549,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         {
             sb.AppendLine("COPY --from=ncf-node-stage /usr/local/bin/ /usr/local/bin/");
             sb.AppendLine("COPY --from=ncf-node-stage /usr/local/lib/node_modules /usr/local/lib/node_modules");
-            sb.AppendLine("RUN corepack enable");
+            sb.AppendLine("RUN rm -f /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx && corepack enable");
         }
 
         if (hasPython)
