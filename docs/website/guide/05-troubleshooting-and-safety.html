@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5. Troubleshooting, Maintenance &amp; v0.1 Security — NightCodeForge User Guide</title>
+  <meta name="description" content="Official NightCodeForge v0.1 user guide: installation, repository onboarding, end-to-end agent workflows, CLI reference, and security guardrails." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="5. Troubleshooting, Maintenance &amp; v0.1 Security — NightCodeForge User Guide" />
+  <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230f1117'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' stroke='%232d3345' stroke-width='2'/%3E%3Cpath d='M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z' fill='%23f59e0b'/%3E%3Cpath d='M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="../index.html" class="brand" id="nav-brand" aria-label="NightCodeForge Homepage">
+        <div class="brand-logo-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z" fill="url(#nav-moon)"/>
+            <path d="M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z" fill="#38bdf8"/>
+            <defs>
+              <linearGradient id="nav-moon" x1="10" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fef08a"/>
+                <stop offset="0.5" stop-color="#f59e0b"/>
+                <stop offset="1" stop-color="#d97706"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>NightCode</span><span class="forge">Forge</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="../index.html" class="nav-link" id="nav-home">Home</a></li>
+          <li><a href="index.html" class="nav-link active" id="nav-guide">User Guide</a></li>
+          <li><a href="../models.html" class="nav-link" id="nav-models">Models &amp; Benchmarks</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="btn-github-nav">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-shell">
+    <aside class="guide-sidebar" aria-label="User Guide Chapters">
+      <div class="sidebar-header">
+        <span class="sidebar-badge">v0.1 User Guide</span>
+      </div>
+      <ul class="sidebar-list">
+            <li><a href="index.html" class="sidebar-link">Overview</a></li>
+            <li><a href="01-install-and-setup.html" class="sidebar-link">1. Install &amp; First-Run Setup</a></li>
+            <li><a href="02-prepare-repository.html" class="sidebar-link">2. Prepare &amp; Onboard a Repository</a></li>
+            <li><a href="03-first-task-workflow.html" class="sidebar-link">3. Your First Task: End-to-End Workflow</a></li>
+            <li><a href="04-daily-surfaces-and-cli.html" class="sidebar-link">4. Day-to-Day Surfaces, Mobile &amp; CLI</a></li>
+            <li><a href="05-troubleshooting-and-safety.html" class="sidebar-link active" aria-current="page">5. Troubleshooting, Maintenance &amp; v0.1 Security</a></li>
+      </ul>
+      <div class="sidebar-source">
+        <a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/guide/05-troubleshooting-and-safety.md" target="_blank" rel="noopener noreferrer">View Markdown source &nearr;</a>
+      </div>
+    </aside>
+
+    <article class="guide-article">
+      <div class="guide-prose">
+<h1 id="troubleshooting-maintenance-v0.1-security">5. Troubleshooting, Maintenance &amp; v0.1 Security</h1>
+<p>When a task stalls, a build fails unexpectedly, or your environment drifts, work through these diagnostics from fastest to deepest.</p>
+<h2 id="diagnostic-toolkit">Diagnostic Toolkit</h2>
+<h3 id="server-status-logs-ncf-server">1. Server Status &amp; Logs (<code>ncf server</code>)</h3>
+<pre><code class="language-bash"># Check overall health, URL, and launcher state
+ncf server status
+
+# Tail the last 100 lines of the application log (add -f to stream live)
+ncf server logs --tail 100 -f
+
+# Inspect the launcher supervisor log instead
+ncf server logs --launcher --tail 100
+</code></pre>
+<h3 id="dev-queue-task-inspector">2. Dev-Queue &amp; Task Inspector</h3>
+<ul>
+<li><strong><code>/dev-queue</code></strong> — Check whether a task is waiting on a workspace lock, paused globally, or blocked by a prerequisite DAG dependency.</li>
+<li><strong><code>/inspector</code></strong> — Review the exact tool calls, command outputs, and error messages for a failing stage.</li>
+</ul>
+<h3 id="container-shell-environment-doctor-diagnosticsshell">3. Container Shell &amp; Environment Doctor (<code>/diagnostics/shell</code>)</h3>
+<p>Open <strong>Container Shell (<code>/diagnostics/shell</code>)</strong> to:</p>
+<ul>
+<li>Run <strong>Environment Doctor</strong> checks against the workspace's runtime and mount configuration.</li>
+<li>Recreate a stale or broken task container cleanly.</li>
+<li>Open an interactive diagnostic shell inside the environment to reproduce failing commands directly.</li>
+</ul>
+<h3 id="forge-doctor-installer-maintenance-hub">4. Forge Doctor (Installer Maintenance Hub)</h3>
+<p>Run <code>ncf installer</code> to open the <strong>Maintenance Hub</strong> and execute <strong>Forge Doctor</strong>, which verifies host prerequisites (Git, Docker/WSL2, .NET SDK, launcher binaries, and provider connectivity).</p>
+<h3 id="transcript-friction-analysis-ncf-transcript">5. Transcript Friction Analysis (<code>ncf transcript</code>)</h3>
+<p>Analyze saved Markdown transcripts to spot repeated build errors, slow loops, or noisy tool reads:</p>
+<pre><code class="language-bash"># Summarize recent transcripts in the current repository
+ncf transcript ./docs/transcripts --verbose
+
+# Export machine-readable output
+ncf transcript ./docs/transcripts --json --limit 25
+</code></pre>
+<h2 id="common-issues-fixes">Common Issues &amp; Fixes</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Symptom</th>
+<th style="text-align: left;">Likely Cause</th>
+<th style="text-align: left;">Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Tasks stay queued without starting</td>
+<td style="text-align: left;">Operations paused, Standby lock active, or prerequisite unclosed</td>
+<td style="text-align: left;">Check top bar for <code>Resume Operations</code> or <code>Standby (Locked)</code>, and check <code>/backlog</code> for unclosed <code>depends_on</code> prerequisites.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Container creation or exec fails</td>
+<td style="text-align: left;">WSL2 or container daemon (<code>docker</code>/<code>podman</code> inside WSL2) stopped</td>
+<td style="text-align: left;">Start WSL2 and the Docker/Podman service inside WSL2 (or on Linux), verify with <code>docker info</code> inside WSL2, then re-run <strong>Environment Doctor</strong> in <code>/diagnostics/shell</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Local GPU runs out of memory / slows down</td>
+<td style="text-align: left;">Competing GPU workload or VRAM not reclaimed</td>
+<td style="text-align: left;">Click <strong>Pause Operations</strong> to unload models; watch for the <code>GPU Reclaim Incomplete</code> badge if a local model process still holds VRAM.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Deterministic baseline gate fails immediately</td>
+<td style="text-align: left;">Wrong command in <code>.nightcodeforge/config.json</code> or dirty repo formatting</td>
+<td style="text-align: left;">Run <code>ncf audit</code> and verify <code>buildCommand</code>, <code>testCommand</code>, and <code>formatCommand</code> run cleanly on <code>baseBranch</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>Standby (Locked)</code> in top bar</td>
+<td style="text-align: left;">Ownership was handed off to another machine</td>
+<td style="text-align: left;">Import the return bundle in <code>/handoff</code>, or use <strong>Reclaim</strong> (<code>ncf handoff reclaim</code>) if switching back directly.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="security-guardrails-in-v0.1">Security Guardrails in v0.1</h2>
+<p>NightCodeForge builds multiple defense-in-depth layers into local execution:</p>
+<ul>
+<li><strong>Container Isolation (<code>ContainerSandbox</code>):</strong> Agents execute inside isolated Docker/Podman containers with explicit declarative mount tables—never unrestricted access to your host filesystem. Untrusted external GitHub issue triage runs under <strong><code>RestrictedReadOnly</code></strong> (<code>:ro</code> mount, <code>--network none</code>, <code>--read-only</code>, <code>--cap-drop=ALL</code>).</li>
+<li><strong>OS Keyring Secret Storage:</strong> Provider API keys and GitHub tokens are stored in your OS keyring via <code>Pmad.KeySharp</code>.</li>
+<li><strong>Automatic Secret Redaction (<code>ISecretRedactor</code>):</strong> Active API keys, GitHub PATs, Bearer/JWT tokens, <code>.env</code> secrets, and connection-string passwords are redacted across live SignalR streams, SQLite <code>ConversationTurns</code>, <code>docs/transcripts/*.md</code>, bash spill files, and exported <code>.ncf-handoff</code> bundles.</li>
+<li><strong>DevSkim &amp; DiffGuard Gates:</strong> Diff-scoped static SAST (<code>DevSkim</code>) and AI-assisted diff security guardrails (<code>Pmad.DiffGuard</code>) detect risky changes and automatically downgrade <code>Automatic</code> merge tasks to manual review.</li>
+</ul>
+<div class="markdown-alert markdown-alert-important">
+<p class="markdown-alert-title"><svg viewBox="0 0 16 16" version="1.1" width="16" height="16" aria-hidden="true"><path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Important</p>
+<p><strong><code>v0.1</code> Network Trust Boundary:</strong> NightCodeForge <code>v0.1</code> assumes a <strong>trusted LAN or private Tailscale tailnet</strong>. It does <strong>not</strong> yet include Web UI user authentication (planned for <code>v0.2</code> via Step <code>12.43</code>) or Envoy egress allowlisting (<code>12.21A/B</code>). Do <strong>not</strong> expose the Web UI to untrusted public networks or Tailscale Funnel. The Hangfire dashboard (<code>/hangfire</code>) is restricted strictly to loopback connections (<code>127.0.0.1</code> / <code>::1</code>).</p>
+</div>
+<h2 id="air-gapped-operation">Air-Gapped Operation</h2>
+<p>NightCodeForge is designed to run cleanly without internet access:</p>
+<ul>
+<li>The Blazor Web UI serves all fonts, CSS, and assets locally with zero external CDN runtime dependencies.</li>
+<li>All workflows, backlog mirroring (<code>docs/tasks/</code>), code review, and Git operations run locally on your machine.</li>
+<li>Web search tooling deactivates cleanly in air-gapped configurations.</li>
+<li>Future updates can be applied offline via <code>ncf upgrade --air-gapped --bundle &lt;path&gt;</code>.</li>
+</ul>
+<hr />
+<p><strong>Previous:</strong> <a href="04-daily-surfaces-and-cli.html">← 4. Day-to-Day Surfaces, Mobile &amp; CLI</a> · <strong>Back to:</strong> <a href="index.html">User Guide Home</a></p>
+
+      </div>
+        <nav class="guide-pager" aria-label="Chapter navigation">
+          <a href="04-daily-surfaces-and-cli.html" class="pager-card pager-prev">
+            <span class="pager-label">&larr; Previous</span>
+            <span class="pager-title">4. Day-to-Day Surfaces, Mobile &amp; CLI</span>
+          </a>
+        </nav>
+    </article>
+
+      <aside class="guide-toc" aria-label="On this page">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list">
+          <li><a href="#diagnostic-toolkit">Diagnostic Toolkit</a></li>
+          <li><a href="#common-issues-fixes">Common Issues &amp; Fixes</a></li>
+          <li><a href="#security-guardrails-in-v0.1">Security Guardrails in v0.1</a></li>
+          <li><a href="#air-gapped-operation">Air-Gapped Operation</a></li>
+        </ul>
+      </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-title footer-brand-title">
+            <span>🌙 NightCode</span><span class="forge">Forge</span>
+          </div>
+          <p>
+            An asynchronous developer queue and multi-agent orchestrator built specifically for local LLMs.
+            Zero idle GPU time with non-blocking Git context switching.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="../index.html">NightCodeForge Overview</a></li>
+            <li><a href="index.html">User Guide</a></li>
+            <li><a href="../models.html">Model Benchmarks &amp; Recommendations</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank" rel="noopener noreferrer">Crucible Harness</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank" rel="noopener noreferrer">Roadmap Specification</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Ecosystem</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/jetelain/OllamaRouter" target="_blank" rel="noopener noreferrer">OllamaRouter Gateway</a></li>
+            <li><a href="https://agentclientprotocol.com/" target="_blank" rel="noopener noreferrer">Agent Client Protocol (ACP)</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
+        <div>Generated from <code>docs/guide/05-troubleshooting-and-safety.md</code>.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+
+    document.querySelectorAll('.guide-prose pre').forEach(function (pre) {
+      var code = pre.querySelector('code');
+      if (!code) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.innerText).then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1800);
+        });
+      });
+      pre.appendChild(btn);
+    });
+  </script>
+</body>
+</html>

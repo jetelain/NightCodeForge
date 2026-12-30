@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>4. Day-to-Day Surfaces, Mobile &amp; CLI — NightCodeForge User Guide</title>
+  <meta name="description" content="Official NightCodeForge v0.1 user guide: installation, repository onboarding, end-to-end agent workflows, CLI reference, and security guardrails." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="4. Day-to-Day Surfaces, Mobile &amp; CLI — NightCodeForge User Guide" />
+  <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230f1117'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' stroke='%232d3345' stroke-width='2'/%3E%3Cpath d='M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z' fill='%23f59e0b'/%3E%3Cpath d='M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="../index.html" class="brand" id="nav-brand" aria-label="NightCodeForge Homepage">
+        <div class="brand-logo-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z" fill="url(#nav-moon)"/>
+            <path d="M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z" fill="#38bdf8"/>
+            <defs>
+              <linearGradient id="nav-moon" x1="10" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fef08a"/>
+                <stop offset="0.5" stop-color="#f59e0b"/>
+                <stop offset="1" stop-color="#d97706"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>NightCode</span><span class="forge">Forge</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="../index.html" class="nav-link" id="nav-home">Home</a></li>
+          <li><a href="index.html" class="nav-link active" id="nav-guide">User Guide</a></li>
+          <li><a href="../models.html" class="nav-link" id="nav-models">Models &amp; Benchmarks</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="btn-github-nav">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-shell">
+    <aside class="guide-sidebar" aria-label="User Guide Chapters">
+      <div class="sidebar-header">
+        <span class="sidebar-badge">v0.1 User Guide</span>
+      </div>
+      <ul class="sidebar-list">
+            <li><a href="index.html" class="sidebar-link">Overview</a></li>
+            <li><a href="01-install-and-setup.html" class="sidebar-link">1. Install &amp; First-Run Setup</a></li>
+            <li><a href="02-prepare-repository.html" class="sidebar-link">2. Prepare &amp; Onboard a Repository</a></li>
+            <li><a href="03-first-task-workflow.html" class="sidebar-link">3. Your First Task: End-to-End Workflow</a></li>
+            <li><a href="04-daily-surfaces-and-cli.html" class="sidebar-link active" aria-current="page">4. Day-to-Day Surfaces, Mobile &amp; CLI</a></li>
+            <li><a href="05-troubleshooting-and-safety.html" class="sidebar-link">5. Troubleshooting, Maintenance &amp; v0.1 Security</a></li>
+      </ul>
+      <div class="sidebar-source">
+        <a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/guide/04-daily-surfaces-and-cli.md" target="_blank" rel="noopener noreferrer">View Markdown source &nearr;</a>
+      </div>
+    </aside>
+
+    <article class="guide-article">
+      <div class="guide-prose">
+<h1 id="day-to-day-surfaces-mobile-cli">4. Day-to-Day Surfaces, Mobile &amp; CLI</h1>
+<p>Once your first task is merged, here is a quick reference to every major Web UI surface, mobile workflow, and <code>ncf</code> command shipped in <code>v0.1</code>.</p>
+<h2 id="web-ui-navigation-map">Web UI Navigation Map</h2>
+<h3 id="workflow">Workflow</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Page</th>
+<th style="text-align: left;">Route</th>
+<th style="text-align: left;">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>Ideation Chat</strong></td>
+<td style="text-align: left;"><code>/ideation</code></td>
+<td style="text-align: left;">Architect chat, spec refinement, and structured task proposals</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Backlog &amp; DAG</strong></td>
+<td style="text-align: left;"><code>/backlog</code></td>
+<td style="text-align: left;">Kanban status view, promotion from <code>Suggested</code> to <code>Open</code>, and dependency graph</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>All Tasks</strong></td>
+<td style="text-align: left;"><code>/tasks</code></td>
+<td style="text-align: left;">Searchable list of tasks (including completed/older history)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Untrusted Intake</strong></td>
+<td style="text-align: left;"><code>/triage</code></td>
+<td style="text-align: left;"><code>RestrictedReadOnly</code> triage queue for external GitHub issues</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Agent Memory</strong></td>
+<td style="text-align: left;"><code>/memory</code></td>
+<td style="text-align: left;">Two-tier Markdown memory explorer (shared repo memory + workspace-local memory)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Repository Files</strong></td>
+<td style="text-align: left;"><code>/files</code></td>
+<td style="text-align: left;">Git branch file browser with syntax highlighting and cross-links to related tasks</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="execution">Execution</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Page</th>
+<th style="text-align: left;">Route</th>
+<th style="text-align: left;">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>Live Telemetry</strong></td>
+<td style="text-align: left;"><code>/monitoring</code></td>
+<td style="text-align: left;">Real-time SignalR streaming output for active workers</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Task Inspector</strong></td>
+<td style="text-align: left;"><code>/inspector</code></td>
+<td style="text-align: left;">Turn-by-turn conversation stream, tool call cards, diffs, and security findings</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Question Inbox</strong></td>
+<td style="text-align: left;"><code>/inbox</code></td>
+<td style="text-align: left;">Answer pending agent <code>ask</code> questions with Markdown &amp; option chips</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Review Room</strong></td>
+<td style="text-align: left;"><code>/review</code></td>
+<td style="text-align: left;">Side-by-side diff review, hunk navigation, viewed tracking, and merge/request-changes</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Git &amp; Host Sync</strong></td>
+<td style="text-align: left;"><code>/git-sync</code></td>
+<td style="text-align: left;">Inspect Git worktree state and host repository synchronization</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Dev-Queue &amp; Locks</strong></td>
+<td style="text-align: left;"><code>/dev-queue</code></td>
+<td style="text-align: left;">Queue visibility and active workspace/task lock inspection</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="system">System</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Page</th>
+<th style="text-align: left;">Route</th>
+<th style="text-align: left;">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>Settings</strong></td>
+<td style="text-align: left;"><code>/settings</code></td>
+<td style="text-align: left;">Two-scope settings (<strong>Global System</strong> vs <strong>Workspace</strong>) covering LLM optimizations, Agent Profiles, Workflows, Host SDK Inspector, Global Skills, Gateway/VRAM, Web Search, Tailscale, Notifications, Security &amp; Guardrails, Confinement, GitHub, and Memory</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Transcripts &amp; AI</strong></td>
+<td style="text-align: left;"><code>/transcripts</code></td>
+<td style="text-align: left;">Browse saved turn-by-turn Markdown transcripts (<code>docs/transcripts/*.md</code>) and cost/token metrics</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Container Shell</strong></td>
+<td style="text-align: left;"><code>/diagnostics/shell</code></td>
+<td style="text-align: left;">Environment Doctor checks, container recreation, and interactive diagnostic shell</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Handoff Mode</strong></td>
+<td style="text-align: left;"><code>/handoff</code></td>
+<td style="text-align: left;">Export/import <code>.ncf-handoff</code> bundles and switch Active/Standby ownership between machines</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="fast-navigation-shortcuts">Fast Navigation Shortcuts</h3>
+<ul>
+<li><strong>Command Palette (<code>Ctrl+K</code> / <code>Cmd+K</code>):</strong> Jump to any workspace, page, task, or global action without touching the mouse.</li>
+<li><strong>Quick Note:</strong> Capture an idea straight into the active workspace's Ideation Backlog from anywhere.</li>
+<li><strong>Workspace Switcher:</strong> Switch between repositories from the top-left dropdown (with visual color/emoji accents).</li>
+</ul>
+<h2 id="desktop-laptop-handoff-handoff">Desktop ↔ Laptop Handoff (<code>/handoff</code>)</h2>
+<p>Working across a desktop workstation and a laptop? <strong>Handoff Mode</strong> transfers state safely so two instances never diverge:</p>
+<ul>
+<li><strong>Active</strong> instance runs tasks normally; <strong>Standby</strong> instance locks operations (<code>Standby (Locked)</code> in the top bar) while ownership is on the other machine.</li>
+<li>Use <strong><code>/handoff</code></strong> in the Web UI or the CLI:</li>
+</ul>
+<pre><code class="language-bash"># Inspect ownership state and machine path bindings
+ncf handoff status
+ncf handoff bindings
+
+# Export a bundle (optionally sending directly via Taildrop)
+ncf handoff export --output ./session.ncf-handoff
+ncf handoff export --send-to my-laptop
+
+# Import on the destination machine
+ncf handoff import ./session.ncf-handoff --auto-bind
+ncf handoff import --from-taildrop --auto-bind
+
+# Reclaim ownership if you are switching back without a return bundle
+ncf handoff reclaim
+</code></pre>
+<h2 id="mobile-pwa-tailscale-serve">Mobile PWA &amp; Tailscale Serve</h2>
+<p>Monitor progress, answer Inbox questions, and review diffs from your phone or tablet on your private Tailscale network:</p>
+<ol>
+<li>Open <strong>Settings → Global System Settings → Remote &amp; Tailscale</strong>.</li>
+<li>Enable Tailscale Serve and verify the private tailnet URL.</li>
+<li>Scan the displayed <strong>QR code</strong> from your phone and install NightCodeForge to your home screen as a <strong>PWA</strong>.</li>
+<li>Open <strong>Settings → Global System Settings → Web Notifications</strong> to receive alerts for Inbox questions and pending reviews.</li>
+</ol>
+<div class="markdown-alert markdown-alert-warning">
+<p class="markdown-alert-title"><svg viewBox="0 0 16 16" version="1.1" width="16" height="16" aria-hidden="true"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
+<p>Only use <strong>Tailscale Serve</strong> (private tailnet). Do <strong>not</strong> enable public <strong>Tailscale Funnel</strong> on <code>v0.1</code> — Web UI user authentication arrives in <code>v0.2</code>. See <a href="05-troubleshooting-and-safety.html">5. Troubleshooting, Maintenance &amp; v0.1 Security</a>.</p>
+</div>
+<h2 id="ncf-cli-quick-reference"><code>ncf</code> CLI Quick Reference</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Command</th>
+<th style="text-align: left;">Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>ncf init [path]</code></td>
+<td style="text-align: left;">Prepare a repository (<code>--dry-run</code>, <code>--skip-format</code>, <code>--stack &lt;name&gt;</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf audit [path]</code></td>
+<td style="text-align: left;">Run the 5-pillar readiness audit (exit codes <code>0</code> / <code>1</code> / <code>2</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf skills [install\|list\|show]</code></td>
+<td style="text-align: left;">Install (<code>--global</code>, <code>--dir</code>, <code>--dry-run</code>), list, or show embedded skills</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf server status [--json]</code></td>
+<td style="text-align: left;">Check host health, listening URL, PID, and launcher state</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf server start\|stop\|restart</code></td>
+<td style="text-align: left;">Control the local NightCodeForge host (<code>--timeout</code>, <code>--no-wait</code>, <code>--foreground</code>, <code>--force</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf server logs</code></td>
+<td style="text-align: left;">View logs (<code>--tail &lt;N&gt;</code>, <code>--follow</code>/<code>-f</code>, <code>--launcher</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf web [page]</code></td>
+<td style="text-align: left;">Open the Web UI (aliases: <code>ui</code>, <code>open</code>; flags: <code>--no-start</code>, <code>--no-open</code>, <code>--root</code>, <code>--timeout &lt;sec&gt;</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf transcript [path]</code></td>
+<td style="text-align: left;">Analyze execution transcripts for friction &amp; metrics (<code>--verbose</code>, <code>--json</code>, <code>--limit &lt;N&gt;</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf handoff &lt;subcommand&gt;</code></td>
+<td style="text-align: left;">Sovereign machine handoff (<code>status</code>, <code>bindings</code>, <code>export</code>, <code>import</code>, <code>reclaim</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf installer</code></td>
+<td style="text-align: left;">Launch the Installer GUI Maintenance Hub</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>ncf upgrade</code></td>
+<td style="text-align: left;">Upgrade in-place (<code>--include-ollamarouter</code>, <code>--prerelease</code>, <code>--air-gapped</code>, <code>--bundle &lt;path&gt;</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Supported <code>ncf web [page]</code> shorthand names:
+<code>home</code>, <code>ideation</code>, <code>triage</code>, <code>backlog</code>, <code>tasks</code>, <code>new</code>, <code>new-task</code>, <code>inspector</code>, <code>review</code>, <code>inbox</code>, <code>files</code>, <code>memory</code>, <code>monitoring</code>, <code>transcripts</code>, <code>git-sync</code>, <code>dev-queue</code>, <code>settings</code>, <code>diagnostics</code>, <code>shell</code>, <code>handoff</code>.</p>
+<p>Run <code>ncf &lt;command&gt; --help</code> for full options on any command.</p>
+<hr />
+<p><strong>Previous:</strong> <a href="03-first-task-workflow.html">← 3. Your First Task: End-to-End Workflow</a> · <strong>Next:</strong> <a href="05-troubleshooting-and-safety.html">5. Troubleshooting, Maintenance &amp; v0.1 Security →</a></p>
+
+      </div>
+        <nav class="guide-pager" aria-label="Chapter navigation">
+          <a href="03-first-task-workflow.html" class="pager-card pager-prev">
+            <span class="pager-label">&larr; Previous</span>
+            <span class="pager-title">3. Your First Task: End-to-End Workflow</span>
+          </a>
+          <a href="05-troubleshooting-and-safety.html" class="pager-card pager-next">
+            <span class="pager-label">Next &rarr;</span>
+            <span class="pager-title">5. Troubleshooting, Maintenance &amp; v0.1 Security</span>
+          </a>
+        </nav>
+    </article>
+
+      <aside class="guide-toc" aria-label="On this page">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list">
+          <li><a href="#web-ui-navigation-map">Web UI Navigation Map</a></li>
+          <li><a href="#desktop-laptop-handoff-handoff">Desktop ↔ Laptop Handoff (/handoff)</a></li>
+          <li><a href="#mobile-pwa-tailscale-serve">Mobile PWA &amp; Tailscale Serve</a></li>
+          <li><a href="#ncf-cli-quick-reference">ncf CLI Quick Reference</a></li>
+        </ul>
+      </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-title footer-brand-title">
+            <span>🌙 NightCode</span><span class="forge">Forge</span>
+          </div>
+          <p>
+            An asynchronous developer queue and multi-agent orchestrator built specifically for local LLMs.
+            Zero idle GPU time with non-blocking Git context switching.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="../index.html">NightCodeForge Overview</a></li>
+            <li><a href="index.html">User Guide</a></li>
+            <li><a href="../models.html">Model Benchmarks &amp; Recommendations</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank" rel="noopener noreferrer">Crucible Harness</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank" rel="noopener noreferrer">Roadmap Specification</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Ecosystem</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/jetelain/OllamaRouter" target="_blank" rel="noopener noreferrer">OllamaRouter Gateway</a></li>
+            <li><a href="https://agentclientprotocol.com/" target="_blank" rel="noopener noreferrer">Agent Client Protocol (ACP)</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
+        <div>Generated from <code>docs/guide/04-daily-surfaces-and-cli.md</code>.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+
+    document.querySelectorAll('.guide-prose pre').forEach(function (pre) {
+      var code = pre.querySelector('code');
+      if (!code) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.innerText).then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1800);
+        });
+      });
+      pre.appendChild(btn);
+    });
+  </script>
+</body>
+</html>

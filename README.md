@@ -4,6 +4,7 @@
 
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![User Guide](https://img.shields.io/badge/Docs-User%20Guide-emerald.svg)](docs/guide/README.md)
 [![Architecture Docs](https://img.shields.io/badge/Docs-Architecture-teal.svg)](docs/ARCHITECTURE.md)
 [![Crucible Harness](https://img.shields.io/badge/Docs-Crucible%20Harness-firebrick.svg)](docs/CRUCIBLE.md)
 [![Implementation Plan](https://img.shields.io/badge/Roadmap-Plan-orange.svg)](docs/PLAN.md)
@@ -76,6 +77,8 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 ---
 
 ## 🚀 Quickstart: Native AOT Installer (OOBE) & `ncf` CLI
+
+> 📖 **New to NightCodeForge?** Start with the concise [**v0.1 User Guide**](docs/guide/README.md) for a step-by-step walkthrough from installation to your first merged task.
 
 ### Option A: Native AOT Desktop Installer & OOBE Wizard (Recommended)
 1. Download or build the Native AOT **`NightCodeForge.Installer`** binary (`src/NightCodeForge.Installer`) for Windows or Linux (runs in pure software rendering with zero GPU VRAM overhead).
@@ -184,6 +187,7 @@ flowchart TD
 
 ## 📚 Documentation Links
 
+* 📖 **User Guide (`v0.1`):** [docs/guide/README.md](docs/guide/README.md)
 * 📐 **Forge System Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 * 🔥 **Crucible Harness Specification:** [docs/CRUCIBLE.md](docs/CRUCIBLE.md)
 * 🧠 **Crucible Context Compaction:** [docs/CRUCIBLE_CONTEXT_COMPACTION.md](docs/CRUCIBLE_CONTEXT_COMPACTION.md)

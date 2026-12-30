@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NightCodeForge — User Guide (v0.1)</title>
+  <meta name="description" content="Official NightCodeForge v0.1 user guide: installation, repository onboarding, end-to-end agent workflows, CLI reference, and security guardrails." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="NightCodeForge — User Guide (v0.1)" />
+  <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230f1117'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' stroke='%232d3345' stroke-width='2'/%3E%3Cpath d='M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z' fill='%23f59e0b'/%3E%3Cpath d='M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="../index.html" class="brand" id="nav-brand" aria-label="NightCodeForge Homepage">
+        <div class="brand-logo-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z" fill="url(#nav-moon)"/>
+            <path d="M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z" fill="#38bdf8"/>
+            <defs>
+              <linearGradient id="nav-moon" x1="10" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fef08a"/>
+                <stop offset="0.5" stop-color="#f59e0b"/>
+                <stop offset="1" stop-color="#d97706"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>NightCode</span><span class="forge">Forge</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="../index.html" class="nav-link" id="nav-home">Home</a></li>
+          <li><a href="index.html" class="nav-link active" id="nav-guide">User Guide</a></li>
+          <li><a href="../models.html" class="nav-link" id="nav-models">Models &amp; Benchmarks</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="btn-github-nav">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-shell">
+    <aside class="guide-sidebar" aria-label="User Guide Chapters">
+      <div class="sidebar-header">
+        <span class="sidebar-badge">v0.1 User Guide</span>
+      </div>
+      <ul class="sidebar-list">
+            <li><a href="index.html" class="sidebar-link active" aria-current="page">Overview</a></li>
+            <li><a href="01-install-and-setup.html" class="sidebar-link">1. Install &amp; First-Run Setup</a></li>
+            <li><a href="02-prepare-repository.html" class="sidebar-link">2. Prepare &amp; Onboard a Repository</a></li>
+            <li><a href="03-first-task-workflow.html" class="sidebar-link">3. Your First Task: End-to-End Workflow</a></li>
+            <li><a href="04-daily-surfaces-and-cli.html" class="sidebar-link">4. Day-to-Day Surfaces, Mobile &amp; CLI</a></li>
+            <li><a href="05-troubleshooting-and-safety.html" class="sidebar-link">5. Troubleshooting, Maintenance &amp; v0.1 Security</a></li>
+      </ul>
+      <div class="sidebar-source">
+        <a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/guide/README.md" target="_blank" rel="noopener noreferrer">View Markdown source &nearr;</a>
+      </div>
+    </aside>
+
+    <article class="guide-article">
+      <div class="guide-prose">
+<h1 id="nightcodeforge-user-guide-v0.1">NightCodeForge User Guide (v0.1)</h1>
+<p>Welcome to <strong>NightCodeForge</strong> — a local-first, cloud-able multi-agent orchestrator and asynchronous developer queue built for real software engineering workflows.</p>
+<h2 id="the-30-second-mental-model">The 30-Second Mental Model</h2>
+<p>Stop babysitting coding agents in a single terminal tab:</p>
+<ol>
+<li><strong>You</strong> act as the Product Manager: define goals, prioritize the backlog, answer clarifying questions, and approve final deliverables.</li>
+<li><strong>NightCodeForge</strong> runs autonomous AI agents (via <strong>Crucible</strong> or <strong>Antigravity ACP</strong>) in <strong>isolated Git worktrees</strong> (<code>~/.nightcodeforge/wks/{id}/task-{id}</code>) and <strong>sandboxed containers</strong> (<code>ContainerSandbox</code>), leaving your main working directory untouched.</li>
+<li><strong>Structured pipelines</strong> combine deterministic build/test/format gates with agentic review and fix loops before anything hits your branch.</li>
+</ol>
+<pre><code class="language-text">Capture / Ideation ──▶ Backlog &amp; DAG ──▶ Sandboxed Execution ──▶ Inbox (if asked) ──▶ Review Room / Merge
+</code></pre>
+<h2 id="guide-chapters">Guide Chapters</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Chapter</th>
+<th style="text-align: left;">Topic</th>
+<th style="text-align: left;">What You Will Learn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><a href="01-install-and-setup.html"><strong>1. Install &amp; First-Run Setup</strong></a></td>
+<td style="text-align: left;">OOBE &amp; Providers</td>
+<td style="text-align: left;">System requirements, the Native AOT Installer wizard, choosing Ollama/OllamaRouter, OpenAI-compatible, or Antigravity ACP, and starting the server.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="02-prepare-repository.html"><strong>2. Prepare &amp; Onboard a Repository</strong></a></td>
+<td style="text-align: left;"><code>ncf init</code> &amp; Workspaces</td>
+<td style="text-align: left;">Deterministic repo setup, <code>ncf audit</code> 5-pillar scorecard, <code>.nightcodeforge/config.json</code>, <code>AGENTS.md</code>, and adding a workspace in the Web UI.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="03-first-task-workflow.html"><strong>3. Your First Task: End-to-End Workflow</strong></a></td>
+<td style="text-align: left;">Core Daily Loop</td>
+<td style="text-align: left;">Ideation Chat, direct task creation, DAG dependencies, live execution monitoring, answering <code>ask</code> questions in Inbox, and merging from the Review Room.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="04-daily-surfaces-and-cli.html"><strong>4. Day-to-Day Surfaces, Mobile &amp; CLI</strong></a></td>
+<td style="text-align: left;">Power Usage</td>
+<td style="text-align: left;">Full Web UI navigation map, Command Palette (<code>Ctrl+K</code>), Desktop ↔ Laptop Handoff, mobile PWA with Tailscale Serve, and the <code>ncf</code> CLI reference.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="05-troubleshooting-and-safety.html"><strong>5. Troubleshooting, Maintenance &amp; v0.1 Security</strong></a></td>
+<td style="text-align: left;">Ops &amp; Guardrails</td>
+<td style="text-align: left;">Logs, Environment Doctor, Container Shell, Forge Doctor, common fixes, security guardrails, and the <code>v0.1</code> trusted-network boundary.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="related-documentation">Related Documentation</h2>
+<ul>
+<li><a href="https://github.com/jetelain/NightCodeForge/blob/main/README.md" target="_blank" rel="noopener noreferrer"><strong>Project README</strong></a> — Overview, key pillars, and technology stack</li>
+<li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer"><strong>System Architecture</strong></a> — Deep dive into orchestrator internals and workflow stages</li>
+<li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank" rel="noopener noreferrer"><strong>Crucible Harness</strong></a> — Native C# agent harness specification</li>
+<li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank" rel="noopener noreferrer"><strong>Roadmap (<code>v0.2</code> / <code>v0.3</code> / <code>v0.4+</code>)</strong></a> — Upcoming security, operator CLI, and automation milestones</li>
+</ul>
+
+      </div>
+        <nav class="guide-pager" aria-label="Chapter navigation">
+          <div></div>
+          <a href="01-install-and-setup.html" class="pager-card pager-next">
+            <span class="pager-label">Next &rarr;</span>
+            <span class="pager-title">1. Install &amp; First-Run Setup</span>
+          </a>
+        </nav>
+    </article>
+
+      <aside class="guide-toc" aria-label="On this page">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list">
+          <li><a href="#the-30-second-mental-model">The 30-Second Mental Model</a></li>
+          <li><a href="#guide-chapters">Guide Chapters</a></li>
+          <li><a href="#related-documentation">Related Documentation</a></li>
+        </ul>
+      </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-title footer-brand-title">
+            <span>🌙 NightCode</span><span class="forge">Forge</span>
+          </div>
+          <p>
+            An asynchronous developer queue and multi-agent orchestrator built specifically for local LLMs.
+            Zero idle GPU time with non-blocking Git context switching.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="../index.html">NightCodeForge Overview</a></li>
+            <li><a href="index.html">User Guide</a></li>
+            <li><a href="../models.html">Model Benchmarks &amp; Recommendations</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank" rel="noopener noreferrer">Crucible Harness</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank" rel="noopener noreferrer">Roadmap Specification</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Ecosystem</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/jetelain/OllamaRouter" target="_blank" rel="noopener noreferrer">OllamaRouter Gateway</a></li>
+            <li><a href="https://agentclientprotocol.com/" target="_blank" rel="noopener noreferrer">Agent Client Protocol (ACP)</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
+        <div>Generated from <code>docs/guide/README.md</code>.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+
+    document.querySelectorAll('.guide-prose pre').forEach(function (pre) {
+      var code = pre.querySelector('code');
+      if (!code) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.innerText).then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1800);
+        });
+      });
+      pre.appendChild(btn);
+    });
+  </script>
+</body>
+</html>

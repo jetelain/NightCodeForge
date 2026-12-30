@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2. Prepare &amp; Onboard a Repository — NightCodeForge User Guide</title>
+  <meta name="description" content="Official NightCodeForge v0.1 user guide: installation, repository onboarding, end-to-end agent workflows, CLI reference, and security guardrails." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="2. Prepare &amp; Onboard a Repository — NightCodeForge User Guide" />
+  <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230f1117'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' stroke='%232d3345' stroke-width='2'/%3E%3Cpath d='M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z' fill='%23f59e0b'/%3E%3Cpath d='M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="../index.html" class="brand" id="nav-brand" aria-label="NightCodeForge Homepage">
+        <div class="brand-logo-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z" fill="url(#nav-moon)"/>
+            <path d="M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z" fill="#38bdf8"/>
+            <defs>
+              <linearGradient id="nav-moon" x1="10" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fef08a"/>
+                <stop offset="0.5" stop-color="#f59e0b"/>
+                <stop offset="1" stop-color="#d97706"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>NightCode</span><span class="forge">Forge</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="../index.html" class="nav-link" id="nav-home">Home</a></li>
+          <li><a href="index.html" class="nav-link active" id="nav-guide">User Guide</a></li>
+          <li><a href="../models.html" class="nav-link" id="nav-models">Models &amp; Benchmarks</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="btn-github-nav">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-shell">
+    <aside class="guide-sidebar" aria-label="User Guide Chapters">
+      <div class="sidebar-header">
+        <span class="sidebar-badge">v0.1 User Guide</span>
+      </div>
+      <ul class="sidebar-list">
+            <li><a href="index.html" class="sidebar-link">Overview</a></li>
+            <li><a href="01-install-and-setup.html" class="sidebar-link">1. Install &amp; First-Run Setup</a></li>
+            <li><a href="02-prepare-repository.html" class="sidebar-link active" aria-current="page">2. Prepare &amp; Onboard a Repository</a></li>
+            <li><a href="03-first-task-workflow.html" class="sidebar-link">3. Your First Task: End-to-End Workflow</a></li>
+            <li><a href="04-daily-surfaces-and-cli.html" class="sidebar-link">4. Day-to-Day Surfaces, Mobile &amp; CLI</a></li>
+            <li><a href="05-troubleshooting-and-safety.html" class="sidebar-link">5. Troubleshooting, Maintenance &amp; v0.1 Security</a></li>
+      </ul>
+      <div class="sidebar-source">
+        <a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/guide/02-prepare-repository.md" target="_blank" rel="noopener noreferrer">View Markdown source &nearr;</a>
+      </div>
+    </aside>
+
+    <article class="guide-article">
+      <div class="guide-prose">
+<h1 id="prepare-onboard-a-repository">2. Prepare &amp; Onboard a Repository</h1>
+<p>Before sending agents into a repository, prepare it deterministically with <code>ncf init</code>, verify readiness with <code>ncf audit</code>, and register it as a workspace in the Web UI.</p>
+<h2 id="step-1-prepare-the-repo-with-ncf-init">Step 1: Prepare the Repo with <code>ncf init</code></h2>
+<p>Run <code>ncf init</code> from the root of your target Git repository (or pass the path explicitly):</p>
+<pre><code class="language-bash">cd /path/to/your-repo
+
+# Preview changes first (optional)
+ncf init --dry-run
+
+# Apply deterministic repository preparation
+ncf init
+</code></pre>
+<p>Useful flags:</p>
+<ul>
+<li><code>--dry-run</code> — Preview every file change without modifying disk or running formatting.</li>
+<li><code>--skip-format</code> — Skip the initial baseline formatting pass.</li>
+<li><code>--stack &lt;name&gt;</code> — Override automatic stack detection (<code>dotnet</code>, <code>node</code>, <code>python</code>, <code>rust</code>, or <code>go</code>).</li>
+</ul>
+<h3 id="what-ncf-init-does">What <code>ncf init</code> Does</h3>
+<ol>
+<li><strong><code>.gitignore</code> Merge</strong> — Safely adds NightCodeForge entries inside managed marker comments without overwriting your existing rules.</li>
+<li><strong><code>.editorconfig</code> Enforcement</strong> — Ensures <code>root = true</code>, LF line endings, and UTF-8 charset to prevent phantom diffs between host and Linux containers.</li>
+<li><strong>Stack Detection</strong> — Detects <code>.NET</code>, <code>Node.js</code>, <code>Python</code>, <code>Rust</code>, or <code>Go</code> presets.</li>
+<li><strong>Agent Skills Installation</strong> — Installs packaged skills (<code>ncf-backlog</code>, <code>ncf-backlog-migrator</code>, <code>ncf-project-readiness</code>) into <code>.agents/skills/</code>.</li>
+<li><strong>Configuration Bootstrap</strong> — Writes <code>.nightcodeforge/config.json</code> with build/test/format commands and base branch.</li>
+<li><strong>Baseline Format Pass</strong> — Runs the stack formatter once so agents start from a clean baseline.</li>
+</ol>
+<div class="markdown-alert markdown-alert-tip">
+<p class="markdown-alert-title"><svg viewBox="0 0 16 16" version="1.1" width="16" height="16" aria-hidden="true"><path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"></path></svg>Tip</p>
+<p>To install NightCodeForge skills globally (for example into <code>~/.gemini/config/skills/</code> and <code>~/.agents/skills/</code>), run <code>ncf skills install --global</code>.</p>
+</div>
+<h2 id="step-2-verify-readiness-with-ncf-audit">Step 2: Verify Readiness with <code>ncf audit</code></h2>
+<p>Check that your repository passes all 5 readiness pillars:</p>
+<pre><code class="language-bash">ncf audit
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Exit Code</th>
+<th style="text-align: left;">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>0</code></td>
+<td style="text-align: left;"><strong>Healthy</strong> — all 5 pillars passed verification</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>1</code></td>
+<td style="text-align: left;"><strong>Warnings</strong> — advisory issues present (safe to proceed, worth reviewing)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>2</code></td>
+<td style="text-align: left;"><strong>Blockers</strong> — critical issues detected that should be fixed before running tasks</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="step-3-customize.nightcodeforgeconfig.json">Step 3: Customize <code>.nightcodeforge/config.json</code></h2>
+<p><code>ncf init</code> generates a clean starting configuration using camelCase keys. You can tailor commands and timeouts to match your repository:</p>
+<pre><code class="language-json">{
+  &quot;codeStack&quot;: &quot;dotnet&quot;,
+  &quot;buildCommand&quot;: &quot;dotnet build --no-restore&quot;,
+  &quot;testCommand&quot;: &quot;dotnet test --no-build&quot;,
+  &quot;formatCommand&quot;: &quot;dotnet format&quot;,
+  &quot;ignoreFormatFailures&quot;: true,
+  &quot;buildTimeoutSeconds&quot;: 300,
+  &quot;testTimeoutSeconds&quot;: 300,
+  &quot;ncfVersion&quot;: &quot;1.0.0&quot;,
+  &quot;baseBranch&quot;: &quot;main&quot;
+}
+</code></pre>
+<p>Key fields:</p>
+<ul>
+<li><code>codeStack</code> — Preset identifier (<code>dotnet</code>, <code>node</code>, <code>python</code>, <code>rust</code>, <code>go</code>).</li>
+<li><code>buildCommand</code> / <code>testCommand</code> / <code>formatCommand</code> — Deterministic commands executed during quality gates.</li>
+<li><code>ignoreFormatFailures</code> — When <code>true</code>, formatting issues do not hard-fail the pipeline gate.</li>
+<li><code>buildTimeoutSeconds</code> / <code>testTimeoutSeconds</code> — Timeout bounds per deterministic command.</li>
+<li><code>baseBranch</code> — Target branch that task worktrees branch from and merge back into.</li>
+</ul>
+<h2 id="step-4-add-project-conventions-agents.md-skills">Step 4: Add Project Conventions (<code>AGENTS.md</code> &amp; Skills)</h2>
+<p>NightCodeForge automatically injects repository conventions into agent sessions:</p>
+<ul>
+<li><strong><code>AGENTS.md</code></strong> (at the repository root) — Document your architecture rules, test filter commands, coding conventions, and &quot;never do&quot; rules.</li>
+<li><strong><code>.agents/skills/</code></strong> — Add modular <code>SKILL.md</code> guides for stack- or repo-specific workflows.</li>
+</ul>
+<h2 id="step-5-onboard-the-workspace-in-the-web-ui">Step 5: Onboard the Workspace in the Web UI</h2>
+<ol>
+<li>Open the Web UI (<code>ncf web</code>).</li>
+<li>Click the <strong><code>➕</code></strong> button next to the workspace dropdown in the top bar to launch the <strong>Workspace Creation Wizard</strong>.</li>
+<li>Choose how to add the project:
+<ul>
+<li><strong>Local Git discovery</strong> (point to your prepared repo)</li>
+<li><strong>Remote repository clone</strong></li>
+<li><strong>From-scratch Clean Architecture template</strong></li>
+</ul>
+</li>
+<li>Open <strong>Settings → Workspace Settings</strong> to review:
+<ul>
+<li><strong>Confinement &amp; Sandboxing</strong> — Container sandbox configuration and execution environment.</li>
+<li><strong>Workspace Agent Profiles</strong> — Override global models or escalation settings for this repo if needed.</li>
+<li><strong>GitHub Integration <em>(optional)</em></strong> — Connect via GitHub App Device Flow to intake issues and deliver Pull Requests.</li>
+<li><strong>Delivery Mode (<code>MergeMode</code>)</strong>:
+<ul>
+<li><code>ManualReviewRequired</code> — Review side-by-side diffs in the Review Room before merging.</li>
+<li><code>ExternalPullRequest</code> — Push branches and open/sync GitHub Pull Requests.</li>
+<li><code>Automatic</code> — Squash-merge passing tasks automatically (still downgraded to manual review if security guardrails flag a risk).</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<hr />
+<p><strong>Previous:</strong> <a href="01-install-and-setup.html">← 1. Install &amp; First-Run Setup</a> · <strong>Next:</strong> <a href="03-first-task-workflow.html">3. Your First Task: End-to-End Workflow →</a></p>
+
+      </div>
+        <nav class="guide-pager" aria-label="Chapter navigation">
+          <a href="01-install-and-setup.html" class="pager-card pager-prev">
+            <span class="pager-label">&larr; Previous</span>
+            <span class="pager-title">1. Install &amp; First-Run Setup</span>
+          </a>
+          <a href="03-first-task-workflow.html" class="pager-card pager-next">
+            <span class="pager-label">Next &rarr;</span>
+            <span class="pager-title">3. Your First Task: End-to-End Workflow</span>
+          </a>
+        </nav>
+    </article>
+
+      <aside class="guide-toc" aria-label="On this page">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list">
+          <li><a href="#step-1-prepare-the-repo-with-ncf-init">Step 1: Prepare the Repo with ncf init</a></li>
+          <li><a href="#step-2-verify-readiness-with-ncf-audit">Step 2: Verify Readiness with ncf audit</a></li>
+          <li><a href="#step-3-customize.nightcodeforgeconfig.json">Step 3: Customize .nightcodeforge/config.json</a></li>
+          <li><a href="#step-4-add-project-conventions-agents.md-skills">Step 4: Add Project Conventions (AGENTS.md &amp; Skills)</a></li>
+          <li><a href="#step-5-onboard-the-workspace-in-the-web-ui">Step 5: Onboard the Workspace in the Web UI</a></li>
+        </ul>
+      </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-title footer-brand-title">
+            <span>🌙 NightCode</span><span class="forge">Forge</span>
+          </div>
+          <p>
+            An asynchronous developer queue and multi-agent orchestrator built specifically for local LLMs.
+            Zero idle GPU time with non-blocking Git context switching.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="../index.html">NightCodeForge Overview</a></li>
+            <li><a href="index.html">User Guide</a></li>
+            <li><a href="../models.html">Model Benchmarks &amp; Recommendations</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank" rel="noopener noreferrer">Crucible Harness</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank" rel="noopener noreferrer">Roadmap Specification</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Ecosystem</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/jetelain/OllamaRouter" target="_blank" rel="noopener noreferrer">OllamaRouter Gateway</a></li>
+            <li><a href="https://agentclientprotocol.com/" target="_blank" rel="noopener noreferrer">Agent Client Protocol (ACP)</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
+        <div>Generated from <code>docs/guide/02-prepare-repository.md</code>.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+
+    document.querySelectorAll('.guide-prose pre').forEach(function (pre) {
+      var code = pre.querySelector('code');
+      if (!code) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.innerText).then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1800);
+        });
+      });
+      pre.appendChild(btn);
+    });
+  </script>
+</body>
+</html>

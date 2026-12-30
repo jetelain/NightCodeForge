@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1. Install &amp; First-Run Setup — NightCodeForge User Guide</title>
+  <meta name="description"
+    content="Official NightCodeForge v0.1 user guide: installation, repository onboarding, end-to-end agent workflows, CLI reference, and security guardrails." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="1. Install &amp; First-Run Setup — NightCodeForge User Guide" />
+  <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
+  <link rel="icon" type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230f1117'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' stroke='%232d3345' stroke-width='2'/%3E%3Cpath d='M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z' fill='%23f59e0b'/%3E%3Cpath d='M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="../index.html" class="brand" id="nav-brand" aria-label="NightCodeForge Homepage">
+        <div class="brand-logo-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z" fill="url(#nav-moon)" />
+            <path d="M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z"
+              fill="#38bdf8" />
+            <defs>
+              <linearGradient id="nav-moon" x1="10" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fef08a" />
+                <stop offset="0.5" stop-color="#f59e0b" />
+                <stop offset="1" stop-color="#d97706" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>NightCode</span><span class="forge">Forge</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="../index.html" class="nav-link" id="nav-home">Home</a></li>
+          <li><a href="index.html" class="nav-link active" id="nav-guide">User Guide</a></li>
+          <li><a href="../models.html" class="nav-link" id="nav-models">Models &amp; Benchmarks</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer"
+          class="btn btn-primary btn-sm" id="btn-github-nav">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path fill="currentColor"
+              d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-shell">
+    <aside class="guide-sidebar" aria-label="User Guide Chapters">
+      <div class="sidebar-header">
+        <span class="sidebar-badge">v0.1 User Guide</span>
+      </div>
+      <ul class="sidebar-list">
+        <li><a href="index.html" class="sidebar-link">Overview</a></li>
+        <li><a href="01-install-and-setup.html" class="sidebar-link active" aria-current="page">1. Install &amp;
+            First-Run Setup</a></li>
+        <li><a href="02-prepare-repository.html" class="sidebar-link">2. Prepare &amp; Onboard a Repository</a></li>
+        <li><a href="03-first-task-workflow.html" class="sidebar-link">3. Your First Task: End-to-End Workflow</a></li>
+        <li><a href="04-daily-surfaces-and-cli.html" class="sidebar-link">4. Day-to-Day Surfaces, Mobile &amp; CLI</a>
+        </li>
+        <li><a href="05-troubleshooting-and-safety.html" class="sidebar-link">5. Troubleshooting, Maintenance &amp; v0.1
+            Security</a></li>
+      </ul>
+      <div class="sidebar-source">
+        <a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/guide/01-install-and-setup.md"
+          target="_blank" rel="noopener noreferrer">View Markdown source &nearr;</a>
+      </div>
+    </aside>
+
+    <article class="guide-article">
+      <div class="guide-prose">
+        <h1 id="install-first-run-setup">1. Install &amp; First-Run Setup</h1>
+        <p>This guide gets NightCodeForge installed, connected to an AI provider, and running on your machine.</p>
+        <h2 id="system-requirements">System Requirements</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="text-align: left;">Requirement</th>
+                <th style="text-align: left;">Windows</th>
+                <th style="text-align: left;">Linux</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="text-align: left;"><strong>OS</strong></td>
+                <td style="text-align: left;">Windows 10/11 with <strong>WSL2</strong></td>
+                <td style="text-align: left;">Modern Linux distribution (Ubuntu/Debian recommended)</td>
+              </tr>
+              <tr>
+                <td style="text-align: left;"><strong>Container Runtime</strong></td>
+                <td style="text-align: left;">Docker Engine or Podman (<code>podman-docker</code>) <strong>inside
+                    WSL2</strong> (Docker Desktop is not supported)</td>
+                <td style="text-align: left;">Docker or Podman</td>
+              </tr>
+              <tr>
+                <td style="text-align: left;"><strong>Version Control</strong></td>
+                <td style="text-align: left;">Git</td>
+                <td style="text-align: left;">Git</td>
+              </tr>
+              <tr>
+                <td style="text-align: left;"><strong>AI Backend</strong></td>
+                <td style="text-align: left;">Local GPU (recommended for Ollama/OllamaRouter), OpenAI-compatible API
+                  key, <strong>or</strong> Google AI subscription (Antigravity CLI)</td>
+                <td style="text-align: left;">Same</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="markdown-alert markdown-alert-important">
+          <p class="markdown-alert-title"><svg viewBox="0 0 16 16" version="1.1" width="16" height="16"
+              aria-hidden="true">
+              <path
+                d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z">
+              </path>
+            </svg>Important</p>
+          <p><strong>No Docker Desktop on Windows:</strong> NightCodeForge requires native <strong>Docker
+              Engine</strong> or <strong>Podman (<code>podman-docker</code>)</strong> running inside
+            <strong>WSL2</strong>. Docker Desktop is not supported.</p>
+        </div>
+        <div class="markdown-alert markdown-alert-tip">
+          <p class="markdown-alert-title"><svg viewBox="0 0 16 16" version="1.1" width="16" height="16"
+              aria-hidden="true">
+              <path
+                d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z">
+              </path>
+            </svg>Tip</p>
+          <p>You do not need a dedicated GPU to try NightCodeForge. You can start with any OpenAI-compatible cloud
+            endpoint (such as OpenRouter, OpenAI, or DeepSeek) or connect an Antigravity CLI subscription
+            (<code>agy acp</code>), and add local Ollama hardware later.</p>
+        </div>
+        <h2 id="recommended-native-aot-installer-nightcodeforge.installer">Recommended: Native AOT Installer
+          (<code>NightCodeForge.Installer</code>)</h2>
+        <p>End-user installation is handled by the standalone <strong>Native AOT desktop installer</strong>
+          (<code>NightCodeForge.Installer</code>), which runs in pure software rendering with zero GPU VRAM overhead.
+        </p>
+        <p>Download the release binary for your platform (<code>win-x64</code> or <code>linux-x64</code>) and launch it.
+          The <strong>OOBE Setup Wizard</strong> walks you through 5 steps:</p>
+        <ol>
+          <li><strong>Welcome</strong> — Reviews installation mode and target directories.</li>
+          <li><strong>Provisioning</strong> — Checks prerequisites (Git, Docker/WSL2, .NET SDK, and companion tools) and
+            helps provision missing pieces.</li>
+          <li><strong>Software</strong> — Installs the NightCodeForge Web host, <code>NightCodeForge.Launcher</code>
+            supervisor, and the <code>ncf</code> CLI tool (plus packaged skills).</li>
+          <li><strong>AI Fleet</strong> — Configures your primary LLM provider (see below).</li>
+          <li><strong>Ready</strong> — Launches the service and hands you the local Web UI URL.</li>
+        </ol>
+        <h3 id="choosing-an-llm-provider-in-step-4">Choosing an LLM Provider in Step 4</h3>
+        <ul>
+          <li><strong>Ollama / OllamaRouter (Local-First):</strong>
+            Inspects your GPU/VRAM, benchmarks candidate models directly on your hardware, and automatically recommends
+            and configures models per role. With <a href="https://github.com/jetelain/OllamaRouter">OllamaRouter</a>,
+            you can combine a workstation GPU, a LAN GPU server, and optional <strong>Cloud Overflow</strong>.</li>
+          <li><strong>OpenAI-Compatible Endpoints (Cloud or LAN):</strong>
+            Connect to <strong>OpenRouter</strong>, <strong>vLLM</strong>, <strong>LM Studio</strong>,
+            <strong>DeepSeek</strong>, or <strong>OpenAI</strong>. API keys are stored securely in your OS keyring via
+            <code>Pmad.KeySharp</code>—never in plaintext configuration files.</li>
+          <li><strong>Google AI Subscription via Antigravity CLI (<code>agy acp</code>):</strong>
+            Uses the Agent Client Protocol (ACP) to drive Antigravity directly inside NightCodeForge.</li>
+        </ul>
+        <h3 id="local-ai-ollama-ollamarouter-hardware-requirements">Local AI (Ollama / OllamaRouter) Hardware
+          Requirements</h3>
+        <p>If you want to run NightCodeForge fully locally with <strong>Ollama / OllamaRouter</strong>, size your
+          hardware around the two top performers from the <strong>Crucible v0.1</strong> benchmark (91 tasks at full
+          256k context):</p>
+        <ul>
+          <li><strong>Top Dense Performer — <code>Muse-Glimmer-1.5</code></strong> <em>(29.6B dense VLM; VRAM-only, no
+              CPU offload; Expert roles)</em>:
+            <ul>
+              <li><code>jetelain/Muse-Glimmer-1.5:i3</code> (~16 GB weights, ~19.5–21.1 GiB at 128k–256k context) —
+                requires a <strong>24 GB+ VRAM GPU</strong> (<code>87.9%</code> Clean, top 24 GB Expert pick).</li>
+              <li><code>jetelain/Muse-Glimmer-1.5:q4</code> (~19 GB weights) — requires a <strong>32 GB+ VRAM
+                  GPU</strong> or <strong>64–96 GB unified memory</strong> (<code>90.1%</code> Clean, <code>#1</code>
+                overall).</li>
+            </ul>
+          </li>
+          <li><strong>Top MoE Performer — <code>Qwen4-35B-A3B</code></strong> <em>(56.4B total / 3B active MoE; CPU
+              offload &amp; SSD engram mmap supported; covers all 5 roles)</em>:
+            <ul>
+              <li><code>jetelain/Qwen4-35B-A3B:q4</code> (~37 GB weights, <code>86.8%</code> Clean,
+                <code>~50.9 tok/s</code>) — runs zero-offload on <strong>48 GB+ VRAM or 64–96 GB unified
+                  memory</strong>, or with CPU offload on a <strong>16 GB GPU</strong> (down to <strong>8–16 GB GPU + 64
+                  GB system RAM</strong>).</li>
+            </ul>
+          </li>
+        </ul>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="text-align: left;">Hardware Tier</th>
+                <th style="text-align: left;">Recommended Models</th>
+                <th style="text-align: left;">Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="text-align: left;"><strong>64–96 GB Unified Memory</strong></td>
+                <td style="text-align: left;"><code>Muse-Glimmer-1.5:q4</code> + <code>Qwen4-35B-A3B:q4</code></td>
+                <td style="text-align: left;"><code>Muse-Glimmer</code> handles Expert roles; <code>Qwen4</code> runs
+                  all 5 roles with zero offload.</td>
+              </tr>
+              <tr>
+                <td style="text-align: left;"><strong>24–32 GB Dedicated GPU</strong></td>
+                <td style="text-align: left;"><code>Muse-Glimmer-1.5:i3</code> (24 GB) / <code>:q4</code> (32 GB) +
+                  <code>Qwen4-35B-A3B:q4</code></td>
+                <td style="text-align: left;">Dense model fits fully in VRAM; <code>Qwen4:q4</code> uses partial CPU
+                  offload for fast all-5-role coverage.</td>
+              </tr>
+              <tr>
+                <td style="text-align: left;"><strong>16 GB Dedicated GPU</strong></td>
+                <td style="text-align: left;"><code>Qwen4-35B-A3B:q4</code> <em>(CPU offload)</em></td>
+                <td style="text-align: left;">Best overall pick. For 100% VRAM without offload, use
+                  <code>Qwen3.8-27B:iq3</code> (~12 GB, <code>72.5%</code> Clean).</td>
+              </tr>
+              <tr>
+                <td style="text-align: left;"><strong>8–16 GB GPU + 64 GB RAM</strong></td>
+                <td style="text-align: left;"><code>Qwen4-35B-A3B:q4</code> <em>(CPU offload / SSD engram mmap)</em>
+                </td>
+                <td style="text-align: left;">Covers all 5 roles cleanly without hitting dense VRAM walls.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>See <a href="../models.html#hardware">Models &amp; Benchmarks</a> for full Crucible v0.1 leaderboard metrics
+          and hardware sizing details.</p>
+        <h2 id="starting-opening-nightcodeforge">Starting &amp; Opening NightCodeForge</h2>
+        <p>Once installed, manage the local host from any terminal with the <code>ncf</code> CLI:</p>
+        <pre><code class="language-bash"># Check host health, listening URL, PID, and launcher state
+ncf server status
+
+# Start detached in the background and wait until ready
+ncf server start
+
+# Auto-start if needed and open the Web UI in your browser
+ncf web
+</code></pre>
+        <p>If you run <code>ncf web</code> from inside a registered Git repository, it automatically opens that
+          workspace's route (for example, <code>ncf web review</code> jumps straight to that repo's Review Room).</p>
+        <h2 id="maintenance-hub-forge-doctor-upgrades">Maintenance Hub, Forge Doctor &amp; Upgrades</h2>
+        <p>Re-open the installer UI anytime to inspect your installation, run <strong>Forge Doctor</strong> diagnostics,
+          or upgrade components:</p>
+        <pre><code class="language-bash"># Open the Installer Maintenance Hub GUI
+ncf installer
+
+# Run an in-place upgrade
+ncf upgrade
+
+# Upgrade both NightCodeForge and OllamaRouter together
+ncf upgrade --include-ollamarouter
+
+# Offline / air-gapped upgrade from a local bundle directory
+ncf upgrade --air-gapped --bundle ./path/to/bundle
+</code></pre>
+        <h2 id="note-for-contributors-building-from-source">Note for Contributors Building from Source</h2>
+        <p>Contributors developing NightCodeForge itself can stage local binaries from the repository root instead of
+          using a release installer:</p>
+        <pre><code class="language-powershell"># Build and install the ncf CLI tool (add -InstallSkills to install global skills too)
+.\install-cli.ps1 -InstallSkills
+
+# Publish and install the Web application locally
+.\publish.ps1
+</code></pre>
+        <hr />
+        <p><strong>Previous:</strong> <a href="index.html">User Guide Home</a> · <strong>Next:</strong> <a
+            href="02-prepare-repository.html">2. Prepare &amp; Onboard a Repository →</a></p>
+
+      </div>
+      <nav class="guide-pager" aria-label="Chapter navigation">
+        <a href="index.html" class="pager-card pager-prev">
+          <span class="pager-label">&larr; Previous</span>
+          <span class="pager-title">Overview</span>
+        </a>
+        <a href="02-prepare-repository.html" class="pager-card pager-next">
+          <span class="pager-label">Next &rarr;</span>
+          <span class="pager-title">2. Prepare &amp; Onboard a Repository</span>
+        </a>
+      </nav>
+    </article>
+
+    <aside class="guide-toc" aria-label="On this page">
+      <div class="toc-title">On this page</div>
+      <ul class="toc-list">
+        <li><a href="#system-requirements">System Requirements</a></li>
+        <li><a href="#recommended-native-aot-installer-nightcodeforge.installer">Recommended: Native AOT Installer
+            (NightCodeForge.Installer)</a></li>
+        <li><a href="#starting-opening-nightcodeforge">Starting &amp; Opening NightCodeForge</a></li>
+        <li><a href="#maintenance-hub-forge-doctor-upgrades">Maintenance Hub, Forge Doctor &amp; Upgrades</a></li>
+        <li><a href="#note-for-contributors-building-from-source">Note for Contributors Building from Source</a></li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-title footer-brand-title">
+            <span>🌙 NightCode</span><span class="forge">Forge</span>
+          </div>
+          <p>
+            An asynchronous developer queue and multi-agent orchestrator built specifically for local LLMs.
+            Zero idle GPU time with non-blocking Git context switching.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="../index.html">NightCodeForge Overview</a></li>
+            <li><a href="index.html">User Guide</a></li>
+            <li><a href="../models.html">Model Benchmarks &amp; Recommendations</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer">GitHub
+                Repository</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank"
+                rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank"
+                rel="noopener noreferrer">Crucible Harness</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank"
+                rel="noopener noreferrer">Roadmap Specification</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Ecosystem</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/jetelain/OllamaRouter" target="_blank"
+                rel="noopener noreferrer">OllamaRouter Gateway</a></li>
+            <li><a href="https://agentclientprotocol.com/" target="_blank" rel="noopener noreferrer">Agent Client
+                Protocol (ACP)</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/LICENSE" target="_blank"
+                rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
+        <div>Generated from <code>docs/guide/01-install-and-setup.md</code>.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+
+    document.querySelectorAll('.guide-prose pre').forEach(function (pre) {
+      var code = pre.querySelector('code');
+      if (!code) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.innerText).then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1800);
+        });
+      });
+      pre.appendChild(btn);
+    });
+  </script>
+</body>
+
+</html>

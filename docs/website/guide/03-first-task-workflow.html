@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3. Your First Task: End-to-End Workflow — NightCodeForge User Guide</title>
+  <meta name="description" content="Official NightCodeForge v0.1 user guide: installation, repository onboarding, end-to-end agent workflows, CLI reference, and security guardrails." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="3. Your First Task: End-to-End Workflow — NightCodeForge User Guide" />
+  <meta property="og:url" content="https://github.com/jetelain/NightCodeForge" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect width='64' height='64' rx='16' fill='%230f1117'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' stroke='%232d3345' stroke-width='2'/%3E%3Cpath d='M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z' fill='%23f59e0b'/%3E%3Cpath d='M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="../index.html" class="brand" id="nav-brand" aria-label="NightCodeForge Homepage">
+        <div class="brand-logo-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M25.75 11.43 A 21 21 0 1 0 49.13 40.66 A 19 19 0 0 1 25.75 11.43 Z" fill="url(#nav-moon)"/>
+            <path d="M49 20 L50.2 23.5 L53.7 24.5 L50.2 25.5 L49 29 L47.8 25.5 L44.3 24.5 L47.8 23.5 Z" fill="#38bdf8"/>
+            <defs>
+              <linearGradient id="nav-moon" x1="10" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#fef08a"/>
+                <stop offset="0.5" stop-color="#f59e0b"/>
+                <stop offset="1" stop-color="#d97706"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <span>NightCode</span><span class="forge">Forge</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="../index.html" class="nav-link" id="nav-home">Home</a></li>
+          <li><a href="index.html" class="nav-link active" id="nav-guide">User Guide</a></li>
+          <li><a href="../models.html" class="nav-link" id="nav-models">Models &amp; Benchmarks</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" id="btn-github-nav">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-shell">
+    <aside class="guide-sidebar" aria-label="User Guide Chapters">
+      <div class="sidebar-header">
+        <span class="sidebar-badge">v0.1 User Guide</span>
+      </div>
+      <ul class="sidebar-list">
+            <li><a href="index.html" class="sidebar-link">Overview</a></li>
+            <li><a href="01-install-and-setup.html" class="sidebar-link">1. Install &amp; First-Run Setup</a></li>
+            <li><a href="02-prepare-repository.html" class="sidebar-link">2. Prepare &amp; Onboard a Repository</a></li>
+            <li><a href="03-first-task-workflow.html" class="sidebar-link active" aria-current="page">3. Your First Task: End-to-End Workflow</a></li>
+            <li><a href="04-daily-surfaces-and-cli.html" class="sidebar-link">4. Day-to-Day Surfaces, Mobile &amp; CLI</a></li>
+            <li><a href="05-troubleshooting-and-safety.html" class="sidebar-link">5. Troubleshooting, Maintenance &amp; v0.1 Security</a></li>
+      </ul>
+      <div class="sidebar-source">
+        <a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/guide/03-first-task-workflow.md" target="_blank" rel="noopener noreferrer">View Markdown source &nearr;</a>
+      </div>
+    </aside>
+
+    <article class="guide-article">
+      <div class="guide-prose">
+<h1 id="your-first-task-end-to-end-workflow">3. Your First Task: End-to-End Workflow</h1>
+<p>This walkthrough takes you from an idea to a reviewed, merged commit without disturbing your working directory.</p>
+<h2 id="step-1-capture-specify-a-task">Step 1: Capture &amp; Specify a Task</h2>
+<p>NightCodeForge supports four ways to create tasks:</p>
+<ol>
+<li><strong>Ideation Chat (<code>/ideation</code>) — Best for Exploring &amp; Scoping</strong>
+<ul>
+<li>Chat with the architect agent about your repository to clarify design choices.</li>
+<li>Use <strong>Quick Note</strong> in the top bar anytime to capture a rough idea into your backlog without leaving your current page.</li>
+<li>When ready, the agent proposes structured task cards (including prerequisite dependencies). Review and accept the ones you want into the backlog.</li>
+</ul>
+</li>
+<li><strong>Direct Task Creation (<code>/tasks/new</code> or <code>New Task</code>) — Best for Clear Specs</strong>
+<ul>
+<li>Write the title and specification directly.</li>
+<li>Select task difficulty, optional prerequisite dependencies, and attach specs, logs, or screenshots (images can be inspected directly by multimodal agents).</li>
+</ul>
+</li>
+<li><strong>Markdown Backlog (<code>docs/tasks/</code>)</strong>
+<ul>
+<li>Active tasks mirror bidirectionally with date-prefixed Markdown files (<code>docs/tasks/YYYY-MM-DD-&lt;slug&gt;.md</code>).</li>
+</ul>
+</li>
+<li><strong>Untrusted Intake (<code>/triage</code>)</strong>
+<ul>
+<li>When GitHub Integration is enabled, external issues are triaged safely under a <code>RestrictedReadOnly</code> sandbox (<code>:ro</code> mount, <code>--network none</code>, <code>--read-only</code>, <code>--cap-drop=ALL</code>) before ever touching your backlog.</li>
+</ul>
+</li>
+</ol>
+<h2 id="step-2-organize-promote-in-backlog-dag-backlog">Step 2: Organize &amp; Promote in Backlog &amp; DAG (<code>/backlog</code>)</h2>
+<ul>
+<li>Newly created or accepted tasks start in <strong><code>Suggested</code></strong> so you can refine them, reorder priorities, or wire prerequisite dependencies (<code>depends_on</code>) before spending compute.</li>
+<li>Promote a task to <strong><code>Open</code></strong> when you are ready for NightCodeForge to pick it up.</li>
+<li><strong>DAG Dependency Safety:</strong> If Task B depends on Task A, Task B stays blocked until Task A merges and closes—cycles are rejected automatically.</li>
+</ul>
+<h2 id="step-3-autonomous-sandboxed-execution">Step 3: Autonomous Sandboxed Execution</h2>
+<p>Once a task is promoted to <code>Open</code>, the background queue schedules it:</p>
+<ul>
+<li><strong>Your repo stays untouched:</strong> Each task executes inside an isolated Git worktree (<code>~/.nightcodeforge/wks/{id}/task-{id}</code>) mounted into an ephemeral <code>ContainerSandbox</code>.</li>
+<li><strong>Standard workflow pipeline:</strong>
+<pre><code class="language-text">Task Review ──▶ Baseline ──▶ Implementation ──▶ Quality Gates ──▶ Code Review &amp; Fixes ──▶ Verification
+</code></pre>
+</li>
+<li><strong>VRAM-safe by default:</strong> The queue defaults to <code>WorkerCount = 1</code> so single-GPU workstations never thrash VRAM. Cloud or multi-GPU setups can raise concurrency in settings.</li>
+<li><strong>Watch live:</strong> Open <strong>Live Telemetry (<code>/monitoring</code>)</strong> to stream execution output in real time, or <strong>Task Inspector (<code>/inspector</code>)</strong> to inspect each stage's conversation, tool calls, diffs, and security findings.</li>
+</ul>
+<h2 id="step-4-answer-clarifying-questions-in-question-inbox-inbox">Step 4: Answer Clarifying Questions in Question Inbox (<code>/inbox</code>)</h2>
+<p>Agents do not guess blindly when a spec is ambiguous. When an agent invokes <code>ask</code>:</p>
+<ol>
+<li>NightCodeForge snapshots its memory, commits a Git WIP checkpoint, and immediately releases the worker so the next task can run.</li>
+<li>The top bar pill and sidebar badge highlight pending questions.</li>
+<li>Open <strong>Question Inbox (<code>/inbox</code>)</strong>, read the Markdown prompt (and click quick option chips if provided), and submit your answer.</li>
+<li>Your task automatically resumes with <code>llm-urgent</code> priority.</li>
+</ol>
+<h2 id="step-5-review-ship-in-the-review-room-review">Step 5: Review &amp; Ship in the Review Room (<code>/review</code>)</h2>
+<p>When a task finishes verification, open <strong>Review Room (<code>/review</code>)</strong>:</p>
+<ul>
+<li>Inspect side-by-side diffs with file/hunk navigation and viewed-file tracking.</li>
+<li>Check any <strong>DevSkim</strong> (SAST) or <strong>DiffGuard</strong> (AI diff security guardrail) findings attached to the diff.</li>
+<li>Take action with the sticky review bar:
+<ul>
+<li><strong>Approve &amp; Merge</strong> (<code>ManualReviewRequired</code>) — Squash-merges onto your <code>baseBranch</code>.</li>
+<li><strong>Request Changes</strong> — Sends your feedback back into the loop for the agent to fix.</li>
+<li><strong>External Pull Request</strong> (<code>ExternalPullRequest</code>) — Reviews and syncs cleanly with your GitHub PR lifecycle.</li>
+<li><strong>Automatic Merge</strong> (<code>Automatic</code>) — Clean tasks auto-merge; any security guardrail risk automatically downgrades the task to manual review.</li>
+</ul>
+</li>
+</ul>
+<h2 id="need-your-machine-back-gamer-mode">Need Your Machine Back? (&quot;Gamer Mode&quot;)</h2>
+<p>Click <strong><code>Pause Operations</code></strong> in the top navigation bar at any time:</p>
+<ul>
+<li>Stops dispatching new background agent work.</li>
+<li>For local Ollama/OllamaRouter setups, unloads GPU VRAM so you can game or run dedicated local workloads immediately.</li>
+<li>Click <strong><code>Resume Operations</code></strong> when you are done—deferred tasks pick right back up.</li>
+</ul>
+<hr />
+<p><strong>Previous:</strong> <a href="02-prepare-repository.html">← 2. Prepare &amp; Onboard a Repository</a> · <strong>Next:</strong> <a href="04-daily-surfaces-and-cli.html">4. Day-to-Day Surfaces, Mobile &amp; CLI →</a></p>
+
+      </div>
+        <nav class="guide-pager" aria-label="Chapter navigation">
+          <a href="02-prepare-repository.html" class="pager-card pager-prev">
+            <span class="pager-label">&larr; Previous</span>
+            <span class="pager-title">2. Prepare &amp; Onboard a Repository</span>
+          </a>
+          <a href="04-daily-surfaces-and-cli.html" class="pager-card pager-next">
+            <span class="pager-label">Next &rarr;</span>
+            <span class="pager-title">4. Day-to-Day Surfaces, Mobile &amp; CLI</span>
+          </a>
+        </nav>
+    </article>
+
+      <aside class="guide-toc" aria-label="On this page">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list">
+          <li><a href="#step-1-capture-specify-a-task">Step 1: Capture &amp; Specify a Task</a></li>
+          <li><a href="#step-2-organize-promote-in-backlog-dag-backlog">Step 2: Organize &amp; Promote in Backlog &amp; DAG (/backlog)</a></li>
+          <li><a href="#step-3-autonomous-sandboxed-execution">Step 3: Autonomous Sandboxed Execution</a></li>
+          <li><a href="#step-4-answer-clarifying-questions-in-question-inbox-inbox">Step 4: Answer Clarifying Questions in Question Inbox (/inbox)</a></li>
+          <li><a href="#step-5-review-ship-in-the-review-room-review">Step 5: Review &amp; Ship in the Review Room (/review)</a></li>
+          <li><a href="#need-your-machine-back-gamer-mode">Need Your Machine Back? (&quot;Gamer Mode&quot;)</a></li>
+        </ul>
+      </aside>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="brand-title footer-brand-title">
+            <span>🌙 NightCode</span><span class="forge">Forge</span>
+          </div>
+          <p>
+            An asynchronous developer queue and multi-agent orchestrator built specifically for local LLMs.
+            Zero idle GPU time with non-blocking Git context switching.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Project Links</h4>
+          <ul class="footer-links">
+            <li><a href="../index.html">NightCodeForge Overview</a></li>
+            <li><a href="index.html">User Guide</a></li>
+            <li><a href="../models.html">Model Benchmarks &amp; Recommendations</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/CRUCIBLE.md" target="_blank" rel="noopener noreferrer">Crucible Harness</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/docs/PLAN.md" target="_blank" rel="noopener noreferrer">Roadmap Specification</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Ecosystem</h4>
+          <ul class="footer-links">
+            <li><a href="https://github.com/jetelain/OllamaRouter" target="_blank" rel="noopener noreferrer">OllamaRouter Gateway</a></li>
+            <li><a href="https://agentclientprotocol.com/" target="_blank" rel="noopener noreferrer">Agent Client Protocol (ACP)</a></li>
+            <li><a href="https://github.com/jetelain/NightCodeForge/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>&copy; <span id="current-year">2026</span> NightCodeForge. Open source under the MIT License.</div>
+        <div>Generated from <code>docs/guide/03-first-task-workflow.md</code>.</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+
+    document.querySelectorAll('.guide-prose pre').forEach(function (pre) {
+      var code = pre.querySelector('code');
+      if (!code) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code-btn';
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code.innerText).then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1800);
+        });
+      });
+      pre.appendChild(btn);
+    });
+  </script>
+</body>
+</html>
