@@ -44,7 +44,7 @@ Run 100% on your own hardware, scale to the cloud when you want, or mix both per
 * **Ideation Chat — Project Manager / Architect:** Explore your codebase interactively, refine specs, and propose structured tasks with DAG dependencies.
 * **[NightCode Assay](https://github.com/jetelain/NightCodeAssay) — Test Scribe *(Companion App)*:** Exploratory testing companion that discovers your active LLM configuration and hands off structured test reports and bug tasks directly into NightCodeForge.
 * **Crucible & Antigravity — The Developers:** **Crucible** (native C# harness built on `Microsoft.Extensions.AI`) and **Antigravity** (`agy acp`) implement features, run builds/tests, and apply code review fixes.
-* **Local Control-Plane API & `ncf` Operator CLI *(Planned `v0.2`)*:** `Pmad.LocalApi`-secured `/api/v1/*` API, `ncf` forensics/remediation/automation/ideation CLI, and the `ncf-operator` skill (`12.68A–D`) allowing external agents and scripts to operate NightCodeForge cleanly ahead of autonomous Night Watch.
+* **Local Control-Plane API & `ncf` Operator CLI *(Planned `v0.2`)*:** `Pmad.LocalApi`-secured `/api/v1/*` API, `ncf` forensics/remediation/automation/ideation/overwatch CLI, live flat GPU concurrency (`12.73`), Epics & Task Kinds (`12.54A–D`), and the `ncf-operator` skill (`12.68A–E`) allowing external agents and scripts to operate NightCodeForge cleanly ahead of autonomous Night Watch.
 * **NightWatch — Retrospective & Reliability *(Planned `v0.3`)*:** Autonomous monitoring, in-flight environment recovery, and idle-GPU deep transcript/workspace analysis to propose self-improvement tasks (`12.34A/B/C`, `12.35B`).
 
 ### 5. Security & Guardrails

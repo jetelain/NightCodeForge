@@ -2,7 +2,7 @@
 
 > **Feature Implementation Step — Reversible Task Suspension to Neutral `Suggested` State for Spec Rework & Deferred Execution**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
-> *Related Steps:* [Step 12.1B: Prerequisite Suspension & Blocker UI](../archive/phase-12/STEP_12_1B_ORCHESTRATOR_PREREQUISITE_SUSPENSION_AND_BLOCKER_UI.md) | [Step 12.13B: Refine in Ideation Workflow & Mutation UI](../archive/phase-12/STEP_12_13B_REFINE_IN_IDEATION_WORKFLOW_AND_MUTATION_UI.md) | [Step 12.68A: Local Control-Plane API (`/api/v1/*`) & Read-Only Forensics CLI](STEP_12_68A_LOCAL_CONTROL_PLANE_API_AND_READ_ONLY_FORENSICS_CLI.md) | [Step 12.68B: Task Lifecycle Mutations, Remediation CLI & `ncf-operator` Skill](STEP_12_68B_TASK_LIFECYCLE_REMEDIATION_CLI_AND_OPERATOR_SKILL.md) | [Step 12.70: Backlog, Kanban & Visual DAG Streamlined Layout](STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md) | [Step 12.52A: Handoff Core, Machine Bindings & Bundle Engine](../archive/phase-12/STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md)  
+> *Related Steps:* [Step 12.1B: Prerequisite Suspension & Blocker UI](../archive/phase-12/STEP_12_1B_ORCHESTRATOR_PREREQUISITE_SUSPENSION_AND_BLOCKER_UI.md) | [Step 12.13B: Refine in Ideation Workflow & Mutation UI](../archive/phase-12/STEP_12_13B_REFINE_IN_IDEATION_WORKFLOW_AND_MUTATION_UI.md) | [Step 12.54B: Minimal TaskKind & 1-Level Epic Hierarchy](STEP_12_54B_TASK_KIND_EPIC_HIERARCHY_AND_AUTO_GATING.md) | [Step 12.68A: Local Control-Plane API (`/api/v1/*`) & Read-Only Forensics CLI](STEP_12_68A_LOCAL_CONTROL_PLANE_API_AND_READ_ONLY_FORENSICS_CLI.md) | [Step 12.68B: Task Lifecycle Mutations, Remediation CLI & `ncf-operator` Skill](STEP_12_68B_TASK_LIFECYCLE_REMEDIATION_CLI_AND_OPERATOR_SKILL.md) | [Step 12.70: Backlog, Kanban & Visual DAG Streamlined Layout](../archive/phase-12/STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md) | [Step 12.52A: Handoff Core, Machine Bindings & Bundle Engine](../archive/phase-12/STEP_12_52A_HANDOFF_CORE_MACHINE_BINDINGS_AND_BUNDLE_ENGINE.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md)  
 > *Target Projects:* [`src/NightCodeForge.Core`](../../src/NightCodeForge.Core), [`src/NightCodeForge.Infrastructure`](../../src/NightCodeForge.Infrastructure), [`src/NightCodeForge.Web`](../../src/NightCodeForge.Web), [`src/NightCodeForge.Cli`](../../src/NightCodeForge.Cli), [`tests/NightCodeForge.Core.Tests`](../../tests/NightCodeForge.Core.Tests), [`tests/NightCodeForge.Web.Tests`](../../tests/NightCodeForge.Web.Tests), [`tests/NightCodeForge.Cli.Tests`](../../tests/NightCodeForge.Cli.Tests)  
 > *Status:* Planned (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
@@ -61,7 +61,8 @@ Implement in [`ITaskLifecycleMutationCoordinator`](../../src/NightCodeForge.Core
    - Clear `StageCheckpoints.SerializedMemory`.
    - Mark any active/waiting/interrupted/pending `ConversationType.StageRun` conversations as `StageExecutionStatus.Superseded` (preserving past transcripts/history for audit and **never** touching Ideation conversations).
 7. **Preserved Backlog Data (Never Archived):**
-   - Preserve `Title`, `Description`, `Priority`, `MergeMode`, `BaseBranch`, `Difficulty`, `WorkflowId`, `TaskAttachments`, incoming and outgoing `TaskDependencies` (downstream dependent tasks remain safely DAG-blocked until this task is re-promoted and `Closed`), `ExecutionRecords` (`StageExecutionRecord`, preserving cost/token telemetry), `ForgeTaskHistory`, and `ExecutionLogs`.
+   - Preserve `Title`, `Description`, `Priority`, `MergeMode`, `BaseBranch`, `Difficulty`, `WorkflowId`, `Kind`, `ParentTaskId`, `TaskAttachments`, incoming and outgoing `TaskDependencies` (downstream dependent tasks remain safely DAG-blocked until this task is re-promoted and `Closed`), `ExecutionRecords` (`StageExecutionRecord`, preserving cost/token telemetry), `ForgeTaskHistory`, and `ExecutionLogs`.
+   - **Epic Compatibility ([Step 12.54B](STEP_12_54B_TASK_KIND_EPIC_HIERARCHY_AND_AUTO_GATING.md)):** Demoting a child task re-gates an unstarted `Open` parent Epic (keeping the Epic dormant until the child is re-promoted and closed); demoting a `TaskKind.Epic` preserves its `ChildTasks` links, `ParentTaskId` references on children, and prior verification round history.
    - Call `SyncMarkdownTaskSafeAsync` (not `SyncTaskMarkdownAndMirrorAsync`, avoiding spurious `git push host-origin` failures and dirty-tree alerts) with content-hash suppression to keep the task's markdown active in `docs/tasks/*.md` with `status: Suggested`. For previously `Cancelled` tasks that were already moved into `docs/tasks/archive/`, sync restores the file back into `docs/tasks/` and removes the archived duplicate.
 8. **Audit, Telemetry & Ideation Context Sync:**
    - Persist `ForgeTaskHistory` and `ExecutionLog` with explicit `changedBy` (`AuditActors.User` or validated `AuditActors.Cli` / `X-Ncf-Actor` from [Step 12.68B](STEP_12_68B_TASK_LIFECYCLE_REMEDIATION_CLI_AND_OPERATOR_SKILL.md)) and optional `reason`.
@@ -89,7 +90,7 @@ Implement in [`ITaskLifecycleMutationCoordinator`](../../src/NightCodeForge.Core
 
 ## 4. Web UI Surfaces (`NightCodeForge.Web`)
 
-Aligned with [Step 12.70](STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md) and `AGENTS.md` presentation/CSS rules:
+Aligned with [Step 12.70](../archive/phase-12/STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md) and `AGENTS.md` presentation/CSS rules:
 
 1. **Shared Confirmation Modal (`ReturnToSuggestedModal`):**
    - Optional reason input (`placeholder` guiding the user to note why it was deferred).
@@ -98,7 +99,7 @@ Aligned with [Step 12.70](STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md) a
 2. **Entry Points:**
    - **`TaskDetail.razor` & `TaskDetailDrawer.razor`:** **Return to Suggested** button for eligible tasks (note `TaskDetailDrawer.razor` is currently a standalone component exercised via bUnit); once demoted, **Refine in Ideation** (`IdeationRefinementHelper.CanRefine`) immediately unlocks.
    - **`TaskExecutionInspector.razor` (hosted by `TaskInspector.razor`), `Review.razor`, & `QuestionCard.razor` (hosted by `Inbox.razor`, with an `OnTaskDemoted` callback refreshing `Inbox._pendingQuestions`):** **Return to Suggested** action so a maintainer blocked on a `WaitingForHuman` question, `Failed` stage, or `Ready` review can shelve the task in one click.
-   - **`KanbanCard.razor`:** Place **Return to Suggested** inside the quiet secondary `⋯` menu (consistent with [Step 12.70](STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md)) for eligible cards.
+   - **`KanbanCard.razor`:** Place **Return to Suggested** inside the quiet secondary `⋯` menu (consistent with [Step 12.70](../archive/phase-12/STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md)) for eligible cards.
 3. **Architecture & CSS Hygiene (`AGENTS.md`):**
    - Place eligibility rules (`CanReturnToSuggested`), modal state/copy formatting, and orchestrator delegation inside `src/NightCodeForge.Web/Services/`—never inside Razor `@code` blocks.
    - Put all styles in colocated `*.razor.css` files using [`theme.css`](../../src/NightCodeForge.Web/wwwroot/css/theme.css) tokens, with zero inline `<style>` tags and zero static inline `style="..."` attributes so `CssArchitectureGuardrailTests` passes.
