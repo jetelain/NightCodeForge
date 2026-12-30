@@ -1800,7 +1800,7 @@ flowchart LR
   3. **Interruption & Human Input Mapping:** When an ACP agent sends a prompt/permission request requiring user input, NightCodeForge intercepts the request, saves the ACP session token/history into the checkpoint record, performs the Git WIP commit, and suspends the worker.
   4. **Universal Compatibility:** Allows developers to use existing or future ACP-compliant agents (e.g. from the ACP Registry, Antigravity CLI, Zed AI agents, JetBrains AI agents) without modifying NightCodeForge core code.
 
-> *Historical Note:* An earlier JSONL RPC fallback (`PiRpc`, documented in [PI.md](PI.md)) was retired and removed in Step 12.5A in favor of the unified Crucible + ACP architecture.
+> *Historical Note:* An earlier JSONL RPC fallback (`PiRpc`, documented in [archive/PI.md](archive/PI.md)) was retired and removed in Step 12.5A in favor of the unified Crucible + ACP architecture.
 
 ### 9.4 Crucible Harness Specification & Token Minimization
 For the complete technical specification of the native Crucible harness—including:

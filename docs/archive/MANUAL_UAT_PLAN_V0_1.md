@@ -1,8 +1,7 @@
 # 🧪 NightCodeForge `v0.1.0` Manual User Acceptance Test (UAT) Plan
 
 > **Target Audience & Environment:** Mainstream **Windows 11 (`WSL2`)** developers running either **OllamaRouter** (local/LAN GPU) or an **OpenAI-compatible Cloud provider** (OpenRouter, OpenAI, DeepSeek, etc.) to **create new .NET (Core) applications** from scratch or **modify existing .NET (Core) applications**.  
-> **Coverage:** Full end-to-end `v0.1.0` verification across all 10 user-journey tracks (Installer/OOBE, LLM Providers & Profiles, .NET Templates & CLI, WSL2/ContainerSandbox Execution, Ideation & Attachments, Backlog/DAG/Files, Pipeline/Review/Security/Crash Recovery, GitHub & Triage, Memory/Telemetry/Transcripts, and Handoff/Mobile/PWA/Tailscale/Air-Gapped).  
-> *(Note: This plan supersedes [MANUAL_UAT_PLAN_GITHUB_ACP_ATTACHMENTS.md](MANUAL_UAT_PLAN_GITHUB_ACP_ATTACHMENTS.md).)*
+> **Coverage:** Full end-to-end `v0.1.0` verification across all 10 user-journey tracks (Installer/OOBE, LLM Providers & Profiles, .NET Templates & CLI, WSL2/ContainerSandbox Execution, Ideation & Attachments, Backlog/DAG/Files, Pipeline/Review/Security/Crash Recovery, GitHub & Triage, Memory/Telemetry/Transcripts, and Handoff/Mobile/PWA/Tailscale/Air-Gapped).
 
 ---
 
