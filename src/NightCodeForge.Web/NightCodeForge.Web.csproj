@@ -36,6 +36,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\docs\guide\*.md" LogicalName="NightCodeForge.Web.Guide.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="NightCodeForge.Web.Tests" />
   </ItemGroup>
 

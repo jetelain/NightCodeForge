@@ -17,6 +17,7 @@ public static class WorkspaceUrlHelper
         "auth",
         "hangfire",
         "handoff",
+        UserGuideConstants.RouteSegment,
         "_blazor",
         "_framework",
         "hubs",
@@ -238,6 +239,7 @@ public static class WorkspaceUrlHelper
             "diagnostics" => "Container Shell",
             "triage" => "Untrusted Intake",
             "handoff" => "Handoff Mode",
+            UserGuideConstants.RouteSegment => UserGuideConstants.SectionDisplayName,
             "tasks" => "Tasks",
             _ => char.ToUpperInvariant(primarySegment[0]) + primarySegment[1..]
         };

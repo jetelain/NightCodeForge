@@ -140,6 +140,7 @@ try
     builder.Services.AddSingleton<IDagLayoutEngine, DagLayoutEngine>();
     builder.Services.AddScoped<OperationsTelemetryUiService>();
     builder.Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
+    builder.Services.AddSingleton<IUserGuideService, UserGuideService>();
     builder.Services.AddScoped<ITaskFileResolverService, TaskFileResolverService>();
     builder.Services.AddScoped<ITaskDiffService, TaskDiffService>();
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();

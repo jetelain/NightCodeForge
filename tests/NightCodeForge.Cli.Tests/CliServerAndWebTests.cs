@@ -807,6 +807,11 @@ public sealed class CliServerAndWebTests : IDisposable
         Assert.Equal(0, await webCmd.ExecuteAsync(new WebOptions { InstallDir = root, Page = "handoff", NoOpen = true }, stdout.Add, stderr.Add, CancellationToken.None));
         Assert.Equal("http://localhost:5270/handoff", stdout[0]);
 
+        // Global-only page guide is NEVER workspace-prefixed
+        stdout.Clear();
+        Assert.Equal(0, await webCmd.ExecuteAsync(new WebOptions { InstallDir = root, Page = "guide", NoOpen = true }, stdout.Add, stderr.Add, CancellationToken.None));
+        Assert.Equal("http://localhost:5270/guide", stdout[0]);
+
         // --root suppresses workspace prefix
         stdout.Clear();
         Assert.Equal(0, await webCmd.ExecuteAsync(new WebOptions { InstallDir = root, Page = "review", Root = true, NoOpen = true }, stdout.Add, stderr.Add, CancellationToken.None));

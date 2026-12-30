@@ -86,6 +86,8 @@ public class WorkspaceUrlRoutingTests : BunitContext
     [InlineData("/auth/otp?otp=abc", "/auth/otp?otp=abc")]
     [InlineData("/auth/login", "/auth/login")]
     [InlineData("/auth/logout", "/auth/logout")]
+    [InlineData("/guide", "/guide")]
+    [InlineData("/guide/01-install-and-setup", "/guide/01-install-and-setup")]
     public void AuthRoutes_AreNonWorkspaceRoutes_AndNeverPrefixedWithWorkspaceId(string route, string expectedPath)
     {
         Assert.True(WorkspaceUrlHelper.IsNonWorkspaceRoute(route));
@@ -100,6 +102,8 @@ public class WorkspaceUrlRoutingTests : BunitContext
     [InlineData("http://localhost/w/2/tasks/create", "Tasks")]
     [InlineData("http://localhost/w/2/review/15", "Review Room")]
     [InlineData("http://localhost/w/2/diagnostics/shell", "Container Shell")]
+    [InlineData("http://localhost/guide", "User Guide")]
+    [InlineData("http://localhost/guide/01-install-and-setup", "User Guide")]
     [InlineData("http://localhost/w/2", "Overview")]
     public void GetSectionDisplayName_StripsWorkspacePrefixBeforeResolvingSection(
         string uri, string expectedSection)

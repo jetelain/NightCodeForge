@@ -7,7 +7,7 @@ using NightCodeForge.Core.Repositories;
 namespace NightCodeForge.Web.Services;
 
 /// <summary>
-/// Default scoped implementation of <see cref="ICommandPaletteService"/> assembling all 17 sidebar routes,
+/// Default scoped implementation of <see cref="ICommandPaletteService"/> assembling all 18 sidebar routes,
 /// known workspaces, active workspace tasks (excluding Triage/Draft), and global operations actions.
 /// </summary>
 public sealed class CommandPaletteService : ICommandPaletteService
@@ -57,7 +57,9 @@ public sealed class CommandPaletteService : ICommandPaletteService
         new("cmd-nav-settings", "Settings", "settings", "⚙️", "Models, API keys, security & workspace config",
             ["config", "configuration", "api key", "models", "llm", "tailscale", "security", "preferences", "settings"], false, 15),
         new("cmd-nav-diagnostics-shell", "Container Shell", "diagnostics/shell", "🐚", "Diagnostic shell inside sandbox container",
-            ["terminal", "bash", "docker", "podman", "shell", "diagnostics", "debug", "console"], false, 16)
+            ["terminal", "bash", "docker", "podman", "shell", "diagnostics", "debug", "console"], false, 16),
+        new("cmd-nav-guide", "User Guide", UserGuideConstants.RouteSegment, "📖", "Offline user guide & documentation",
+            ["guide", "docs", "documentation", "help", "manual", "offline"], false, 17)
     ];
 
     private readonly WorkspaceStateService _workspaceState;
@@ -91,7 +93,7 @@ public sealed class CommandPaletteService : ICommandPaletteService
         var items = new List<CommandPaletteItem>();
         var activeWorkspaceId = _workspaceState.ActiveWorkspaceId;
 
-        // 1. Navigation (all 17 sidebar pages)
+        // 1. Navigation (all 18 sidebar pages)
         foreach (var page in NavigationPages)
         {
             items.Add(new CommandPaletteItem(

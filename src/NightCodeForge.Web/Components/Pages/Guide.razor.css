@@ -1,0 +1,370 @@
+/* ==========================================================================
+   NightCodeForge Layer 3: In-App Offline User Guide (/guide)
+   ========================================================================== */
+
+.guide-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0.25rem 0 2rem 0;
+}
+
+.guide-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.guide-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-width: 0;
+}
+
+.guide-header-icon {
+    font-size: 1.75rem;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.guide-title {
+    margin: 0;
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.guide-subtitle {
+    margin: 0.2rem 0 0 0;
+    font-size: 0.88rem;
+    color: var(--text-secondary);
+}
+
+.guide-offline-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.28rem 0.7rem;
+    border-radius: var(--radius-full);
+    background: var(--tint-emerald-sm);
+    border: 1px solid var(--border-emerald);
+    color: var(--text-emerald-soft);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* Desktop (> 1024px): 3-column layout (Chapters | Prose | On This Page) */
+.guide-layout {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr) 220px;
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.guide-sidebar {
+    position: sticky;
+    top: 1rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 0.9rem;
+}
+
+.guide-sidebar-label,
+.guide-toc-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin-bottom: 0.6rem;
+    padding: 0 0.4rem;
+}
+
+.guide-chapter-list,
+.guide-toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.guide-chapter-link {
+    display: block;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    line-height: 1.35;
+    text-decoration: none;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.guide-chapter-link:hover {
+    background: var(--surface-tint-hover);
+    color: var(--text-primary);
+}
+
+.guide-chapter-link.active {
+    background: var(--tint-indigo-sm);
+    border-color: var(--border-indigo);
+    color: var(--text-indigo-soft);
+    font-weight: 600;
+}
+
+.guide-article {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.guide-article-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem 2rem;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.guide-article-card ::deep .guide-prose {
+    font-size: 0.94rem;
+    line-height: 1.68;
+}
+
+.guide-article-card ::deep .guide-prose h1 {
+    font-size: 1.55rem;
+    margin-top: 0;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+}
+
+.guide-article-card ::deep .guide-prose h2 {
+    font-size: 1.22rem;
+    margin-top: 1.75rem;
+    margin-bottom: 0.65rem;
+    padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--border-subtle);
+    scroll-margin-top: 1.25rem;
+}
+
+.guide-article-card ::deep .guide-prose h3 {
+    font-size: 1.04rem;
+    margin-top: 1.3rem;
+    margin-bottom: 0.5rem;
+    scroll-margin-top: 1.25rem;
+}
+
+.guide-article-card ::deep .guide-prose table {
+    display: block;
+    overflow-x: auto;
+}
+
+.guide-toc {
+    position: sticky;
+    top: 1rem;
+}
+
+.guide-toc-inner {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 0.9rem;
+}
+
+.guide-toc-link {
+    display: block;
+    padding: 0.35rem 0.5rem;
+    border-left: 2px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.81rem;
+    line-height: 1.35;
+    text-decoration: none;
+    transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.guide-toc-link:hover {
+    color: var(--text-indigo-soft);
+    border-left-color: var(--accent-indigo);
+}
+
+.guide-pager {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.guide-pager-spacer {
+    min-height: 1px;
+}
+
+.guide-pager-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 1rem 1.2rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    text-decoration: none;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.guide-pager-card:hover {
+    border-color: var(--border-indigo);
+    background: var(--bg-card);
+    box-shadow: var(--shadow-glow-indigo);
+}
+
+.guide-pager-next {
+    text-align: right;
+}
+
+.guide-pager-label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+}
+
+.guide-pager-title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.guide-not-found {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.85rem;
+    padding: 3rem 2rem;
+}
+
+.guide-not-found-icon {
+    font-size: 2rem;
+    line-height: 1;
+}
+
+.guide-not-found-title {
+    margin: 0;
+    font-size: 1.35rem;
+    color: var(--text-primary);
+}
+
+.guide-not-found-desc {
+    margin: 0;
+    color: var(--text-secondary);
+    max-width: 480px;
+}
+
+.guide-not-found-slug {
+    font-family: var(--font-mono);
+    background: var(--bg-input);
+    color: var(--text-blue-soft);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.1rem 0.4rem;
+}
+
+/* Tablet (<= 1024px): 2-column layout with TOC folded above the article */
+@media (max-width: 1024px) {
+    .guide-layout {
+        grid-template-columns: 210px minmax(0, 1fr);
+        gap: 1.15rem;
+    }
+
+    .guide-sidebar {
+        grid-column: 1;
+        grid-row: 1 / 3;
+    }
+
+    .guide-toc {
+        position: static;
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .guide-article {
+        grid-column: 2;
+        grid-row: 2;
+    }
+
+    .guide-article-card {
+        padding: 1.35rem 1.5rem;
+    }
+}
+
+/* Mobile Landscape / Small Tablet (<= 767.98px): single-column stack */
+@media (max-width: 767.98px) {
+    .guide-header {
+        flex-wrap: wrap;
+        align-items: flex-start;
+    }
+
+    .guide-layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1rem;
+    }
+
+    .guide-sidebar,
+    .guide-toc,
+    .guide-article {
+        position: static;
+        grid-column: 1;
+        grid-row: auto;
+    }
+
+    .guide-chapter-list {
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+    }
+
+    .guide-chapter-link {
+        padding: 0.4rem 0.65rem;
+        border-color: var(--border-subtle);
+        background: var(--bg-primary);
+        font-size: 0.8rem;
+    }
+
+    .guide-article-card {
+        padding: 1.15rem;
+    }
+}
+
+/* Small Phone (<= 479.98px): compact spacing and stacked pager */
+@media (max-width: 479.98px) {
+    .guide-title {
+        font-size: 1.25rem;
+    }
+
+    .guide-article-card {
+        padding: 0.95rem 0.85rem;
+    }
+
+    .guide-pager {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .guide-pager-spacer {
+        display: none;
+    }
+
+    .guide-pager-next {
+        text-align: left;
+    }
+}

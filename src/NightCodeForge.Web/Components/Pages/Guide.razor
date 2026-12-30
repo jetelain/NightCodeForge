@@ -1,0 +1,183 @@
+@page "/guide"
+@page "/guide/{Slug}"
+@using NightCodeForge.Web.Components.Common
+@using NightCodeForge.Web.Services
+@inject IUserGuideService GuideService
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>@PageTitleText</PageTitle>
+
+<div class="guide-page" id="user-guide-page">
+    <header class="guide-header">
+        <div class="guide-title-group">
+            <span class="guide-header-icon" aria-hidden="true">📖</span>
+            <div>
+                <h1 class="guide-title">User Guide</h1>
+                <p class="guide-subtitle">
+                    Version-locked offline documentation embedded directly from the repository.
+                </p>
+            </div>
+        </div>
+        <span class="guide-offline-badge" id="guide-offline-badge">Offline Ready</span>
+    </header>
+
+    <div class="guide-layout">
+        <nav class="guide-sidebar" id="guide-chapter-nav" aria-label="User Guide chapters">
+            <div class="guide-sidebar-label">Chapters</div>
+            <ul class="guide-chapter-list">
+                @foreach (var item in _chapters)
+                {
+                    var isActive = _chapter != null && string.Equals(_chapter.Slug, item.Slug, StringComparison.OrdinalIgnoreCase);
+                    <li>
+                        <a href="@item.Route"
+                           class="guide-chapter-link @(isActive ? "active" : "")"
+                           aria-current="@(isActive ? "page" : null)"
+                           data-guide-slug="@item.Slug">
+                            @item.Title
+                        </a>
+                    </li>
+                }
+            </ul>
+        </nav>
+
+        <article class="guide-article" id="guide-article">
+            @if (_chapter == null)
+            {
+                <div class="forge-card guide-not-found" id="guide-not-found">
+                    <div class="guide-not-found-icon" aria-hidden="true">🔍</div>
+                    <h2 class="guide-not-found-title">Chapter Not Found</h2>
+                    <p class="guide-not-found-desc">
+                        No embedded user guide chapter matches <code class="guide-not-found-slug">@Slug</code>.
+                    </p>
+                    <a href="@UserGuideConstants.BaseRoute" class="forge-btn forge-btn-primary" id="guide-back-overview-link">
+                        ← Back to User Guide Overview
+                    </a>
+                </div>
+            }
+            else
+            {
+                <div class="guide-article-card">
+                    <MarkdownRenderer RenderedHtml="@((MarkupString)_chapter.HtmlContent)" Class="guide-prose" />
+                </div>
+
+                @if (_chapter.PreviousChapter != null || _chapter.NextChapter != null)
+                {
+                    <nav class="guide-pager" aria-label="Chapter pagination">
+                        @if (_chapter.PreviousChapter != null)
+                        {
+                            <a href="@_chapter.PreviousChapter.Route"
+                               class="guide-pager-card guide-pager-prev"
+                               id="guide-prev-chapter">
+                                <span class="guide-pager-label">← Previous</span>
+                                <span class="guide-pager-title">@_chapter.PreviousChapter.Title</span>
+                            </a>
+                        }
+                        else
+                        {
+                            <div class="guide-pager-spacer"></div>
+                        }
+
+                        @if (_chapter.NextChapter != null)
+                        {
+                            <a href="@_chapter.NextChapter.Route"
+                               class="guide-pager-card guide-pager-next"
+                               id="guide-next-chapter">
+                                <span class="guide-pager-label">Next →</span>
+                                <span class="guide-pager-title">@_chapter.NextChapter.Title</span>
+                            </a>
+                        }
+                    </nav>
+                }
+            }
+        </article>
+
+        @if (_chapter != null && _chapter.TableOfContents.Count > 0)
+        {
+            <aside class="guide-toc" id="guide-toc" aria-label="On this page">
+                <div class="guide-toc-inner">
+                    <div class="guide-toc-label">On This Page</div>
+                    <ul class="guide-toc-list">
+                        @foreach (var entry in _chapter.TableOfContents)
+                        {
+                            <li>
+                                <a href="@($"{_chapter.Route}#{entry.Id}")"
+                                   class="guide-toc-link"
+                                   @onclick="() => ScrollToHeadingAsync(entry.Id)"
+                                   @onclick:preventDefault="true">
+                                    @entry.Text
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </div>
+            </aside>
+        }
+    </div>
+</div>
+
+@code {
+    private const string ScrollToElementFunction = "NightCodeForge.scrollElementTopIntoViewIfNeeded";
+
+    [Parameter]
+    public string? Slug { get; set; }
+
+    private IReadOnlyList<UserGuideChapterSummary> _chapters = [];
+    private UserGuideChapter? _chapter;
+    private string? _lastScrolledUri;
+
+    private string PageTitleText =>
+        _chapter != null
+            ? $"{_chapter.Title} - User Guide - NightCodeForge"
+            : "Chapter Not Found - User Guide - NightCodeForge";
+
+    protected override void OnParametersSet()
+    {
+        _chapters = GuideService.GetChapters();
+        _chapter = GuideService.GetChapter(Slug);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var currentUri = Navigation.Uri;
+        if (string.Equals(_lastScrolledUri, currentUri, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastScrolledUri = currentUri;
+        var hashIndex = currentUri.IndexOf('#');
+        if (hashIndex < 0 || hashIndex == currentUri.Length - 1)
+        {
+            return;
+        }
+
+        var fragment = Uri.UnescapeDataString(currentUri[(hashIndex + 1)..]);
+        if (!string.IsNullOrWhiteSpace(fragment))
+        {
+            await InvokeScrollToElementAsync(fragment);
+        }
+    }
+
+    private async Task ScrollToHeadingAsync(string headingId)
+    {
+        if (string.IsNullOrWhiteSpace(headingId))
+        {
+            return;
+        }
+
+        await InvokeScrollToElementAsync(headingId);
+    }
+
+    private async Task InvokeScrollToElementAsync(string elementId)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(ScrollToElementFunction, elementId);
+        }
+        catch (JSDisconnectedException)
+        {
+            // Circuit already disconnected; safe to ignore navigation scroll.
+        }
+    }
+}

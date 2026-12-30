@@ -268,6 +268,77 @@ code, kbd, samp, pre {
     color: var(--text-secondary);
 }
 
+.forge-markdown .markdown-alert {
+    border-left: 3px solid var(--border-medium);
+    background: var(--surface-tint-subtle);
+    padding: 0.75rem 1rem;
+    margin: 0.85rem 0;
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    color: var(--text-primary);
+}
+
+.forge-markdown .markdown-alert-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-weight: 600;
+    font-size: 0.88rem;
+    margin-bottom: 0.35rem;
+    color: var(--text-primary);
+}
+
+.forge-markdown .markdown-alert-title svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    fill: currentColor;
+}
+
+.forge-markdown .markdown-alert-note {
+    border-left-color: var(--accent-blue);
+    background: var(--tint-blue-xs);
+}
+
+.forge-markdown .markdown-alert-note .markdown-alert-title {
+    color: var(--text-blue);
+}
+
+.forge-markdown .markdown-alert-tip {
+    border-left-color: var(--accent-emerald);
+    background: var(--tint-emerald-xs);
+}
+
+.forge-markdown .markdown-alert-tip .markdown-alert-title {
+    color: var(--text-emerald);
+}
+
+.forge-markdown .markdown-alert-important {
+    border-left-color: var(--accent-purple);
+    background: var(--tint-purple-xs);
+}
+
+.forge-markdown .markdown-alert-important .markdown-alert-title {
+    color: var(--text-purple);
+}
+
+.forge-markdown .markdown-alert-warning {
+    border-left-color: var(--accent-amber);
+    background: var(--tint-amber-xs);
+}
+
+.forge-markdown .markdown-alert-warning .markdown-alert-title {
+    color: var(--text-amber);
+}
+
+.forge-markdown .markdown-alert-caution {
+    border-left-color: var(--accent-crimson);
+    background: var(--tint-crimson-xs);
+}
+
+.forge-markdown .markdown-alert-caution .markdown-alert-title {
+    color: var(--text-crimson);
+}
+
 .forge-markdown strong,
 .forge-markdown b {
     color: var(--text-primary);
@@ -281,6 +352,15 @@ code, kbd, samp, pre {
 
 .forge-markdown a:hover {
     color: var(--text-teal);
+}
+
+.forge-markdown a.guide-external-link::after {
+    content: " \2197";
+    font-size: 0.78em;
+    display: inline-block;
+    text-decoration: none;
+    color: var(--text-muted);
+    margin-left: 0.1rem;
 }
 
 .forge-markdown table {

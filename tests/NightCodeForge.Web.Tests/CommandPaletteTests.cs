@@ -34,6 +34,7 @@ public class CommandPaletteTests : BunitContext
         "/w/5/git-sync",
         "/w/5/dev-queue",
         "/handoff",
+        "/guide",
         "/w/5/settings",
         "/w/5/diagnostics/shell"
     ];
@@ -95,7 +96,7 @@ public class CommandPaletteTests : BunitContext
     }
 
     [Fact]
-    public async Task BuildItemsAsync_IncludesAll17SidebarPages_WithWorkspacePrefixAndUnprefixedHandoff()
+    public async Task BuildItemsAsync_IncludesAll18SidebarPages_WithWorkspacePrefixAndUnprefixedGlobalRoutes()
     {
         var ctx = CreateContext();
         var ws = await ctx.WorkspaceRepo.CreateAsync(new Workspace { Id = 5, Name = "Core Repo", RepositoryPath = "/repos/core" });
@@ -105,7 +106,7 @@ public class CommandPaletteTests : BunitContext
         var items = await ctx.Service.BuildItemsAsync();
         var navItems = items.Where(i => i.Category == CommandPaletteCategory.Navigation).ToList();
 
-        Assert.Equal(17, navItems.Count);
+        Assert.Equal(18, navItems.Count);
         var actualUrls = navItems.Select(i => i.TargetUrl).ToHashSet(StringComparer.Ordinal);
         foreach (var expected in ExpectedSidebarRoutes)
         {

@@ -48,7 +48,8 @@ public static class WebPageCatalog
         ["settings"] = new("/settings", IsGlobalOnly: false),
         ["diagnostics"] = new("/diagnostics/shell", IsGlobalOnly: false),
         ["shell"] = new("/diagnostics/shell", IsGlobalOnly: false),
-        ["handoff"] = new("/handoff", IsGlobalOnly: true)
+        ["handoff"] = new("/handoff", IsGlobalOnly: true),
+        ["guide"] = new("/guide", IsGlobalOnly: true)
     };
 
     public static IReadOnlyList<string> SupportedPageNames { get; } = Pages.Keys.ToArray();

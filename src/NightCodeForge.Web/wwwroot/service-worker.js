@@ -1,5 +1,5 @@
 // NightCodeForge PWA & Notification Service Worker
-const CACHE_NAME = 'ncf-cache-v9';
+const CACHE_NAME = 'ncf-cache-v10';
 const PRECACHE_URLS = [
     '/css/fonts.css',
     '/css/theme.css',

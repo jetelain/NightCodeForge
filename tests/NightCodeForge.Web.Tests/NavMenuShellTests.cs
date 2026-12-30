@@ -397,4 +397,16 @@ public class NavMenuShellTests : BunitContext
         Assert.DoesNotContain("v1.0.0-rc", text);
         Assert.DoesNotContain("+", text);
     }
+
+    [Fact]
+    public void NavMenu_UserGuideLink_UsesGlobalGuideHref()
+    {
+        var workspaceState = Services.GetRequiredService<WorkspaceStateService>();
+        workspaceState.SetActiveWorkspace(new Workspace { Id = 5, Name = "Guide WS", RepositoryPath = "/repos/guide" });
+
+        var cut = Render<NavMenu>();
+        var guideLink = cut.Find("a#nav-guide-link");
+        Assert.Equal("guide", guideLink.GetAttribute("href"));
+        Assert.Contains("User Guide", guideLink.TextContent);
+    }
 }
