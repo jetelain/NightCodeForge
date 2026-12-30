@@ -78,10 +78,10 @@ While [Step 11.67](../archive/phase-11/STEP_11_67_BENCHMARK_ANTICHEAT_PYTHON_IMA
 
 ## 3. Definition of Done (DoD) Checklist
 
-- [ ] **Phase A (`main`, merged into `feat/bench`):**
-  - [ ] Mount user `.dotnet` root `:ro` with container-local `DOTNET_CLI_HOME=/tmp/ncf-dotnet-home` in `ContainerMountAndDriftBuilder` / `PersistentContainerShellSession`.
-  - [ ] Support allowlisted host `.dotnet/tools` exposure (exposing only `csnav`, `codecondenser`, `mdfetch` for benchmark scopes, excluding `ilspycmd` and unrelated host tools).
-  - [ ] Support per-scope isolated package cache root overrides and `:ro` cache mounting options in `SandboxScopeDescriptor` / `ContainerExecutorOptions` / `ContainerMountAndDriftBuilder`, with symmetric drift detection and unit tests.
+- [x] **Phase A (`main` — completed, pending Phase B branch decision):**
+  - [x] ~~Mount user `.dotnet` root `:ro`~~ *(superseded by Step `12.45A` / `768a6618`, which removed host-`.dotnet` bind-mounts entirely)*; export container-local `DOTNET_CLI_HOME=/tmp/ncf-dotnet-home` (and existing `DOTNET_CLI_TELEMETRY_OPTOUT=1`) in `ContainerMountAndDriftBuilder` / `PersistentContainerShellSession` with drift detection.
+  - [x] Support allowlisted image-baked `/opt/ncf-dotnet-tools` exposure (`AllowedDotnetTools` on `SandboxScopeDescriptor` / `ContainerExecutorOptions`, `.store/<pkg-id>` `:ro,noexec,nosuid` tmpfs masks, `/tmp/ncf-dotnet-tools-allowed` on `PATH`, symmetric drift checks; host `~/.dotnet/tools` bind-mounts already removed in Step `12.45A`).
+  - [x] Support per-scope isolated package cache root overrides (`PackageCacheOverrides`) and `:ro` cache mounting options (`ReadOnlyPackageCaches`) in `SandboxScopeDescriptor` / `ContainerExecutorOptions` / `ContainerEnvironmentFactory` / `ContainerMountAndDriftBuilder` (suppressing Windows/WSL `/cache/nuget-fallback` when NuGet cache is overridden), with symmetric bind/volume/RO/source drift detection and unit tests (`Step1168CacheIsolationAndToolAllowlistTests`).
 - [ ] **Phase B (`feat/bench` — `NightCodeForge.Benchmark.Cli`):**
   - [ ] Implement deterministic online dependency pre-warm across Python (`/workspace/.venv`), Node (`node_modules`), C# (`dotnet restore`), and Rust (`cargo fetch`) before agent launch, failing fast as `Error` on pre-warm failure.
   - [ ] Run agent containers offline (`disableNetwork: true` / `--network none`) across `Implementation`, `CodeReview`, and `TaskReview`, with offline toolchain env vars (`NuGetAudit=false`, `PIP_NO_INDEX=1`, `CARGO_NET_OFFLINE=true`, `npm_config_offline=true`) and updated sandbox guidance.

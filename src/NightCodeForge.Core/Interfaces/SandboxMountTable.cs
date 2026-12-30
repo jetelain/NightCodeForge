@@ -437,6 +437,18 @@ public sealed class SandboxMountTable
 }
 
 /// <summary>
+/// Optional per-scope host package cache directory overrides replacing the default shared host caches.
+/// Null or whitespace values fall back to the executor's configured default cache paths.
+/// </summary>
+public sealed record PackageCacheOverrides(
+    string? NugetPackageCachePath = null,
+    string? NpmCachePath = null,
+    string? PnpmCachePath = null,
+    string? UvCachePath = null,
+    string? MavenCachePath = null,
+    string? CargoCachePath = null);
+
+/// <summary>
 /// Strongly-typed execution scope descriptor replacing ad-hoc (Workspace, SecurityTier, TaskId) tuples.
 /// Supports WorkspaceClone, TaskWorktree, and SystemNightwatch scopes.
 /// </summary>
@@ -477,6 +489,9 @@ public sealed record SandboxScopeDescriptor
     public string DefaultWorkingDirectory { get; init; }
     public SandboxMountTable MountTable { get; init; }
     public bool MountHostDotnetTools { get; init; } = true;
+    public IReadOnlyList<string>? AllowedDotnetTools { get; init; } = null;
+    public PackageCacheOverrides? PackageCacheOverrides { get; init; } = null;
+    public bool ReadOnlyPackageCaches { get; init; } = false;
     public bool ProtectCloneWorkingTree { get; init; } = true;
     public bool DisableNetwork { get; init; } = false;
     public IReadOnlyList<string> BlockedHosts { get; init; } = Array.Empty<string>();
@@ -506,7 +521,10 @@ public sealed record SandboxScopeDescriptor
         bool protectCloneWorkingTree = true,
         bool disableNetwork = false,
         IReadOnlyList<string>? blockedHosts = null,
-        bool mountAcpHostPaths = true)
+        bool mountAcpHostPaths = true,
+        IReadOnlyList<string>? allowedDotnetTools = null,
+        PackageCacheOverrides? packageCacheOverrides = null,
+        bool readOnlyPackageCaches = false)
     {
         ArgumentNullException.ThrowIfNull(mountTable);
         var effectiveTaskId = taskId is > 0 ? taskId : null;
@@ -535,6 +553,9 @@ public sealed record SandboxScopeDescriptor
             : VirtualRootPath;
         MountTable = mountTable;
         MountHostDotnetTools = mountHostDotnetTools;
+        AllowedDotnetTools = allowedDotnetTools;
+        PackageCacheOverrides = packageCacheOverrides;
+        ReadOnlyPackageCaches = readOnlyPackageCaches;
         ProtectCloneWorkingTree = protectCloneWorkingTree;
         DisableNetwork = disableNetwork;
         BlockedHosts = blockedHosts ?? Array.Empty<string>();

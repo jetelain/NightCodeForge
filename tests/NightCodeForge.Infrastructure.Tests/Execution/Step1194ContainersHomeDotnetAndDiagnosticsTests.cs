@@ -591,7 +591,10 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
         SetupToken("{{.HostConfig.ReadonlyRootfs}}", new ProcessExecutionResult(0, options.IsRestrictedReadOnly.ToString().ToLowerInvariant() + "\n", string.Empty));
         SetupToken("{{.HostConfig.NetworkMode}}", new ProcessExecutionResult(0, (isOffline ? "none" : "bridge") + "\n", string.Empty));
         SetupToken("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", new ProcessExecutionResult(0, isOffline ? string.Empty : $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
-        SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", new ProcessExecutionResult(0, envOut, string.Empty));
+        var effectiveEnvOut = envOut.Contains("DOTNET_CLI_HOME=", StringComparison.Ordinal)
+            ? envOut
+            : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
+        SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
         return runner;
     }
 }

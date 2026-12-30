@@ -10,6 +10,7 @@ public static class DotNetCliEnvironmentConstants
     public const string MsBuildDisableNodeReuseEnvVar = "MSBUILDDISABLENODEREUSE";
     public const string RollForwardEnvVar = "DOTNET_ROLL_FORWARD";
     public const string CliUiLanguageEnvVar = "DOTNET_CLI_UI_LANGUAGE";
+    public const string CliHomeEnvVar = "DOTNET_CLI_HOME";
 
     public const string EnabledFlagValue = "1";
     public const string RollForwardLatestMajor = "LatestMajor";

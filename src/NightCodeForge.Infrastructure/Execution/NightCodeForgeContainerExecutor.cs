@@ -54,6 +54,7 @@ public class ContainerExecutorOptions
     public const string DefaultAgentBaseImage = "ncf-agent-base:v7";
     public const string AlternateAgentBaseImage = "nightcodeforge-agent:v7";
     public const string ContainerHomePath = "/ncf-home";
+    public const string ContainerDotNetCliHomePath = "/tmp/ncf-dotnet-home";
     public const string CustomImageDefaultHomePath = "/tmp";
     public const string CustomImageHomePrefix = "/tmp/ncf-home";
     public const string HostDockerInternalHostName = "host.docker.internal";
@@ -82,6 +83,22 @@ public class ContainerExecutorOptions
     public const string RestrictedReadOnlyUserDotnetContainerPath = "/opt/ncf-dotnet";
     public const string DotNetRootEnvVarName = "DOTNET_ROOT";
     public const string HostDotnetToolsContainerPath = "/opt/ncf-dotnet-tools";
+    public const string AllowedDotnetToolsContainerPath = "/tmp/ncf-dotnet-tools-allowed";
+    public const string DotnetToolsStoreRelativePath = ".store";
+
+    /// <summary>
+    /// Canonical mapping from image-baked companion tool command names in <see cref="HostDotnetToolsContainerPath"/>
+    /// to their lowercase package directory names under <c>.store/</c>.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> BakedDotnetToolPackageIds =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ncf"] = "nightcodeforge.cli",
+            ["csnav"] = "pmad.csharpnav",
+            ["mdfetch"] = "pmad.markdownfetch",
+            ["codecondenser"] = "pmad.codecondenser"
+        };
+
     public const string HostSkillsContainerPath = SandboxMountTable.GlobalSkillsVirtualPath;
     public const string HostAgyContainerDirectory = "/opt/ncf-acp";
     public const string HostAgyContainerBinaryPath = "/opt/ncf-acp/agy";
@@ -291,6 +308,9 @@ ENV CARGO_HOME=/cache/cargo
     public string? CargoCachePath { get; set; } = DefaultCargoCachePath;
 
     public bool MountHostDotnetTools { get; set; } = true;
+    public IReadOnlyList<string>? AllowedDotnetTools { get; set; }
+    public PackageCacheOverrides? PackageCacheOverrides { get; set; }
+    public bool ReadOnlyPackageCaches { get; set; } = false;
     public ContainerRuntimeFlavor RuntimeFlavor { get; set; } = ContainerRuntimeFlavor.DockerRootfulLinux;
     public bool IsSelinuxEnforcing { get; set; } = false;
     public string? ContainerPlatform { get; set; }

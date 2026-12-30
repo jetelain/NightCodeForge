@@ -136,7 +136,10 @@ public sealed class ContainerJavaAndroidSdkWiringTests
         Setup("{{.HostConfig.ReadonlyRootfs}}", "false");
         Setup("{{.HostConfig.NetworkMode}}", "bridge");
         Setup("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
-        Setup("{{range .Config.Env}}{{.}}\n{{end}}", envOut);
+        var effectiveEnvOut = envOut.Contains("DOTNET_CLI_HOME=", StringComparison.Ordinal)
+            ? envOut
+            : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
+        Setup("{{range .Config.Env}}{{.}}\n{{end}}", effectiveEnvOut);
         return runner;
     }
 }

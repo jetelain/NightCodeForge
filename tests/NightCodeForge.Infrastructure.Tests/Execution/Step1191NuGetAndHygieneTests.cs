@@ -389,6 +389,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
                 {
                     return new ProcessExecutionResult(
                         0,
+                        $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n" +
                         $"DOTNET_ROOT=/usr/share/dotnet\n" +
                         $"NUGET_PACKAGES={ContainerExecutorOptions.ContainerNuGetCachePath}\n" +
                         $"{ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}\n" +

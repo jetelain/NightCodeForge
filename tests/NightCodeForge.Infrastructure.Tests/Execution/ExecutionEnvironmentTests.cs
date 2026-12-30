@@ -423,6 +423,7 @@ public class ExecutionEnvironmentTests
             {
                 return new ProcessExecutionResult(
                     0,
+                    $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n" +
                     $"{ContainerExecutorOptions.CargoHomeEnvVarName}={ContainerExecutorOptions.ContainerCargoCachePath}\n" +
                     $"{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n",
                     string.Empty);
@@ -700,6 +701,7 @@ public class ExecutionEnvironmentTests
             {
                 return new ProcessExecutionResult(
                     0,
+                    $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n" +
                     $"{ContainerExecutorOptions.CargoHomeEnvVarName}={ContainerExecutorOptions.ContainerCargoCachePath}\n" +
                     $"{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n",
                     string.Empty);

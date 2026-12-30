@@ -76,10 +76,13 @@ public sealed class Step1166ContainerHardeningTests
                 .ReturnsAsync(new ProcessExecutionResult(0, extraHostsOut, string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, extraHostsOut, string.Empty));
+            var effectiveEnvOut = envOut.Contains("DOTNET_CLI_HOME=", StringComparison.Ordinal)
+                ? envOut
+                : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}")), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new ProcessExecutionResult(0, envOut, string.Empty));
+                .ReturnsAsync(new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
             runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Config.Env}}{{.}}\n{{end}}"))))
-                .Returns(new ProcessExecutionResult(0, envOut, string.Empty));
+                .Returns(new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
             return runner;
         }
 

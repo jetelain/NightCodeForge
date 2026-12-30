@@ -595,7 +595,10 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         SetupToken("{{.HostConfig.ReadonlyRootfs}}", readonlyRootfsOut + "\n");
         SetupToken("{{.HostConfig.NetworkMode}}", networkModeOut + "\n");
         SetupToken("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", extraHostsOut);
-        SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", envOut);
+        var effectiveEnvOut = envOut.Contains("DOTNET_CLI_HOME=", StringComparison.Ordinal)
+            ? envOut
+            : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
+        SetupToken("{{range .Config.Env}}{{.}}\n{{end}}", effectiveEnvOut);
         return runner;
     }
 }

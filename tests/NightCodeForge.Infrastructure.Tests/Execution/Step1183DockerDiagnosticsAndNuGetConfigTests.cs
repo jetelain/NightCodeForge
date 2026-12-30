@@ -140,8 +140,11 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             new ProcessExecutionResult(0, networkMode + "\n", string.Empty));
         SetupInspect("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}",
             new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
+        var effectiveEnvOut = envOut.Contains("DOTNET_CLI_HOME=", StringComparison.Ordinal)
+            ? envOut
+            : $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n{envOut}";
         SetupInspect("{{range .Config.Env}}{{.}}\n{{end}}",
-            new ProcessExecutionResult(0, envOut, string.Empty));
+            new ProcessExecutionResult(0, effectiveEnvOut, string.Empty));
 
         return runner;
     }

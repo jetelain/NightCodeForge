@@ -375,6 +375,9 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             NugetConfigPath = nugetConfigPath,
             NugetFallbackPackagesPath = nugetFallbackPackagesPath,
             MountHostDotnetTools = mountHostDotnetTools,
+            AllowedDotnetTools = scope.AllowedDotnetTools,
+            PackageCacheOverrides = scope.PackageCacheOverrides,
+            ReadOnlyPackageCaches = scope.ReadOnlyPackageCaches,
             AdditionalVolumeMounts = additionalMounts,
             ExtraPathDirectories = extraPathDirectories,
             AutoStartContainer = true,
@@ -779,7 +782,9 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
     private string? ResolveNuGetFallbackPackagesPath(SandboxScopeDescriptor scope, bool useWsl)
     {
-        if (!useWsl || scope.ScopeKind == SandboxScopeKind.SystemNightwatch)
+        if (!useWsl ||
+            scope.ScopeKind == SandboxScopeKind.SystemNightwatch ||
+            !string.IsNullOrWhiteSpace(scope.PackageCacheOverrides?.NugetPackageCachePath))
         {
             return null;
         }
@@ -1080,18 +1085,26 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var distroKey = (options.WslDistribution ?? string.Empty).ToLowerInvariant();
-        var rawCacheCandidates = new (string? RawPath, bool IsCargoCache, bool IsOsIndependent, bool AlwaysVolume)[]
+        var overrides = options.PackageCacheOverrides;
+        var (effectiveNugetPath, isNugetOverridden) = ContainerMountAndDriftBuilder.ResolvePackageCachePath(overrides?.NugetPackageCachePath, options.NugetPackageCachePath);
+        var (effectiveNpmPath, isNpmOverridden) = ContainerMountAndDriftBuilder.ResolvePackageCachePath(overrides?.NpmCachePath, options.NpmCachePath);
+        var (effectivePnpmPath, isPnpmOverridden) = ContainerMountAndDriftBuilder.ResolvePackageCachePath(overrides?.PnpmCachePath, options.PnpmCachePath);
+        var (effectiveUvPath, isUvOverridden) = ContainerMountAndDriftBuilder.ResolvePackageCachePath(overrides?.UvCachePath, options.UvCachePath);
+        var (effectiveMavenPath, isMavenOverridden) = ContainerMountAndDriftBuilder.ResolvePackageCachePath(overrides?.MavenCachePath, options.MavenCachePath);
+        var (effectiveCargoPath, isCargoOverridden) = ContainerMountAndDriftBuilder.ResolvePackageCachePath(overrides?.CargoCachePath, options.CargoCachePath);
+
+        var rawCacheCandidates = new (string? RawPath, bool IsCargoCache, bool IsOsIndependent, bool AlwaysVolume, bool IsOverridden)[]
         {
-            (options.NugetPackageCachePath, false, true, false),
-            (options.NpmCachePath, false, false, false),
-            (options.PnpmCachePath, false, false, false),
-            (options.UvCachePath, false, false, false),
-            (options.MavenCachePath, false, true, false),
-            (options.PlaywrightCachePath, false, false, true),
-            (options.CargoCachePath, true, false, false)
+            (effectiveNugetPath, false, true, false, isNugetOverridden),
+            (effectiveNpmPath, false, false, false, isNpmOverridden),
+            (effectivePnpmPath, false, false, false, isPnpmOverridden),
+            (effectiveUvPath, false, false, false, isUvOverridden),
+            (effectiveMavenPath, false, true, false, isMavenOverridden),
+            (options.PlaywrightCachePath, false, false, true, false),
+            (effectiveCargoPath, true, false, false, isCargoOverridden)
         }
         .Where(c => !c.AlwaysVolume &&
-                    !ContainerMountAndDriftBuilder.ShouldUseNamedVolumeForCache(options, c.IsOsIndependent) &&
+                    !ContainerMountAndDriftBuilder.ShouldUseNamedVolumeForCache(options, c.IsOsIndependent, c.IsOverridden) &&
                     !string.IsNullOrWhiteSpace(c.RawPath))
         .Select(c => (RawPath: c.RawPath!.Trim(), c.IsCargoCache))
         .ToList();

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
@@ -58,8 +59,23 @@ public sealed class ContainerImageBuildException : InvalidOperationException
 /// Builds Docker volume bind mounts, container run arguments, synthesized PATH values, and container drift inspections
 /// from a <see cref="SandboxScopeDescriptor"/> / <see cref="SandboxMountTable"/> and <see cref="ContainerExecutorOptions"/>.
 /// </summary>
-public class ContainerMountAndDriftBuilder
+public partial class ContainerMountAndDriftBuilder
 {
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z")]
+    private static partial Regex DotnetToolNameValidationRegex();
+
+    private const string MarkdownFetchToolCommand = "mdfetch";
+
+    private static readonly HashSet<string> PackageCacheBindContainerPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ContainerExecutorOptions.ContainerNuGetCachePath,
+        ContainerExecutorOptions.ContainerNpmCachePath,
+        ContainerExecutorOptions.ContainerPnpmStorePath,
+        "/cache/uv",
+        "/cache/m2",
+        ContainerExecutorOptions.ContainerCargoCachePath
+    };
+
     private static readonly ConcurrentDictionary<string, object> ImageEnsureLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConditionalWeakTable<IProcessRunner, ConcurrentDictionary<string, object>> NonHostRunnerImageEnsureLocks = new();
     public const string ReadOnlyContainerSuffix = SandboxScopeDescriptor.ReadOnlyContainerSuffix;
@@ -152,12 +168,99 @@ public class ContainerMountAndDriftBuilder
     }
 
     /// <summary>
+    /// Resolves the effective host path for a package cache, preferring a non-whitespace per-scope override
+    /// over the configured default cache path.
+    /// </summary>
+    internal static (string? EffectivePath, bool IsOverridden) ResolvePackageCachePath(
+        string? overridePath,
+        string? defaultPath)
+    {
+        if (!string.IsNullOrWhiteSpace(overridePath))
+        {
+            return (overridePath.Trim(), true);
+        }
+
+        return (defaultPath, false);
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <c>CARGO_HOME=/cache/cargo</c> should be emitted and verified
+    /// based on package cache mounting, named-volume selection, and any per-scope Cargo cache override.
+    /// </summary>
+    internal static bool ShouldExportCargoHome(ContainerExecutorOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (!options.MountPackageCaches)
+        {
+            return false;
+        }
+
+        var (effectiveCargoPath, isCargoOverridden) = ResolvePackageCachePath(
+            options.PackageCacheOverrides?.CargoCachePath,
+            options.CargoCachePath);
+
+        return ShouldUseNamedVolumeForCache(options, isOsIndependent: false, isOverridden: isCargoOverridden) ||
+               !string.IsNullOrWhiteSpace(effectiveCargoPath);
+    }
+
+    /// <summary>
+    /// Validates and deduplicates an optional companion tool allowlist while preserving order.
+    /// Returns <see langword="null"/> when unrestricted, or an empty list when all companion tools must be masked.
+    /// </summary>
+    internal static IReadOnlyList<string>? NormalizeAndValidateAllowedDotnetTools(IReadOnlyList<string>? allowedTools)
+    {
+        if (allowedTools == null)
+        {
+            return null;
+        }
+
+        var normalized = new List<string>(allowedTools.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawTool in allowedTools)
+        {
+            if (string.IsNullOrWhiteSpace(rawTool))
+            {
+                throw new ArgumentException("Allowed dotnet tool names must not be null or whitespace.", nameof(allowedTools));
+            }
+
+            var trimmed = rawTool.Trim();
+            if (!DotnetToolNameValidationRegex().IsMatch(trimmed))
+            {
+                throw new ArgumentException($"Invalid allowed dotnet tool name '{trimmed}'.", nameof(allowedTools));
+            }
+
+            if (seen.Add(trimmed))
+            {
+                normalized.Add(trimmed);
+            }
+        }
+
+        return normalized;
+    }
+
+    /// <summary>
     /// Returns <see langword="true"/> when the specified package cache should use a Docker/Podman named volume
     /// instead of a host bind mount.
     /// </summary>
-    public static bool ShouldUseNamedVolumeForCache(ContainerExecutorOptions options, bool isOsIndependent)
+    public static bool ShouldUseNamedVolumeForCache(ContainerExecutorOptions options, bool isOsIndependent) =>
+        ShouldUseNamedVolumeForCache(options, isOsIndependent, isOverridden: false);
+
+    /// <summary>
+    /// Returns <see langword="true"/> when the specified package cache should use a Docker/Podman named volume
+    /// instead of a host bind mount. Explicit per-scope host cache overrides always bind-mount.
+    /// </summary>
+    public static bool ShouldUseNamedVolumeForCache(
+        ContainerExecutorOptions options,
+        bool isOsIndependent,
+        bool isOverridden)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (isOverridden)
+        {
+            return false;
+        }
+
         if (options.UseNamedVolumePackageCaches)
         {
             return true;
@@ -406,13 +509,17 @@ public class ContainerMountAndDriftBuilder
         var volumeArch = ResolveEffectiveVolumeArchitecture(options);
         if (options.MountPackageCaches)
         {
-            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: true))
+            var overrides = options.PackageCacheOverrides;
+            var cacheReadOnly = options.ReadOnlyPackageCaches;
+
+            var (effectiveNugetPath, isNugetOverridden) = ResolvePackageCachePath(overrides?.NugetPackageCachePath, options.NugetPackageCachePath);
+            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: true, isOverridden: isNugetOverridden))
             {
-                AddMount($"{ContainerExecutorOptions.NuGetCacheVolumePrefix}{volumeArch}", "/cache/nuget", isReadOnly: false, ContainerMountKind.NamedVolume);
+                AddMount($"{ContainerExecutorOptions.NuGetCacheVolumePrefix}{volumeArch}", ContainerExecutorOptions.ContainerNuGetCachePath, isReadOnly: cacheReadOnly, ContainerMountKind.NamedVolume);
             }
-            else if (!string.IsNullOrWhiteSpace(options.NugetPackageCachePath))
+            else if (!string.IsNullOrWhiteSpace(effectiveNugetPath))
             {
-                AddMount(ResolveHostPath(options.NugetPackageCachePath, options), "/cache/nuget", isReadOnly: false);
+                AddMount(ResolveHostPath(effectiveNugetPath, options), ContainerExecutorOptions.ContainerNuGetCachePath, isReadOnly: cacheReadOnly);
             }
 
             if (ShouldMountNuGetFallbackPackages(options))
@@ -425,64 +532,69 @@ public class ContainerMountAndDriftBuilder
 
             if (!options.IsRestrictedReadOnly && !options.DisableNetwork)
             {
-                if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false))
+                var (effectiveNpmPath, isNpmOverridden) = ResolvePackageCachePath(overrides?.NpmCachePath, options.NpmCachePath);
+                if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false, isOverridden: isNpmOverridden))
                 {
-                    AddMount($"{ContainerExecutorOptions.NpmCacheVolumePrefix}{volumeArch}", ContainerExecutorOptions.ContainerNpmCachePath, isReadOnly: false, ContainerMountKind.NamedVolume);
+                    AddMount($"{ContainerExecutorOptions.NpmCacheVolumePrefix}{volumeArch}", ContainerExecutorOptions.ContainerNpmCachePath, isReadOnly: cacheReadOnly, ContainerMountKind.NamedVolume);
                 }
-                else if (!string.IsNullOrWhiteSpace(options.NpmCachePath))
+                else if (!string.IsNullOrWhiteSpace(effectiveNpmPath))
                 {
-                    AddMount(ResolveHostPath(options.NpmCachePath, options), ContainerExecutorOptions.ContainerNpmCachePath, isReadOnly: false);
-                }
-            }
-
-            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false))
-            {
-                AddMount($"{ContainerExecutorOptions.PnpmCacheVolumePrefix}{volumeArch}", "/cache/pnpm", isReadOnly: false, ContainerMountKind.NamedVolume);
-                AddMount($"{ContainerExecutorOptions.UvCacheVolumePrefix}{volumeArch}", "/cache/uv", isReadOnly: false, ContainerMountKind.NamedVolume);
-            }
-            else
-            {
-                if (!string.IsNullOrWhiteSpace(options.PnpmCachePath))
-                {
-                    AddMount(ResolveHostPath(options.PnpmCachePath, options), "/cache/pnpm", isReadOnly: false);
-                }
-
-                if (!string.IsNullOrWhiteSpace(options.UvCachePath))
-                {
-                    AddMount(ResolveHostPath(options.UvCachePath, options), "/cache/uv", isReadOnly: false);
+                    AddMount(ResolveHostPath(effectiveNpmPath, options), ContainerExecutorOptions.ContainerNpmCachePath, isReadOnly: cacheReadOnly);
                 }
             }
 
-            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: true))
+            var (effectivePnpmPath, isPnpmOverridden) = ResolvePackageCachePath(overrides?.PnpmCachePath, options.PnpmCachePath);
+            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false, isOverridden: isPnpmOverridden))
             {
-                AddMount($"{ContainerExecutorOptions.MavenCacheVolumePrefix}{volumeArch}", "/cache/m2", isReadOnly: false, ContainerMountKind.NamedVolume);
+                AddMount($"{ContainerExecutorOptions.PnpmCacheVolumePrefix}{volumeArch}", ContainerExecutorOptions.ContainerPnpmStorePath, isReadOnly: cacheReadOnly, ContainerMountKind.NamedVolume);
             }
-            else if (!string.IsNullOrWhiteSpace(options.MavenCachePath))
+            else if (!string.IsNullOrWhiteSpace(effectivePnpmPath))
             {
-                AddMount(ResolveHostPath(options.MavenCachePath, options), "/cache/m2", isReadOnly: false);
+                AddMount(ResolveHostPath(effectivePnpmPath, options), ContainerExecutorOptions.ContainerPnpmStorePath, isReadOnly: cacheReadOnly);
+            }
+
+            var (effectiveUvPath, isUvOverridden) = ResolvePackageCachePath(overrides?.UvCachePath, options.UvCachePath);
+            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false, isOverridden: isUvOverridden))
+            {
+                AddMount($"{ContainerExecutorOptions.UvCacheVolumePrefix}{volumeArch}", "/cache/uv", isReadOnly: cacheReadOnly, ContainerMountKind.NamedVolume);
+            }
+            else if (!string.IsNullOrWhiteSpace(effectiveUvPath))
+            {
+                AddMount(ResolveHostPath(effectiveUvPath, options), "/cache/uv", isReadOnly: cacheReadOnly);
+            }
+
+            var (effectiveMavenPath, isMavenOverridden) = ResolvePackageCachePath(overrides?.MavenCachePath, options.MavenCachePath);
+            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: true, isOverridden: isMavenOverridden))
+            {
+                AddMount($"{ContainerExecutorOptions.MavenCacheVolumePrefix}{volumeArch}", "/cache/m2", isReadOnly: cacheReadOnly, ContainerMountKind.NamedVolume);
+            }
+            else if (!string.IsNullOrWhiteSpace(effectiveMavenPath))
+            {
+                AddMount(ResolveHostPath(effectiveMavenPath, options), "/cache/m2", isReadOnly: cacheReadOnly);
             }
 
             // Playwright browser binaries are ALWAYS an architecture-qualified named volume (ABI isolated from host).
             AddMount(
                 $"{ContainerExecutorOptions.PlaywrightVolumePrefix}{volumeArch}",
                 ContainerExecutorOptions.ContainerPlaywrightCachePath,
-                isReadOnly: options.IsRestrictedReadOnly,
+                isReadOnly: options.IsRestrictedReadOnly || cacheReadOnly,
                 ContainerMountKind.NamedVolume);
 
-            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false))
+            var (effectiveCargoPath, isCargoOverridden) = ResolvePackageCachePath(overrides?.CargoCachePath, options.CargoCachePath);
+            if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false, isOverridden: isCargoOverridden))
             {
                 AddMount(
                     $"{ContainerExecutorOptions.CargoCacheVolumePrefix}{volumeArch}",
                     ContainerExecutorOptions.ContainerCargoCachePath,
-                    isReadOnly: options.IsRestrictedReadOnly,
+                    isReadOnly: options.IsRestrictedReadOnly || cacheReadOnly,
                     ContainerMountKind.NamedVolume);
             }
-            else if (!string.IsNullOrWhiteSpace(options.CargoCachePath))
+            else if (!string.IsNullOrWhiteSpace(effectiveCargoPath))
             {
                 AddMount(
-                    ResolveHostPath(options.CargoCachePath, options),
+                    ResolveHostPath(effectiveCargoPath, options),
                     ContainerExecutorOptions.ContainerCargoCachePath,
-                    isReadOnly: options.IsRestrictedReadOnly);
+                    isReadOnly: options.IsRestrictedReadOnly || cacheReadOnly);
             }
         }
 
@@ -681,6 +793,8 @@ public class ContainerMountAndDriftBuilder
         Func<ProcessStartSpec, ValueTask<ProcessExecutionResult>> runInspect,
         ContainerExecutorOptions options)
     {
+        var maskedPaths = GetDotnetToolsMaskPaths(options);
+
         var mountResult = await runInspect(BuildDockerProcessSpec(
             options,
             ["inspect", "-f", MountInspectFormat, options.ContainerNameOrId],
@@ -696,7 +810,6 @@ public class ContainerMountAndDriftBuilder
             return driftFromMounts;
         }
 
-        var maskedPaths = GetDotnetToolsMaskPaths(options);
         if (maskedPaths.Count > 0 || IsManagedBaseImage(options.ContainerImage))
         {
             var tmpfsResult = await runInspect(BuildDockerProcessSpec(
@@ -708,11 +821,11 @@ public class ContainerMountAndDriftBuilder
                 return $"Failed to inspect tmpfs mounts of container (exit code {tmpfsResult?.ExitCode ?? -1}): {tmpfsResult?.StandardError}";
             }
 
-            var tmpfsPathsToVerify = new List<string> { ContainerExecutorOptions.HostDotnetToolsContainerPath };
+            var allKnownDotnetToolsPaths = GetAllKnownDotnetToolsMaskPaths();
             var tmpfsDrift = EvaluateDotnetToolsTmpfsMaskDrift(
                 tmpfsResult.StandardOutput,
-                tmpfsPathsToVerify,
-                expectMask: !options.MountHostDotnetTools);
+                allKnownDotnetToolsPaths,
+                maskedPaths);
             if (tmpfsDrift != null)
             {
                 return tmpfsDrift;
@@ -833,7 +946,7 @@ public class ContainerMountAndDriftBuilder
             }
         }
 
-        var expectCargoHome = options.MountPackageCaches && !string.IsNullOrWhiteSpace(options.CargoCachePath);
+        var expectCargoHome = ShouldExportCargoHome(options);
         var expectOfflineNpmEnv = networkExpectedNone;
         var expectFallbackNpmCacheEnv = networkExpectedNone && options.MountPackageCaches;
         var expectOnlineNpmCacheEnv = !networkExpectedNone && options.MountPackageCaches;
@@ -845,6 +958,15 @@ public class ContainerMountAndDriftBuilder
         if (envResult == null || envResult.ExitCode != 0)
         {
             return $"Failed to inspect environment of container (exit code {envResult?.ExitCode ?? -1}): {envResult?.StandardError}";
+        }
+
+        var dotnetCliHomeDrift = EvaluateRequiredEnvVarDrift(
+            envResult.StandardOutput,
+            DotNetCliEnvironmentConstants.CliHomeEnvVar,
+            ContainerExecutorOptions.ContainerDotNetCliHomePath);
+        if (dotnetCliHomeDrift != null)
+        {
+            return dotnetCliHomeDrift;
         }
 
         if (options.IncludeAndroidSdk)
@@ -1081,6 +1203,14 @@ public class ContainerMountAndDriftBuilder
             else if (string.Equals(current.Type, "volume", StringComparison.OrdinalIgnoreCase))
             {
                 problems.Add($"{expected.ContainerPath} (expected bind '{expected.HostPath}', got 'volume' '{current.Source}')");
+            }
+            else if (PackageCacheBindContainerPaths.Contains(expectedDest))
+            {
+                var expectedCacheSource = NormalizeMountSourcePath(expected.HostPath, options.UseWsl);
+                if (!string.Equals(current.Source, expectedCacheSource, StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"{expected.ContainerPath} (source '{current.Source}' vs '{expectedCacheSource}')");
+                }
             }
         }
 
@@ -1337,8 +1467,8 @@ public class ContainerMountAndDriftBuilder
 
     private static string? EvaluateDotnetToolsTmpfsMaskDrift(
         string tmpfsInspectOutput,
-        IReadOnlyList<string> maskedPaths,
-        bool expectMask)
+        IReadOnlyList<string> allKnownPaths,
+        IReadOnlyList<string> expectedMaskedPaths)
     {
         var actualTmpfs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in (tmpfsInspectOutput ?? string.Empty).Trim().Split(';', StringSplitOptions.RemoveEmptyEntries))
@@ -1354,10 +1484,11 @@ public class ContainerMountAndDriftBuilder
             actualTmpfs[destination] = optionsText;
         }
 
+        var expectedSet = new HashSet<string>(expectedMaskedPaths, StringComparer.OrdinalIgnoreCase);
         var problems = new List<string>();
-        foreach (var toolsDest in maskedPaths)
+        foreach (var toolsDest in allKnownPaths)
         {
-            if (expectMask)
+            if (expectedSet.Contains(toolsDest))
             {
                 if (!actualTmpfs.TryGetValue(toolsDest, out var mountOpts) ||
                     !HasTmpfsOption(mountOpts, ReadOnlyTmpfsOption))
@@ -1525,14 +1656,70 @@ public class ContainerMountAndDriftBuilder
         return result;
     }
 
+    private static IReadOnlyList<string> GetAllKnownDotnetToolsMaskPaths()
+    {
+        var paths = new List<string>(1 + ContainerExecutorOptions.BakedDotnetToolPackageIds.Count)
+        {
+            ContainerExecutorOptions.HostDotnetToolsContainerPath
+        };
+
+        foreach (var packageId in ContainerExecutorOptions.BakedDotnetToolPackageIds.Values)
+        {
+            paths.Add($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/{ContainerExecutorOptions.DotnetToolsStoreRelativePath}/{packageId}");
+        }
+
+        return paths;
+    }
+
     private static IReadOnlyList<string> GetDotnetToolsMaskPaths(ContainerExecutorOptions options)
     {
-        if (options.MountHostDotnetTools || !IsManagedBaseImage(options.ContainerImage))
+        var allowedTools = NormalizeAndValidateAllowedDotnetTools(options.AllowedDotnetTools);
+        if (!IsManagedBaseImage(options.ContainerImage))
         {
             return Array.Empty<string>();
         }
 
-        return [ContainerExecutorOptions.HostDotnetToolsContainerPath];
+        if (!options.MountHostDotnetTools || (allowedTools != null && allowedTools.Count == 0))
+        {
+            return [ContainerExecutorOptions.HostDotnetToolsContainerPath];
+        }
+
+        if (allowedTools == null)
+        {
+            return Array.Empty<string>();
+        }
+
+        // In --read-only rootfs mode, runc cannot create missing .store/<pkg-id> mountpoints.
+        // On .NET stack images all 4 .store/<pkg-id> directories exist; non-.NET stack images only ship mdfetch;
+        // base images have an empty /opt/ncf-dotnet-tools directory. When ResolvedStackImageSpec is unknown in
+        // --read-only mode, emit all excluded .store/<pkg-id> masks (intended for .NET stack images; use
+        // MountHostDotnetTools=false or AllowedDotnetTools=[] for full masking on base images).
+        var spec = options.ResolvedStackImageSpec;
+        var hasKnownSpec = options.IsRestrictedReadOnly && spec != null;
+        var specHasDotnet = hasKnownSpec && spec!.Stacks.Contains(CodeStack.DotNet, StringComparer.OrdinalIgnoreCase);
+        var specHasAnyStack = hasKnownSpec && spec!.Stacks.Count > 0;
+
+        var allowedSet = new HashSet<string>(allowedTools, StringComparer.OrdinalIgnoreCase);
+        var maskPaths = new List<string>();
+        foreach (var (toolCommand, packageId) in ContainerExecutorOptions.BakedDotnetToolPackageIds)
+        {
+            if (allowedSet.Contains(toolCommand))
+            {
+                continue;
+            }
+
+            if (hasKnownSpec && !specHasDotnet)
+            {
+                if (!specHasAnyStack || !string.Equals(toolCommand, MarkdownFetchToolCommand, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
+            maskPaths.Add($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/{ContainerExecutorOptions.DotnetToolsStoreRelativePath}/{packageId}");
+        }
+
+        return maskPaths;
     }
 
     public static string ResolveHostPath(string path, ContainerExecutorOptions options, ContainerMountKind kind) =>
@@ -1712,14 +1899,22 @@ public class ContainerMountAndDriftBuilder
             pathEntries.Add("/usr/share/dotnet");
         }
 
-        if (options.MountHostDotnetTools)
+        var allowedTools = NormalizeAndValidateAllowedDotnetTools(options.AllowedDotnetTools);
+        var dotnetToolsFullyDisabled = !options.MountHostDotnetTools || (allowedTools != null && allowedTools.Count == 0);
+        var dotnetToolsAllowlisted = options.MountHostDotnetTools && allowedTools is { Count: > 0 };
+
+        if (dotnetToolsAllowlisted)
+        {
+            pathEntries.Add(ContainerExecutorOptions.AllowedDotnetToolsContainerPath);
+        }
+        else if (!dotnetToolsFullyDisabled)
         {
             pathEntries.Add(ContainerExecutorOptions.HostDotnetToolsContainerPath);
             pathEntries.Add($"{ContainerExecutorOptions.ContainerHomePath}{DotnetToolsDirectorySuffix}");
         }
         pathEntries.Add($"{ContainerExecutorOptions.ContainerHomePath}/.local/bin");
         pathEntries.Add($"{ContainerExecutorOptions.ContainerHomePath}/.cargo/bin");
-        if (options.MountHostDotnetTools)
+        if (!dotnetToolsFullyDisabled && !dotnetToolsAllowlisted)
         {
             pathEntries.Add($"/root{DotnetToolsDirectorySuffix}");
         }
@@ -1775,6 +1970,7 @@ public class ContainerMountAndDriftBuilder
         args.AddRange(["-e", $"HOME={containerHome}"]);
         args.AddRange(["-e", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0"]);
         args.AddRange(["-e", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1"]);
+        args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.CliHomeEnvVar}={ContainerExecutorOptions.ContainerDotNetCliHomePath}"]);
         args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.TelemetryOptOutEnvVar}={DotNetCliEnvironmentConstants.EnabledFlagValue}"]);
         args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.NoLogoEnvVar}={DotNetCliEnvironmentConstants.EnabledFlagValue}"]);
         args.AddRange(["-e", $"{DotNetCliEnvironmentConstants.MsBuildDisableNodeReuseEnvVar}={DotNetCliEnvironmentConstants.EnabledFlagValue}"]);
@@ -1796,8 +1992,7 @@ public class ContainerMountAndDriftBuilder
             foreach (var (name, value) in ContainerExecutorOptions.PackageCacheEnvironment)
             {
                 if (string.Equals(name, ContainerExecutorOptions.CargoHomeEnvVarName, StringComparison.Ordinal) &&
-                    !ShouldUseNamedVolumeForCache(options, isOsIndependent: false) &&
-                    string.IsNullOrWhiteSpace(options.CargoCachePath))
+                    !ShouldExportCargoHome(options))
                 {
                     continue;
                 }

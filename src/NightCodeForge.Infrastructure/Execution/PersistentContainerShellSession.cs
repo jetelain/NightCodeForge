@@ -161,9 +161,26 @@ public sealed partial class PersistentContainerShellSession : IDisposable
         await _stdin.WriteLineAsync($"export PATH=\"{computedPath}\"");
 
         await _stdin.WriteLineAsync("export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0");
+        await _stdin.WriteLineAsync(
+            $"export {DotNetCliEnvironmentConstants.CliHomeEnvVar}=\"{ContainerExecutorOptions.ContainerDotNetCliHomePath}\"");
+        await _stdin.WriteLineAsync(
+            $"mkdir -p \"{ContainerExecutorOptions.ContainerDotNetCliHomePath}/.dotnet\" 2>/dev/null || true");
         foreach (var (hygieneKey, hygieneValue) in DotNetCliEnvironmentConstants.CreateHygieneEnvironment())
         {
             await _stdin.WriteLineAsync($"export {hygieneKey}={hygieneValue}");
+        }
+
+        var allowedDotnetTools = ContainerMountAndDriftBuilder.NormalizeAndValidateAllowedDotnetTools(_options.AllowedDotnetTools);
+        if (_options.MountHostDotnetTools && allowedDotnetTools is { Count: > 0 })
+        {
+            var allowedDir = ContainerExecutorOptions.AllowedDotnetToolsContainerPath;
+            var toolsDir = ContainerExecutorOptions.HostDotnetToolsContainerPath;
+            await _stdin.WriteLineAsync($"rm -rf \"{allowedDir}\" && mkdir -p \"{allowedDir}\"");
+            foreach (var tool in allowedDotnetTools)
+            {
+                await _stdin.WriteLineAsync(
+                    $"[ -x \"{toolsDir}/{tool}\" ] && ln -sf \"{toolsDir}/{tool}\" \"{allowedDir}/{tool}\" || true");
+            }
         }
 
         await _stdin.WriteLineAsync(
@@ -227,8 +244,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             foreach (var (name, value) in ContainerExecutorOptions.PackageCacheEnvironment)
             {
                 if (string.Equals(name, ContainerExecutorOptions.CargoHomeEnvVarName, StringComparison.Ordinal) &&
-                    !ContainerMountAndDriftBuilder.ShouldUseNamedVolumeForCache(_options, isOsIndependent: false) &&
-                    string.IsNullOrWhiteSpace(_options.CargoCachePath))
+                    !ContainerMountAndDriftBuilder.ShouldExportCargoHome(_options))
                 {
                     continue;
                 }

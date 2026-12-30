@@ -193,7 +193,7 @@ public sealed class ContainerRuntimeHardeningAndNamedVolumesTests
         Setup("{{.HostConfig.ReadonlyRootfs}}", "false\n");
         Setup("{{.HostConfig.NetworkMode}}", "bridge\n");
         Setup("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}", $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};");
-        Setup("{{range .Config.Env}}{{.}}\n{{end}}", string.Empty);
+        Setup("{{range .Config.Env}}{{.}}\n{{end}}", $"DOTNET_CLI_HOME={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n");
         return runner;
     }
 }
