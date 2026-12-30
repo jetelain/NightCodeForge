@@ -2,11 +2,85 @@
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    padding: 1.25rem;
+    padding: 0.9rem 1rem;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-    transition: all var(--transition-normal);
+    gap: 0.65rem;
+    transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.proposal-card.proposal-card-collapsed {
+    padding: 0.45rem 0.65rem;
+    gap: 0;
+}
+
+.proposal-collapsed-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.proposal-collapsed-expand-btn {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    padding: 0.15rem 0;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+}
+
+.proposal-collapsed-badge {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.proposal-collapsed-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.proposal-collapsed-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-shrink: 0;
+}
+
+.proposal-collapsed-link {
+    font-size: 0.7rem;
+    padding: 0.15rem 0.4rem;
+    white-space: nowrap;
+}
+
+.proposal-collapsed-chevron-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 0.1rem 0.35rem;
+    font-size: 0.82rem;
+    line-height: 1.2;
+    flex-shrink: 0;
+}
+
+.proposal-collapsed-chevron-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-card);
+    border-color: var(--border-subtle);
 }
 
 .proposal-card:hover {
@@ -28,13 +102,17 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.4rem;
+    flex-wrap: nowrap;
+    min-width: 0;
 }
 
 .proposal-title-wrapper {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.3rem;
+    flex-shrink: 0;
+    min-width: 0;
 }
 
 .proposal-badge {
@@ -83,22 +161,34 @@
 .proposal-priority-wrapper {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
-    flex-wrap: wrap;
-}
-
-.proposal-control-group {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
+    gap: 0.25rem;
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    justify-content: flex-end;
 }
 
 .proposal-priority-select,
 .proposal-difficulty-select,
 .proposal-mergemode-select {
+    flex: 0 1 auto;
     width: auto;
-    padding: 0.2rem 0.45rem;
-    font-size: 0.75rem;
+    min-width: 0;
+    padding: 0.16rem 0.3rem;
+    font-size: 0.7rem;
+    text-overflow: ellipsis;
+}
+
+.proposal-priority-select {
+    max-width: 96px;
+}
+
+.proposal-difficulty-select {
+    max-width: 84px;
+}
+
+.proposal-mergemode-select {
+    max-width: 84px;
 }
 
 .proposal-empty-desc {
@@ -451,6 +541,24 @@
 }
 
 @media (max-width: 767.98px) {
+    .proposal-card-header {
+        flex-wrap: wrap;
+    }
+
+    .proposal-priority-wrapper {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+
+    .proposal-collapsed-summary-row {
+        flex-wrap: wrap;
+    }
+
+    .proposal-collapsed-chevron-btn {
+        min-height: 36px;
+        min-width: 36px;
+    }
+
     .proposal-tab-btn,
     .dependency-toggle-btn {
         min-height: 44px;

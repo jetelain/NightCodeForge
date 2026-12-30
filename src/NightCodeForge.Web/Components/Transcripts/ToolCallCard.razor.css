@@ -49,6 +49,7 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -64,12 +65,21 @@
 }
 
 .tool-summary-text {
+    flex: 1;
+    min-width: 0;
     font-size: 0.7rem;
     color: var(--text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 340px;
+}
+
+.tool-trace-body-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    flex-wrap: wrap;
 }
 
 .tool-trace-status {
@@ -752,8 +762,8 @@
 
 /* Responsive 4-tier breakpoints */
 @media (max-width: 1024px) {
-    .tool-summary-text {
-        max-width: 220px;
+    .tool-trace summary {
+        gap: 0.4rem;
     }
 }
 
@@ -766,10 +776,6 @@
     .tool-trace-status {
         width: 100%;
         justify-content: flex-start;
-    }
-
-    .tool-summary-text {
-        max-width: 180px;
     }
 
     .tool-trace-content {

@@ -361,9 +361,10 @@ public class Step1259IdeationModelPickerAndSessionManagementTests : BunitContext
         Assert.Contains(sessionOptions, o => o.TextContent.Contains("Active Chat") && o.TextContent.Contains("(2 turns)"));
         Assert.Contains(sessionOptions, o => o.TextContent.Contains("Older Chat") && o.TextContent.Contains("(1 turn)"));
 
-        // Disabled while IsGenerating
+        // Disabled while IsGenerating (inside session actions menu)
         fixture.Session.IsGenerating = true;
         cut.Render();
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         Assert.True(cut.Find("#ideation-rename-session-btn").HasAttribute("disabled"));
         Assert.True(cut.Find("#ideation-delete-session-btn").HasAttribute("disabled"));
         fixture.Session.IsGenerating = false;
@@ -384,12 +385,14 @@ public class Step1259IdeationModelPickerAndSessionManagementTests : BunitContext
         });
 
         // Delete non-empty session shows confirmation modal; Escape and Cancel both keep it
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         await cut.InvokeAsync(() => cut.Find("#ideation-delete-session-btn").Click());
         Assert.NotNull(cut.Find(".session-delete-modal-dialog"));
         await cut.InvokeAsync(() => cut.Find(".session-delete-modal-overlay").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" }));
         Assert.Empty(cut.FindAll(".session-delete-modal-dialog"));
         Assert.Equal(active.Id, fixture.Session.ActiveConversationId);
 
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         await cut.InvokeAsync(() => cut.Find("#ideation-delete-session-btn").Click());
         Assert.NotNull(cut.Find(".session-delete-modal-dialog"));
         await cut.InvokeAsync(() => cut.Find("#ideation-delete-session-cancel-btn").Click());
@@ -397,6 +400,7 @@ public class Step1259IdeationModelPickerAndSessionManagementTests : BunitContext
         Assert.Equal(active.Id, fixture.Session.ActiveConversationId);
 
         // Confirm delete removes session and switches to older session
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         await cut.InvokeAsync(() => cut.Find("#ideation-delete-session-btn").Click());
         await cut.InvokeAsync(() => cut.Find("#ideation-delete-session-confirm-btn").Click());
         cut.WaitForAssertion(() =>

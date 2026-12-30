@@ -343,7 +343,9 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
             Assert.Contains("📎 Attachments", cut.Find("#ideation-side-tab-attachments").TextContent);
         });
 
-        // 2. Attach Host File path input (directory & .exe rejected without leaving failed chips; valid file succeeds)
+        // 2. Reveal Attach Host File path input via Attach menu (directory & .exe rejected without leaving failed chips; valid file succeeds)
+        cut.Find("#ideation-attach-menu-btn").Click();
+        cut.Find("#ideation-attach-host-file-menu-item").Click();
         cut.Find("#ideation-host-file-input").Input(subDirectory);
         cut.Find("#btn-attach-host-file").Click();
         cut.Find("#ideation-host-file-input").Input(unsupportedExe);
@@ -459,6 +461,8 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
 
         await cut.InvokeAsync(() => cut.Find("button.add-backlog-btn").Click());
 
+        cut.WaitForAssertion(() => Assert.Contains("Saved #", cut.Find("[data-testid='proposal-collapsed-summary']").TextContent));
+        await cut.InvokeAsync(() => cut.Find("button.proposal-collapsed-expand-btn").Click());
         cut.WaitForAssertion(() => Assert.Contains("Saved as Suggestion: ForgeTask", cut.Markup));
         var createdTask = Assert.Single(
             await harness.TaskRepo.GetByWorkspaceIdAsync(harness.Workspace.Id),
@@ -907,7 +911,9 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
             Assert.Single(initialChips, c => c.TextContent.Contains($"#{existingAtt.Id}"));
         });
 
-        // Attach same host file in composer AND cite both host path & @attachment:{id} in next message
+        // Attach same host file in composer (via Attach menu) AND cite both host path & @attachment:{id} in next message
+        await cut.InvokeAsync(() => cut.Find("#ideation-attach-menu-btn").Click());
+        await cut.InvokeAsync(() => cut.Find("#ideation-attach-host-file-menu-item").Click());
         await cut.InvokeAsync(() => cut.Find("#ideation-host-file-input").Input(hostFile));
         await cut.InvokeAsync(() => cut.Find("#btn-attach-host-file").Click());
         cut.WaitForAssertion(() =>

@@ -1105,5 +1105,277 @@ window.NightCodeForge = window.NightCodeForge || {};
             el.scrollIntoView({ block: 'nearest' });
         }
     };
+
+    const activeAutoGrowHandlers = new Map();
+    const COMPOSER_MAX_HEIGHT_PX = 180;
+
+    function resizeAutoGrowTextarea(el) {
+        if (!el) return;
+        el.style.height = 'auto';
+        const nextHeight = Math.min(el.scrollHeight || 0, COMPOSER_MAX_HEIGHT_PX);
+        if (nextHeight > 0) {
+            el.style.height = nextHeight + 'px';
+        }
+        el.style.overflowY = (el.scrollHeight || 0) > COMPOSER_MAX_HEIGHT_PX ? 'auto' : 'hidden';
+    }
+
+    /**
+     * Enables smooth auto-growing height up to a capped max height on a composer textarea.
+     * @param {string} elementId
+     */
+    window.NightCodeForge.initComposerAutoGrow = function (elementId) {
+        if (!elementId || typeof document === 'undefined') return;
+        window.NightCodeForge.disposeComposerAutoGrow(elementId);
+        const el = document.getElementById(elementId);
+        if (!el) return;
+
+        const handler = function () {
+            resizeAutoGrowTextarea(el);
+        };
+        el.addEventListener('input', handler);
+        activeAutoGrowHandlers.set(elementId, { el: el, handler: handler });
+        resizeAutoGrowTextarea(el);
+    };
+
+    /**
+     * Re-computes textarea height after programmatic value changes (Quick Prompt, draft load, clear).
+     * @param {string} elementId
+     */
+    window.NightCodeForge.syncComposerAutoGrow = function (elementId) {
+        if (!elementId || typeof document === 'undefined') return;
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        requestAnimationFrame(function () {
+            resizeAutoGrowTextarea(el);
+        });
+    };
+
+    /**
+     * Disposes the auto-grow listener for a composer textarea.
+     * @param {string} elementId
+     */
+    window.NightCodeForge.disposeComposerAutoGrow = function (elementId) {
+        const entry = activeAutoGrowHandlers.get(elementId);
+        if (entry && entry.el && entry.handler) {
+            entry.el.removeEventListener('input', entry.handler);
+        }
+        activeAutoGrowHandlers.delete(elementId);
+    };
+
+    const activeSplitterHandlers = new Map();
+
+    /**
+     * Enables pointer-drag resizing of the Ideation split pane by updating --ideation-split live
+     * and notifying Blazor with the clamped chat width percentage when dragging completes.
+     * @param {string} splitterId
+     * @param {string} gridId
+     * @param {object} dotNetRef
+     * @param {number} minPercent
+     * @param {number} maxPercent
+     */
+    window.NightCodeForge.initIdeationSplitter = function (splitterId, gridId, dotNetRef, minPercent, maxPercent) {
+        if (!splitterId || !gridId || typeof document === 'undefined') return;
+        window.NightCodeForge.disposeIdeationSplitter(splitterId);
+
+        const splitter = document.getElementById(splitterId);
+        const grid = document.getElementById(gridId);
+        if (!splitter || !grid) return;
+
+        const minPct = (typeof minPercent === 'number' && Number.isFinite(minPercent)) ? minPercent : 40;
+        const maxPct = (typeof maxPercent === 'number' && Number.isFinite(maxPercent)) ? maxPercent : 80;
+
+        let isDragging = false;
+        let lastPercent = null;
+
+        const computePercent = function (clientX) {
+            const rect = grid.getBoundingClientRect();
+            if (!rect || rect.width <= 0) return null;
+            const raw = ((clientX - rect.left) / rect.width) * 100;
+            return Math.round(Math.min(maxPct, Math.max(minPct, raw)) * 10) / 10;
+        };
+
+        const onPointerDown = function (e) {
+            if (e.button !== undefined && e.button !== 0) return;
+            isDragging = true;
+            lastPercent = null;
+            splitter.classList.add('dragging');
+            grid.classList.add('resizing');
+            if (typeof splitter.setPointerCapture === 'function' && e.pointerId !== undefined) {
+                try {
+                    splitter.setPointerCapture(e.pointerId);
+                } catch (_) {
+                    // Benign when synthetic or already-released pointer IDs do not support capture.
+                }
+            }
+            e.preventDefault();
+        };
+
+        const onPointerMove = function (e) {
+            if (!isDragging) return;
+            const pct = computePercent(e.clientX);
+            if (pct === null) return;
+            lastPercent = pct;
+            grid.style.setProperty('--ideation-split', pct + '%');
+        };
+
+        const onPointerEnd = function (e) {
+            if (!isDragging) return;
+            isDragging = false;
+            splitter.classList.remove('dragging');
+            grid.classList.remove('resizing');
+            if (typeof splitter.releasePointerCapture === 'function' && e.pointerId !== undefined) {
+                try {
+                    splitter.releasePointerCapture(e.pointerId);
+                } catch (_) {
+                    // Benign when pointer capture was not active or already released.
+                }
+            }
+            if (lastPercent !== null && dotNetRef && typeof dotNetRef.invokeMethodAsync === 'function') {
+                dotNetRef.invokeMethodAsync('OnSplitterResizedAsync', lastPercent).catch(function (err) {
+                    console.warn('NightCodeForge: splitter resize callback failed', err);
+                });
+            }
+        };
+
+        splitter.addEventListener('pointerdown', onPointerDown);
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerEnd);
+        window.addEventListener('pointercancel', onPointerEnd);
+
+        activeSplitterHandlers.set(splitterId, {
+            splitter: splitter,
+            grid: grid,
+            onPointerDown: onPointerDown,
+            onPointerMove: onPointerMove,
+            onPointerEnd: onPointerEnd
+        });
+    };
+
+    /**
+     * Disposes pointer-drag resize listeners for the Ideation splitter.
+     * @param {string} splitterId
+     */
+    window.NightCodeForge.disposeIdeationSplitter = function (splitterId) {
+        const entry = activeSplitterHandlers.get(splitterId);
+        if (!entry) return;
+        entry.splitter.classList.remove('dragging');
+        entry.grid.classList.remove('resizing');
+        entry.splitter.removeEventListener('pointerdown', entry.onPointerDown);
+        window.removeEventListener('pointermove', entry.onPointerMove);
+        window.removeEventListener('pointerup', entry.onPointerEnd);
+        window.removeEventListener('pointercancel', entry.onPointerEnd);
+        activeSplitterHandlers.delete(splitterId);
+    };
+
+    const activeDropZoneHandlers = new Map();
+
+    /**
+     * Enables flicker-free drag-and-drop file attachment across the entire composer container
+     * by forwarding dropped files into the target Blazor <InputFile> element and firing change.
+     * @param {string} zoneId - The DOM id of the drop zone container element.
+     * @param {string} fileInputId - The DOM id of the hidden <InputFile> element.
+     */
+    window.NightCodeForge.initComposerDropZone = function (zoneId, fileInputId) {
+        if (!zoneId || !fileInputId || typeof document === 'undefined') return;
+        window.NightCodeForge.disposeComposerDropZone(zoneId);
+
+        const zone = document.getElementById(zoneId);
+        if (!zone) return;
+
+        let dragDepth = 0;
+
+        const hasFiles = function (e) {
+            const types = e && e.dataTransfer && e.dataTransfer.types;
+            if (!types) return false;
+            for (let i = 0; i < types.length; i++) {
+                if (types[i] === 'Files') return true;
+            }
+            return false;
+        };
+
+        const clearDragState = function () {
+            dragDepth = 0;
+            zone.classList.remove('drag-over');
+        };
+
+        const onDragEnter = function (e) {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth++;
+            zone.classList.add('drag-over');
+        };
+
+        const onDragOver = function (e) {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = 'copy';
+            }
+            zone.classList.add('drag-over');
+        };
+
+        const onDragLeave = function (e) {
+            if (!hasFiles(e) && dragDepth === 0) return;
+            e.preventDefault();
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (dragDepth === 0) {
+                zone.classList.remove('drag-over');
+            }
+        };
+
+        const onDrop = function (e) {
+            if (!hasFiles(e)) {
+                clearDragState();
+                return;
+            }
+            e.preventDefault();
+            clearDragState();
+
+            const fileInput = document.getElementById(fileInputId);
+            if (!fileInput || fileInput.disabled || !e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) {
+                return;
+            }
+
+            if (typeof DataTransfer === 'function') {
+                const dt = new DataTransfer();
+                for (let i = 0; i < e.dataTransfer.files.length; i++) {
+                    dt.items.add(e.dataTransfer.files[i]);
+                }
+                fileInput.files = dt.files;
+            } else {
+                fileInput.files = e.dataTransfer.files;
+            }
+
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+
+        zone.addEventListener('dragenter', onDragEnter);
+        zone.addEventListener('dragover', onDragOver);
+        zone.addEventListener('dragleave', onDragLeave);
+        zone.addEventListener('drop', onDrop);
+
+        activeDropZoneHandlers.set(zoneId, {
+            zone: zone,
+            onDragEnter: onDragEnter,
+            onDragOver: onDragOver,
+            onDragLeave: onDragLeave,
+            onDrop: onDrop
+        });
+    };
+
+    /**
+     * Disposes drag-and-drop listeners registered for a composer drop zone.
+     * @param {string} zoneId
+     */
+    window.NightCodeForge.disposeComposerDropZone = function (zoneId) {
+        const entry = activeDropZoneHandlers.get(zoneId);
+        if (!entry) return;
+        entry.zone.classList.remove('drag-over');
+        entry.zone.removeEventListener('dragenter', entry.onDragEnter);
+        entry.zone.removeEventListener('dragover', entry.onDragOver);
+        entry.zone.removeEventListener('dragleave', entry.onDragLeave);
+        entry.zone.removeEventListener('drop', entry.onDrop);
+        activeDropZoneHandlers.delete(zoneId);
+    };
 })();
 

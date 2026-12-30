@@ -5,7 +5,6 @@
 @inject IdeationSessionState Session
 @inject IJSRuntime JS
 @inject ILogger<Ideation> Logger
-@inject MemoryUpdateTracker MemoryTracker
 @inject NavigationManager Navigation
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
@@ -18,99 +17,156 @@
 <PageTitle>Ideation Chat - NightCodeForge</PageTitle>
 
 <div class="ideation-page-layout">
-    <!-- Page Header & Agent Config Toolbar -->
-    <div class="ideation-header">
-        <div class="ideation-header-title">
-            <span class="ideation-title-icon">💡</span>
-            <div>
-                <h1>Ideation &amp; Codebase Discovery Chat</h1>
-                <p>Interactive requirement elicitation, architecture brainstorming, and automatic backlog task formulation.</p>
-            </div>
-        </div>
-        <div class="ideation-header-status">
-            <button type="button" id="ideation-memory-btn" class="forge-btn-ghost" title="Open Agent Memory Explorer" @onclick="OpenMemoryPage">
-                @MemoryUiConstants.BadgeLabel
-                @if (MemoryUpdateCount > 0)
-                {
-                    <span class="forge-badge badge-indigo" id="ideation-memory-indicator" data-testid="memory-indicator">@MemoryUpdateCount</span>
-                }
-            </button>
+    <!-- Single-Row Compact Top Toolbar -->
+    <div class="ideation-header" data-testid="ideation-top-bar">
+        <div class="ideation-header-left">
             @if (Session.WorkspaceSessions.Count > 0)
             {
-                <div class="session-dropdown-container">
-                    <select class="forge-select session-select"
-                            value="@Session.ActiveConversationId"
-                            @onchange="HandleSessionSelectedAsync"
-                            disabled="@Session.IsGenerating"
-                            title="Switch Ideation Session">
-                        @foreach (var s in Session.WorkspaceSessions)
-                        {
-                            <option value="@s.Id">
-                                @Session.FormatSessionOptionLabel(s)
-                            </option>
-                        }
-                    </select>
-                    <button id="ideation-rename-session-btn"
-                            type="button"
-                            class="forge-btn forge-btn-secondary forge-btn-xs session-action-btn"
-                            @onclick="BeginRenameSession"
-                            disabled="@(Session.IsGenerating || !Session.ActiveConversationId.HasValue)"
-                            title="Rename Active Session"
-                            aria-label="Rename Active Session">
-                        ✏️ Rename
-                    </button>
-                    <button id="ideation-delete-session-btn"
-                            type="button"
-                            class="forge-btn forge-btn-danger forge-btn-xs session-action-btn"
-                            @onclick="RequestDeleteActiveSessionAsync"
-                            disabled="@(Session.IsGenerating || !Session.ActiveConversationId.HasValue)"
-                            title="Delete Active Session"
-                            aria-label="Delete Active Session">
-                        🗑️ Delete
-                    </button>
-                </div>
+                <select class="forge-select session-select"
+                        value="@Session.ActiveConversationId"
+                        @onchange="HandleSessionSelectedAsync"
+                        disabled="@Session.IsGenerating"
+                        title="Switch Ideation Session"
+                        aria-label="Switch Ideation Session">
+                    @foreach (var s in Session.WorkspaceSessions)
+                    {
+                        <option value="@s.Id">
+                            @Session.FormatSessionOptionLabel(s)
+                        </option>
+                    }
+                </select>
             }
 
-            <span class="forge-badge @(Session.IsGenerating ? "badge-indigo" : "badge-agentic")">
-                <span class="status-dot @(Session.IsGenerating ? "running" : "idle")"></span>
-                @(Session.IsGenerating ? "Architect Deliberating..." : "Architect Agent Ready")
-            </span>
-            <span class="forge-badge @(Session.SelectedRoutingTarget == OllamaRoutingTarget.Local ? "badge-teal" : (Session.SelectedRoutingTarget == OllamaRoutingTarget.Remote ? "badge-indigo" : (Session.SelectedRoutingTarget == OllamaRoutingTarget.Cloud ? "badge-amber" : "badge-gray")))" 
-                  title="OllamaRouter Target Backend (Click ⚙️ Config to change)">
-                @switch (Session.SelectedRoutingTarget)
+            <div class="session-menu-wrap" @onkeydown="HandleSessionMenuKeyDown">
+                <button id="ideation-session-actions-btn"
+                        type="button"
+                        class="forge-btn forge-btn-secondary forge-btn-xs session-menu-trigger-btn"
+                        @onclick="ToggleSessionActionsMenu"
+                        aria-haspopup="menu"
+                        aria-expanded="@(_showSessionActionsMenu ? "true" : "false")"
+                        aria-label="Session actions"
+                        title="Session actions">
+                    ⋯
+                </button>
+                @if (_showSessionActionsMenu)
                 {
-                    case OllamaRoutingTarget.Local:
-                        <text>🖥️ Host GPU</text>
-                        break;
-                    case OllamaRoutingTarget.Remote:
-                        <text>🌐 LAN Server</text>
-                        break;
-                    case OllamaRoutingTarget.Cloud:
-                        <text>☁️ Cloud Overflow</text>
-                        break;
-                    default:
-                        <text>🔀 Auto Target</text>
-                        break;
+                    <div class="session-menu-backdrop" @onclick="CloseSessionActionsMenu"></div>
+                    <div class="session-actions-menu" role="menu" aria-label="Session actions menu">
+                        <button type="button"
+                                role="menuitem"
+                                class="session-menu-item reset-session-btn"
+                                @onclick="ResetSessionFromMenuAsync"
+                                disabled="@Session.IsGenerating"
+                                title="Clear conversation turns and start a fresh chat">
+                            🔄 New / Clear Chat
+                        </button>
+                        <button id="ideation-rename-session-btn"
+                                type="button"
+                                role="menuitem"
+                                class="session-menu-item"
+                                @onclick="BeginRenameSessionFromMenu"
+                                disabled="@(Session.IsGenerating || !Session.ActiveConversationId.HasValue)"
+                                title="Rename Active Session"
+                                aria-label="Rename Active Session">
+                            ✏️ Rename
+                        </button>
+                        <button type="button"
+                                role="menuitem"
+                                class="session-menu-item transcript-btn"
+                                @onclick="OpenTranscriptModalFromMenu"
+                                title="View Full Execution Transcript">
+                            📄 View Transcript
+                        </button>
+                        <div class="session-menu-divider"></div>
+                        <button id="ideation-delete-session-btn"
+                                type="button"
+                                role="menuitem"
+                                class="session-menu-item danger"
+                                @onclick="RequestDeleteActiveSessionFromMenuAsync"
+                                disabled="@(Session.IsGenerating || !Session.ActiveConversationId.HasValue)"
+                                title="Delete Active Session"
+                                aria-label="Delete Active Session">
+                            🗑️ Delete
+                        </button>
+                    </div>
                 }
-            </span>
-            @if (Session.ActiveSessionCost.HasCostData)
+            </div>
+        </div>
+
+        <div class="ideation-header-right">
+            @if (Session.IsGenerating)
             {
-                <span class="forge-badge badge-neutral font-mono" title="@TaskCostPresentationHelper.BuildCostBreakdownTooltip(Session.ActiveSessionCost)">
-                    💰 @TaskCostPresentationHelper.FormatCost(Session.ActiveSessionCost.TotalCost, Session.ActiveSessionCost.Currency)
+                <span class="forge-badge badge-indigo ideation-status-pill"
+                      role="status"
+                      aria-label="Architect Deliberating">
+                    <span class="status-dot running"></span>
+                    <span>Architect Deliberating...</span>
                 </span>
             }
-            <button type="button" 
-                    class="forge-btn forge-btn-secondary transcript-btn" 
-                    @onclick="OpenTranscriptModal"
-                    title="View Full Execution Transcript">
-                📄 Transcript
+            else
+            {
+                <span class="ideation-status-dot-only"
+                      role="status"
+                      aria-label="Architect Agent Ready"
+                      title="Architect Agent Ready">
+                    <span class="status-dot idle"></span>
+                </span>
+            }
+
+            <button type="button"
+                    class="forge-btn forge-btn-secondary forge-btn-xs prompt-config-toggle-btn ideation-config-pill"
+                    @onclick="ToggleConfigModal"
+                    aria-haspopup="dialog"
+                    aria-expanded="@(_showCustomPromptConfig ? "true" : "false")"
+                    title="Customize System Prompt, Inference Target &amp; Model Override">
+                <span class="config-pill-target">
+                    @switch (Session.SelectedRoutingTarget)
+                    {
+                        case OllamaRoutingTarget.Local:
+                            <text>🖥️ Host GPU</text>
+                            break;
+                        case OllamaRoutingTarget.Remote:
+                            <text>🌐 LAN Server</text>
+                            break;
+                        case OllamaRoutingTarget.Cloud:
+                            <text>☁️ Cloud Overflow</text>
+                            break;
+                        default:
+                            <text>🔀 Auto Target</text>
+                            break;
+                    }
+                </span>
+                @if (!string.IsNullOrWhiteSpace(Session.NormalizedModelOverride))
+                {
+                    <span class="config-pill-sep">·</span>
+                    <span class="config-pill-model font-mono" title="@Session.NormalizedModelOverride">@Session.NormalizedModelOverride</span>
+                }
+                @if (Session.ActiveSessionCost.HasCostData)
+                {
+                    <span class="config-pill-sep">·</span>
+                    <span class="config-pill-cost font-mono" title="@TaskCostPresentationHelper.BuildCostBreakdownTooltip(Session.ActiveSessionCost)">
+                        💰 @TaskCostPresentationHelper.FormatCost(Session.ActiveSessionCost.TotalCost, Session.ActiveSessionCost.Currency)
+                    </span>
+                }
+                <span class="config-pill-gear">⚙️</span>
             </button>
-            <button type="button" 
-                    class="forge-btn forge-btn-secondary prompt-config-toggle-btn" 
-                    @onclick="() => _showCustomPromptConfig = !_showCustomPromptConfig"
-                    title="Customize System Prompt &amp; Inference Target">
-                ⚙️ Config
-            </button>
+
+            @if (WorkspaceState.ActiveWorkspace != null)
+            {
+                var headerSuggestionCount = IdeationBacklogFilterHelper.CountSuggestions(Session.WorkspaceTasks);
+                <button id="ideation-side-pane-toggle-btn"
+                        type="button"
+                        class="forge-btn forge-btn-secondary forge-btn-xs side-pane-toggle-btn @(!_splitPane.IsCollapsed ? "active" : string.Empty)"
+                        @onclick="ToggleSidePaneAsync"
+                        aria-expanded="@(!_splitPane.IsCollapsed ? "true" : "false")"
+                        aria-controls="ideation-proposals-pane"
+                        title="@(_splitPane.IsCollapsed ? "Expand Proposals, Suggestions & Attachments pane" : "Collapse right pane")">
+                    <span class="toggle-badge-chip font-mono" title="Proposals">📋 @Session.Proposals.Count</span>
+                    <span class="toggle-badge-chip font-mono" title="Suggestions">💡 @headerSuggestionCount</span>
+                    <span class="toggle-badge-chip font-mono" title="Attachments">📎 @Session.WorkspaceAttachments.Count</span>
+                    <span class="toggle-chevron font-mono">@(_splitPane.IsCollapsed ? "◂" : "▸")</span>
+                </button>
+            }
         </div>
     </div>
 
@@ -224,120 +280,131 @@
         </div>
     }
 
-    <!-- Optional Custom System Prompt & OllamaRouter Target Config Accordion -->
+    <!-- Lightweight Config Modal (System Prompt, Inference Target & Model Override) -->
     @if (_showCustomPromptConfig)
     {
-        <div class="system-prompt-card">
-            <div class="system-prompt-header">
-                <span class="system-prompt-title">Custom Architect System Prompt (Optional)</span>
-                <span class="font-mono text-muted system-prompt-hint">Overrides default discovery instructions</span>
-            </div>
-            <textarea class="forge-input font-mono system-prompt-textarea" 
-                      rows="2" 
-                      @bind="Session.CustomSystemPrompt"
-                      @bind:after="HandleConfigChangedAsync"
-                      placeholder="e.g. Focus exclusively on performance optimizations in src/NightCodeForge.Core..."></textarea>
-            
-            <div class="ideation-config-row">
-                <div class="ideation-config-info">
+        <div class="ideation-config-modal-overlay" tabindex="-1" @ref="_configModalRef" @onclick="CloseConfigModal" @onkeydown="HandleConfigModalKeyDown">
+            <div class="ideation-config-modal-dialog system-prompt-card" role="dialog" aria-modal="true" aria-labelledby="ideation-config-modal-title" @onclick:stopPropagation="true">
+                <div class="ideation-config-modal-header">
                     <div class="ideation-config-heading">
-                        <span class="ideation-config-icon">🔀</span>
-                        <strong class="ideation-config-title">OllamaRouter Target Backend</strong>
+                        <span class="ideation-config-icon">⚙️</span>
+                        <h3 id="ideation-config-modal-title">Ideation Agent Configuration</h3>
                     </div>
-                    <p class="ideation-config-desc">
-                        Select <strong>Host GPU</strong> to chat concurrently without waiting if a background task is occupying the LAN server. Select <strong>Cloud Overflow</strong> for complex chats with zero local VRAM.
-                    </p>
+                    <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="CloseConfigModal" aria-label="Close configuration">✕</button>
                 </div>
-                <select class="forge-input font-mono ideation-config-control"
-                        @bind="Session.SelectedRoutingTarget"
-                        @bind:after="HandleConfigChangedAsync">
-                    <option value="@OllamaRoutingTarget.Auto">🔀 Auto (Dynamic Routing)</option>
-                    <option value="@OllamaRoutingTarget.Local">🖥️ Host GPU (Concurrent Workstation Execution)</option>
-                    <option value="@OllamaRoutingTarget.Remote">🌐 LAN GPU Server (Dedicated High-VRAM)</option>
-                    <option value="@OllamaRoutingTarget.Cloud">☁️ Cloud Overflow (Zero Local VRAM / No Waiting)</option>
-                </select>
-            </div>
+                <div class="ideation-config-modal-body">
+                    <div class="system-prompt-header">
+                        <span class="system-prompt-title">Custom Architect System Prompt (Optional)</span>
+                        <span class="font-mono text-muted system-prompt-hint">Overrides default discovery instructions</span>
+                    </div>
+                    <textarea class="forge-input font-mono system-prompt-textarea"
+                              rows="2"
+                              @bind="Session.CustomSystemPrompt"
+                              @bind:after="HandleConfigChangedAsync"
+                              placeholder="e.g. Focus exclusively on performance optimizations in src/NightCodeForge.Core..."></textarea>
 
-            <div class="ideation-config-row">
-                <div class="ideation-config-info">
-                    <div class="ideation-config-heading">
-                        <span class="ideation-config-icon">🧠</span>
-                        <strong class="ideation-config-title">Model Override (Optional)</strong>
-                    </div>
-                    <p class="ideation-config-desc">
-                        Override the workspace's configured Ideation model for this session (select <strong>@IdeationSessionManagementHelper.DefaultModelOptionLabel</strong> to clear).
-                    </p>
-                </div>
-                <div class="ideation-model-override-panel">
-                    @{
-                        var catalogView = Session.ModelCatalogViewState;
-                        var normalizedOverride = Session.NormalizedModelOverride;
-                        var useManualInput = Session.UseManualModelOverrideInput;
-                    }
-                    @if (!useManualInput)
-                    {
-                        <ModelCatalogFilterBar ViewState="catalogView"
-                                               IdPrefix="@IdeationSessionManagementHelper.ModelCatalogFilterIdPrefix"
-                                               ShowCompatibleCount="true"
-                                               InlineDivider="false"
-                                               ShowOnlyCompatibleModelsChanged="HandleCompatibleModelsFilterChanged"
-                                               SelectedCategoryKeyChanged="HandleModelCategoryFilterChanged" />
-                        <div class="ideation-model-override-controls">
-                            <select id="@IdeationSessionManagementHelper.ModelOverrideInputId"
-                                    class="forge-input font-mono ideation-config-control"
-                                    value="@(normalizedOverride ?? IdeationSessionManagementHelper.DefaultModelOptionValue)"
-                                    @onchange="HandleModelOverrideChangedAsync"
-                                    aria-label="Ideation Model Override">
-                                <option value="@IdeationSessionManagementHelper.DefaultModelOptionValue">@IdeationSessionManagementHelper.DefaultModelOptionLabel</option>
-                                <ModelCatalogOptions ViewState="catalogView" ConfiguredModelId="@normalizedOverride" />
-                            </select>
-                            <button id="ideation-model-override-mode-btn"
-                                    type="button"
-                                    class="forge-btn forge-btn-secondary forge-btn-xs"
-                                    @onclick="HandleToggleCustomModelOverride"
-                                    title="Enter a custom model identifier manually">
-                                ✏️ Custom
-                            </button>
+                    <div class="ideation-config-row">
+                        <div class="ideation-config-info">
+                            <div class="ideation-config-heading">
+                                <span class="ideation-config-icon">🔀</span>
+                                <strong class="ideation-config-title">OllamaRouter Target Backend</strong>
+                            </div>
+                            <p class="ideation-config-desc">
+                                Select <strong>Host GPU</strong> to chat concurrently without waiting if a background task is occupying the LAN server. Select <strong>Cloud Overflow</strong> for complex chats with zero local VRAM.
+                            </p>
                         </div>
-                    }
-                    else
-                    {
-                        <div class="ideation-model-override-controls">
-                            <input id="@IdeationSessionManagementHelper.ModelOverrideInputId"
-                                   type="text"
-                                   class="forge-input font-mono ideation-config-control"
-                                   value="@(normalizedOverride ?? string.Empty)"
-                                   @onchange="HandleModelOverrideChangedAsync"
-                                   placeholder="@IdeationSessionManagementHelper.BuildModelOverridePlaceholder(Session.ModelCatalogLoadFailed, Session.AvailableModels.Count)"
-                                   aria-label="Ideation Model Override" />
-                            @if (Session.AvailableModels.Count > 0 && !Session.ModelCatalogLoadFailed)
+                        <select class="forge-input font-mono ideation-config-control"
+                                @bind="Session.SelectedRoutingTarget"
+                                @bind:after="HandleConfigChangedAsync">
+                            <option value="@OllamaRoutingTarget.Auto">🔀 Auto (Dynamic Routing)</option>
+                            <option value="@OllamaRoutingTarget.Local">🖥️ Host GPU (Concurrent Workstation Execution)</option>
+                            <option value="@OllamaRoutingTarget.Remote">🌐 LAN GPU Server (Dedicated High-VRAM)</option>
+                            <option value="@OllamaRoutingTarget.Cloud">☁️ Cloud Overflow (Zero Local VRAM / No Waiting)</option>
+                        </select>
+                    </div>
+
+                    <div class="ideation-config-row">
+                        <div class="ideation-config-info">
+                            <div class="ideation-config-heading">
+                                <span class="ideation-config-icon">🧠</span>
+                                <strong class="ideation-config-title">Model Override (Optional)</strong>
+                            </div>
+                            <p class="ideation-config-desc">
+                                Override the workspace's configured Ideation model for this session (select <strong>@IdeationSessionManagementHelper.DefaultModelOptionLabel</strong> to clear).
+                            </p>
+                        </div>
+                        <div class="ideation-model-override-panel">
+                            @{
+                                var catalogView = Session.ModelCatalogViewState;
+                                var normalizedOverride = Session.NormalizedModelOverride;
+                                var useManualInput = Session.UseManualModelOverrideInput;
+                            }
+                            @if (!useManualInput)
                             {
-                                <button id="ideation-model-override-mode-btn"
-                                        type="button"
-                                        class="forge-btn forge-btn-secondary forge-btn-xs"
-                                        @onclick="HandleToggleCustomModelOverride"
-                                        title="Return to discovered model catalog">
-                                    📋 Catalog
-                                </button>
+                                <ModelCatalogFilterBar ViewState="catalogView"
+                                                       IdPrefix="@IdeationSessionManagementHelper.ModelCatalogFilterIdPrefix"
+                                                       ShowCompatibleCount="true"
+                                                       InlineDivider="false"
+                                                       ShowOnlyCompatibleModelsChanged="HandleCompatibleModelsFilterChanged"
+                                                       SelectedCategoryKeyChanged="HandleModelCategoryFilterChanged" />
+                                <div class="ideation-model-override-controls">
+                                    <select id="@IdeationSessionManagementHelper.ModelOverrideInputId"
+                                            class="forge-input font-mono ideation-config-control"
+                                            value="@(normalizedOverride ?? IdeationSessionManagementHelper.DefaultModelOptionValue)"
+                                            @onchange="HandleModelOverrideChangedAsync"
+                                            aria-label="Ideation Model Override">
+                                        <option value="@IdeationSessionManagementHelper.DefaultModelOptionValue">@IdeationSessionManagementHelper.DefaultModelOptionLabel</option>
+                                        <ModelCatalogOptions ViewState="catalogView" ConfiguredModelId="@normalizedOverride" />
+                                    </select>
+                                    <button id="ideation-model-override-mode-btn"
+                                            type="button"
+                                            class="forge-btn forge-btn-secondary forge-btn-xs"
+                                            @onclick="HandleToggleCustomModelOverride"
+                                            title="Enter a custom model identifier manually">
+                                        ✏️ Custom
+                                    </button>
+                                </div>
                             }
                             else
                             {
-                                <button id="ideation-model-override-retry-btn"
-                                        type="button"
-                                        class="forge-btn forge-btn-secondary forge-btn-xs"
-                                        @onclick="HandleRetryModelCatalogAsync"
-                                        title="Retry loading discovered model catalog">
-                                    🔄 Retry
-                                </button>
+                                <div class="ideation-model-override-controls">
+                                    <input id="@IdeationSessionManagementHelper.ModelOverrideInputId"
+                                           type="text"
+                                           class="forge-input font-mono ideation-config-control"
+                                           value="@(normalizedOverride ?? string.Empty)"
+                                           @onchange="HandleModelOverrideChangedAsync"
+                                           placeholder="@IdeationSessionManagementHelper.BuildModelOverridePlaceholder(Session.ModelCatalogLoadFailed, Session.AvailableModels.Count)"
+                                           aria-label="Ideation Model Override" />
+                                    @if (Session.AvailableModels.Count > 0 && !Session.ModelCatalogLoadFailed)
+                                    {
+                                        <button id="ideation-model-override-mode-btn"
+                                                type="button"
+                                                class="forge-btn forge-btn-secondary forge-btn-xs"
+                                                @onclick="HandleToggleCustomModelOverride"
+                                                title="Return to discovered model catalog">
+                                            📋 Catalog
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <button id="ideation-model-override-retry-btn"
+                                                type="button"
+                                                class="forge-btn forge-btn-secondary forge-btn-xs"
+                                                @onclick="HandleRetryModelCatalogAsync"
+                                                title="Retry loading discovered model catalog">
+                                            🔄 Retry
+                                        </button>
+                                    }
+                                </div>
+                                @if (Session.ModelCatalogLoadFailed || Session.AvailableModels.Count == 0)
+                                {
+                                    <div id="ideation-model-override-fallback-hint" class="ideation-model-fallback-hint">
+                                        @IdeationSessionManagementHelper.CatalogUnavailableHint
+                                    </div>
+                                }
                             }
                         </div>
-                        @if (Session.ModelCatalogLoadFailed || Session.AvailableModels.Count == 0)
-                        {
-                            <div id="ideation-model-override-fallback-hint" class="ideation-model-fallback-hint">
-                                @IdeationSessionManagementHelper.CatalogUnavailableHint
-                            </div>
-                        }
-                    }
+                    </div>
                 </div>
             </div>
         </div>
@@ -360,28 +427,13 @@
         <button type="button" role="tab" id="ideation-tab-attachments" class="ideation-switch-btn @(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Attachments ? "active" : "")" aria-selected="@(_mobilePane == IdeationMobilePane.Proposals && _activeSideTab == IdeationSideTab.Attachments ? "true" : "false")" @onclick="() => SelectMobileSideTab(IdeationSideTab.Attachments)">📎 Attachments (@Session.WorkspaceAttachments.Count)</button>
     </div>
 
-    <!-- Two-Pane Main Workspace Grid -->
-    <div class="ideation-grid @(_mobilePane == IdeationMobilePane.Chat ? "mobile-pane-chat" : "mobile-pane-proposals")">
-        <!-- LEFT PANE: Conversational Stream & Chat Input (~60%) -->
+    <!-- Two-Pane Main Workspace Grid (chat-first resizable split, collapsible right pane) -->
+    <div id="@IdeationGridElementId"
+         class="ideation-grid @(_mobilePane == IdeationMobilePane.Chat ? "mobile-pane-chat" : "mobile-pane-proposals") @(_splitPane.IsCollapsed ? "side-pane-collapsed" : string.Empty)"
+         style="@($"--ideation-split: {_splitPane.FormatCssSplitValue()};")">
+        <!-- LEFT PANE: Conversational Stream & Unified Composer -->
         <div class="chat-pane">
-            <!-- Quick Preset Prompts Bar -->
-            <div class="quick-prompts-bar">
-                <span class="quick-prompts-label">Quick Prompts:</span>
-                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Explore the codebase architecture, project layout, and key entry points.")' disabled="@Session.IsGenerating">
-                    🏛️ Explore Architecture
-                </button>
-                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Scan the repository for unused files, redundant dependencies, or dead code to clean up.")' disabled="@Session.IsGenerating">
-                    🔍 Find Dead Code
-                </button>
-                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Identify technical debt, error handling gaps, and reliability risks, and propose tasks with dependencies.")' disabled="@Session.IsGenerating">
-                    🛡️ Propose Tech Debt
-                </button>
-                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Help me plan and break down a new feature into modular, incremental backlog tasks with clear acceptance criteria.")' disabled="@Session.IsGenerating">
-                    ✨ Plan New Feature
-                </button>
-            </div>
-
-            <!-- Scrollable Message Transcript -->
+            <!-- Slimmed Stream Controls -->
             @{
                 var ideationCounts = ConversationStreamFilterHelper.CountIdeationMessages(
                     Session.Messages,
@@ -389,16 +441,22 @@
                     Session.IsGenerating);
                 var visibleIdeationMsgCount = 0;
             }
-            <div class="ideation-stream-toolbar-wrap">
-                <ConversationStreamToolbar State="_filterState"
-                                           Counts="ideationCounts"
-                                           OnExpandAll="HandleExpandAll"
-                                           OnCollapseAll="HandleCollapseAll"
-                                           OnToggleThinking="HandleToggleThinking"
-                                           OnToggleTools="HandleToggleTools"
-                                           OnToggleErrorsOnly="HandleToggleErrorsOnly"
-                                           OnJumpToLatest="HandleJumpToLatestAsync" />
-            </div>
+            @if (Session.Messages.Count > 0 || Session.IsGenerating)
+            {
+                <div class="ideation-stream-toolbar-wrap">
+                    <ConversationStreamToolbar State="_filterState"
+                                               Counts="ideationCounts"
+                                               ShowJumpToLatest="false"
+                                               HideErrorsWhenZero="true"
+                                               UseMergedExpandToggle="true"
+                                               CompactMode="true"
+                                               OnExpandAll="HandleExpandAll"
+                                               OnCollapseAll="HandleCollapseAll"
+                                               OnToggleThinking="HandleToggleThinking"
+                                               OnToggleTools="HandleToggleTools"
+                                               OnToggleErrorsOnly="HandleToggleErrorsOnly" />
+                </div>
+            }
 
             <div class="chat-messages-wrapper">
                 <div id="@ChatPresentationHelper.ChatMessagesContainerId" class="chat-messages-container">
@@ -406,11 +464,27 @@
                 {
                     <div class="chat-empty-state">
                         <div class="chat-empty-icon">💡</div>
-                        <div class="chat-empty-title">Codebase Discovery &amp; Ideation</div>
+                        <h1 class="chat-empty-title">Ideation &amp; Codebase Discovery Chat</h1>
                         <p class="chat-empty-desc">
-                            Ask architectural questions, explore code structure with read-only tools, or brainstorm new features.
-                            Any backlog tasks formulated by the agent will appear in the <strong>Discovered Proposals</strong> panel.
+                            Interactive requirement elicitation, architecture brainstorming, and automatic backlog task formulation.
                         </p>
+                        <div class="quick-prompts-grid">
+                            <span class="quick-prompts-label">Quick Prompts:</span>
+                            <div class="quick-prompts-chips">
+                                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Explore the codebase architecture, project layout, and key entry points.")' disabled="@Session.IsGenerating">
+                                    🏛️ Explore Architecture
+                                </button>
+                                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Scan the repository for unused files, redundant dependencies, or dead code to clean up.")' disabled="@Session.IsGenerating">
+                                    🔍 Find Dead Code
+                                </button>
+                                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Identify technical debt, error handling gaps, and reliability risks, and propose tasks with dependencies.")' disabled="@Session.IsGenerating">
+                                    🛡️ Propose Tech Debt
+                                </button>
+                                <button type="button" class="prompt-chip" @onclick='() => ApplyPresetPrompt("Help me plan and break down a new feature into modular, incremental backlog tasks with clear acceptance criteria.")' disabled="@Session.IsGenerating">
+                                    ✨ Plan New Feature
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 }
 
@@ -438,93 +512,33 @@
 
                             @if (msg.Parts != null && msg.Parts.Count > 0)
                             {
-                                @for (var partIdx = 0; partIdx < msg.Parts.Count; partIdx++)
+                                var segments = IdeationActivityGroupHelper.GroupParts(msg.Parts, _filterState, isLiveStreaming: false);
+                                @for (var segIdx = 0; segIdx < segments.Count; segIdx++)
                                 {
-                                    var part = msg.Parts[partIdx];
-                                    if (!ConversationStreamFilterHelper.ShouldShowIdeationPart(part, _filterState))
+                                    var segment = segments[segIdx];
+                                    if (segment.IsActivityGroup)
                                     {
-                                        continue;
-                                    }
-
-                                    if (part is ThinkingContentPart thinkPart && !string.IsNullOrWhiteSpace(thinkPart.Thinking))
-                                    {
-                                        <details @key="@($"ideation-think-{msgIdx}-{partIdx}-{_filterState.ExpandGeneration}")"
-                                                 class="think-trace"
-                                                 open="@_filterState.ResolveThinkingExpanded(isLiveStreaming: false)">
-                                            <summary>
-                                                <span>🧠 Reasoning Trace</span>
-                                                <span class="font-mono text-muted">(@thinkPart.Thinking.Length chars)</span>
+                                        <details @key="@($"ideation-activity-{msgIdx}-{segIdx}-{_filterState.ExpandGeneration}")"
+                                                 class="ideation-activity-group @(segment.ErrorCount > 0 ? "has-error" : string.Empty)"
+                                                 data-testid="ideation-activity-group"
+                                                 open="@IdeationActivityGroupHelper.ShouldGroupBeExpanded(_filterState.BulkExpandedOverride)">
+                                            <summary class="ideation-activity-summary">
+                                                <span class="ideation-activity-icon">⚡</span>
+                                                <span class="ideation-activity-text">@segment.SummaryText</span>
+                                                <span class="ideation-activity-chevron font-mono" aria-hidden="true">▸</span>
                                             </summary>
-                                            <div class="think-content font-mono">@thinkPart.Thinking</div>
+                                            <div class="ideation-activity-items">
+                                                @foreach (var entry in segment.Entries)
+                                                {
+                                                    @RenderIdeationPart(entry.Part, $"ideation-grp-{msgIdx}-{entry.PartIndex}-{_filterState.ExpandGeneration}", isLiveStreaming: false)
+                                                }
+                                            </div>
                                         </details>
                                     }
-                                    else if (part is ToolCallContentPart tcp)
+                                    else
                                     {
-                                        var tool = tcp.ToolCall;
-                                        var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                        <ToolCallCard ToolName="@tool.ToolName"
-                                                      Arguments="@tool.Arguments"
-                                                      Result="@tool.Result"
-                                                      IsError="@tool.IsError"
-                                                      ExpandedOverride="@_filterState.BulkExpandedOverride"
-                                                      ExpandGeneration="@_filterState.ExpandGeneration"
-                                                      Offset="@($"{tool.DurationMs}ms")"
-                                                      LinkContext="@IdeationLinkContext"
-                                                      MemoryBadgeText="@memoryTarget?.BadgeText"
-                                                      MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
-                                                      OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
-                                    }
-                                    else if (part is QuestionContentPart qp)
-                                    {
-                                        <div class="turn-ask-tool">
-                                            <AgentQuestionTurnCard Questions="@qp.EffectiveQuestions"
-                                                                   Answer="@qp.Answer"
-                                                                   MetadataJson="@qp.MetadataJson"
-                                                                   WorkspaceId="@IdeationLinkContext.WorkspaceId"
-                                                                   LinkContext="@IdeationLinkContext"
-                                                                   IsWaitingForAnswer="@(!qp.IsAnswered)"
-                                                                   RequireAllAnswers="true"
-                                                                   SubmitButtonText="@IdeationPresentationHelper.GetSubmitButtonLabel(qp.EffectiveQuestions.Count)"
-                                                                   HelperText="⚡ Submitting will resume architect agent deliberation."
-                                                                   OnBatchAnswersSubmitted="@(ans => HandleQuestionGroupAnswersSubmittedAsync(qp, ans))"
-                                                                   OnAnswerSubmitted="@(ans => HandleQuestionGroupSingleAnswerSubmittedAsync(qp, ans))" />
-                                        </div>
-                                    }
-                                    else if (part is OptimizationContentPart optPart)
-                                    {
-                                        <div class="compaction-notice-part text-muted font-mono">
-                                            <span>🗜️ @optPart.Summary</span>
-                                        </div>
-                                    }
-                                    else if (part is VisualInspectionContentPart visualPart)
-                                    {
-                                        <div class="visual-inspection-part">
-                                            <span class="forge-badge badge-teal visual-inspection-badge">@VisionConstants.VisionBadgeLabel Inspection</span>
-                                            @foreach (var imgRef in visualPart.Images)
-                                            {
-                                                <button type="button"
-                                                        class="forge-chip font-mono visual-image-ref-chip visual-image-ref-btn"
-                                                        data-testid="visual-image-ref-chip"
-                                                        title="Click to inspect image details"
-                                                        @onclick="() => HandleVisualImageClick(imgRef)">
-                                                    <span>🖼️ @ConversationStreamFilterHelper.FormatVisualChipLabel(imgRef)</span>
-                                                    @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
-                                                    {
-                                                        <span class="text-muted">(@(imgRef.WidthPx)x@(imgRef.HeightPx), @imgRef.MediaType)</span>
-                                                    }
-                                                </button>
-                                            }
-                                            @if (!string.IsNullOrWhiteSpace(visualPart.Summary))
-                                            {
-                                                <span class="text-secondary">@visualPart.Summary</span>
-                                            }
-                                        </div>
-                                    }
-                                    else if (part is TextContentPart textPart && !string.IsNullOrWhiteSpace(textPart.Text))
-                                    {
-                                        <div class="chat-content-wrap">
-                                            <MarkdownRenderer Content="@textPart.Text" Context="@IdeationLinkContext" />
-                                        </div>
+                                        var entry = segment.Entries[0];
+                                        @RenderIdeationPart(entry.Part, $"ideation-part-{msgIdx}-{entry.PartIndex}-{_filterState.ExpandGeneration}", isLiveStreaming: false)
                                     }
                                 }
                             }
@@ -545,28 +559,60 @@
 
                                 @if (msg.ToolCalls != null && msg.ToolCalls.Count > 0 && _filterState.ShowTools)
                                 {
-                                    var visibleLegacyTools = _filterState.ErrorsOnly
-                                        ? msg.ToolCalls.Where(t => t.IsError).ToList()
-                                        : msg.ToolCalls.ToList();
-                                    @if (visibleLegacyTools.Count > 0)
+                                    var legacyGroups = IdeationActivityGroupHelper.GroupLegacyToolCalls(msg.ToolCalls, _filterState);
+                                    @for (var grpIdx = 0; grpIdx < legacyGroups.Count; grpIdx++)
                                     {
-                                        <div class="tool-calls-list">
-                                            @foreach (var tool in visibleLegacyTools)
-                                            {
-                                                var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
-                                                <ToolCallCard ToolName="@tool.ToolName"
-                                                              Arguments="@tool.Arguments"
-                                                              Result="@tool.Result"
-                                                              IsError="@tool.IsError"
-                                                              ExpandedOverride="@_filterState.BulkExpandedOverride"
-                                                              ExpandGeneration="@_filterState.ExpandGeneration"
-                                                              Offset="@($"{tool.DurationMs}ms")"
-                                                              LinkContext="@IdeationLinkContext"
-                                                              MemoryBadgeText="@memoryTarget?.BadgeText"
-                                                              MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
-                                                              OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
-                                            }
-                                        </div>
+                                        var group = legacyGroups[grpIdx];
+                                        if (group.IsActivityGroup)
+                                        {
+                                            <details @key="@($"ideation-legacy-activity-{msgIdx}-{grpIdx}-{_filterState.ExpandGeneration}")"
+                                                     class="ideation-activity-group @(group.ErrorCount > 0 ? "has-error" : string.Empty)"
+                                                     data-testid="ideation-activity-group"
+                                                     open="@IdeationActivityGroupHelper.ShouldGroupBeExpanded(_filterState.BulkExpandedOverride)">
+                                                <summary class="ideation-activity-summary">
+                                                    <span class="ideation-activity-icon">⚡</span>
+                                                    <span class="ideation-activity-text">@group.SummaryText</span>
+                                                    <span class="ideation-activity-chevron font-mono" aria-hidden="true">▸</span>
+                                                </summary>
+                                                <div class="ideation-activity-items">
+                                                    @foreach (var tool in group.ToolCalls)
+                                                    {
+                                                        var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
+                                                        <ToolCallCard ToolName="@tool.ToolName"
+                                                                      Arguments="@tool.Arguments"
+                                                                      Result="@tool.Result"
+                                                                      IsError="@tool.IsError"
+                                                                      ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                                                      ExpandGeneration="@_filterState.ExpandGeneration"
+                                                                      Offset="@($"{tool.DurationMs}ms")"
+                                                                      LinkContext="@IdeationLinkContext"
+                                                                      MemoryBadgeText="@memoryTarget?.BadgeText"
+                                                                      MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
+                                                                      OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
+                                                    }
+                                                </div>
+                                            </details>
+                                        }
+                                        else
+                                        {
+                                            <div class="tool-calls-list">
+                                                @foreach (var tool in group.ToolCalls)
+                                                {
+                                                    var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
+                                                    <ToolCallCard ToolName="@tool.ToolName"
+                                                                  Arguments="@tool.Arguments"
+                                                                  Result="@tool.Result"
+                                                                  IsError="@tool.IsError"
+                                                                  ExpandedOverride="@_filterState.BulkExpandedOverride"
+                                                                  ExpandGeneration="@_filterState.ExpandGeneration"
+                                                                  Offset="@($"{tool.DurationMs}ms")"
+                                                                  LinkContext="@IdeationLinkContext"
+                                                                  MemoryBadgeText="@memoryTarget?.BadgeText"
+                                                                  MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
+                                                                  OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
+                                                }
+                                            </div>
+                                        }
                                     }
                                 }
 
@@ -767,140 +813,202 @@
             </button>
         </div>
 
-            <!-- Chat Input Area -->
+            <!-- Unified Single-Container Chat Composer -->
             <div class="chat-input-area">
-                <div class="ideation-composer-attachments-bar">
-                    <label class="forge-btn forge-btn-secondary forge-btn-xs ideation-file-drop-zone"
-                           title="Drop or select files to store as workspace attachments">
-                        <InputFile id="ideation-attachment-file-input"
-                                   class="ideation-input-file"
-                                   accept="@AttachmentConstants.HtmlAcceptExtensions"
-                                   OnChange="HandleIdeationFileDropAsync"
-                                   multiple
-                                   disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)" />
-                        <span>📎 Drop / Upload File</span>
-                    </label>
-                    <div class="ideation-host-file-group">
-                        <input id="ideation-host-file-input"
-                               type="text"
-                               class="forge-input attach-host-file-input"
-                               placeholder="Attach host file path (e.g. C:\dev\poc\router-spikes.md)..."
-                               @bind="_hostFilePathInput"
-                               @bind:event="oninput"
-                               disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)"
-                               aria-label="Host File Path" />
-                        <button id="btn-attach-host-file"
-                                type="button"
-                                class="forge-btn forge-btn-secondary forge-btn-xs attach-host-file-btn"
-                                @onclick="HandleAttachHostFileAsync"
-                                disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null || string.IsNullOrWhiteSpace(_hostFilePathInput))">
-                            🔗 Attach Host File
-                        </button>
+                <div id="@ComposerDropZoneElementId" class="chat-composer-card">
+                    <InputFile id="@ComposerFileInputElementId"
+                               class="ideation-input-file-hidden"
+                               accept="@AttachmentConstants.HtmlAcceptExtensions"
+                               OnChange="HandleIdeationFileDropAsync"
+                               multiple
+                               disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)" />
+
+                    <div class="composer-drop-overlay" aria-hidden="true">
+                        <span>📎 Drop files to attach to this workspace</span>
                     </div>
-                    @if (Session.ActiveVisionStatus?.SupportsVision == true)
+
+                    @if (_showHostFileInput)
                     {
-                        <span class="forge-badge badge-teal vision-capability-badge" title="Active model supports image inspection">@VisionConstants.VisionBadgeLabel</span>
+                        <div class="ideation-host-file-group">
+                            <input id="ideation-host-file-input"
+                                   type="text"
+                                   class="forge-input attach-host-file-input"
+                                   placeholder="Attach host file path (e.g. C:\dev\poc\router-spikes.md)..."
+                                   @bind="_hostFilePathInput"
+                                   @bind:event="oninput"
+                                   disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)"
+                                   aria-label="Host File Path" />
+                            <button id="btn-attach-host-file"
+                                    type="button"
+                                    class="forge-btn forge-btn-secondary forge-btn-xs attach-host-file-btn"
+                                    @onclick="HandleAttachHostFileAsync"
+                                    disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null || string.IsNullOrWhiteSpace(_hostFilePathInput))">
+                                🔗 Attach
+                            </button>
+                            <button type="button"
+                                    class="forge-btn forge-btn-ghost forge-btn-xs"
+                                    @onclick="CloseHostFileInput"
+                                    aria-label="Close host file input"
+                                    title="Hide host file input">
+                                ✕
+                            </button>
+                        </div>
                     }
-                </div>
 
-                @{
-                    var hasPendingOrCitedImages = AttachmentPresentationHelper.HasPendingOrCitedImageAttachments(
-                        Session.PendingComposerChips,
-                        Session.WorkspaceAttachments,
-                        _userInput);
-                    var ideationVisionWarning = AttachmentPresentationHelper.BuildTextOnlyImageWarning(
-                        Session.ActiveVisionStatus,
-                        hasPendingOrCitedImages);
-                }
-                @if (!string.IsNullOrWhiteSpace(ideationVisionWarning))
-                {
-                    <div id="ideation-vision-warning" class="forge-alert forge-alert-amber vision-gating-warning">
-                        ⚠️ @ideationVisionWarning
-                    </div>
-                }
+                    @{
+                        var hasPendingOrCitedImages = AttachmentPresentationHelper.HasPendingOrCitedImageAttachments(
+                            Session.PendingComposerChips,
+                            Session.WorkspaceAttachments,
+                            _userInput);
+                        var ideationVisionWarning = AttachmentPresentationHelper.BuildTextOnlyImageWarning(
+                            Session.ActiveVisionStatus,
+                            hasPendingOrCitedImages);
+                    }
+                    @if (!string.IsNullOrWhiteSpace(ideationVisionWarning))
+                    {
+                        <div id="ideation-vision-warning" class="forge-alert forge-alert-amber vision-gating-warning">
+                            ⚠️ @ideationVisionWarning
+                        </div>
+                    }
 
-                @if (Session.PendingComposerChips.Count > 0)
-                {
-                    <div class="composer-attachment-chips">
-                        @foreach (var chip in Session.PendingComposerChips)
-                        {
-                            <div class="forge-chip attachment-chip composer-chip">
-                                <button type="button"
-                                        class="attachment-chip-main-btn"
-                                        @onclick="() => HandleChipClick(chip)"
-                                        disabled="@(!chip.AttachmentId.HasValue)"
-                                        title="@chip.SourceRef">
-                                    @if (!string.IsNullOrWhiteSpace(chip.ThumbnailDataUri))
-                                    {
-                                        <img src="@chip.ThumbnailDataUri" alt="@chip.Title" class="attachment-chip-thumb" />
-                                    }
-                                    @if (chip.AttachmentId.HasValue)
-                                    {
-                                        <span class="font-mono">#@chip.AttachmentId</span>
-                                    }
-                                    <span class="attachment-chip-title">@chip.Title</span>
-                                    <span class="forge-badge @AttachmentPresentationHelper.GetIntakeStatusBadgeClass(chip.Status) font-mono attachment-status-badge">
-                                        @AttachmentPresentationHelper.FormatIntakeStatusLabel(chip.Status)
-                                    </span>
+                    @if (Session.PendingComposerChips.Count > 0)
+                    {
+                        <div class="composer-attachment-chips">
+                            @foreach (var chip in Session.PendingComposerChips)
+                            {
+                                <div class="forge-chip attachment-chip composer-chip">
+                                    <button type="button"
+                                            class="attachment-chip-main-btn"
+                                            @onclick="() => HandleChipClick(chip)"
+                                            disabled="@(!chip.AttachmentId.HasValue)"
+                                            title="@chip.SourceRef">
+                                        @if (!string.IsNullOrWhiteSpace(chip.ThumbnailDataUri))
+                                        {
+                                            <img src="@chip.ThumbnailDataUri" alt="@chip.Title" class="attachment-chip-thumb" />
+                                        }
+                                        @if (chip.AttachmentId.HasValue)
+                                        {
+                                            <span class="font-mono">#@chip.AttachmentId</span>
+                                        }
+                                        <span class="attachment-chip-title">@chip.Title</span>
+                                        <span class="forge-badge @AttachmentPresentationHelper.GetIntakeStatusBadgeClass(chip.Status) font-mono attachment-status-badge">
+                                            @AttachmentPresentationHelper.FormatIntakeStatusLabel(chip.Status)
+                                        </span>
+                                    </button>
+                                    <button type="button"
+                                            class="btn-chip-remove"
+                                            @onclick="() => Session.RemovePendingChip(chip)"
+                                            aria-label="Remove attachment chip">
+                                        ✕
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <textarea id="@ComposerTextareaElementId"
+                              class="forge-input chat-textarea"
+                              rows="1"
+                              value="@_userInput"
+                              @oninput="HandleComposerInputAsync"
+                              @onkeydown="HandleKeyDownAsync"
+                              placeholder="Ask the Architect agent or describe requirements... (Enter to send, Shift+Enter for newline)"
+                              disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)"
+                              aria-label="Ideation Chat Prompt"></textarea>
+
+                    <div class="chat-actions-row">
+                        <div class="chat-actions-left">
+                            <div class="composer-attach-menu-wrap" @onkeydown="HandleAttachMenuKeyDown">
+                                <button id="ideation-attach-menu-btn"
+                                        type="button"
+                                        class="forge-btn forge-btn-secondary forge-btn-xs composer-attach-trigger-btn"
+                                        @onclick="ToggleAttachMenu"
+                                        disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)"
+                                        aria-haspopup="menu"
+                                        aria-expanded="@(_showAttachMenu ? "true" : "false")"
+                                        title="Attach files or cite workspace attachments">
+                                    📎 Attach
                                 </button>
-                                <button type="button"
-                                        class="btn-chip-remove"
-                                        @onclick="() => Session.RemovePendingChip(chip)"
-                                        aria-label="Remove attachment chip">
-                                    ✕
-                                </button>
+                                @if (_showAttachMenu)
+                                {
+                                    <div class="composer-menu-backdrop" @onclick="CloseAttachMenu"></div>
+                                    <div class="composer-attach-menu" role="menu" aria-label="Attach menu">
+                                        <label for="ideation-attachment-file-input"
+                                               role="menuitem"
+                                               class="composer-attach-menu-item"
+                                               @onclick="CloseAttachMenu">
+                                            📤 Upload / Drop File
+                                        </label>
+                                        <button id="ideation-attach-host-file-menu-item"
+                                                type="button"
+                                                role="menuitem"
+                                                class="composer-attach-menu-item"
+                                                @onclick="OpenHostFileInputFromMenu">
+                                            🔗 Attach Host File Path…
+                                        </button>
+                                        <button id="ideation-cite-attachment-menu-item"
+                                                type="button"
+                                                role="menuitem"
+                                                class="composer-attach-menu-item"
+                                                @onclick="OpenAttachmentsTabFromMenuAsync">
+                                            💬 Cite Workspace Attachment
+                                        </button>
+                                    </div>
+                                }
                             </div>
-                        }
-                    </div>
-                }
+                            @if (Session.ActiveVisionStatus?.SupportsVision == true)
+                            {
+                                <span class="vision-capability-badge"
+                                      title="Active model supports image inspection (@VisionConstants.VisionBadgeLabel)"
+                                      aria-label="Active model supports image inspection">👁️</span>
+                            }
+                            @if (_userInput.Length > ComposerCharCounterThreshold)
+                            {
+                                <span class="text-muted font-mono prompt-length-counter">
+                                    @_userInput.Length chars
+                                </span>
+                            }
+                        </div>
 
-                <textarea id="@ComposerTextareaElementId"
-                          class="forge-input chat-textarea" 
-                          rows="3" 
-                          value="@_userInput"
-                          @oninput="HandleComposerInputAsync"
-                          @onkeydown="HandleKeyDownAsync"
-                          placeholder="Ask the Architect agent or describe requirements... (Press Enter to send, Shift+Enter for new line)"
-                          disabled="@(Session.IsGenerating || WorkspaceState.ActiveWorkspace == null)"
-                          aria-label="Ideation Chat Prompt"></textarea>
-
-                <div class="chat-actions-row">
-                    <div class="chat-actions-left">
-                        <button type="button" 
-                                class="forge-btn forge-btn-secondary reset-session-btn" 
-                                @onclick="ResetSession" 
-                                disabled="@Session.IsGenerating"
-                                title="Clear conversation turns and proposals">
-                            🔄 Clear Chat
-                        </button>
-                        <span class="text-muted font-mono prompt-length-counter">
-                            @_userInput.Length chars
-                        </span>
-                    </div>
-
-                    <div class="chat-actions-right">
-                        @if (Session.IsGenerating)
-                        {
-                            <button type="button" class="forge-btn cancel-btn" @onclick="CancelGenerationAsync">
-                                ⏹️ Stop Generating
-                            </button>
-                        }
-                        else
-                        {
-                            <button type="button" 
-                                    class="forge-btn forge-btn-primary send-btn" 
-                                    @onclick="SendMessageAsync" 
-                                    disabled="@(!AttachmentPresentationHelper.CanSubmitIdeationComposer(_userInput, Session.PendingComposerChips, WorkspaceState.ActiveWorkspace != null, Session.IsGenerating))">
-                                🚀 Send
-                            </button>
-                        }
+                        <div class="chat-actions-right">
+                            @if (Session.IsGenerating)
+                            {
+                                <button type="button" class="forge-btn forge-btn-xs cancel-btn" @onclick="CancelGenerationAsync">
+                                    ⏹️ Stop Generating
+                                </button>
+                            }
+                            else
+                            {
+                                <button type="button"
+                                        class="forge-btn forge-btn-primary forge-btn-xs send-btn"
+                                        @onclick="SendMessageAsync"
+                                        disabled="@(!AttachmentPresentationHelper.CanSubmitIdeationComposer(_userInput, Session.PendingComposerChips, WorkspaceState.ActiveWorkspace != null, Session.IsGenerating))">
+                                    🚀 Send
+                                </button>
+                            }
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- RIGHT PANE: Tabbed Discovered Proposals, Suggestions & Workspace Attachments (~40%) -->
-        <div class="proposals-pane">
+        <!-- Draggable Desktop Split Pane Divider -->
+        <div id="@IdeationSplitterElementId"
+             class="ideation-splitter"
+             role="separator"
+             tabindex="0"
+             aria-orientation="vertical"
+             aria-label="Resize chat and proposals panes"
+             aria-valuemin="@((int)IdeationSplitPaneState.MinChatWidthPercent)"
+             aria-valuemax="@((int)IdeationSplitPaneState.MaxChatWidthPercent)"
+             aria-valuenow="@((int)Math.Round(_splitPane.ChatWidthPercent))"
+             title="Drag or use Left/Right arrows to resize panes"
+             @onkeydown="HandleSplitterKeyDownAsync">
+            <span class="ideation-splitter-handle" aria-hidden="true"></span>
+        </div>
+
+        <!-- RIGHT PANE: Tabbed Discovered Proposals, Suggestions & Workspace Attachments -->
+        <div id="ideation-proposals-pane" class="proposals-pane">
             <div class="proposals-header">
                 <div class="ideation-side-tabs" role="tablist" aria-label="Workspace Side Panel Tabs">
                     <button type="button"
@@ -1089,13 +1197,6 @@
 
     private int? ActiveMemoryWorkspaceId => WorkspaceState.ActiveWorkspaceId;
 
-    private int MemoryUpdateCount => ActiveMemoryWorkspaceId.HasValue ? MemoryTracker.GetCount(ActiveMemoryWorkspaceId.Value) : 0;
-
-    private void OpenMemoryPage()
-    {
-        Navigation.NavigateTo(MemoryPresentationHelper.BuildMemoryPageUrl(ActiveMemoryWorkspaceId));
-    }
-
     private void OpenMemoryPageForTarget(MemoryToolTarget? target)
     {
         if (target == null)
@@ -1109,15 +1210,89 @@
             target.RelativePath));
     }
 
-    private void HandleMemoryCountChanged(int workspaceId)
-    {
-        if (_disposed || workspaceId != ActiveMemoryWorkspaceId)
+    private RenderFragment RenderIdeationPart(ChatContentPart part, string partKey, bool isLiveStreaming) => @<text>
+        @if (part is ThinkingContentPart thinkPart && !string.IsNullOrWhiteSpace(thinkPart.Thinking))
         {
-            return;
+            <details @key="@partKey"
+                     class="think-trace"
+                     open="@_filterState.ResolveThinkingExpanded(isLiveStreaming)">
+                <summary>
+                    <span>🧠 Reasoning Trace</span>
+                    <span class="font-mono text-muted">(@thinkPart.Thinking.Length chars)</span>
+                </summary>
+                <div class="think-content font-mono">@thinkPart.Thinking</div>
+            </details>
         }
-
-        _ = InvokeAsync(StateHasChanged);
-    }
+        else if (part is ToolCallContentPart tcp)
+        {
+            var tool = tcp.ToolCall;
+            var memoryTarget = MemoryPresentationHelper.TryGetToolTarget(tool.ToolName, tool.Arguments, tool.Result, tool.IsError);
+            <ToolCallCard @key="@partKey"
+                          ToolName="@tool.ToolName"
+                          Arguments="@tool.Arguments"
+                          Result="@tool.Result"
+                          IsError="@tool.IsError"
+                          ExpandedOverride="@_filterState.BulkExpandedOverride"
+                          ExpandGeneration="@_filterState.ExpandGeneration"
+                          Offset="@($"{tool.DurationMs}ms")"
+                          LinkContext="@IdeationLinkContext"
+                          MemoryBadgeText="@memoryTarget?.BadgeText"
+                          MemoryBadgeTooltip="@memoryTarget?.BadgeTooltip"
+                          OnMemoryBadgeClick="@(() => OpenMemoryPageForTarget(memoryTarget))" />
+        }
+        else if (part is QuestionContentPart qp)
+        {
+            <div class="turn-ask-tool">
+                <AgentQuestionTurnCard Questions="@qp.EffectiveQuestions"
+                                       Answer="@qp.Answer"
+                                       MetadataJson="@qp.MetadataJson"
+                                       WorkspaceId="@IdeationLinkContext.WorkspaceId"
+                                       LinkContext="@IdeationLinkContext"
+                                       IsWaitingForAnswer="@(!qp.IsAnswered)"
+                                       RequireAllAnswers="true"
+                                       SubmitButtonText="@IdeationPresentationHelper.GetSubmitButtonLabel(qp.EffectiveQuestions.Count)"
+                                       HelperText="⚡ Submitting will resume architect agent deliberation."
+                                       OnBatchAnswersSubmitted="@(ans => HandleQuestionGroupAnswersSubmittedAsync(qp, ans))"
+                                       OnAnswerSubmitted="@(ans => HandleQuestionGroupSingleAnswerSubmittedAsync(qp, ans))" />
+            </div>
+        }
+        else if (part is OptimizationContentPart optPart)
+        {
+            <div class="compaction-notice-part text-muted font-mono">
+                <span>🗜️ @optPart.Summary</span>
+            </div>
+        }
+        else if (part is VisualInspectionContentPart visualPart)
+        {
+            <div class="visual-inspection-part">
+                <span class="forge-badge badge-teal visual-inspection-badge">@VisionConstants.VisionBadgeLabel Inspection</span>
+                @foreach (var imgRef in visualPart.Images)
+                {
+                    <button type="button"
+                            class="forge-chip font-mono visual-image-ref-chip visual-image-ref-btn"
+                            data-testid="visual-image-ref-chip"
+                            title="Click to inspect image details"
+                            @onclick="() => HandleVisualImageClick(imgRef)">
+                        <span>🖼️ @ConversationStreamFilterHelper.FormatVisualChipLabel(imgRef)</span>
+                        @if (imgRef.WidthPx is > 0 && imgRef.HeightPx is > 0)
+                        {
+                            <span class="text-muted">(@(imgRef.WidthPx)x@(imgRef.HeightPx), @imgRef.MediaType)</span>
+                        }
+                    </button>
+                }
+                @if (!string.IsNullOrWhiteSpace(visualPart.Summary))
+                {
+                    <span class="text-secondary">@visualPart.Summary</span>
+                }
+            </div>
+        }
+        else if (part is TextContentPart textPart && !string.IsNullOrWhiteSpace(textPart.Text))
+        {
+            <div class="chat-content-wrap">
+                <MarkdownRenderer Content="@textPart.Text" Context="@IdeationLinkContext" />
+            </div>
+        }
+    </text>;
 
     [Parameter] public int? WorkspaceId { get; set; }
 
@@ -1141,6 +1316,12 @@
     private IdeationMobilePane _mobilePane = IdeationMobilePane.Chat;
     private IdeationSideTab _activeSideTab = IdeationSideTab.Proposals;
     private bool _showCustomPromptConfig;
+    private bool _pendingConfigModalFocus;
+    private ElementReference _configModalRef;
+    private bool _showSessionActionsMenu;
+    private bool _showAttachMenu;
+    private bool _showHostFileInput;
+    private bool _suppressProposalAutoOpen;
     private string _attachmentSearchQuery = string.Empty;
     private string _hostFilePathInput = string.Empty;
     private int? _previewAttachmentId;
@@ -1157,14 +1338,21 @@
     private int _pendingDeleteTurnCount;
     private string? _hydratedDraftKey;
     private readonly ConversationStreamFilterState _filterState = new();
+    private readonly IdeationSplitPaneState _splitPane = new();
     private NightCodeForge.Core.Workflow.ConversationHistorySerializer.SerializedImageRef? _lightboxImageRef;
     private const string ComposerTextareaElementId = "ideation-chat-textarea";
+    private const string ComposerDropZoneElementId = "ideation-composer-card";
+    private const string ComposerFileInputElementId = "ideation-attachment-file-input";
+    private const string IdeationGridElementId = "ideation-workspace-grid";
+    private const string IdeationSplitterElementId = "ideation-pane-splitter";
+    private const int ComposerCharCounterThreshold = 500;
+    private const double SplitterKeyboardStepPercent = 2.0;
     private DotNetObjectReference<Ideation>? _dotNetRef;
     private bool _composerJsInitialized;
+    private bool _splitPaneStorageLoaded;
 
     protected override async Task OnInitializedAsync()
     {
-        MemoryTracker.OnCountChanged += HandleMemoryCountChanged;
         if (WorkspaceId.HasValue)
         {
             WorkspaceState.TryActivateWorkspaceById(WorkspaceId.Value);
@@ -1182,6 +1370,7 @@
             TaskId,
             DraftId,
             new IdeationMemoryActionRequest(MemoryAction, MemoryScope, MemoryPath));
+        _splitPane.InitializeForProposals(Session.Proposals);
         _handledRefinementTaskId = result.HandledTaskId;
         if (!string.IsNullOrEmpty(result.SeedPrompt))
         {
@@ -1284,11 +1473,59 @@
                     ComposerTextareaElementId,
                     _dotNetRef,
                     VisionConstants.MaxVisionImageBytes);
+                await JS.InvokeVoidAsync(
+                    "NightCodeForge.initComposerAutoGrow",
+                    ComposerTextareaElementId);
+                await JS.InvokeVoidAsync(
+                    "NightCodeForge.initComposerDropZone",
+                    ComposerDropZoneElementId,
+                    ComposerFileInputElementId);
+                await JS.InvokeVoidAsync(
+                    "NightCodeForge.initIdeationSplitter",
+                    IdeationSplitterElementId,
+                    IdeationGridElementId,
+                    _dotNetRef,
+                    IdeationSplitPaneState.MinChatWidthPercent,
+                    IdeationSplitPaneState.MaxChatWidthPercent);
                 _composerJsInitialized = true;
             }
             catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
             {
                 Logger.LogDebug(ex, "Skipping ideation JS initialization in non-interactive or test context.");
+            }
+        }
+
+        if (!_splitPaneStorageLoaded)
+        {
+            _splitPaneStorageLoaded = true;
+            try
+            {
+                var storedSplit = await JS.InvokeAsync<string?>(
+                    IdeationSplitPaneState.LoadJsFunction,
+                    IdeationSplitPaneState.StorageKey);
+                if (!string.IsNullOrWhiteSpace(storedSplit))
+                {
+                    var pendingCount = Session.Proposals.Count(p => !p.IsAdded);
+                    _splitPane.LoadFromStorageJson(storedSplit, pendingCount);
+                    StateHasChanged();
+                }
+            }
+            catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+            {
+                Logger.LogDebug(ex, "LocalStorage split pane load unavailable; using defaults.");
+            }
+        }
+
+        if (_pendingConfigModalFocus && _showCustomPromptConfig)
+        {
+            _pendingConfigModalFocus = false;
+            try
+            {
+                await _configModalRef.FocusAsync();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JSException or JSDisconnectedException or TaskCanceledException)
+            {
+                Logger.LogDebug(ex, "Skipping config modal focus in non-interactive or test context.");
             }
         }
 
@@ -1320,6 +1557,7 @@
                     if (!string.IsNullOrEmpty(restored) && string.IsNullOrEmpty(_userInput))
                     {
                         _userInput = restored;
+                        await SyncComposerAutoGrowAsync();
                         StateHasChanged();
                     }
                 }
@@ -1337,10 +1575,20 @@
             CancelDeleteSessionConfirm();
             await SaveDraftToStorageAsync(wsId, previousConvId, _userInput);
 
-            await Session.SelectSessionAsync(wsId, selectedId);
+            _suppressProposalAutoOpen = true;
+            try
+            {
+                await Session.SelectSessionAsync(wsId, selectedId);
+                _splitPane.InitializeForProposals(Session.Proposals);
+            }
+            finally
+            {
+                _suppressProposalAutoOpen = false;
+            }
             var restored = await LoadDraftFromStorageAsync(wsId, Session.ActiveConversationId);
             _userInput = restored;
             _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(wsId, Session.ActiveConversationId);
+            await SyncComposerAutoGrowAsync();
         }
     }
 
@@ -1456,7 +1704,22 @@
     private async Task ExecuteDeleteSessionAsync(int workspaceId, int conversationId)
     {
         CancelRenameSession();
-        var (deleted, nextConvId) = await Session.DeleteSessionAsync(workspaceId, conversationId);
+        bool deleted;
+        int? nextConvId;
+        _suppressProposalAutoOpen = true;
+        try
+        {
+            (deleted, nextConvId) = await Session.DeleteSessionAsync(workspaceId, conversationId);
+            if (deleted)
+            {
+                _splitPane.InitializeForProposals(Session.Proposals);
+            }
+        }
+        finally
+        {
+            _suppressProposalAutoOpen = false;
+        }
+
         if (!deleted)
         {
             return;
@@ -1465,6 +1728,7 @@
         await RemoveDraftFromStorageAsync(workspaceId, conversationId);
         _userInput = await LoadDraftFromStorageAsync(workspaceId, nextConvId);
         _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(workspaceId, nextConvId);
+        await SyncComposerAutoGrowAsync();
     }
 
     private void HandleWorkspaceChanged()
@@ -1490,11 +1754,21 @@
                 await SaveDraftToStorageAsync(previousWsId.Value, previousConvId, _userInput);
             }
 
-            var result = await Session.ReloadWorkspaceContextAsync(
-                WorkspaceState.ActiveWorkspace,
-                TaskId,
-                DraftId,
-                new IdeationMemoryActionRequest(MemoryAction, MemoryScope, MemoryPath));
+            _suppressProposalAutoOpen = true;
+            IdeationContextLoadResult result;
+            try
+            {
+                result = await Session.ReloadWorkspaceContextAsync(
+                    WorkspaceState.ActiveWorkspace,
+                    TaskId,
+                    DraftId,
+                    new IdeationMemoryActionRequest(MemoryAction, MemoryScope, MemoryPath));
+                _splitPane.InitializeForProposals(Session.Proposals);
+            }
+            finally
+            {
+                _suppressProposalAutoOpen = false;
+            }
             _handledRefinementTaskId = result.HandledTaskId;
             if (!string.IsNullOrEmpty(result.SeedPrompt))
             {
@@ -1505,11 +1779,13 @@
                 var wsId = WorkspaceState.ActiveWorkspace.Id;
                 _userInput = await LoadDraftFromStorageAsync(wsId, Session.ActiveConversationId);
                 _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(wsId, Session.ActiveConversationId);
+                await SyncComposerAutoGrowAsync();
             }
             else
             {
                 _userInput = string.Empty;
                 _hydratedDraftKey = null;
+                await SyncComposerAutoGrowAsync();
             }
 
             StateHasChanged();
@@ -1518,7 +1794,163 @@
 
     private void HandleSessionChanged()
     {
-        _ = InvokeAsync(StateHasChanged);
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!_suppressProposalAutoOpen && _splitPane.ObserveProposals(Session.Proposals))
+            {
+                _ = SaveSplitPaneStateAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void ToggleSessionActionsMenu() => _showSessionActionsMenu = !_showSessionActionsMenu;
+
+    private void CloseSessionActionsMenu() => _showSessionActionsMenu = false;
+
+    private void HandleSessionMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseSessionActionsMenu();
+        }
+    }
+
+    private void ToggleConfigModal()
+    {
+        _showCustomPromptConfig = !_showCustomPromptConfig;
+        if (_showCustomPromptConfig)
+        {
+            _pendingConfigModalFocus = true;
+        }
+    }
+
+    private void CloseConfigModal()
+    {
+        _showCustomPromptConfig = false;
+        _pendingConfigModalFocus = false;
+    }
+
+    private void HandleConfigModalKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseConfigModal();
+        }
+    }
+
+    private async Task ResetSessionFromMenuAsync()
+    {
+        CloseSessionActionsMenu();
+        await ResetSession();
+    }
+
+    private void BeginRenameSessionFromMenu()
+    {
+        CloseSessionActionsMenu();
+        BeginRenameSession();
+    }
+
+    private void OpenTranscriptModalFromMenu()
+    {
+        CloseSessionActionsMenu();
+        OpenTranscriptModal();
+    }
+
+    private async Task RequestDeleteActiveSessionFromMenuAsync()
+    {
+        CloseSessionActionsMenu();
+        await RequestDeleteActiveSessionAsync();
+    }
+
+    private void ToggleAttachMenu() => _showAttachMenu = !_showAttachMenu;
+
+    private void CloseAttachMenu() => _showAttachMenu = false;
+
+    private void HandleAttachMenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            CloseAttachMenu();
+        }
+    }
+
+    private void OpenHostFileInputFromMenu()
+    {
+        CloseAttachMenu();
+        _showHostFileInput = true;
+    }
+
+    private void CloseHostFileInput() => _showHostFileInput = false;
+
+    private async Task OpenAttachmentsTabFromMenuAsync()
+    {
+        CloseAttachMenu();
+        _activeSideTab = IdeationSideTab.Attachments;
+        _mobilePane = IdeationMobilePane.Proposals;
+        if (_splitPane.IsCollapsed)
+        {
+            _splitPane.SetCollapsed(false);
+            await SaveSplitPaneStateAsync();
+        }
+    }
+
+    private async Task HandleSplitterKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "ArrowLeft")
+        {
+            _splitPane.SetChatWidthPercent(_splitPane.ChatWidthPercent - SplitterKeyboardStepPercent);
+            await SaveSplitPaneStateAsync();
+        }
+        else if (e.Key == "ArrowRight")
+        {
+            _splitPane.SetChatWidthPercent(_splitPane.ChatWidthPercent + SplitterKeyboardStepPercent);
+            await SaveSplitPaneStateAsync();
+        }
+    }
+
+    private async Task ToggleSidePaneAsync()
+    {
+        _splitPane.ToggleCollapsed();
+        await SaveSplitPaneStateAsync();
+    }
+
+    [JSInvokable]
+    public async Task OnSplitterResizedAsync(double percent)
+    {
+        _splitPane.SetChatWidthPercent(percent);
+        await SaveSplitPaneStateAsync();
+    }
+
+    private async Task SaveSplitPaneStateAsync()
+    {
+        if (!_splitPaneStorageLoaded)
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeAsync<bool>(
+                IdeationSplitPaneState.SaveJsFunction,
+                IdeationSplitPaneState.StorageKey,
+                _splitPane.ToStorageJson());
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "LocalStorage split pane save unavailable.");
+        }
     }
 
     private void HandleSessionNotification(string title, string message, ToastLevel level)
@@ -1551,6 +1983,20 @@
             _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(
                 WorkspaceState.ActiveWorkspace.Id,
                 Session.ActiveConversationId);
+        }
+
+        await SyncComposerAutoGrowAsync();
+    }
+
+    private async Task SyncComposerAutoGrowAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("NightCodeForge.syncComposerAutoGrow", ComposerTextareaElementId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            // Non-interactive or test context
         }
     }
 
@@ -1678,9 +2124,11 @@
         var prompt = _userInput;
         var draftConversationIdBeforeSend = Session.ActiveConversationId;
         _userInput = string.Empty;
+        await SyncComposerAutoGrowAsync();
         if (!await Session.SendMessageAsync(ws, prompt))
         {
             _userInput = prompt;
+            await SyncComposerAutoGrowAsync();
             if (ws != null)
             {
                 if (Session.ActiveConversationId != draftConversationIdBeforeSend)
@@ -1720,7 +2168,16 @@
             await SaveDraftToStorageAsync(ws.Id, Session.ActiveConversationId, _userInput);
         }
 
-        await Session.ResetSessionAsync(ws);
+        _suppressProposalAutoOpen = true;
+        try
+        {
+            await Session.ResetSessionAsync(ws);
+            _splitPane.InitializeForProposals(Session.Proposals);
+        }
+        finally
+        {
+            _suppressProposalAutoOpen = false;
+        }
         if (ws != null)
         {
             _userInput = await LoadDraftFromStorageAsync(ws.Id, Session.ActiveConversationId);
@@ -1731,6 +2188,8 @@
             _userInput = string.Empty;
             _hydratedDraftKey = null;
         }
+
+        await SyncComposerAutoGrowAsync();
     }
 
     private Task HandleConfigChangedAsync() => Session.ApplyConfigChangeAsync();
@@ -2000,7 +2459,6 @@
     public void Dispose()
     {
         _disposed = true;
-        MemoryTracker.OnCountChanged -= HandleMemoryCountChanged;
         WorkspaceState.OnWorkspaceChanged -= HandleWorkspaceChanged;
         WorkspaceState.OnWorkspaceTasksChanged -= HandleWorkspaceTasksChanged;
         Session.OnChange -= HandleSessionChanged;
@@ -2014,6 +2472,9 @@
         {
             _ = JS.InvokeVoidAsync("NightCodeForge.disposeAutoScroll", ChatPresentationHelper.ChatMessagesContainerId);
             _ = JS.InvokeVoidAsync("NightCodeForge.disposeClipboardImagePaste", ComposerTextareaElementId);
+            _ = JS.InvokeVoidAsync("NightCodeForge.disposeComposerAutoGrow", ComposerTextareaElementId);
+            _ = JS.InvokeVoidAsync("NightCodeForge.disposeComposerDropZone", ComposerDropZoneElementId);
+            _ = JS.InvokeVoidAsync("NightCodeForge.disposeIdeationSplitter", IdeationSplitterElementId);
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
         {

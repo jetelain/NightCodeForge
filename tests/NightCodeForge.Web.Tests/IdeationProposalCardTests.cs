@@ -173,7 +173,7 @@ public class IdeationProposalCardTests : BunitContext
     }
 
     [Fact]
-    public void WhenAdded_DisplaysSuccessBannerAndDisablesInputs()
+    public void WhenAdded_AutoCollapsesToSummaryRow_AndExpandsToShowBannerAndDisabledInputs()
     {
         var proposal = new IdeationProposalViewModel
         {
@@ -185,6 +185,15 @@ public class IdeationProposalCardTests : BunitContext
         var cut = Render<IdeationProposalCard>(parameters => parameters
             .Add(p => p.Proposal, proposal));
 
+        // Auto-collapsed by default for saved suggestion
+        var summary = cut.Find("[data-testid='proposal-collapsed-summary']");
+        Assert.Contains("Saved #42", summary.TextContent);
+        Assert.Contains("Completed Formulation", summary.TextContent);
+        Assert.Empty(cut.FindAll("input.proposal-title-input"));
+
+        // Expand on click to inspect full read-only card
+        cut.Find("button.proposal-collapsed-expand-btn").Click();
+
         var banner = cut.Find(".proposal-success-box");
         Assert.Contains("Saved as Suggestion: ForgeTask #42 (Suggested)", banner.TextContent);
 
@@ -193,6 +202,10 @@ public class IdeationProposalCardTests : BunitContext
 
         Assert.Empty(cut.FindAll("button.keep-suggestion-btn"));
         Assert.Empty(cut.FindAll("button.approve-queue-btn"));
+
+        // Collapse again via header chevron
+        cut.Find("button.proposal-collapsed-chevron-btn").Click();
+        Assert.NotNull(cut.Find("[data-testid='proposal-collapsed-summary']"));
     }
 
     [Fact]
@@ -222,6 +235,15 @@ public class IdeationProposalCardTests : BunitContext
         var cut = Render<IdeationProposalCard>(parameters => parameters
             .Add(p => p.Proposal, proposal)
             .Add(p => p.WorkspaceTasks, workspaceTasks));
+
+        // Collapsed summary exposes quick links immediately
+        var summary = cut.Find("[data-testid='proposal-collapsed-summary']");
+        Assert.Contains("Queued #178", summary.TextContent);
+        Assert.Equal("/w/7/tasks/178", cut.Find("a.task-link").GetAttribute("href"));
+        Assert.Equal("/w/7/backlog", cut.Find("a.backlog-link").GetAttribute("href"));
+
+        // Expanding shows full status banner
+        cut.Find("button.proposal-collapsed-expand-btn").Click();
 
         var banner = cut.Find(".proposal-success-box");
         Assert.Contains("Approved & Queued: ForgeTask #178 (Open)", banner.TextContent);
@@ -262,19 +284,19 @@ public class IdeationProposalCardTests : BunitContext
         Assert.Equal(5, options.Count);
 
         Assert.Equal("1", options[0].GetAttribute("value"));
-        Assert.Contains("Critical / Urgent", options[0].TextContent);
+        Assert.Equal("P1 · Critical", options[0].TextContent.Trim());
 
         Assert.Equal("2", options[1].GetAttribute("value"));
-        Assert.Contains("High", options[1].TextContent);
+        Assert.Equal("P2 · High", options[1].TextContent.Trim());
 
         Assert.Equal("3", options[2].GetAttribute("value"));
-        Assert.Contains("Normal", options[2].TextContent);
+        Assert.Equal("P3 · Normal", options[2].TextContent.Trim());
 
         Assert.Equal("4", options[3].GetAttribute("value"));
-        Assert.Contains("Low", options[3].TextContent);
+        Assert.Equal("P4 · Low", options[3].TextContent.Trim());
 
         Assert.Equal("5", options[4].GetAttribute("value"));
-        Assert.Contains("Lowest / Trivial", options[4].TextContent);
+        Assert.Equal("P5 · Trivial", options[4].TextContent.Trim());
     }
 
     [Fact]

@@ -63,7 +63,7 @@ public class TranscriptComponentTests : BunitContext
             .Add(p => p.IsError, false));
 
         Assert.Contains("EditFile", cut.Markup);
-        Assert.Contains("TOOL_CALL", cut.Markup);
+        Assert.DoesNotContain("TOOL_CALL", cut.Markup);
         Assert.Contains("test.cs", cut.Markup);
         Assert.Contains("Success", cut.Markup);
         Assert.Contains("00:05", cut.Markup);

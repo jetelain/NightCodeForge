@@ -74,12 +74,15 @@ public class IdeationPageTests : BunitContext
 
         var cut = Render<Ideation>();
 
-        Assert.Contains("Codebase Discovery", cut.Find(".chat-empty-title").TextContent);
+        var emptyState = cut.Find(".chat-empty-state");
+        Assert.Contains("Ideation & Codebase Discovery Chat", emptyState.QuerySelector(".chat-empty-title")!.TextContent);
+        Assert.Contains("Interactive requirement elicitation, architecture brainstorming, and automatic backlog task formulation.", emptyState.TextContent);
         Assert.Contains("No Proposals Yet", cut.Markup);
-        Assert.Contains("Quick Prompts:", cut.Markup);
+        Assert.Contains("Quick Prompts:", emptyState.TextContent);
+        Assert.Empty(cut.FindAll(".quick-prompts-bar"));
 
-        var chips = cut.FindAll("button.prompt-chip");
-        Assert.Equal(4, chips.Count);
+        var chips = emptyState.QuerySelectorAll("button.prompt-chip");
+        Assert.Equal(4, chips.Length);
     }
 
     [Fact]
@@ -99,22 +102,17 @@ public class IdeationPageTests : BunitContext
     }
 
     [Fact]
-    public void MemoryHeaderButton_ShowsIndicatorOnUpdate_AndNavigatesToMemoryPage()
+    public void Header_DoesNotRenderDuplicateMemoryButton()
     {
         var ws = new Workspace { Id = 1, Name = "Repo", DefaultBaseBranch = "main" };
         _workspaceState.SetActiveWorkspace(ws);
         _sessionState.BoundWorkspaceId = 1;
+
         var cut = Render<Ideation>();
+
+        Assert.Empty(cut.FindAll("#ideation-memory-btn"));
         Assert.Empty(cut.FindAll("[data-testid=memory-indicator]"));
-
-        Services.GetRequiredService<OrchestratorHubClientConnection>()
-            .TriggerMemoryUpdated(1, null, "", "Local", "/workspace/memory/a.md", "Updated", "s");
-
-        cut.WaitForAssertion(() => Assert.Equal("1", cut.Find("[data-testid=memory-indicator]").TextContent.Trim()));
-        cut.Find("#ideation-memory-btn").Click();
-
-        var nav = Services.GetRequiredService<NavigationManager>();
-        Assert.EndsWith("/w/1/memory", nav.Uri);
+        Assert.NotNull(cut.Find("[data-testid=ideation-top-bar]"));
     }
 
     [Fact]
@@ -432,7 +430,9 @@ public class IdeationPageTests : BunitContext
             Assert.Single(_markdownSync.SyncedTasks);
             Assert.Equal(created.Id, _markdownSync.SyncedTasks[0].Id);
 
-            // Verify success banner in UI
+            // Verify auto-collapsed saved summary row in UI, then expand to confirm full banner
+            Assert.Contains($"Saved #{created.Id}", cut.Find("[data-testid='proposal-collapsed-summary']").TextContent);
+            await cut.InvokeAsync(() => cut.Find("button.proposal-collapsed-expand-btn").Click());
             Assert.Contains($"Saved as Suggestion: ForgeTask #{created.Id} (Suggested)", cut.Markup);
         }
         finally
@@ -685,7 +685,8 @@ public class IdeationPageTests : BunitContext
         var initialConvId = _sessionState.ActiveConversationId;
         Assert.NotNull(initialConvId);
 
-        // Click Clear Chat button
+        // Open session actions menu and click Clear Chat button
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         var clearBtn = cut.Find("button.reset-session-btn");
         await cut.InvokeAsync(() => clearBtn.Click());
 
@@ -810,7 +811,8 @@ public class IdeationPageTests : BunitContext
         await cut.InvokeAsync(() => sendBtn.Click());
         cut.WaitForAssertion(() => Assert.Equal(2, _sessionState.Messages.Count));
 
-        // 2. Click Clear Chat (which cancels _cts)
+        // 2. Open session actions menu and click Clear Chat (which cancels _cts)
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         var clearBtn = cut.Find("button.reset-session-btn");
         await cut.InvokeAsync(() => clearBtn.Click());
         Assert.Empty(_sessionState.Messages);
@@ -1034,8 +1036,9 @@ public class IdeationPageTests : BunitContext
         Assert.Equal((ws1.Id, conv2.Id), _coordinator.ReleasedSessions[0]);
         Assert.Equal(conv1.Id, _sessionState.ActiveConversationId);
 
-        // 2. Click Clear Chat (ResetSession) -> releases (ws1.Id, conv1.Id) and starts a new conversation
+        // 2. Open session actions menu and click Clear Chat (ResetSession) -> releases (ws1.Id, conv1.Id) and starts a new conversation
         _coordinator.ReleasedSessions.Clear();
+        await cut.InvokeAsync(() => cut.Find("#ideation-session-actions-btn").Click());
         var clearBtn = cut.Find("button.reset-session-btn");
         await cut.InvokeAsync(() => clearBtn.Click());
 

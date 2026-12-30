@@ -124,11 +124,9 @@ else
                     <span class="status-dot running tool-trace-running-dot"></span>
                     <span class="forge-badge badge-indigo tool-trace-badge">Running</span>
                 }
-                else
+                else if (_model.IsError)
                 {
-                    <span class="forge-badge @(_model.IsError ? "badge-crimson" : "badge-amber") tool-trace-badge">
-                        @(_model.IsError ? "Failed" : "TOOL_CALL")
-                    </span>
+                    <span class="forge-badge badge-crimson tool-trace-badge">Failed</span>
                 }
                 @if (!string.IsNullOrWhiteSpace(MemoryBadgeText))
                 {
@@ -144,44 +142,43 @@ else
                 {
                     <span class="badge-tag font-mono tool-trace-offset">@Offset</span>
                 }
-                @if (!string.IsNullOrWhiteSpace(Arguments) || !string.IsNullOrWhiteSpace(Result))
-                {
+            </span>
+        </summary>
+        <div class="tool-trace-content">
+            @if (!string.IsNullOrWhiteSpace(Arguments) || !string.IsNullOrWhiteSpace(Result))
+            {
+                <div class="tool-trace-body-actions">
                     <button type="button"
                             class="forge-btn-ghost tool-trace-action-btn @(_showRaw ? "active" : string.Empty)"
                             data-testid="tool-raw-toggle"
                             title="Toggle raw JSON arguments and output"
                             aria-label="Toggle raw JSON arguments and output"
                             aria-pressed="@_showRaw"
-                            @onclick:stopPropagation="true"
                             @onclick="ToggleRaw">
                         { } Raw
                     </button>
-                }
-                @if (!string.IsNullOrWhiteSpace(Arguments))
-                {
-                    <button type="button"
-                            class="forge-btn-ghost tool-trace-action-btn"
-                            title="Copy tool call arguments to clipboard"
-                            aria-label="Copy tool call arguments to clipboard"
-                            @onclick:stopPropagation="true"
-                            @onclick="CopyArgs">
-                        @(_copiedArgs ? "✓ Args" : "📋 Args")
-                    </button>
-                }
-                @if (!string.IsNullOrWhiteSpace(Result))
-                {
-                    <button type="button"
-                            class="forge-btn-ghost tool-trace-action-btn"
-                            title="Copy tool execution result to clipboard"
-                            aria-label="Copy tool execution result to clipboard"
-                            @onclick:stopPropagation="true"
-                            @onclick="CopyResult">
-                        @(_copiedResult ? "✓ Output" : "📋 Output")
-                    </button>
-                }
-            </span>
-        </summary>
-        <div class="tool-trace-content">
+                    @if (!string.IsNullOrWhiteSpace(Arguments))
+                    {
+                        <button type="button"
+                                class="forge-btn-ghost tool-trace-action-btn"
+                                title="Copy tool call arguments to clipboard"
+                                aria-label="Copy tool call arguments to clipboard"
+                                @onclick="CopyArgs">
+                            @(_copiedArgs ? "✓ Args" : "📋 Args")
+                        </button>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(Result))
+                    {
+                        <button type="button"
+                                class="forge-btn-ghost tool-trace-action-btn"
+                                title="Copy tool execution result to clipboard"
+                                aria-label="Copy tool execution result to clipboard"
+                                @onclick="CopyResult">
+                            @(_copiedResult ? "✓ Output" : "📋 Output")
+                        </button>
+                    }
+                </div>
+            }
             @if (_showRaw || _model.IsMalformedOrPartialArgs)
             {
                 @if (_model.IsMalformedOrPartialArgs)

@@ -378,6 +378,14 @@ public class ConversationStreamErgonomicsTests : BunitContext
         Assert.NotNull(cut.Find("[data-testid='conversation-stream-toolbar']"));
         Assert.Contains("(1)", cut.Find("[data-testid='stream-toggle-thinking']").TextContent);
         Assert.Contains("(1)", cut.Find("[data-testid='stream-toggle-tools']").TextContent);
+        // Ideation hides Errors Only when count == 0 and removes Jump to Latest button
+        Assert.Empty(cut.FindAll("[data-testid='stream-toggle-errors']"));
+        Assert.Empty(cut.FindAll("[data-testid='stream-jump-latest']"));
+        // Merged expand/collapse toggle flips state cleanly
+        cut.Find("[data-testid='stream-expand-all']").Click();
+        Assert.NotNull(cut.Find("[data-testid='stream-collapse-all']"));
+        cut.Find("[data-testid='stream-collapse-all']").Click();
+        Assert.NotNull(cut.Find("[data-testid='stream-expand-all']"));
 
         // Historical visual chip opens lightbox
         cut.Find("[data-testid='visual-image-ref-chip']").Click();
@@ -404,9 +412,21 @@ public class ConversationStreamErgonomicsTests : BunitContext
         Assert.Contains("docs/live.png", cut.Find("[data-testid='visual-image-lightbox']").TextContent);
         cut.Find("[data-testid='lightbox-close-btn']").Click();
 
-        // Filter Errors Only shows empty state when no errors exist
+        // Adding an errored tool call reveals the Errors Only toggle and filters cleanly
+        await cut.InvokeAsync(() =>
+        {
+            session.AddMessage(new ChatMessage(
+                "assistant",
+                string.Empty,
+                Parts:
+                [
+                    new ToolCallContentPart(new IdeationToolCallViewModel { ToolName = "bash", Arguments = "{}", Result = "boom", IsError = true, IsCompleted = true })
+                ]));
+        });
+        cut.Render();
         cut.Find("[data-testid='stream-toggle-errors']").Click();
-        Assert.NotNull(cut.Find("[data-testid='ideation-filter-empty']"));
+        Assert.NotNull(cut.Find("[data-testid='stream-errors-indicator']"));
+        Assert.Contains("1 error", cut.Find("[data-testid='stream-errors-indicator']").TextContent);
     }
 
     [Fact]

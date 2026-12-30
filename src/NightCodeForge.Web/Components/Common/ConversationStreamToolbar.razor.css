@@ -11,6 +11,22 @@
     flex-shrink: 0;
 }
 
+.stream-toolbar.compact {
+    padding: 0.25rem 0.45rem;
+    gap: 0.3rem;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 0;
+    margin-bottom: 0;
+}
+
+.stream-toolbar.compact .stream-toolbar-btn {
+    padding: 0.18rem 0.45rem;
+    font-size: 0.72rem;
+    border-radius: var(--radius-full);
+}
+
 .stream-toolbar-group {
     display: inline-flex;
     align-items: center;

@@ -10,13 +10,57 @@
     var cardStateClass = Proposal.IsAdded
         ? (isApprovedState ? "proposal-card-approved" : "proposal-card-added")
         : string.Empty;
+    var isSavedCollapsed = Proposal.IsAdded && !_isSavedCardExpanded;
+    var linkedAttachmentIds = Proposal.GetEffectiveAttachmentIds();
 }
 
-<div class="proposal-card ideation-proposal-card @cardStateClass">
+<div class="proposal-card ideation-proposal-card @cardStateClass @(isSavedCollapsed ? "proposal-card-collapsed" : string.Empty)">
+    @if (isSavedCollapsed)
+    {
+        <div class="proposal-collapsed-summary-row" data-testid="proposal-collapsed-summary">
+            <button type="button"
+                    class="proposal-collapsed-expand-btn"
+                    @onclick="() => _isSavedCardExpanded = true"
+                    aria-expanded="false"
+                    title="Expand proposal details">
+                <span class="@(isApprovedState ? "proposal-approved-badge" : "proposal-added-badge") font-mono proposal-collapsed-badge">
+                    @TaskPriorityPresentationHelper.FormatCollapsedProposalBadgeLabel(isApprovedState, Proposal.CreatedTaskId)
+                </span>
+                <span class="proposal-collapsed-title" title="@Proposal.Title">
+                    @TaskPriorityPresentationHelper.FormatCollapsedProposalTitle(Proposal.Title)
+                </span>
+            </button>
+            <div class="proposal-collapsed-actions">
+                @if (isApprovedState && Proposal.CreatedTaskId.HasValue)
+                {
+                    <a href="@BuildWorkspaceHref($"tasks/{Proposal.CreatedTaskId.Value}")"
+                       class="forge-btn forge-btn-outline font-mono task-link proposal-collapsed-link"
+                       title="View Task #@Proposal.CreatedTaskId.Value">Task ➔</a>
+                }
+                else if (!isApprovedState && OnViewSuggestions.HasDelegate)
+                {
+                    <button type="button"
+                            class="forge-btn forge-btn-outline font-mono view-suggestions-btn proposal-collapsed-link"
+                            @onclick="HandleViewSuggestionsAsync"
+                            title="Open Suggestions Tab">Suggestions</button>
+                }
+                <a href="@BuildWorkspaceHref("backlog")"
+                   class="forge-btn forge-btn-outline font-mono backlog-link proposal-collapsed-link"
+                   title="View in Backlog">Backlog ➔</a>
+                <button type="button"
+                        class="proposal-collapsed-chevron-btn"
+                        @onclick="() => _isSavedCardExpanded = true"
+                        aria-expanded="false"
+                        aria-label="Expand proposal"
+                        title="Expand proposal">▸</button>
+            </div>
+        </div>
+    }
+    else
+    {
     <!-- Proposal Header: Badge, Priority, Difficulty, and Merge Mode -->
     <div class="proposal-card-header">
         <div class="proposal-title-wrapper">
-            <span class="proposal-badge">Proposal</span>
             @if (Proposal.IsAdded && isApprovedState)
             {
                 <span class="proposal-approved-badge font-mono">Queued #@Proposal.CreatedTaskId</span>
@@ -29,47 +73,53 @@
             {
                 <span class="proposal-draft-badge font-mono">Draft #@Proposal.CreatedTaskId</span>
             }
+            else
+            {
+                <span class="proposal-badge">Proposal</span>
+            }
         </div>
         <div class="proposal-priority-wrapper">
-            <div class="proposal-control-group">
-                <label class="forge-label-sm">Priority:</label>
-                <select class="forge-select proposal-priority-select font-mono"
-                        @bind="Proposal.Priority"
-                        disabled="@IsLocked"
-                        aria-label="Task Priority">
-                    <option value="@TaskPriority.Critical">1 - Critical / Urgent (Highest)</option>
-                    <option value="@TaskPriority.High">2 - High</option>
-                    <option value="@TaskPriority.Normal">3 - Normal (Default)</option>
-                    <option value="@TaskPriority.Low">4 - Low</option>
-                    <option value="@TaskPriority.Trivial">5 - Lowest / Trivial</option>
-                </select>
-            </div>
-            <div class="proposal-control-group">
-                <label class="forge-label-sm">Difficulty:</label>
-                <select class="forge-select proposal-difficulty-select"
-                        @bind="Proposal.Difficulty"
-                        disabled="@IsLocked"
-                        aria-label="Task Difficulty">
-                    @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
-                    {
-                        <option value="@difficulty">@TaskDifficultyPresentationHelper.GetDisplayLabel(difficulty)</option>
-                    }
-                </select>
-            </div>
-            <div class="proposal-control-group">
-                <label class="forge-label-sm">Merge:</label>
-                <select class="forge-select proposal-mergemode-select"
-                        @bind="Proposal.MergeMode"
-                        disabled="@IsLocked"
-                        aria-label="Merge Mode">
-                    <option value="@MergeMode.ManualReviewRequired">@MergeModeHelper.GetBadgeLabel(MergeMode.ManualReviewRequired)</option>
-                    <option value="@MergeMode.Automatic">@MergeModeHelper.GetBadgeLabel(MergeMode.Automatic)</option>
-                    @if (_isPrDeliveryAvailable || Proposal.MergeMode == MergeMode.ExternalPullRequest)
-                    {
-                        <option value="@MergeMode.ExternalPullRequest">@MergeModeHelper.GetLabel(MergeMode.ExternalPullRequest)</option>
-                    }
-                </select>
-            </div>
+            <select class="forge-select proposal-priority-select font-mono"
+                    @bind="Proposal.Priority"
+                    disabled="@IsLocked"
+                    aria-label="Task Priority"
+                    title="Task Priority">
+                @foreach (var priority in TaskPriorityPresentationHelper.AllPriorities)
+                {
+                    <option value="@priority">@TaskPriorityPresentationHelper.GetCompactLabel(priority)</option>
+                }
+            </select>
+            <select class="forge-select proposal-difficulty-select"
+                    @bind="Proposal.Difficulty"
+                    disabled="@IsLocked"
+                    aria-label="Task Difficulty"
+                    title="Task Difficulty">
+                @foreach (var difficulty in TaskDifficultyPresentationHelper.AllDifficulties)
+                {
+                    <option value="@difficulty">@TaskDifficultyPresentationHelper.GetDisplayLabel(difficulty)</option>
+                }
+            </select>
+            <select class="forge-select proposal-mergemode-select"
+                    @bind="Proposal.MergeMode"
+                    disabled="@IsLocked"
+                    aria-label="Merge Mode"
+                    title="Merge Mode">
+                <option value="@MergeMode.ManualReviewRequired">@MergeModeHelper.GetBadgeLabel(MergeMode.ManualReviewRequired)</option>
+                <option value="@MergeMode.Automatic">@MergeModeHelper.GetBadgeLabel(MergeMode.Automatic)</option>
+                @if (_isPrDeliveryAvailable || Proposal.MergeMode == MergeMode.ExternalPullRequest)
+                {
+                    <option value="@MergeMode.ExternalPullRequest">@MergeModeHelper.GetLabel(MergeMode.ExternalPullRequest)</option>
+                }
+            </select>
+            @if (Proposal.IsAdded)
+            {
+                <button type="button"
+                        class="proposal-collapsed-chevron-btn"
+                        @onclick="() => _isSavedCardExpanded = false"
+                        aria-expanded="true"
+                        aria-label="Collapse proposal"
+                        title="Collapse proposal">▾</button>
+            }
         </div>
     </div>
 
@@ -132,9 +182,6 @@
     </div>
 
     <!-- Linked Attachments Chips -->
-    @{
-        var linkedAttachmentIds = Proposal.GetEffectiveAttachmentIds();
-    }
     @if (linkedAttachmentIds.Count > 0)
     {
         <div class="proposal-attachments-section">
@@ -274,6 +321,7 @@
             </div>
         }
     </div>
+    }
 </div>
 
 @if (_standalonePreviewAttachmentId.HasValue)
@@ -318,6 +366,7 @@
     private bool _showDependencies;
     private bool _isPreviewDescription = true;
     private bool _isExpanded;
+    private bool _isSavedCardExpanded;
     private bool _isSubmitting;
     private int? _standalonePreviewAttachmentId;
     private bool _isPrDeliveryAvailable;
