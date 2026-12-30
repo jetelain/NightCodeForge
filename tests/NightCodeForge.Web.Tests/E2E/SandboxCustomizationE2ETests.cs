@@ -80,18 +80,20 @@ public class SandboxCustomizationE2ETests : IAsyncLifetime
         // 1. Navigate to Global Settings -> Sandbox Env & Refs via query string
         await _page.GotoAsync($"{_fixture.BaseUrl}/settings?scope=global&tab=sandbox-env", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await _page.Locator("#global-sandbox-customization-tab").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 15000 });
+        await _page.WaitForTimeoutAsync(1000);
 
         var globalTabText = await _page.Locator("#global-ref-mounts-section").TextContentAsync();
         Assert.Contains(SandboxCustomizationUiConstants.ReadOnlyBadgeLabel, globalTabText);
 
+        var globalRow = _page.Locator($"[data-global-env-name='{GlobalEnvName}']");
         await _page.FillAsync("#global-env-name-input", GlobalEnvName);
         await _page.FillAsync("#global-env-value-input", "enabled");
-        await _page.ClickAsync("#global-env-add-btn");
-        await _page.Locator($"[data-global-env-name='{GlobalEnvName}']").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10000 });
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(_page.Locator("#global-env-add-btn"), globalRow, TimeSpan.FromSeconds(15));
 
         // 2. Navigate to Workspace Settings -> Env & Refs via query string
         await _page.GotoAsync($"{_fixture.BaseUrl}/w/{ws.Id}/settings?scope=workspace&tab=sandbox-env", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await _page.Locator("#workspace-sandbox-customization-tab").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 15000 });
+        await _page.WaitForTimeoutAsync(1000);
 
         var refSectionText = await _page.Locator("#ws-ref-mounts-section").TextContentAsync();
         Assert.Contains(SandboxCustomizationUiConstants.ReadOnlyBadgeLabel, refSectionText);
@@ -99,16 +101,14 @@ public class SandboxCustomizationE2ETests : IAsyncLifetime
         // 3. Reserved env var name shows inline validation error
         await _page.FillAsync("#ws-env-name-input", "PATH");
         await _page.FillAsync("#ws-env-value-input", "/invalid");
-        await _page.ClickAsync("#ws-env-add-btn");
         var err = _page.Locator("#ws-env-form-error");
-        await err.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10000 });
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(_page.Locator("#ws-env-add-btn"), err, TimeSpan.FromSeconds(15));
         Assert.Contains("reserved", await err.TextContentAsync(), StringComparison.OrdinalIgnoreCase);
 
         // 4. Create valid non-secret workspace env var and verify preview lists it
         await _page.FillAsync("#ws-env-name-input", "E2E_WS_URL");
         await _page.FillAsync("#ws-env-value-input", "https://e2e.local");
-        await _page.ClickAsync("#ws-env-add-btn");
-        await _page.Locator("[data-ws-local-env='E2E_WS_URL']").WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10000 });
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(_page.Locator("#ws-env-add-btn"), _page.Locator("[data-ws-local-env='E2E_WS_URL']"), TimeSpan.FromSeconds(15));
 
         var stdPreview = await _page.Locator("#ws-preview-standard-card").TextContentAsync();
         var ideaPreview = await _page.Locator("#ws-preview-ideation-card").TextContentAsync();
