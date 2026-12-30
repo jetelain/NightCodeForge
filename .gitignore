@@ -464,3 +464,4 @@ config/handoff-pending-apply.json
 **/.handoff-staging/
 src/NightCodeForge.Web/exports/
 *.ncf-handoff
+docs/prompts/v0.2/*.md
