@@ -15,7 +15,7 @@ public sealed class ContainerAcpProvisioner : IContainerAcpProvisioner
     public const string ContainerAgyBinaryPath = ContainerExecutorOptions.HostAgyContainerBinaryPath;
     private const int ProbeTimeoutSeconds = 20;
     private const int ProvisionTimeoutSeconds = 180;
-    private const string InstallScript = "set -e; if [ -x /opt/ncf-acp/agy ]; then exit 0; fi; mkdir -p /opt/ncf-acp; curl -fsSL https://antigravity.google/install.sh | HOME=/tmp sh; if [ -f /tmp/.local/bin/agy ]; then cp /tmp/.local/bin/agy /opt/ncf-acp/agy; chmod +x /opt/ncf-acp/agy; elif command -v agy >/dev/null 2>&1; then cp \"$(command -v agy)\" /opt/ncf-acp/agy; chmod +x /opt/ncf-acp/agy; fi; test -x /opt/ncf-acp/agy";
+    private const string InstallScript = "set -euo pipefail; if [ -x /opt/ncf-acp/agy ]; then exit 0; fi; rm -f /opt/ncf-acp/agy; mkdir -p /opt/ncf-acp; curl -fsSL https://antigravity.google/install.sh | HOME=/tmp bash -s -- --dir /opt/ncf-acp; if [ ! -f /opt/ncf-acp/agy ]; then if [ -f /tmp/.local/bin/agy ]; then cp /tmp/.local/bin/agy /opt/ncf-acp/agy; elif command -v agy >/dev/null 2>&1; then cp \"$(command -v agy)\" /opt/ncf-acp/agy; fi; fi; chmod 0755 /opt/ncf-acp /opt/ncf-acp/agy; test -x /opt/ncf-acp/agy";
 
     private readonly IProcessRunner _processRunner;
     private readonly IContainerStackImageBuilder _stackImageBuilder;
@@ -177,7 +177,7 @@ public sealed class ContainerAcpProvisioner : IContainerAcpProvisioner
         }
         args.AddRange(["-v", $"{volumeName}:{ContainerMountPath}:rw"]);
         args.Add(ContainerStackImageBuilder.BaseImageTag);
-        args.AddRange(["sh", "-c", InstallScript]);
+        args.AddRange(["bash", "-c", InstallScript]);
 
         try
         {

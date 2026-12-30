@@ -116,7 +116,15 @@ public sealed class ContainerAcpProvisionerTests
         Assert.True(result.Succeeded);
         Assert.Equal("2.1.0", result.Version);
         runner.Verify(r => r.RunAsync(
-            It.Is<ProcessStartSpec>(s => s.ArgumentList!.Contains("ncf-acp-tools-arm64:/opt/ncf-acp:rw")),
+            It.Is<ProcessStartSpec>(s =>
+                s.ArgumentList != null &&
+                s.ArgumentList.Contains("ncf-acp-tools-arm64:/opt/ncf-acp:rw") &&
+                s.ArgumentList.Contains("bash") &&
+                !s.ArgumentList.Contains("sh") &&
+                s.ArgumentList.Last().Contains("set -euo pipefail", StringComparison.Ordinal) &&
+                s.ArgumentList.Last().Contains("rm -f /opt/ncf-acp/agy", StringComparison.Ordinal) &&
+                s.ArgumentList.Last().Contains("HOME=/tmp bash -s -- --dir /opt/ncf-acp", StringComparison.Ordinal) &&
+                !s.ArgumentList.Last().Contains("| HOME=/tmp sh", StringComparison.Ordinal)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 

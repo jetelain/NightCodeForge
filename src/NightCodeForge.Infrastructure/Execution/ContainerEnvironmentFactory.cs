@@ -359,7 +359,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                     isReadOnly: true));
                 extraPathDirectories.Add(ContainerExecutorOptions.HostAgyContainerDirectory);
             }
-            else if (!useWsl)
+            else
             {
                 var volumeArch = resolvedStackSpec?.EffectiveVolumeArchitecture
                     ?? ContainerRuntimeDetector.NormalizeArchitecture(runtime.ContainerArchitecture);

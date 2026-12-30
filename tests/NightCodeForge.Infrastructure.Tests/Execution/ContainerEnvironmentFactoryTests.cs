@@ -201,6 +201,54 @@ public class ContainerEnvironmentFactoryTests
     }
 
     [Fact]
+    public async Task CreateContainerEnvironmentAsync_WslWithoutHostAgy_FallsBackToNamedVolumeForAcpTools()
+    {
+        var sut = CreateSut(isWindowsOverride: true);
+        _processRunnerMock.Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("test -f ~/.local/bin/agy"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, string.Empty));
+        _processRunnerMock.Setup(p => p.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Any(a => a.Contains("test -d ~/.gemini"))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+
+        var workspace = new Workspace
+        {
+            Id = 6,
+            Name = "Wsl Fallback ACP Volume WS",
+            RepositoryPath = "/home/user/.ncf/wks/6/clone",
+            WslDistribution = "Ubuntu",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        var env = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: 1));
+        Assert.Contains(env.Options.AdditionalVolumeMounts, m =>
+            m.Kind == ContainerMountKind.NamedVolume &&
+            m.HostPath == "ncf-acp-tools-amd64" &&
+            m.ContainerPath == ContainerExecutorOptions.HostAgyContainerDirectory &&
+            m.IsReadOnly);
+        Assert.Contains(ContainerExecutorOptions.HostAgyContainerDirectory, env.Options.ExtraPathDirectories);
+        Assert.Contains(env.Options.AdditionalVolumeMounts, m =>
+            m.HostPath == "~/.gemini" &&
+            m.ContainerPath == ContainerExecutorOptions.ContainerGeminiConfigPath &&
+            !m.IsReadOnly);
+
+        var runArgs = NightCodeForgeContainerExecutor.BuildDockerRunArgs(env.Options);
+        Assert.Contains($"/home/testuser/.gemini:{ContainerExecutorOptions.ContainerGeminiConfigPath}", runArgs);
+        for (var i = 0; i < runArgs.Count; i++)
+        {
+            if (runArgs[i] is "-v" or "--volume" && i + 1 < runArgs.Count)
+            {
+                var source = runArgs[++i].Split(':', 2)[0];
+                Assert.False(source == "~" || source.StartsWith("~/", StringComparison.Ordinal),
+                    $"Unexpected unexpanded tilde bind mount source '{source}' in docker run args.");
+            }
+        }
+    }
+
+    [Fact]
     public async Task RemoveTaskContainerAsync_And_RemoveBaseContainerAsync_InvokeDockerRmForceForContainerSandboxOnly()
     {
         var sut = CreateSut();

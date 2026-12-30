@@ -2351,7 +2351,7 @@ public partial class ContainerMountAndDriftBuilder
             {
                 wslArgs.AddRange(["-d", options.WslDistribution.Trim()]);
             }
-            wslArgs.AddRange(["--", options.ShellExecutable]);
+            wslArgs.AddRange(["--exec", options.ShellExecutable]);
             wslArgs.AddRange(argsList);
 
             return new ProcessStartSpec
@@ -2397,12 +2397,14 @@ public partial class ContainerMountAndDriftBuilder
 
         if (options.UseWsl)
         {
+            ValidateNoUnexpandedTildeVolumeMountsForWslExec(runArgs);
+
             var wslArgs = new List<string>();
             if (!string.IsNullOrWhiteSpace(options.WslDistribution))
             {
-                wslArgs.AddRange(["-d", options.WslDistribution]);
+                wslArgs.AddRange(["-d", options.WslDistribution.Trim()]);
             }
-            wslArgs.AddRange(["--", options.ShellExecutable]);
+            wslArgs.AddRange(["--exec", options.ShellExecutable]);
             wslArgs.AddRange(runArgs);
 
             return new ProcessStartSpec
@@ -2424,6 +2426,43 @@ public partial class ContainerMountAndDriftBuilder
             EnvironmentVariables = secretEnv
         };
     }
+
+    private static void ValidateNoUnexpandedTildeVolumeMountsForWslExec(IReadOnlyList<string> runArgs)
+    {
+        for (var i = 0; i < runArgs.Count; i++)
+        {
+            var arg = runArgs[i];
+            string? mountSpec = null;
+
+            if ((arg is "-v" or "--volume") && i + 1 < runArgs.Count)
+            {
+                mountSpec = runArgs[++i];
+            }
+            else if (arg.StartsWith("--volume=", StringComparison.Ordinal))
+            {
+                mountSpec = arg["--volume=".Length..];
+            }
+
+            if (string.IsNullOrEmpty(mountSpec))
+            {
+                continue;
+            }
+
+            var separatorIndex = mountSpec.IndexOf(':');
+            var source = separatorIndex >= 0 ? mountSpec[..separatorIndex] : mountSpec;
+            if (IsUnexpandedTildeSource(source))
+            {
+                throw new InvalidOperationException(
+                    $"Unexpanded tilde bind mount source '{source}' cannot be passed directly to 'wsl.exe --exec {DefaultDockerExecutable}' because no shell expands '~'. " +
+                    $"Enable {nameof(ContainerExecutorOptions.ExpandTildeInMounts)} and provide a valid {nameof(ContainerExecutorOptions.WslUserName)}.");
+            }
+        }
+    }
+
+    private static bool IsUnexpandedTildeSource(string source) =>
+        source == "~" ||
+        source.StartsWith("~/", StringComparison.Ordinal) ||
+        source.StartsWith("~\\", StringComparison.Ordinal);
 
     public static (string Executable, string Arguments) BuildDockerRunCommand(ContainerExecutorOptions options)
     {

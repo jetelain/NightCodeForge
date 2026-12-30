@@ -145,7 +145,107 @@ public class WslDockerExecutionTests
         var spec = NightCodeForgeContainerExecutor.BuildDockerProcessSpec(options, ["start", "ncf-sandbox-1"]);
 
         Assert.Equal("wsl.exe", spec.FileName);
-        Assert.Equal(new[] { "-d", "Ubuntu", "--", "docker", "start", "ncf-sandbox-1" }, spec.ArgumentList);
+        Assert.Equal(new[] { "-d", "Ubuntu", "--exec", "docker", "start", "ncf-sandbox-1" }, spec.ArgumentList);
+    }
+
+    [Fact]
+    public void BuildDockerProcessSpec_WslWithPipeFormatTemplate_UsesExecWithoutShellParsing()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            ShellExecutable = "docker",
+            UseWsl = true,
+            WslDistribution = "Ubuntu",
+            WslExecutable = "wsl.exe"
+        };
+
+        const string format = "{{.Repository}}:{{.Tag}}|{{.ID}}|{{.CreatedAt}}|{{.Size}}";
+        var spec = NightCodeForgeContainerExecutor.BuildDockerProcessSpec(options, ["image", "ls", "--format", format]);
+
+        Assert.Equal("wsl.exe", spec.FileName);
+        Assert.Equal(new[] { "-d", "Ubuntu", "--exec", "docker", "image", "ls", "--format", format }, spec.ArgumentList);
+        Assert.DoesNotContain("--", spec.ArgumentList!);
+    }
+
+    [Fact]
+    public void BuildDockerRunProcessSpec_WslWithShellMetacharactersInCustomEnv_UsesExecWithoutShellParsing()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "wsl-metachar",
+            ShellExecutable = "docker",
+            UseWsl = true,
+            WslDistribution = "Ubuntu-24.04",
+            WslExecutable = "wsl.exe",
+            ExpandTildeInMounts = true,
+            WslUserName = "wsluser",
+            HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1",
+            CustomEnvironmentVariables =
+            [
+                new NightCodeForge.Core.Interfaces.ResolvedSandboxEnvVar("CUSTOM_FLAGS", "a|b;c$d", IsSecret: false, FromGlobal: false, Guid.NewGuid())
+            ]
+        };
+
+        var spec = NightCodeForgeContainerExecutor.BuildDockerRunProcessSpec(options);
+
+        Assert.Equal("wsl.exe", spec.FileName);
+        var argList = spec.ArgumentList!.ToList();
+        Assert.Equal("--exec", argList[2]);
+        Assert.DoesNotContain("--", argList);
+        Assert.Contains("CUSTOM_FLAGS=a|b;c$d", argList);
+        Assert.DoesNotContain(argList, a => a.StartsWith("~/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BuildDockerRunProcessSpec_WslWithUnexpandedTildeMount_ThrowsInvalidOperationException()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "wsl-unexpanded-tilde",
+            ShellExecutable = "docker",
+            UseWsl = true,
+            WslDistribution = "Ubuntu-24.04",
+            WslExecutable = "wsl.exe",
+            ExpandTildeInMounts = false,
+            HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1",
+            MountPackageCaches = false,
+            AdditionalVolumeMounts =
+            [
+                new ContainerVolumeMount("~/.gemini", ContainerExecutorOptions.ContainerGeminiConfigPath, isReadOnly: false)
+            ]
+        };
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            NightCodeForgeContainerExecutor.BuildDockerRunProcessSpec(options));
+
+        Assert.Contains("~/.gemini", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(ContainerExecutorOptions.ExpandTildeInMounts), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(ContainerExecutorOptions.WslUserName), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildDockerRunProcessSpec_WslWithWhitespaceDistribution_TrimsDistributionName()
+    {
+        var options = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "wsl-trim-distro",
+            ShellExecutable = "docker",
+            UseWsl = true,
+            WslDistribution = "  Ubuntu-24.04  ",
+            WslExecutable = "wsl.exe",
+            ExpandTildeInMounts = true,
+            WslUserName = "wsluser",
+            HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1",
+            MountPackageCaches = false
+        };
+
+        var spec = NightCodeForgeContainerExecutor.BuildDockerRunProcessSpec(options);
+
+        Assert.Equal("wsl.exe", spec.FileName);
+        var argList = spec.ArgumentList!.ToList();
+        Assert.Equal("-d", argList[0]);
+        Assert.Equal("Ubuntu-24.04", argList[1]);
+        Assert.Equal("--exec", argList[2]);
     }
 
     [Fact]
@@ -504,6 +604,8 @@ public class WslDockerExecutionTests
             UseWsl = true,
             WslDistribution = "Ubuntu-24.04",
             WslExecutable = "wsl.exe",
+            ExpandTildeInMounts = true,
+            WslUserName = "wsluser",
             HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1"
         };
 
@@ -513,13 +615,14 @@ public class WslDockerExecutionTests
         var argList = spec.ArgumentList!.ToList();
         Assert.Equal("-d", argList[0]);
         Assert.Equal("Ubuntu-24.04", argList[1]);
-        Assert.Equal("--", argList[2]);
+        Assert.Equal("--exec", argList[2]);
         Assert.Equal("docker", argList[3]);
         Assert.Equal("run", argList[4]);
         Assert.Equal("-d", argList[5]);
         Assert.Equal("--name", argList[6]);
         Assert.Equal("wsl-container", argList[7]);
         Assert.Contains("/home/wsluser/.nightcodeforge/wks/1:/workspace", argList);
+        Assert.DoesNotContain(argList, a => a.StartsWith("~/", StringComparison.Ordinal));
     }
 
     [Fact]

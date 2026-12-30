@@ -56,6 +56,8 @@ public sealed class Step1255BSandboxRuntimeTests : IDisposable
             HostWorkspacePath = _workspaceDir,
             UseWsl = true,
             WslDistribution = "Ubuntu",
+            ExpandTildeInMounts = true,
+            WslUserName = "wsluser",
             ProtectCloneWorkingTree = false,
             CustomEnvironmentVariables = [secretVar, plainVar],
             CustomEnvironmentHash = "abc123def456",

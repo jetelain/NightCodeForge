@@ -942,8 +942,8 @@ public class ExecutionEnvironmentTests
 
         Assert.Equal(
             [
-                "wsl.exe -d Ubuntu -- docker rm -f ncf-sandbox-3-task-5",
-                "wsl.exe -d Ubuntu -- docker rm -f ncf-sandbox-3-task-5-ro"
+                "wsl.exe -d Ubuntu --exec docker rm -f ncf-sandbox-3-task-5",
+                "wsl.exe -d Ubuntu --exec docker rm -f ncf-sandbox-3-task-5-ro"
             ],
             executed);
     }
