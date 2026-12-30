@@ -1920,12 +1920,14 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 environmentVariables: env,
                 cancellationToken: cancellationToken);
 
-            // 2. Register untracked files into the temporary index only
-            var addArgs = new List<string> { "add", "-N", "--", "." };
-            addArgs.AddRange(GitDiffConstants.ExclusionPathspecs);
+            // 2. Register untracked files into the temporary index only.
+            // Do not pass :(exclude) pathspecs to `git add`: Git rejects negative pathspecs
+            // whose literal prefix (e.g. `TestResults`, `bin`, `obj`) matches an existing
+            // .gitignore'd path with exit code 1. Plain `git add -N -- .` skips ignored
+            // paths cleanly, and `git diff` applies GitDiffConstants.ExclusionPathspecs.
             await ExecuteGitAsync(
                 worktreePath,
-                addArgs.ToArray(),
+                ["add", "-N", "--", "."],
                 wslDistribution,
                 timeoutSeconds: null,
                 environmentVariables: env,

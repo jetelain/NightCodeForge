@@ -88,8 +88,8 @@ public sealed class V01DocumentationSyncTests
         Assert.Contains("Historical/archived", plan, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("11.78", plan, StringComparison.Ordinal);
         Assert.Contains("11.93", plan, StringComparison.Ordinal);
-        Assert.Contains("Container Infrastructure & Security", plan, StringComparison.Ordinal);
-        Assert.Contains("Night Watch, Epics & Task Kinds", plan, StringComparison.Ordinal);
+        Assert.Contains("Container Infrastructure, Security & Operator CLI", plan, StringComparison.Ordinal);
+        Assert.Contains("Night Watch, Epics, Task Kinds & Scheduled Automation", plan, StringComparison.Ordinal);
 
         // ARCHITECTURE.md PiRpc diagram removal
         var arch = File.ReadAllText(Path.Combine(repoRoot, "docs", "ARCHITECTURE.md"));

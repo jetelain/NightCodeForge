@@ -377,6 +377,67 @@ public class DiffStatTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateLiveDiffAndStatAsync_WhenExcludedArtifactsAreGitIgnored_SucceedsAndExcludesThem()
+    {
+        _repo.CreateFile(
+            ".gitignore",
+            "TestResults/\nbin/\nobj/\n.vs/\n.scratch/\n*.trx\npackage-lock.json\n");
+        _repo.CommitAll("Add .gitignore");
+
+        const int taskId = 91713;
+        await _manager.CheckoutTaskBranchAsync(_workspace, taskId, "main");
+        var wtPath = _manager.GetWorktreePath(_workspace, taskId);
+
+        _repo.CreateFile("TestResults/results.trx", "<TestRun />\n", wtPath);
+        _repo.CreateFile("tests/App.Tests/TestResults/nested.trx", "<TestRun />\n", wtPath);
+        _repo.CreateFile("bin/Debug/App.dll", "binary dummy dll\n", wtPath);
+        _repo.CreateFile("obj/project.assets.json", "{}\n", wtPath);
+        _repo.CreateFile(".vs/Project/v17/.suo", "vs cache\n", wtPath);
+        _repo.CreateFile(".scratch/note.md", "scratch note\n", wtPath);
+        _repo.CreateFile("package-lock.json", "{}\n", wtPath);
+        _repo.CreateFile("Form1.Designer.cs", "// designer code\n", wtPath);
+        _repo.CreateFile("src/Feature.cs", "public class Feature {}\n", wtPath);
+
+        var liveDiff = await _manager.GenerateLiveDiffAsync(_workspace, taskId, "main");
+        var liveStat = await _manager.GenerateLiveDiffStatAsync(_workspace, taskId, "main");
+
+        foreach (var output in new[] { liveDiff, liveStat })
+        {
+            Assert.Contains("src/Feature.cs", output);
+            Assert.DoesNotContain("TestResults", output);
+            Assert.DoesNotContain("results.trx", output);
+            Assert.DoesNotContain("App.dll", output);
+            Assert.DoesNotContain("project.assets.json", output);
+            Assert.DoesNotContain(".suo", output);
+            Assert.DoesNotContain(".scratch", output);
+            Assert.DoesNotContain("package-lock.json", output);
+            Assert.DoesNotContain("Form1.Designer.cs", output);
+        }
+
+        var status = await _runner.ExecuteAsync(wtPath, ["status", "--porcelain", "-uall"]);
+        Assert.Contains("?? src/Feature.cs", status.StandardOutput);
+    }
+
+    [Fact]
+    public async Task GenerateLiveDiffAndStatAsync_WhenOnlyGitIgnoredArtifactsExist_ReturnsEmptyAndNoChanges()
+    {
+        _repo.CreateFile(".gitignore", "TestResults/\n");
+        _repo.CommitAll("Add .gitignore");
+
+        const int taskId = 91714;
+        await _manager.CheckoutTaskBranchAsync(_workspace, taskId, "main");
+        var wtPath = _manager.GetWorktreePath(_workspace, taskId);
+
+        _repo.CreateFile("TestResults/only.trx", "<TestRun />\n", wtPath);
+
+        var liveDiff = await _manager.GenerateLiveDiffAsync(_workspace, taskId, "main");
+        var liveStat = await _manager.GenerateLiveDiffStatAsync(_workspace, taskId, "main");
+
+        Assert.Equal(string.Empty, liveDiff);
+        Assert.Equal(GitDiffConstants.NoChanges, liveStat);
+    }
+
+    [Fact]
     public async Task GenerateLiveDiffAsync_ThrowsWorktreeNotFoundException_WhenWorktreeDoesNotExist()
     {
         var mockRunner = new Mock<IGitCliRunner>();
