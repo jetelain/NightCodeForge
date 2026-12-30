@@ -695,6 +695,65 @@ public class EnvironmentDiagnosticShellPageTests : BunitContext
             "Expected CSS selector '.forge-btn-danger' to be defined in components.css");
     }
 
+    [Fact]
+    public async Task RefMountsAndCustomEnvDoctorChecks_RenderRefBadgeAndSecretFreePills()
+    {
+        var workspaceRepo = new InMemoryWorkspaceRepository();
+        var ws = await workspaceRepo.CreateAsync(new Workspace { Name = "Ref Repo", RepositoryPath = "/repos/ref" });
+        var workspaceState = new WorkspaceStateService();
+        workspaceState.SetKnownWorkspaces([ws]);
+
+        var diagMock = new Mock<IEnvironmentDiagnosticShellService>();
+        diagMock
+            .Setup(s => s.InspectEnvironmentAsync(It.IsAny<EnvironmentDiagnosticTarget>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvironmentInspectionSnapshot(
+                ScopeKind: SandboxScopeKind.WorkspaceClone,
+                WorkspaceId: ws.Id,
+                WorkspaceName: ws.Name,
+                ConfiguredMode: ExecutionMode.ContainerSandbox,
+                ResolvedTier: ExecutionTier.ContainerSandbox,
+                TaskId: null,
+                SecurityTier: SandboxSecurityTier.Standard,
+                DefaultWorkingDirectory: "/workspace/clone",
+                ContainerName: "ncf-ws-ref",
+                ContainerImage: "nightcodeforge-sandbox:latest",
+                IsContainerRunning: true,
+                DriftDescription: null,
+                UserUidGid: "1000:1000",
+                UseWsl: true,
+                WslDistribution: "Ubuntu",
+                SynthesizedPath: "/usr/bin",
+                ConfiguredMounts:
+                [
+                    new EnvironmentMountInfo("/home/user/clone", "/workspace/clone", IsReadOnly: false),
+                    new EnvironmentMountInfo("/home/user/docs", "/workspace/refs/api-docs", IsReadOnly: true)
+                ]));
+
+        diagMock
+            .Setup(s => s.RunEnvironmentDoctorAsync(It.IsAny<EnvironmentDiagnosticTarget>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new EnvironmentDoctorCheckItem(
+                    "Environment",
+                    "Custom Environment Variables",
+                    DoctorCheckStatus.Failed,
+                    "Missing SECRET_B",
+                    "CUSTOM_ENV|SECRET_A|SET\nCUSTOM_ENV|SECRET_B|MISSING")
+            ]);
+
+        RegisterPageServices(diagMock.Object, workspaceRepo, new InMemoryTaskRepository(), workspaceState);
+
+        var cut = Render<EnvironmentDiagnosticShell>(p => p.Add(x => x.WorkspaceId, ws.Id));
+        var mountsTable = cut.Find("#configured-mounts-table");
+        Assert.Contains("/workspace/refs/api-docs", mountsTable.TextContent);
+        Assert.Contains("REF", mountsTable.TextContent);
+
+        await cut.Find("#btn-run-doctor").ClickAsync(new MouseEventArgs());
+        var envSummary = cut.Find("#doctor-custom-env-summary");
+        Assert.Contains("SECRET_A: SET", envSummary.TextContent);
+        Assert.Contains("SECRET_B: MISSING", envSummary.TextContent);
+    }
+
     private void RegisterPageServices(
         IEnvironmentDiagnosticShellService diagService,
         IWorkspaceRepository workspaceRepo,

@@ -172,6 +172,30 @@
                 <span class="forge-badge badge-teal ws-id-badge">ID: @ws.Id</span>
             </div>
 
+            <div class="ws-sandbox-env-shortcut" id="ws-sandbox-env-shortcut">
+                <div class="ws-sandbox-env-shortcut-text">
+                    <strong>🧩 Custom Environment Variables &amp; Reference Mounts</strong>
+                    <span>Configure workspace env vars, OS keyring secrets, and read-only <code class="font-mono">/workspace/refs/&lt;alias&gt;</code> mounts.</span>
+                </div>
+                @if (OnOpenSandboxCustomization.HasDelegate)
+                {
+                    <button type="button"
+                            id="ws-open-sandbox-env-btn"
+                            class="forge-btn forge-btn-outline ws-pinned-image-btn"
+                            @onclick="() => OnOpenSandboxCustomization.InvokeAsync()">
+                        Open Env &amp; Refs →
+                    </button>
+                }
+                else
+                {
+                    <a id="ws-open-sandbox-env-link"
+                       class="forge-btn forge-btn-outline ws-pinned-image-btn"
+                       href="@SandboxCustomizationUiConstants.BuildWorkspaceSettingsDeepLink(ws.Id)">
+                        Open Env &amp; Refs →
+                    </a>
+                }
+            </div>
+
             <div class="ws-confinement-grid">
                 <!-- Host Repository Path (Read-Only) -->
                 <div>
@@ -399,6 +423,7 @@
 
 @code {
     [Parameter] public bool? IsWindowsOverride { get; set; }
+    [Parameter] public EventCallback OnOpenSandboxCustomization { get; set; }
 
     private bool _isWindows;
     private bool _isSaving;

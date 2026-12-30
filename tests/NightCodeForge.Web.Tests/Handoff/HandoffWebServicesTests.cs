@@ -267,12 +267,14 @@ public sealed class HandoffWebServicesTests : IDisposable
 
         var report = await svc.EvaluateChecklistAsync();
         Assert.NotNull(report);
-        Assert.Equal(5, report!.Checks.Count);
+        Assert.Equal(6, report!.Checks.Count);
         Assert.Equal(ReadinessCheckSeverity.Fail, report.Checks[0].Severity);
         Assert.Equal(ReadinessCheckSeverity.Warning, report.Checks[1].Severity);
         Assert.Equal(ReadinessCheckSeverity.Warning, report.Checks[2].Severity);
         Assert.Equal(ReadinessCheckSeverity.Warning, report.Checks[3].Severity);
         Assert.Equal(ReadinessCheckSeverity.Warning, report.Checks[4].Severity);
+        Assert.Equal(ReadinessCheckSeverity.Pass, report.Checks[5].Severity);
+        Assert.Equal(HandoffReadinessChecklistService.SandboxCheckTitle, report.Checks[5].Title);
 
         // Pass path when directory exists, LLM connected, Docker active, tokens present, Tailscale active
         var existingRepo = Path.Combine(_tempDir, "existing-repo");
@@ -369,7 +371,9 @@ public sealed class HandoffWebServicesTests : IDisposable
         out Mock<IProcessRunner> runnerMock,
         out Mock<IApiKeySecretStore> secretsMock,
         out Mock<ITailscaleServeService> tailscaleMock,
-        LlmProviderOptions? overrideLlmOptions = null)
+        LlmProviderOptions? overrideLlmOptions = null,
+        ISandboxCustomizationHandoffReadinessService? sandboxReadinessService = null,
+        IMachineBindingsStore? machineBindingsStore = null)
     {
         llmMock = new Mock<ILlmGatewayService>();
         runnerMock = new Mock<IProcessRunner>();
@@ -385,6 +389,15 @@ public sealed class HandoffWebServicesTests : IDisposable
 
         var ghTokenStore = new Mock<IGitHubTokenStore>();
         ghTokenStore.Setup(g => g.HasTokenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var defaultSandboxReadiness = sandboxReadinessService;
+        if (defaultSandboxReadiness is null)
+        {
+            var readinessMock = new Mock<ISandboxCustomizationHandoffReadinessService>();
+            readinessMock.Setup(r => r.EvaluateCurrentDatabaseAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new SandboxCustomizationHandoffReadinessReport([], []));
+            defaultSandboxReadiness = readinessMock.Object;
+        }
 
         var context = new HandoffReadinessProbeContext(
             new StubHostEnvironment(_tempDir),
@@ -402,7 +415,80 @@ public sealed class HandoffWebServicesTests : IDisposable
             tailscaleMock.Object,
             runnerMock.Object,
             TestServices.CreateOperationsControlService(isPaused: true),
+            defaultSandboxReadiness,
+            machineBindingsStore ?? new FileMachineBindingsStore(_tempDir),
             NullLogger<HandoffReadinessChecklistService>.Instance);
+    }
+
+    [Fact]
+    public async Task ReadinessChecklistService_SurfacesMissingSandboxSecretsWithDeepLinksAndUnboundHostRefs()
+    {
+        HandoffStartupCoordinator.WritePostImportBanner(_tempDir, new HandoffPostImportBannerState
+        {
+            BundleId = Guid.NewGuid(),
+            SourceMachineName = "DESKTOP",
+            ImportedAtUtc = DateTimeOffset.UtcNow,
+            WorkspaceCount = 1,
+            KeptPaused = true
+        });
+
+        var wsUid = Guid.NewGuid();
+        var repo = new InMemoryWorkspaceRepository();
+        var ws = await repo.CreateAsync(new Workspace
+        {
+            Uid = wsUid,
+            Name = "TargetRepo",
+            RepositoryPath = _tempDir,
+            ExecutionMode = ExecutionMode.BareHost
+        });
+
+        var mountUid = Guid.NewGuid();
+        var sandboxReadiness = new Mock<ISandboxCustomizationHandoffReadinessService>();
+        sandboxReadiness.Setup(s => s.EvaluateCurrentDatabaseAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SandboxCustomizationHandoffReadinessReport(
+                MissingSecrets:
+                [
+                    new MissingSandboxSecretReadinessItem(Guid.NewGuid(), "GLOBAL_KEY", NightCodeForge.Core.Security.SandboxSecretScope.Global, null, null, null),
+                    new MissingSandboxSecretReadinessItem(Guid.NewGuid(), "WS_KEY", NightCodeForge.Core.Security.SandboxSecretScope.Workspace, wsUid, ws.Name, "ws secret")
+                ],
+                UnboundHostReferenceMounts:
+                [
+                    new UnboundHostReferenceMountReadinessItem(mountUid, "shared-docs", NightCodeForge.Core.Security.SandboxSecretScope.Global, null, null, "/missing/path", null, "Path does not exist")
+                ]));
+
+        var bindings = new FileMachineBindingsStore(_tempDir);
+        bindings.UpsertSandboxReferencePath(mountUid, "/new/local/override");
+
+        var showcaseFalse = new ShowcaseOverlayProvider(false, null, null, null);
+        var svc = CreateReadinessService(
+            showcaseFalse,
+            repo,
+            out var llmMock,
+            out var runnerMock,
+            out var secretsMock,
+            out var tailscaleMock,
+            sandboxReadinessService: sandboxReadiness.Object,
+            machineBindingsStore: bindings);
+
+        llmMock.Setup(g => g.GetGatewayStatusAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GatewayStatusReport(true, LlmProviderType.OllamaRouter, "http://localhost:11434", "1.0", []));
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "27.0.0", string.Empty));
+        secretsMock.Setup(s => s.ResolveEffectiveOllamaWebSearchApiKey()).Returns("ollama-key");
+        tailscaleMock.Setup(t => t.GetCurrentOptions()).Returns(new TailscaleOptions { AutoServe = false });
+
+        var report = await svc.EvaluateChecklistAsync();
+        Assert.NotNull(report);
+        Assert.Equal(6, report!.Checks.Count);
+        var sandboxCheck = report.Checks.Single(c => c.Title == HandoffReadinessChecklistService.SandboxCheckTitle);
+        Assert.Equal(ReadinessCheckSeverity.Warning, sandboxCheck.Severity);
+        Assert.NotNull(report.SandboxDetails);
+        Assert.Equal(2, report.SandboxDetails!.MissingSecrets.Count);
+        Assert.Equal(SandboxCustomizationUiConstants.GlobalSettingsDeepLink, report.SandboxDetails.MissingSecrets[0].SettingsDeepLink);
+        Assert.Equal(SandboxCustomizationUiConstants.BuildWorkspaceSettingsDeepLink(ws.Id), report.SandboxDetails.MissingSecrets[1].SettingsDeepLink);
+        Assert.Equal(ws.Id, report.SandboxDetails.MissingSecrets[1].WorkspaceId);
+        var unbound = Assert.Single(report.SandboxDetails.UnboundHostReferenceMounts);
+        Assert.Equal("/new/local/override", unbound.MachineBindingOverridePath);
     }
 
     private sealed class FailingAfterFirstReadStream : Stream

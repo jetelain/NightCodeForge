@@ -467,4 +467,36 @@ public class DiagnosticShellUiHelperTests
         Assert.True(correlator.HandleShellCommandOutput("cmd-buf", fillChunk, false));
         Assert.False(correlator.HandleShellCommandOutput("cmd-buf", "overflow", false));
     }
+
+    [Fact]
+    public void IsReferenceMount_RecognizesVirtualRefsPathsOnly()
+    {
+        Assert.True(DiagnosticShellUiHelper.IsReferenceMount("/workspace/refs/shared-lib"));
+        Assert.True(DiagnosticShellUiHelper.IsReferenceMount("/workspace/refs"));
+        Assert.False(DiagnosticShellUiHelper.IsReferenceMount("/workspace/clone"));
+        Assert.False(DiagnosticShellUiHelper.IsReferenceMount("/cache/nuget"));
+        Assert.False(DiagnosticShellUiHelper.IsReferenceMount(null));
+    }
+
+    [Fact]
+    public void ParseCustomEnvChecks_ExtractsSetAndMissingWithoutValues()
+    {
+        var checks = new[]
+        {
+            new EnvironmentDoctorCheckItem("Runtime", "Identity", DoctorCheckStatus.Passed, "ok", "UID=1000"),
+            new EnvironmentDoctorCheckItem(
+                "Environment",
+                "Custom Environment Variables",
+                DoctorCheckStatus.Failed,
+                "Missing custom environment variable(s): SECRET_TWO",
+                "CUSTOM_ENV|APP_URL|SET\nCUSTOM_ENV|SECRET_ONE|SET\nCUSTOM_ENV|SECRET_TWO|MISSING")
+        };
+
+        var parsed = DiagnosticShellUiHelper.ParseCustomEnvChecks(checks);
+
+        Assert.Equal(3, parsed.Count);
+        Assert.Equal(new DiagnosticCustomEnvStatusItem("APP_URL", true), parsed[0]);
+        Assert.Equal(new DiagnosticCustomEnvStatusItem("SECRET_ONE", true), parsed[1]);
+        Assert.Equal(new DiagnosticCustomEnvStatusItem("SECRET_TWO", false), parsed[2]);
+    }
 }

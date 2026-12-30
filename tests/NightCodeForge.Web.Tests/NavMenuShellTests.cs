@@ -81,6 +81,7 @@ public class NavMenuShellTests : BunitContext
         Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(new Moq.Mock<IHandoffWebService>().Object);
         Services.AddSingleton(new Moq.Mock<IHandoffReadinessChecklistService>().Object);
+        Services.AddSingleton(new Moq.Mock<ISandboxCustomizationUiService>().Object);
         var mockGateway = new Moq.Mock<NightCodeForge.Core.Interfaces.ILlmGatewayService>();
         mockGateway.Setup(g => g.ProviderType).Returns(NightCodeForge.Core.Domain.LlmProviderType.OllamaRouter);
         Services.AddSingleton<NightCodeForge.Core.Interfaces.ILlmGatewayService>(mockGateway.Object);

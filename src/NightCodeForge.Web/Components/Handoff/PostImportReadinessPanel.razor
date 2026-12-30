@@ -2,6 +2,7 @@
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Web.Services
 @inject IHandoffReadinessChecklistService ChecklistService
+@inject ISandboxCustomizationUiService CustomizationUi
 @inject IInstanceOwnershipStore OwnershipStore
 @inject IOperationsControlService OperationsControl
 @inject ToastService ToastService
@@ -62,6 +63,71 @@
                 </div>
             }
         </div>
+
+        @if (_report.SandboxDetails is not null && !_report.SandboxDetails.IsReady)
+        {
+            <div class="readiness-sandbox-actions" id="readiness-sandbox-actions">
+                @if (_report.SandboxDetails.MissingSecrets.Count > 0)
+                {
+                    <div class="readiness-subpanel" id="readiness-missing-secrets-list">
+                        <div class="readiness-subpanel-title">🔑 Missing Sandbox Secrets (OS Keyring)</div>
+                        <div class="readiness-item-list">
+                            @foreach (var secret in _report.SandboxDetails.MissingSecrets)
+                            {
+                                <div class="readiness-action-row" data-missing-secret="@secret.Name">
+                                    <div class="readiness-action-meta">
+                                        <code class="font-mono">@secret.Name</code>
+                                        <span class="forge-badge badge-purple">@secret.Scope</span>
+                                        @if (!string.IsNullOrWhiteSpace(secret.WorkspaceName))
+                                        {
+                                            <span class="readiness-action-note">@secret.WorkspaceName</span>
+                                        }
+                                    </div>
+                                    <a class="forge-btn forge-btn-outline forge-btn-sm" href="@secret.SettingsDeepLink">
+                                        Configure in Settings →
+                                    </a>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (_report.SandboxDetails.UnboundHostReferenceMounts.Count > 0)
+                {
+                    <div class="readiness-subpanel" id="readiness-unbound-refs-list">
+                        <div class="readiness-subpanel-title">📂 Unbound HostDirectory Reference Mounts (<code class="font-mono">config/machine-bindings.json</code>)</div>
+                        <div class="readiness-item-list">
+                            @foreach (var refMount in _report.SandboxDetails.UnboundHostReferenceMounts)
+                            {
+                                var bindingInput = _refBindingInputs.GetValueOrDefault(refMount.MountUid, string.Empty);
+                                <div class="readiness-action-row readiness-ref-row" data-unbound-ref="@refMount.Alias">
+                                    <div class="readiness-action-meta">
+                                        <code class="font-mono">/workspace/refs/@refMount.Alias</code>
+                                        <span class="forge-badge badge-amber">@refMount.Scope</span>
+                                        <span class="readiness-action-note">@refMount.Reason</span>
+                                    </div>
+                                    <div class="readiness-ref-input-group">
+                                        <input id="readiness-ref-path-@refMount.MountUid.ToString("N")"
+                                               type="text"
+                                               class="forge-input font-mono readiness-ref-input"
+                                               placeholder="Local host directory path..."
+                                               value="@bindingInput"
+                                               @oninput="e => SetBindingInput(refMount.MountUid, e.Value?.ToString())" />
+                                        <button type="button"
+                                                id="readiness-ref-save-@refMount.MountUid.ToString("N")"
+                                                class="forge-btn forge-btn-primary forge-btn-sm"
+                                                disabled="@(_isSavingBinding || string.IsNullOrWhiteSpace(bindingInput))"
+                                                @onclick="() => SaveReferenceBindingAsync(refMount.MountUid)">
+                                            Save Binding
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
     </section>
 }
 else if (_activeBanner is not null && !OwnershipStore.IsStandby && !_dismissed)
@@ -96,9 +162,11 @@ else if (_activeBanner is not null && !OwnershipStore.IsStandby && !_dismissed)
 
 @code {
     private readonly CancellationTokenSource _cts = new();
+    private readonly Dictionary<Guid, string> _refBindingInputs = new();
     private HandoffPostImportBannerState? _activeBanner;
     private HandoffReadinessReport? _report;
     private bool _isRefreshing;
+    private bool _isSavingBinding;
     private bool _isResuming;
     private bool _dismissed;
     private bool _disposed;
@@ -144,6 +212,17 @@ else if (_activeBanner is not null && !OwnershipStore.IsStandby && !_dismissed)
             }
 
             _report = report;
+            if (report?.SandboxDetails is not null)
+            {
+                foreach (var item in report.SandboxDetails.UnboundHostReferenceMounts)
+                {
+                    if (!_refBindingInputs.ContainsKey(item.MountUid))
+                    {
+                        _refBindingInputs[item.MountUid] =
+                            item.MachineBindingOverridePath ?? item.ConfiguredHostDirectoryPath ?? string.Empty;
+                    }
+                }
+            }
         }
         catch (OperationCanceledException) when (_disposed)
         {
@@ -170,6 +249,41 @@ else if (_activeBanner is not null && !OwnershipStore.IsStandby && !_dismissed)
     {
         _dismissed = false;
         await LoadChecklistAsync();
+    }
+
+    private void SetBindingInput(Guid mountUid, string? value)
+    {
+        _refBindingInputs[mountUid] = value ?? string.Empty;
+    }
+
+    private async Task SaveReferenceBindingAsync(Guid mountUid)
+    {
+        if (_isSavingBinding || !_refBindingInputs.TryGetValue(mountUid, out var path) || string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        _isSavingBinding = true;
+        try
+        {
+            var result = await CustomizationUi.UpsertMachineBindingOverrideAsync(mountUid, path, workspaceId: null, _cts.Token);
+            if (!result.Succeeded)
+            {
+                ToastService.Show("Binding Save Failed", result.ErrorMessage ?? "Invalid host path.", ToastLevel.Error);
+                return;
+            }
+
+            ToastService.Show("Reference Binding Saved", result.Message ?? "Saved to config/machine-bindings.json.", ToastLevel.Success);
+            await LoadChecklistAsync();
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            // Component disposed while saving binding.
+        }
+        finally
+        {
+            _isSavingBinding = false;
+        }
     }
 
     private async Task ResumeOperationsAsync()

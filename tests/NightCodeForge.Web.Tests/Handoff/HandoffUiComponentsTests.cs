@@ -158,6 +158,7 @@ public class HandoffUiComponentsTests : BunitContext
         ops.SetupGet(o => o.IsPaused).Returns(true);
 
         Services.AddSingleton(checklist.Object);
+        Services.AddSingleton(Mock.Of<ISandboxCustomizationUiService>());
         Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(ops.Object);
 
@@ -169,6 +170,81 @@ public class HandoffUiComponentsTests : BunitContext
         cut.Find("#readiness-dismiss-btn").Click();
         checklist.Verify(c => c.DismissBanner(), Times.Once);
         Assert.Empty(cut.FindAll("#post-import-readiness-panel"));
+    }
+
+    [Fact]
+    public void PostImportReadinessPanel_RendersMissingSecretDeepLinks_AndSavesHostRefBinding()
+    {
+        var bannerState = new HandoffPostImportBannerState
+        {
+            BundleId = Guid.NewGuid(),
+            SourceMachineName = "DESKTOP-MAIN",
+            ImportedAtUtc = DateTimeOffset.UtcNow,
+            WorkspaceCount = 1,
+            HasLocalRoutingProfiles = false,
+            KeptPaused = true
+        };
+        var mountUid = Guid.NewGuid();
+        var details = new HandoffSandboxReadinessDetails(
+            MissingSecrets:
+            [
+                new HandoffMissingSandboxSecretItem(
+                    Guid.NewGuid(),
+                    "NUGET_FEED_TOKEN",
+                    NightCodeForge.Core.Security.SandboxSecretScope.Workspace,
+                    Guid.NewGuid(),
+                    WorkspaceId: 7,
+                    WorkspaceName: "CoreApp",
+                    Description: null,
+                    SettingsDeepLink: SandboxCustomizationUiConstants.BuildWorkspaceSettingsDeepLink(7))
+            ],
+            UnboundHostReferenceMounts:
+            [
+                new UnboundHostReferenceMountReadinessItem(
+                    mountUid,
+                    "api-docs",
+                    NightCodeForge.Core.Security.SandboxSecretScope.Global,
+                    null,
+                    null,
+                    "/old/path",
+                    null,
+                    "Directory missing")
+            ]);
+
+        var checklist = new Mock<IHandoffReadinessChecklistService>();
+        checklist.Setup(c => c.GetActiveBannerState()).Returns(bannerState);
+        checklist.Setup(c => c.EvaluateChecklistAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HandoffReadinessReport(
+                bannerState,
+                [new HandoffReadinessCheckItem(HandoffReadinessChecklistService.SandboxCheckTitle, ReadinessCheckSeverity.Warning, "Action needed")],
+                IsOperationsPaused: true,
+                SandboxDetails: details));
+
+        var uiSvc = new Mock<ISandboxCustomizationUiService>();
+        uiSvc.Setup(u => u.UpsertMachineBindingOverrideAsync(mountUid, "/new/local/docs", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SandboxCustomizationActionResult.Ok("Saved."));
+
+        var ops = new Mock<IOperationsControlService>();
+        ops.SetupGet(o => o.IsPaused).Returns(true);
+
+        Services.AddSingleton(checklist.Object);
+        Services.AddSingleton(uiSvc.Object);
+        Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        Services.AddSingleton(ops.Object);
+
+        var cut = Render<PostImportReadinessPanel>();
+
+        var secretRow = cut.Find("[data-missing-secret='NUGET_FEED_TOKEN']");
+        var link = secretRow.QuerySelector("a");
+        Assert.NotNull(link);
+        Assert.Equal("/w/7/settings?scope=workspace&tab=sandbox-env", link!.GetAttribute("href"));
+
+        var pathInput = cut.Find($"#readiness-ref-path-{mountUid:N}");
+        pathInput.Input("/new/local/docs");
+        cut.Find($"#readiness-ref-save-{mountUid:N}").Click();
+
+        uiSvc.Verify(u => u.UpsertMachineBindingOverrideAsync(mountUid, "/new/local/docs", null, It.IsAny<CancellationToken>()), Times.Once);
+        checklist.Verify(c => c.EvaluateChecklistAsync(It.IsAny<CancellationToken>()), Times.AtLeast(2));
     }
 
     [Fact]
@@ -547,6 +623,7 @@ public class HandoffUiComponentsTests : BunitContext
 
         Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(checklist.Object);
+        Services.AddSingleton(Mock.Of<ISandboxCustomizationUiService>());
         Services.AddSingleton(TestServices.CreateOperationsControlService(isPaused: true));
 
         var panelCut = Render<PostImportReadinessPanel>();

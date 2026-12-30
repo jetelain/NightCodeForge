@@ -277,10 +277,19 @@
                                     @foreach (var mount in _inspection.ConfiguredMounts)
                                     {
                                         var modeBadge = DiagnosticShellUiHelper.FormatMountMode(mount.IsReadOnly);
+                                        var isRefMount = DiagnosticShellUiHelper.IsReferenceMount(mount.ContainerPath);
                                         <tr>
                                             <td class="font-mono">@mount.HostPath</td>
                                             <td class="font-mono">@mount.ContainerPath</td>
-                                            <td><span class="forge-badge @modeBadge.CssClass">@modeBadge.Label</span></td>
+                                            <td>
+                                                <div class="diag-mount-badges">
+                                                    <span class="forge-badge @modeBadge.CssClass">@modeBadge.Label</span>
+                                                    @if (isRefMount)
+                                                    {
+                                                        <span class="forge-badge badge-indigo">REF</span>
+                                                    }
+                                                </div>
+                                            </td>
                                         </tr>
                                     }
                                 </tbody>
@@ -359,6 +368,22 @@
             }
             else
             {
+                var customEnvChecks = DiagnosticShellUiHelper.ParseCustomEnvChecks(_doctorChecks);
+                @if (customEnvChecks.Count > 0)
+                {
+                    <div class="diag-custom-env-summary" id="doctor-custom-env-summary">
+                        <span class="diag-meta-label">Custom Env Presence (values hidden):</span>
+                        <div class="diag-custom-env-pills">
+                            @foreach (var envItem in customEnvChecks)
+                            {
+                                <span class="forge-badge @(envItem.IsSet ? "badge-teal" : "badge-crimson")" data-custom-env="@envItem.Name">
+                                    @envItem.Name: @(envItem.IsSet ? "SET" : "MISSING")
+                                </span>
+                            }
+                        </div>
+                    </div>
+                }
+
                 <div class="diag-doctor-grid" id="doctor-checks-grid">
                     @foreach (var check in _doctorChecks)
                     {

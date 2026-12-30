@@ -145,6 +145,7 @@ try
     builder.Services.AddScoped<ITaskDiffService, TaskDiffService>();
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<ISandboxToolchainManagementService, SandboxToolchainManagementService>();
+    builder.Services.AddScoped<ISandboxCustomizationUiService, SandboxCustomizationUiService>();
     builder.Services.AddScoped<GitHubSettingsUiService>();
     builder.Services.AddSingleton<IApiKeySettingsUiService, ApiKeySettingsUiService>();
     builder.Services.AddScoped<IGatewayReadinessUiService, GatewayReadinessUiService>();

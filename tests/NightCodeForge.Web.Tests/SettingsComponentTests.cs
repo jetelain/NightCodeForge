@@ -264,11 +264,12 @@ public class SettingsComponentTests : BunitContext, IDisposable
         var cut = Render<Settings>();
 
         var globalTabs = cut.FindAll(".settings-tabs button");
-        Assert.Equal(11, globalTabs.Count);
+        Assert.Equal(12, globalTabs.Count);
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Local LLM Optimizations"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Agent Profiles"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Workflows & Stages"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Sandbox Toolchains"));
+        Assert.Contains(globalTabs, b => b.TextContent.Contains("Sandbox Env & Refs"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("OllamaRouter Gateway"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Cloud & Web Search"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Global Skills Store"));

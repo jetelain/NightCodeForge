@@ -423,6 +423,7 @@ public class WorkspaceUrlRoutingTests : BunitContext
         Services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         Services.AddSingleton(new Mock<IHandoffWebService>().Object);
         Services.AddSingleton(new Mock<IHandoffReadinessChecklistService>().Object);
+        Services.AddSingleton(new Mock<ISandboxCustomizationUiService>().Object);
         var mockGateway = new Mock<ILlmGatewayService>();
         mockGateway.Setup(g => g.ProviderType).Returns(LlmProviderType.OllamaRouter);
         Services.AddSingleton(mockGateway.Object);

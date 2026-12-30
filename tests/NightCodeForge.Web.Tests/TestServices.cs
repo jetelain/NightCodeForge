@@ -212,6 +212,7 @@ public static class TestServices
                 sp.GetService<IOptions<NightCodeForge.Agents.Inference.LlmProviderOptions>>()?.Value ?? new NightCodeForge.Agents.Inference.LlmProviderOptions()));
         services.TryAddSingleton<IHandoffWebService>(_ => new Mock<IHandoffWebService>().Object);
         services.TryAddSingleton<IHandoffReadinessChecklistService>(_ => new Mock<IHandoffReadinessChecklistService>().Object);
+        services.TryAddSingleton<ISandboxCustomizationUiService>(_ => new Mock<ISandboxCustomizationUiService>().Object);
         services.TryAddSingleton<ITaskCreationUiService>(sp => new TaskCreationUiService(
             sp.GetRequiredService<ITaskRepository>(),
             sp.GetRequiredService<IWorkspaceRepository>(),

@@ -1,0 +1,1077 @@
+@namespace NightCodeForge.Web.Components.Settings
+@using NightCodeForge.Core.Domain
+@using NightCodeForge.Core.Security
+@using NightCodeForge.Web.Services
+@inject ISandboxCustomizationUiService CustomizationUi
+@inject ToastService ToastService
+@inject ILogger<GlobalSandboxCustomizationTab> Logger
+
+<div class="forge-card sc-tab-card" id="global-sandbox-customization-tab">
+    <div class="sc-header">
+        <div>
+            <div class="sc-title-row">
+                <span class="sc-title-icon">🧩</span>
+                <h2 class="sc-title">Global Sandbox Environment &amp; Reference Mounts</h2>
+                <span class="forge-badge badge-indigo">Global Catalog</span>
+            </div>
+            <p class="sc-subtitle">
+                Define reusable environment variables, OS keyring secrets, and strictly read-only <code class="font-mono">/workspace/refs/&lt;alias&gt;</code> mounts shared across workspaces.
+            </p>
+        </div>
+        <button type="button"
+                id="global-sandbox-refresh-btn"
+                class="forge-btn forge-btn-outline sc-btn-sm"
+                disabled="@_isLoading"
+                @onclick="LoadAsync">
+            🔄 Refresh
+        </button>
+    </div>
+
+    @if (_snapshot is not null && !_snapshot.IsKeyringAvailable)
+    {
+        <div class="sc-banner sc-banner-warning" id="global-keyring-unavailable-banner" role="alert">
+            <strong>⚠️ OS Keyring Unavailable:</strong>
+            The host OS keyring is not accessible on this machine. Secret values cannot be created, updated, rotated, or cleared until keyring access is restored.
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_errorBanner))
+    {
+        <div class="sc-banner sc-banner-error" id="global-sandbox-error-banner" role="alert">
+            <span>⚠️ @_errorBanner</span>
+            <button type="button" class="forge-btn forge-btn-ghost sc-btn-sm" @onclick="() => _errorBanner = null">✕</button>
+        </div>
+    }
+
+    @if (_isLoading && _snapshot is null)
+    {
+        <div class="sc-loading-row">
+            <span class="forge-spinner forge-spinner-sm" aria-hidden="true"></span>
+            <span>Loading global sandbox customizations...</span>
+        </div>
+    }
+    else if (_snapshot is not null)
+    {
+        <!-- Section 1: Global Environment Variables & Secrets -->
+        <section class="sc-section" id="global-env-vars-section">
+            <div class="sc-section-header">
+                <div>
+                    <h3 class="sc-section-title">Global Environment Variables &amp; Secrets</h3>
+                    <p class="sc-section-desc">
+                        Secret values are written straight to Pmad.KeySharp (OS keyring) and are never fetched back into the browser.
+                    </p>
+                </div>
+                <span class="forge-badge badge-gray">@_snapshot.EnvVars.Count defined</span>
+            </div>
+
+            <!-- Add Global Env Var Form -->
+            <div class="sc-form-card" id="global-env-create-form">
+                <div class="sc-form-grid">
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-env-name-input">Variable Name (POSIX)</label>
+                        <input id="global-env-name-input"
+                               type="text"
+                               class="forge-input font-mono"
+                               placeholder="e.g. NUGET_CUSTOM_FEED_TOKEN"
+                               @bind="_newEnvName"
+                               @bind:event="oninput" />
+                    </div>
+
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-env-policy-select">Exposure Policy</label>
+                        <select id="global-env-policy-select" class="forge-select" @bind="_newEnvExposurePolicy">
+                            <option value="@SandboxEnvExposurePolicy.OptIn">Opt-in per workspace (recommended)</option>
+                            <option value="@SandboxEnvExposurePolicy.AllWorkspaces">All workspaces</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-env-value-input">
+                            @(_newEnvIsSecret ? "Secret Value (stored in OS keyring)" : "Value")
+                        </label>
+                        <input id="global-env-value-input"
+                               type="@(_newEnvIsSecret ? "password" : "text")"
+                               autocomplete="new-password"
+                               class="forge-input font-mono"
+                               placeholder="@(_newEnvIsSecret ? "Enter secret value..." : "Enter value...")"
+                               @bind="_newEnvValue"
+                               @bind:event="oninput" />
+                    </div>
+
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-env-desc-input">Description (optional)</label>
+                        <input id="global-env-desc-input"
+                               type="text"
+                               class="forge-input"
+                               placeholder="What agents use this variable for"
+                               @bind="_newEnvDescription"
+                               @bind:event="oninput" />
+                    </div>
+                </div>
+
+                <div class="sc-form-toggles">
+                    <label class="sc-check-label">
+                        <input id="global-env-is-secret-toggle"
+                               type="checkbox"
+                               checked="@_newEnvIsSecret"
+                               @onchange="OnNewEnvIsSecretChanged" />
+                        <span>Store as OS keyring secret (never stored in SQLite or rendered in UI)</span>
+                    </label>
+
+                    @if (_newEnvIsSecret)
+                    {
+                        <label class="sc-check-label">
+                            <input id="global-env-ideation-toggle"
+                                   type="checkbox"
+                                   @bind="_newEnvAllowIdeation" />
+                            <span>Allow in Ideation (-ro)</span>
+                        </label>
+                    }
+                    else
+                    {
+                        <span class="sc-hint-inline">Non-secret variables are always available in Ideation (-ro).</span>
+                    }
+
+                    <button type="button"
+                            id="global-env-add-btn"
+                            class="forge-btn forge-btn-primary sc-btn-sm sc-ml-auto"
+                            disabled="@(_isBusy || (_newEnvIsSecret && !_snapshot.IsKeyringAvailable))"
+                            @onclick="CreateGlobalEnvVarAsync">
+                        ➕ Add Variable
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(_envFormError))
+                {
+                    <div class="sc-inline-error" id="global-env-form-error" role="alert">⚠️ @_envFormError</div>
+                }
+            </div>
+
+            <!-- Global Env Var Table -->
+            @if (_snapshot.EnvVars.Count == 0)
+            {
+                <div class="sc-empty-box">No global environment variables or secrets configured yet.</div>
+            }
+            else
+            {
+                <div class="sc-table-wrap">
+                    <table class="sc-table" id="global-env-vars-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Value / Secret Status</th>
+                                <th>Policy</th>
+                                <th>Ideation (-ro)</th>
+                                <th>Description</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _snapshot.EnvVars)
+                            {
+                                var policyBadge = SandboxCustomizationBadgeHelper.FormatExposurePolicy(item.ExposurePolicy);
+                                var isEditing = _editingEnvId == item.Id;
+                                var isUpdatingSecret = _secretUpdateEnvId == item.Id;
+
+                                <tr data-global-env-name="@item.Name">
+                                    <td>
+                                        @if (isEditing)
+                                        {
+                                            <input type="text" class="forge-input font-mono sc-input-compact" @bind="_editEnvName" />
+                                        }
+                                        else
+                                        {
+                                            <code class="font-mono sc-var-name">@item.Name</code>
+                                            @if (item.IsSecret)
+                                            {
+                                                <span class="forge-badge badge-purple sc-tag-gap">Secret</span>
+                                            }
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (item.IsSecret)
+                                        {
+                                            @if (item.IsSecretSet)
+                                            {
+                                                <div class="sc-secret-cell">
+                                                    <span class="font-mono sc-secret-mask">@SandboxCustomizationUiConstants.MaskedSecretDisplay</span>
+                                                    <span class="forge-badge badge-teal">Keyring Set</span>
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <div class="sc-secret-cell">
+                                                    <span class="forge-badge badge-amber">Missing in Keyring</span>
+                                                </div>
+                                            }
+
+                                            @if (isUpdatingSecret)
+                                            {
+                                                <div class="sc-inline-action-row">
+                                                    <input id="global-secret-update-input-@item.Id"
+                                                           type="password"
+                                                           autocomplete="new-password"
+                                                           class="forge-input font-mono sc-input-compact"
+                                                           placeholder="New secret value..."
+                                                           @bind="_secretUpdateValue" />
+                                                    <button type="button"
+                                                            id="global-secret-save-btn-@item.Id"
+                                                            class="forge-btn forge-btn-primary sc-btn-xs"
+                                                            disabled="@_isBusy"
+                                                            @onclick="() => SaveGlobalSecretAsync(item.Id)">
+                                                        Save
+                                                    </button>
+                                                    <button type="button"
+                                                            class="forge-btn forge-btn-ghost sc-btn-xs"
+                                                            @onclick="CancelSecretUpdate">
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            }
+                                        }
+                                        else if (isEditing)
+                                        {
+                                            <input type="text" class="forge-input font-mono sc-input-compact" @bind="_editEnvValue" />
+                                        }
+                                        else
+                                        {
+                                            <code class="font-mono sc-plain-val">@item.PlainValue</code>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (isEditing)
+                                        {
+                                            <select class="forge-select sc-input-compact" @bind="_editEnvPolicy">
+                                                <option value="@SandboxEnvExposurePolicy.OptIn">Opt-in</option>
+                                                <option value="@SandboxEnvExposurePolicy.AllWorkspaces">All workspaces</option>
+                                            </select>
+                                        }
+                                        else
+                                        {
+                                            <span class="forge-badge @policyBadge.CssClass">@policyBadge.Label</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (item.IsSecret)
+                                        {
+                                            @if (isEditing)
+                                            {
+                                                <label class="sc-check-label">
+                                                    <input type="checkbox" @bind="_editEnvAllowIdeation" />
+                                                    <span>Allowed</span>
+                                                </label>
+                                            }
+                                            else
+                                            {
+                                                <span class="forge-badge @(item.AllowInReadOnlyIdeation ? "badge-teal" : "badge-gray")">
+                                                    @(item.AllowInReadOnlyIdeation ? "Allowed" : "Excluded")
+                                                </span>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <span class="forge-badge badge-teal" title="Non-secret variables are always available in Ideation (-ro).">Always</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (isEditing)
+                                        {
+                                            <input type="text" class="forge-input sc-input-compact" @bind="_editEnvDescription" />
+                                        }
+                                        else
+                                        {
+                                            <span class="sc-desc-text">@(item.Description ?? "—")</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="sc-actions-cell">
+                                            @if (isEditing)
+                                            {
+                                                <button type="button" class="forge-btn forge-btn-primary sc-btn-xs" disabled="@_isBusy" @onclick="() => SaveEnvEditAsync(item.Id)">Save</button>
+                                                <button type="button" class="forge-btn forge-btn-ghost sc-btn-xs" @onclick="CancelEnvEdit">Cancel</button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button"
+                                                        class="forge-btn forge-btn-outline sc-btn-xs"
+                                                        disabled="@_isBusy"
+                                                        @onclick="() => BeginEnvEdit(item)">
+                                                    Edit
+                                                </button>
+                                                @if (item.IsSecret)
+                                                {
+                                                    <button type="button"
+                                                            id="global-secret-update-btn-@item.Id"
+                                                            class="forge-btn forge-btn-secondary sc-btn-xs"
+                                                            disabled="@(_isBusy || !_snapshot.IsKeyringAvailable)"
+                                                            @onclick="() => BeginSecretUpdate(item.Id)">
+                                                        Update Secret
+                                                    </button>
+                                                    <button type="button"
+                                                            id="global-secret-clear-btn-@item.Id"
+                                                            class="forge-btn forge-btn-outline sc-btn-xs"
+                                                            disabled="@(_isBusy || !_snapshot.IsKeyringAvailable || !item.IsSecretSet)"
+                                                            @onclick="() => ClearGlobalSecretAsync(item.Id)">
+                                                        Clear Secret
+                                                    </button>
+                                                }
+                                                <button type="button"
+                                                        id="global-env-delete-btn-@item.Id"
+                                                        class="forge-btn forge-btn-danger sc-btn-xs"
+                                                        disabled="@_isBusy"
+                                                        @onclick="() => DeleteGlobalEnvVarAsync(item.Id)">
+                                                    Delete
+                                                </button>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <!-- Section 2: Global Reusable Reference Mounts -->
+        <section class="sc-section" id="global-ref-mounts-section">
+            <div class="sc-section-header">
+                <div>
+                    <h3 class="sc-section-title">Global Reusable Reference Mounts</h3>
+                    <p class="sc-section-desc">
+                        Mounted strictly read-only at <code class="font-mono">/workspace/refs/&lt;alias&gt;</code> when attached to a workspace. Host directories can be overridden per machine in <code class="font-mono">config/machine-bindings.json</code>.
+                    </p>
+                </div>
+                <span class="forge-badge badge-gray">@_snapshot.ReferenceMounts.Count defined</span>
+            </div>
+
+            <!-- Add Global Reference Mount Form -->
+            <div class="sc-form-card" id="global-ref-create-form">
+                <div class="sc-form-grid">
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-ref-kind-select">Source Kind</label>
+                        <select id="global-ref-kind-select" class="forge-select" @bind="_newRefKind">
+                            <option value="@SandboxReferenceSourceKind.HostDirectory">Host Directory</option>
+                            <option value="@SandboxReferenceSourceKind.WorkspaceClone">Sibling Working Clone (clone/)</option>
+                        </select>
+                    </div>
+
+                    @if (_newRefKind == SandboxReferenceSourceKind.WorkspaceClone)
+                    {
+                        <div class="form-group sc-form-group-tight">
+                            <label class="form-label" for="global-ref-ws-select">Target Workspace (Working Clone)</label>
+                            <select id="global-ref-ws-select"
+                                    class="forge-select"
+                                    value="@(_newRefTargetWsUid?.ToString() ?? string.Empty)"
+                                    @onchange="OnNewGlobalRefWorkspaceChanged">
+                                <option value="">Select workspace...</option>
+                                @foreach (var ws in _snapshot.Workspaces)
+                                {
+                                    <option value="@ws.WorkspaceUid">
+                                        @ws.Name (@(ws.WorkingCloneExists ? "clone/ ready" : "clone/ missing"))
+                                    </option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="form-group sc-form-group-tight">
+                            <label class="form-label" for="global-ref-path-input">Host Directory Path</label>
+                            <input id="global-ref-path-input"
+                                   type="text"
+                                   class="forge-input font-mono"
+                                   placeholder="/path/to/shared-docs or C:\refs\api-specs"
+                                   @bind="_newRefHostPath"
+                                   @bind:event="oninput" />
+                        </div>
+                    }
+
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-ref-alias-input">Alias (POSIX slug)</label>
+                        <input id="global-ref-alias-input"
+                               type="text"
+                               class="forge-input font-mono"
+                               placeholder="e.g. api-specs"
+                               value="@_newRefAlias"
+                               @oninput="OnNewGlobalRefAliasInput" />
+                        <span class="sc-hint-inline">
+                            Virtual path: <code class="font-mono">@GetVirtualPathPreview(_newRefAlias)</code>
+                        </span>
+                    </div>
+
+                    <div class="form-group sc-form-group-tight">
+                        <label class="form-label" for="global-ref-desc-input">Description (optional)</label>
+                        <input id="global-ref-desc-input"
+                               type="text"
+                               class="forge-input"
+                               placeholder="Reference documentation or sibling repo"
+                               @bind="_newRefDescription"
+                               @bind:event="oninput" />
+                    </div>
+                </div>
+
+                <div class="sc-form-toggles">
+                    <span class="forge-badge badge-amber">🔒 @SandboxCustomizationUiConstants.ReadOnlyBadgeLabel</span>
+                    <button type="button"
+                            id="global-ref-add-btn"
+                            class="forge-btn forge-btn-primary sc-btn-sm sc-ml-auto"
+                            disabled="@_isBusy"
+                            @onclick="CreateGlobalRefMountAsync">
+                        ➕ Add Global Reference
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(_refFormError))
+                {
+                    <div class="sc-inline-error" id="global-ref-form-error" role="alert">⚠️ @_refFormError</div>
+                }
+            </div>
+
+            @if (_snapshot.ReferenceMounts.Count == 0)
+            {
+                <div class="sc-empty-box">No global reusable reference mounts configured yet.</div>
+            }
+            else
+            {
+                <div class="sc-table-wrap">
+                    <table class="sc-table" id="global-ref-mounts-table">
+                        <thead>
+                            <tr>
+                                <th>Virtual Path</th>
+                                <th>Source</th>
+                                <th>Access</th>
+                                <th>Status &amp; Path</th>
+                                <th>Description</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var mount in _snapshot.ReferenceMounts)
+                            {
+                                var isEditingRef = _editingRefId == mount.Id;
+                                var isEditingOverride = _overrideMountUid == mount.Uid;
+                                <tr data-global-ref-alias="@mount.Alias">
+                                    <td>
+                                        @if (isEditingRef)
+                                        {
+                                            <input id="global-ref-edit-alias-@mount.Id"
+                                                   type="text"
+                                                   class="forge-input font-mono sc-input-compact"
+                                                   placeholder="Alias"
+                                                   @bind="_editRefAlias" />
+                                            <span class="sc-hint-inline">
+                                                <code class="font-mono">@GetVirtualPathPreview(_editRefAlias)</code>
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <code class="font-mono sc-var-name">@mount.VirtualMountPath</code>
+                                        }
+                                    </td>
+                                    <td>
+                                        <span class="forge-badge badge-indigo">
+                                            @SandboxCustomizationBadgeHelper.FormatScopeKindLabel(mount.SourceKind)
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <span class="forge-badge badge-amber">🔒 @SandboxCustomizationUiConstants.ReadOnlyBadgeLabel</span>
+                                    </td>
+                                    <td>
+                                        @if (isEditingRef)
+                                        {
+                                            @if (mount.SourceKind == SandboxReferenceSourceKind.WorkspaceClone)
+                                            {
+                                                <select id="global-ref-edit-ws-@mount.Id"
+                                                        class="forge-select sc-input-compact"
+                                                        value="@(_editRefTargetWsUid?.ToString() ?? string.Empty)"
+                                                        @onchange="OnEditGlobalRefWorkspaceChanged">
+                                                    <option value="">Select workspace...</option>
+                                                    @foreach (var ws in _snapshot.Workspaces)
+                                                    {
+                                                        <option value="@ws.WorkspaceUid">
+                                                            @ws.Name (@(ws.WorkingCloneExists ? "clone/ ready" : "clone/ missing"))
+                                                        </option>
+                                                    }
+                                                </select>
+                                            }
+                                            else
+                                            {
+                                                <input id="global-ref-edit-path-@mount.Id"
+                                                       type="text"
+                                                       class="forge-input font-mono sc-input-compact"
+                                                       placeholder="Host directory path..."
+                                                       @bind="_editRefHostPath" />
+                                            }
+                                        }
+                                        else
+                                        {
+                                            <div class="sc-path-status-cell">
+                                                <span class="forge-badge @(mount.TargetExists ? "badge-teal" : "badge-crimson")">
+                                                    @mount.TargetStatusLabel
+                                                </span>
+                                                @if (mount.MachineBindingOverridePath is not null)
+                                                {
+                                                    <span class="forge-badge badge-indigo">Local Override</span>
+                                                }
+                                                <code class="font-mono sc-path-code">@(mount.TargetWorkspaceName is not null ? $"{mount.TargetWorkspaceName} → {mount.EffectiveHostDirectoryPath}" : mount.EffectiveHostDirectoryPath)</code>
+                                            </div>
+                                        }
+
+                                        @if (isEditingOverride)
+                                        {
+                                            <div class="sc-inline-action-row">
+                                                <input id="global-override-path-input-@mount.Id"
+                                                       type="text"
+                                                       class="forge-input font-mono sc-input-compact"
+                                                       placeholder="Machine-local directory path..."
+                                                       @bind="_overridePathInput" />
+                                                <button type="button"
+                                                        id="global-override-save-btn-@mount.Id"
+                                                        class="forge-btn forge-btn-primary sc-btn-xs"
+                                                        disabled="@_isBusy"
+                                                        @onclick="() => SaveMachineOverrideAsync(mount.Uid)">
+                                                    Save Override
+                                                </button>
+                                                <button type="button"
+                                                        class="forge-btn forge-btn-ghost sc-btn-xs"
+                                                        @onclick="CancelOverrideEdit">
+                                                    Cancel
+                                                </button>
+                                            </div>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (isEditingRef)
+                                        {
+                                            <input id="global-ref-edit-desc-@mount.Id"
+                                                   type="text"
+                                                   class="forge-input sc-input-compact"
+                                                   placeholder="Description..."
+                                                   @bind="_editRefDescription" />
+                                        }
+                                        else
+                                        {
+                                            <span class="sc-desc-text">@(mount.Description ?? "—")</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="sc-actions-cell">
+                                            @if (isEditingRef)
+                                            {
+                                                <button type="button"
+                                                        id="global-ref-edit-save-btn-@mount.Id"
+                                                        class="forge-btn forge-btn-primary sc-btn-xs"
+                                                        disabled="@_isBusy"
+                                                        @onclick="() => SaveRefEditAsync(mount)">
+                                                    Save
+                                                </button>
+                                                <button type="button"
+                                                        class="forge-btn forge-btn-ghost sc-btn-xs"
+                                                        @onclick="CancelRefEdit">
+                                                    Cancel
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button"
+                                                        id="global-ref-edit-btn-@mount.Id"
+                                                        class="forge-btn forge-btn-outline sc-btn-xs"
+                                                        disabled="@_isBusy"
+                                                        @onclick="() => BeginRefEdit(mount)">
+                                                    Edit
+                                                </button>
+                                                @if (mount.SourceKind == SandboxReferenceSourceKind.HostDirectory)
+                                                {
+                                                    <button type="button"
+                                                            id="global-override-edit-btn-@mount.Id"
+                                                            class="forge-btn forge-btn-outline sc-btn-xs"
+                                                            disabled="@_isBusy"
+                                                            @onclick="() => BeginOverrideEdit(mount)">
+                                                        Local Override
+                                                    </button>
+                                                    @if (mount.MachineBindingOverridePath is not null)
+                                                    {
+                                                        <button type="button"
+                                                                id="global-override-clear-btn-@mount.Id"
+                                                                class="forge-btn forge-btn-ghost sc-btn-xs"
+                                                                disabled="@_isBusy"
+                                                                @onclick="() => ClearMachineOverrideAsync(mount.Uid)">
+                                                            Clear Override
+                                                        </button>
+                                                    }
+                                                }
+                                                <button type="button"
+                                                        id="global-ref-delete-btn-@mount.Id"
+                                                        class="forge-btn forge-btn-danger sc-btn-xs"
+                                                        disabled="@_isBusy"
+                                                        @onclick="() => DeleteGlobalRefMountAsync(mount.Id)">
+                                                    Delete
+                                                </button>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private GlobalSandboxCustomizationSnapshot? _snapshot;
+    private bool _isLoading;
+    private bool _isBusy;
+    private string? _errorBanner;
+    private string? _envFormError;
+    private string? _refFormError;
+
+    // Create Global Env Var form state
+    private string _newEnvName = string.Empty;
+    private bool _newEnvIsSecret;
+    private string _newEnvValue = string.Empty;
+    private SandboxEnvExposurePolicy _newEnvExposurePolicy = SandboxEnvExposurePolicy.OptIn;
+    private bool _newEnvAllowIdeation = true;
+    private string _newEnvDescription = string.Empty;
+
+    // Edit Global Env Var state
+    private int? _editingEnvId;
+    private string _editEnvName = string.Empty;
+    private string _editEnvValue = string.Empty;
+    private SandboxEnvExposurePolicy _editEnvPolicy = SandboxEnvExposurePolicy.OptIn;
+    private bool _editEnvAllowIdeation;
+    private string _editEnvDescription = string.Empty;
+
+    // Rotate/Update secret state (write-only input, never pre-populated)
+    private int? _secretUpdateEnvId;
+    private string _secretUpdateValue = string.Empty;
+
+    // Create Global Reference Mount form state
+    private SandboxReferenceSourceKind _newRefKind = SandboxReferenceSourceKind.HostDirectory;
+    private Guid? _newRefTargetWsUid;
+    private string _newRefHostPath = string.Empty;
+    private string _newRefAlias = string.Empty;
+    private bool _newRefAliasManuallyEdited;
+    private string _newRefDescription = string.Empty;
+
+    // Edit Global Reference Mount state
+    private int? _editingRefId;
+    private string _editRefAlias = string.Empty;
+    private Guid? _editRefTargetWsUid;
+    private string _editRefHostPath = string.Empty;
+    private string _editRefDescription = string.Empty;
+
+    // Machine binding override editor state
+    private Guid? _overrideMountUid;
+    private string _overridePathInput = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _isLoading = true;
+        _errorBanner = null;
+        try
+        {
+            _snapshot = await CustomizationUi.GetGlobalSnapshotAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load global sandbox customizations.");
+            _errorBanner = ex.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void OnNewEnvIsSecretChanged(ChangeEventArgs e)
+    {
+        _newEnvIsSecret = e.Value is bool b && b;
+        _newEnvExposurePolicy = SandboxCustomizationValidator.GetDefaultExposurePolicy(_newEnvIsSecret);
+        _newEnvAllowIdeation = SandboxCustomizationValidator.GetDefaultAllowInReadOnlyIdeation(_newEnvIsSecret);
+        _newEnvValue = string.Empty;
+    }
+
+    private async Task CreateGlobalEnvVarAsync()
+    {
+        _envFormError = null;
+        _isBusy = true;
+        try
+        {
+            var wasSecret = _newEnvIsSecret;
+            var result = await CustomizationUi.CreateGlobalEnvVarAsync(new CreateSandboxEnvVarRequest(
+                Name: _newEnvName.Trim(),
+                IsSecret: wasSecret,
+                Value: _newEnvValue,
+                ExposurePolicy: _newEnvExposurePolicy,
+                AllowInReadOnlyIdeation: wasSecret && _newEnvAllowIdeation,
+                Description: _newEnvDescription));
+
+            if (wasSecret)
+            {
+                _newEnvValue = string.Empty;
+            }
+
+            if (!result.Succeeded)
+            {
+                _envFormError = result.ErrorMessage;
+                return;
+            }
+
+            _newEnvName = string.Empty;
+            _newEnvValue = string.Empty;
+            _newEnvDescription = string.Empty;
+            _newEnvIsSecret = false;
+            _newEnvExposurePolicy = SandboxEnvExposurePolicy.OptIn;
+            _newEnvAllowIdeation = true;
+            ToastService.Show("Global Variable Saved", result.Message ?? "Saved.", ToastLevel.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            if (_newEnvIsSecret)
+            {
+                _newEnvValue = string.Empty;
+            }
+            _isBusy = false;
+        }
+    }
+
+    private void BeginEnvEdit(GlobalSandboxEnvVarRow item)
+    {
+        _envFormError = null;
+        _editingEnvId = item.Id;
+        _editEnvName = item.Name;
+        _editEnvValue = item.IsSecret ? string.Empty : (item.PlainValue ?? string.Empty);
+        _editEnvPolicy = item.ExposurePolicy;
+        _editEnvAllowIdeation = item.AllowInReadOnlyIdeation;
+        _editEnvDescription = item.Description ?? string.Empty;
+    }
+
+    private void CancelEnvEdit()
+    {
+        _editingEnvId = null;
+        _editEnvValue = string.Empty;
+    }
+
+    private async Task SaveEnvEditAsync(int id)
+    {
+        _envFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.UpdateGlobalEnvVarAsync(new UpdateSandboxEnvVarRequest(
+                Id: id,
+                Name: _editEnvName.Trim(),
+                PlainValue: _editEnvValue,
+                ExposurePolicy: _editEnvPolicy,
+                AllowInReadOnlyIdeation: _editEnvAllowIdeation,
+                Description: _editEnvDescription));
+
+            if (!result.Succeeded)
+            {
+                _envFormError = result.ErrorMessage;
+                return;
+            }
+
+            _editingEnvId = null;
+            _editEnvValue = string.Empty;
+            ToastService.Show("Global Variable Updated", result.Message ?? "Updated.", ToastLevel.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void BeginSecretUpdate(int id)
+    {
+        _envFormError = null;
+        _secretUpdateEnvId = id;
+        _secretUpdateValue = string.Empty;
+    }
+
+    private void CancelSecretUpdate()
+    {
+        _secretUpdateEnvId = null;
+        _secretUpdateValue = string.Empty;
+    }
+
+    private async Task SaveGlobalSecretAsync(int id)
+    {
+        _envFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.SetGlobalSecretAsync(id, _secretUpdateValue);
+            if (!result.Succeeded)
+            {
+                _envFormError = result.ErrorMessage;
+                return;
+            }
+
+            _secretUpdateEnvId = null;
+            ToastService.Show("Secret Updated", result.Message ?? "Secret stored in OS keyring.", ToastLevel.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            _secretUpdateValue = string.Empty;
+            _isBusy = false;
+        }
+    }
+
+    private async Task ClearGlobalSecretAsync(int id)
+    {
+        _envFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.ClearGlobalSecretAsync(id);
+            if (!result.Succeeded)
+            {
+                _envFormError = result.ErrorMessage;
+                return;
+            }
+
+            ToastService.Show("Secret Cleared", result.Message ?? "Secret removed from OS keyring.", ToastLevel.Info);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task DeleteGlobalEnvVarAsync(int id)
+    {
+        _envFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.DeleteGlobalEnvVarAsync(id);
+            if (!result.Succeeded)
+            {
+                _envFormError = result.ErrorMessage;
+                return;
+            }
+
+            ToastService.Show("Global Variable Deleted", result.Message ?? "Deleted.", ToastLevel.Info);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void OnNewGlobalRefAliasInput(ChangeEventArgs e)
+    {
+        _newRefAlias = e.Value?.ToString() ?? string.Empty;
+        _newRefAliasManuallyEdited = !string.IsNullOrWhiteSpace(_newRefAlias);
+    }
+
+    private void OnNewGlobalRefWorkspaceChanged(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var uid))
+        {
+            _newRefTargetWsUid = uid;
+            var picked = _snapshot?.Workspaces.FirstOrDefault(w => w.WorkspaceUid == uid);
+            if (picked is not null && !_newRefAliasManuallyEdited)
+            {
+                _newRefAlias = picked.SuggestedAlias;
+            }
+        }
+        else
+        {
+            _newRefTargetWsUid = null;
+            if (!_newRefAliasManuallyEdited)
+            {
+                _newRefAlias = string.Empty;
+            }
+        }
+    }
+
+    private void BeginRefEdit(GlobalSandboxRefMountRow mount)
+    {
+        _refFormError = null;
+        _overrideMountUid = null;
+        _editingRefId = mount.Id;
+        _editRefAlias = mount.Alias;
+        _editRefTargetWsUid = mount.TargetWorkspaceUid;
+        _editRefHostPath = mount.HostDirectoryPath ?? string.Empty;
+        _editRefDescription = mount.Description ?? string.Empty;
+    }
+
+    private void CancelRefEdit()
+    {
+        _editingRefId = null;
+        _editRefAlias = string.Empty;
+        _editRefTargetWsUid = null;
+        _editRefHostPath = string.Empty;
+        _editRefDescription = string.Empty;
+    }
+
+    private void OnEditGlobalRefWorkspaceChanged(ChangeEventArgs e)
+    {
+        _editRefTargetWsUid = Guid.TryParse(e.Value?.ToString(), out var uid) ? uid : null;
+    }
+
+    private async Task SaveRefEditAsync(GlobalSandboxRefMountRow mount)
+    {
+        _refFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.UpdateGlobalReferenceMountAsync(new UpdateSandboxRefMountRequest(
+                Id: mount.Id,
+                Alias: _editRefAlias.Trim(),
+                TargetWorkspaceUid: mount.SourceKind == SandboxReferenceSourceKind.WorkspaceClone ? _editRefTargetWsUid : null,
+                HostDirectoryPath: mount.SourceKind == SandboxReferenceSourceKind.HostDirectory ? _editRefHostPath.Trim() : null,
+                Description: _editRefDescription));
+
+            if (!result.Succeeded)
+            {
+                _refFormError = result.ErrorMessage;
+                return;
+            }
+
+            CancelRefEdit();
+            ToastService.Show("Global Reference Updated", result.Message ?? "Updated.", ToastLevel.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task CreateGlobalRefMountAsync()
+    {
+        _refFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.CreateGlobalReferenceMountAsync(new CreateSandboxRefMountRequest(
+                Alias: _newRefAlias.Trim(),
+                SourceKind: _newRefKind,
+                TargetWorkspaceUid: _newRefKind == SandboxReferenceSourceKind.WorkspaceClone ? _newRefTargetWsUid : null,
+                HostDirectoryPath: _newRefKind == SandboxReferenceSourceKind.HostDirectory ? _newRefHostPath.Trim() : null,
+                Description: _newRefDescription));
+
+            if (!result.Succeeded)
+            {
+                _refFormError = result.ErrorMessage;
+                return;
+            }
+
+            _newRefAlias = string.Empty;
+            _newRefAliasManuallyEdited = false;
+            _newRefHostPath = string.Empty;
+            _newRefTargetWsUid = null;
+            _newRefDescription = string.Empty;
+            ToastService.Show("Global Reference Added", result.Message ?? "Added.", ToastLevel.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task DeleteGlobalRefMountAsync(int id)
+    {
+        _refFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.DeleteGlobalReferenceMountAsync(id);
+            if (!result.Succeeded)
+            {
+                _refFormError = result.ErrorMessage;
+                return;
+            }
+
+            ToastService.Show("Global Reference Deleted", result.Message ?? "Deleted.", ToastLevel.Info);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void BeginOverrideEdit(GlobalSandboxRefMountRow mount)
+    {
+        _refFormError = null;
+        _overrideMountUid = mount.Uid;
+        _overridePathInput = mount.MachineBindingOverridePath ?? mount.HostDirectoryPath ?? string.Empty;
+    }
+
+    private void CancelOverrideEdit()
+    {
+        _overrideMountUid = null;
+        _overridePathInput = string.Empty;
+    }
+
+    private async Task SaveMachineOverrideAsync(Guid mountUid)
+    {
+        _refFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.UpsertMachineBindingOverrideAsync(mountUid, _overridePathInput, workspaceId: null);
+            if (!result.Succeeded)
+            {
+                _refFormError = result.ErrorMessage;
+                return;
+            }
+
+            _overrideMountUid = null;
+            _overridePathInput = string.Empty;
+            ToastService.Show("Local Override Saved", result.Message ?? "Saved.", ToastLevel.Success);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task ClearMachineOverrideAsync(Guid mountUid)
+    {
+        _refFormError = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CustomizationUi.ClearMachineBindingOverrideAsync(mountUid, workspaceId: null);
+            if (!result.Succeeded)
+            {
+                _refFormError = result.ErrorMessage;
+                return;
+            }
+
+            ToastService.Show("Local Override Cleared", result.Message ?? "Cleared.", ToastLevel.Info);
+            await LoadAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private static string GetVirtualPathPreview(string alias)
+    {
+        var effective = string.IsNullOrWhiteSpace(alias) ? "<alias>" : alias.Trim();
+        return $"{NightCodeForge.Core.Interfaces.SandboxMountTable.VirtualRefsRoot}/{effective}";
+    }
+}

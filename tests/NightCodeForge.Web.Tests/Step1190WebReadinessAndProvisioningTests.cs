@@ -104,11 +104,17 @@ public sealed class Step1190WebReadinessAndProvisioningTests : IDisposable
             Mock.Of<IGitHubTokenStore>(),
             secretsMock.Object);
 
+        var sandboxReadinessMock = new Mock<ISandboxCustomizationHandoffReadinessService>();
+        sandboxReadinessMock.Setup(r => r.EvaluateCurrentDatabaseAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SandboxCustomizationHandoffReadinessReport([], []));
+
         var svc = new HandoffReadinessChecklistService(
             context,
             tailscaleMock.Object,
             runnerMock.Object,
             TestServices.CreateOperationsControlService(isPaused: true),
+            sandboxReadinessMock.Object,
+            new FileMachineBindingsStore(_tempDir),
             NullLogger<HandoffReadinessChecklistService>.Instance);
 
         var report = await svc.EvaluateChecklistAsync();

@@ -102,7 +102,25 @@ public sealed record HandoffReadinessCheckItem(
     string Summary,
     string? Detail = null);
 
+public sealed record HandoffMissingSandboxSecretItem(
+    Guid DefinitionUid,
+    string Name,
+    NightCodeForge.Core.Security.SandboxSecretScope Scope,
+    Guid? WorkspaceUid,
+    int? WorkspaceId,
+    string? WorkspaceName,
+    string? Description,
+    string SettingsDeepLink);
+
+public sealed record HandoffSandboxReadinessDetails(
+    IReadOnlyList<HandoffMissingSandboxSecretItem> MissingSecrets,
+    IReadOnlyList<UnboundHostReferenceMountReadinessItem> UnboundHostReferenceMounts)
+{
+    public bool IsReady => MissingSecrets.Count == 0 && UnboundHostReferenceMounts.Count == 0;
+}
+
 public sealed record HandoffReadinessReport(
     HandoffPostImportBannerState BannerState,
     IReadOnlyList<HandoffReadinessCheckItem> Checks,
-    bool IsOperationsPaused);
+    bool IsOperationsPaused,
+    HandoffSandboxReadinessDetails? SandboxDetails = null);

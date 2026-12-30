@@ -61,17 +61,20 @@ public interface IHandoffReadinessChecklistService
 }
 
 /// <summary>
-/// Evaluates the 5 post-import machine readiness checks shown after a handoff takeover while operations are paused.
+/// Evaluates the 6 post-import machine readiness checks shown after a handoff takeover while operations are paused.
 /// Bypassed completely in Frozen Showcase Mode.
 /// </summary>
 public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklistService
 {
     private const int DockerProbeTimeoutSeconds = 5;
+    public const string SandboxCheckTitle = "Sandbox Secrets & Reference Mounts";
 
     private readonly HandoffReadinessProbeContext _context;
     private readonly ITailscaleServeService _tailscaleServeService;
     private readonly IProcessRunner _processRunner;
     private readonly IOperationsControlService _operationsControl;
+    private readonly ISandboxCustomizationHandoffReadinessService _sandboxReadinessService;
+    private readonly IMachineBindingsStore _machineBindingsStore;
     private readonly ILogger<HandoffReadinessChecklistService> _logger;
 
     public HandoffReadinessChecklistService(
@@ -79,12 +82,16 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
         ITailscaleServeService tailscaleServeService,
         IProcessRunner processRunner,
         IOperationsControlService operationsControl,
+        ISandboxCustomizationHandoffReadinessService sandboxReadinessService,
+        IMachineBindingsStore machineBindingsStore,
         ILogger<HandoffReadinessChecklistService> logger)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _tailscaleServeService = tailscaleServeService ?? throw new ArgumentNullException(nameof(tailscaleServeService));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _operationsControl = operationsControl ?? throw new ArgumentNullException(nameof(operationsControl));
+        _sandboxReadinessService = sandboxReadinessService ?? throw new ArgumentNullException(nameof(sandboxReadinessService));
+        _machineBindingsStore = machineBindingsStore ?? throw new ArgumentNullException(nameof(machineBindingsStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -117,17 +124,115 @@ public sealed class HandoffReadinessChecklistService : IHandoffReadinessChecklis
         }
 
         var workspaces = await _context.WorkspaceRepository.GetAllAsync(cancellationToken).ConfigureAwait(false);
-        var checks = await Task.WhenAll(
+        var sandboxCheckTask = CheckSandboxCustomizationsAsync(workspaces, cancellationToken);
+        var coreChecksTask = Task.WhenAll(
             CheckWorkspacesAndWslAsync(workspaces, cancellationToken),
             CheckLlmEndpointAsync(cancellationToken),
             CheckSandboxRuntimeAsync(workspaces, cancellationToken),
             CheckMachineCredentialsAsync(workspaces, cancellationToken),
-            CheckTailscaleStatusAsync(cancellationToken)).ConfigureAwait(false);
+            CheckTailscaleStatusAsync(cancellationToken));
+
+        await Task.WhenAll(coreChecksTask, sandboxCheckTask).ConfigureAwait(false);
+
+        var (sandboxCheck, sandboxDetails) = await sandboxCheckTask.ConfigureAwait(false);
+        var coreChecks = await coreChecksTask.ConfigureAwait(false);
+        var allChecks = new HandoffReadinessCheckItem[coreChecks.Length + 1];
+        Array.Copy(coreChecks, allChecks, coreChecks.Length);
+        allChecks[^1] = sandboxCheck;
 
         return new HandoffReadinessReport(
             BannerState: banner,
-            Checks: checks,
-            IsOperationsPaused: _operationsControl.IsPaused);
+            Checks: allChecks,
+            IsOperationsPaused: _operationsControl.IsPaused,
+            SandboxDetails: sandboxDetails);
+    }
+
+    private async Task<(HandoffReadinessCheckItem Check, HandoffSandboxReadinessDetails Details)> CheckSandboxCustomizationsAsync(
+        IReadOnlyList<Workspace> workspaces,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var readiness = await _sandboxReadinessService
+                .EvaluateCurrentDatabaseAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            var workspaceIdsByUid = workspaces.ToDictionary(w => w.Uid, w => w.Id);
+            var missingSecrets = readiness.MissingSecrets
+                .Select(item =>
+                {
+                    int? wsId = item.WorkspaceUid.HasValue && workspaceIdsByUid.TryGetValue(item.WorkspaceUid.Value, out var resolvedId)
+                        ? resolvedId
+                        : null;
+                    var deepLink = wsId.HasValue
+                        ? SandboxCustomizationUiConstants.BuildWorkspaceSettingsDeepLink(wsId.Value)
+                        : SandboxCustomizationUiConstants.GlobalSettingsDeepLink;
+
+                    return new HandoffMissingSandboxSecretItem(
+                        DefinitionUid: item.DefinitionUid,
+                        Name: item.Name,
+                        Scope: item.Scope,
+                        WorkspaceUid: item.WorkspaceUid,
+                        WorkspaceId: wsId,
+                        WorkspaceName: item.WorkspaceName,
+                        Description: item.Description,
+                        SettingsDeepLink: deepLink);
+                })
+                .ToList();
+
+            var unboundRefs = readiness.UnboundHostReferenceMounts
+                .Select(item =>
+                {
+                    var liveOverride = _machineBindingsStore.GetSandboxReferencePath(item.MountUid);
+                    return liveOverride is not null && string.IsNullOrWhiteSpace(item.MachineBindingOverridePath)
+                        ? item with { MachineBindingOverridePath = liveOverride }
+                        : item;
+                })
+                .ToList();
+
+            var details = new HandoffSandboxReadinessDetails(missingSecrets, unboundRefs);
+            if (details.IsReady)
+            {
+                return (
+                    new HandoffReadinessCheckItem(
+                        SandboxCheckTitle,
+                        ReadinessCheckSeverity.Pass,
+                        "All sandbox secrets and HostDirectory reference mounts are ready."),
+                    details);
+            }
+
+            var parts = new List<string>();
+            if (missingSecrets.Count > 0)
+            {
+                parts.Add($"{missingSecrets.Count} missing keyring secret(s)");
+            }
+
+            if (unboundRefs.Count > 0)
+            {
+                parts.Add($"{unboundRefs.Count} unbound HostDirectory reference mount(s)");
+            }
+
+            return (
+                new HandoffReadinessCheckItem(
+                    SandboxCheckTitle,
+                    ReadinessCheckSeverity.Warning,
+                    string.Join(" and ", parts) + " require attention on this machine."),
+                details);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Sandbox customization readiness probe failed.");
+            var emptyDetails = new HandoffSandboxReadinessDetails(
+                Array.Empty<HandoffMissingSandboxSecretItem>(),
+                Array.Empty<UnboundHostReferenceMountReadinessItem>());
+            return (
+                new HandoffReadinessCheckItem(
+                    SandboxCheckTitle,
+                    ReadinessCheckSeverity.Warning,
+                    "Could not evaluate sandbox secrets and reference mounts.",
+                    ex.Message),
+                emptyDetails);
+        }
     }
 
     private async Task<HandoffReadinessCheckItem> CheckWorkspacesAndWslAsync(

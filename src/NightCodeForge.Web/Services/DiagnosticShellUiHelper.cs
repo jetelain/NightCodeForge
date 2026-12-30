@@ -238,6 +238,53 @@ public static class DiagnosticShellUiHelper
         ? new DiagnosticBadgeInfo("RO", "badge-amber")
         : new DiagnosticBadgeInfo("RW", "badge-teal");
 
+    public static bool IsReferenceMount(string? containerPath) =>
+        SandboxMountTable.IsVirtualReferenceMountPath(containerPath);
+
+    /// <summary>
+    /// Parses secret-free <c>CUSTOM_ENV|NAME|SET|MISSING</c> status lines from the
+    /// Environment Doctor <c>"Custom Environment Variables"</c> check without exposing values.
+    /// </summary>
+    public static IReadOnlyList<DiagnosticCustomEnvStatusItem> ParseCustomEnvChecks(
+        IEnumerable<EnvironmentDoctorCheckItem>? checks)
+    {
+        if (checks is null)
+        {
+            return Array.Empty<DiagnosticCustomEnvStatusItem>();
+        }
+
+        var check = checks.FirstOrDefault(c =>
+            string.Equals(c.Name, SandboxCustomizationUiConstants.CustomEnvCheckName, StringComparison.OrdinalIgnoreCase));
+        if (check is null || string.IsNullOrWhiteSpace(check.DiagnosticOutput))
+        {
+            return Array.Empty<DiagnosticCustomEnvStatusItem>();
+        }
+
+        var items = new List<DiagnosticCustomEnvStatusItem>();
+        var lines = check.DiagnosticOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var line in lines)
+        {
+            var parts = line.Split('|');
+            if (parts.Length < 3 ||
+                !string.Equals(parts[0].Trim(), SandboxCustomizationUiConstants.CustomEnvLinePrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var name = parts[1].Trim();
+            var state = parts[2].Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var isSet = string.Equals(state, SandboxCustomizationUiConstants.CustomEnvSetToken, StringComparison.OrdinalIgnoreCase);
+            items.Add(new DiagnosticCustomEnvStatusItem(name, isSet));
+        }
+
+        return items;
+    }
+
     public static DiagnosticDoctorStatusDisplay FormatDoctorStatus(DoctorCheckStatus status) => status switch
     {
         DoctorCheckStatus.Passed => new DiagnosticDoctorStatusDisplay("✅", "Passed", "badge-teal", "doctor-card-passed"),

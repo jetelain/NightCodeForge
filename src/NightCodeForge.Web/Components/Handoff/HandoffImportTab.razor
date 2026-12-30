@@ -313,6 +313,13 @@
                     <span>Keep operations paused after takeover (recommended so you can verify readiness checks first)</span>
                 </label>
 
+                <div class="handoff-warning-box" id="import-sandbox-secrets-notice">
+                    <strong>🔑 Sandbox Secrets &amp; Host Reference Mounts:</strong>
+                    OS keyring secrets are never exported inside <code class="font-mono">.ncf-handoff</code> bundles. After import, use the post-import readiness checklist or
+                    <a href="@SandboxCustomizationUiConstants.GlobalSettingsDeepLink">Global Sandbox Env &amp; Refs Settings</a>
+                    to repopulate missing secrets and rebind any missing <code class="font-mono">HostDirectory</code> reference mounts in <code class="font-mono">config/machine-bindings.json</code>.
+                </div>
+
                 @if (_editableBindings.Any(b => b.TargetHasDirtyChanges))
                 {
                     <label class="import-option-check">

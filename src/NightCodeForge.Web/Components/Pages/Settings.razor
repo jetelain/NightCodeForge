@@ -63,6 +63,12 @@
                 @onclick='() => _activeGlobalTab = "toolchains"'>
             📦 Sandbox Toolchains
         </button>
+        <button type="button"
+                id="settings-global-sandbox-env-tab-btn"
+                class="forge-btn @(_activeGlobalTab == SandboxCustomizationUiConstants.GlobalTabKey ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn"
+                @onclick='() => _activeGlobalTab = SandboxCustomizationUiConstants.GlobalTabKey'>
+            🧩 Sandbox Env &amp; Refs
+        </button>
         <button type="button" 
                 class="forge-btn @(_activeGlobalTab == "skills" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn" 
                 @onclick='() => _activeGlobalTab = "skills"'>
@@ -122,6 +128,9 @@
             case "toolchains":
                 <ContainerToolchainsTab />
                 break;
+            case SandboxCustomizationUiConstants.GlobalTabKey:
+                <GlobalSandboxCustomizationTab />
+                break;
             case "skills":
                 <GlobalSkillsManagementTab />
                 break;
@@ -157,6 +166,12 @@ else
                     @onclick='() => _activeWorkspaceTab = "confinement"'>
                 🏢 Confinement &amp; Sandboxing
             </button>
+            <button type="button"
+                    id="settings-workspace-sandbox-env-tab-btn"
+                    class="forge-btn @(_activeWorkspaceTab == SandboxCustomizationUiConstants.WorkspaceTabKey ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn"
+                    @onclick='() => _activeWorkspaceTab = SandboxCustomizationUiConstants.WorkspaceTabKey'>
+                🧩 Env &amp; Refs
+            </button>
             <button type="button" 
                     class="forge-btn @(_activeWorkspaceTab == "profiles" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn" 
                     @onclick='() => _activeWorkspaceTab = "profiles"'>
@@ -190,7 +205,10 @@ else
             @switch (_activeWorkspaceTab)
             {
                 case "confinement":
-                    <WorkspaceSettingsTab />
+                    <WorkspaceSettingsTab OnOpenSandboxCustomization="OpenWorkspaceSandboxCustomization" />
+                    break;
+                case SandboxCustomizationUiConstants.WorkspaceTabKey:
+                    <WorkspaceSandboxCustomizationTab WorkspaceId="@WorkspaceState.ActiveWorkspace.Id" />
                     break;
                 case "profiles":
                     <AgentProfilesTab Scope="AgentProfilesTab.ProfileScope.Workspace" 
@@ -232,14 +250,51 @@ else
 
 @code {
     [Parameter] public int? WorkspaceId { get; set; }
+    [SupplyParameterFromQuery(Name = "scope")] public string? ScopeQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+
+    private static readonly HashSet<string> ValidGlobalTabs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "optimizations",
+        "profiles",
+        "workflows",
+        "toolchains",
+        SandboxCustomizationUiConstants.GlobalTabKey,
+        "skills",
+        "ollamarouter",
+        "websearch",
+        "tailscale",
+        "notifications",
+        "security",
+        "access"
+    };
+
+    private static readonly HashSet<string> ValidWorkspaceTabs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "confinement",
+        SandboxCustomizationUiConstants.WorkspaceTabKey,
+        "profiles",
+        "workflows",
+        "github",
+        "memory",
+        "security"
+    };
 
     public enum SettingsScope { Global, Workspace }
     private SettingsScope _activeScope = SettingsScope.Global;
     private string _activeGlobalTab = "optimizations";
     private string _activeWorkspaceTab = "confinement";
+    private string? _lastAppliedScopeQuery;
+    private string? _lastAppliedTabQuery;
     private bool _disposed;
 
     public void SetScope(SettingsScope scope) => _activeScope = scope;
+
+    private void OpenWorkspaceSandboxCustomization()
+    {
+        _activeScope = SettingsScope.Workspace;
+        _activeWorkspaceTab = SandboxCustomizationUiConstants.WorkspaceTabKey;
+    }
 
     protected override void OnInitialized()
     {
@@ -255,6 +310,36 @@ else
         if (WorkspaceId.HasValue)
         {
             WorkspaceState.TryActivateWorkspaceById(WorkspaceId.Value);
+        }
+
+        var queryChanged = !string.Equals(_lastAppliedScopeQuery, ScopeQuery, StringComparison.OrdinalIgnoreCase) ||
+                           !string.Equals(_lastAppliedTabQuery, TabQuery, StringComparison.OrdinalIgnoreCase);
+
+        if (queryChanged)
+        {
+            _lastAppliedScopeQuery = ScopeQuery;
+            _lastAppliedTabQuery = TabQuery;
+
+            if (string.Equals(ScopeQuery, SandboxCustomizationUiConstants.WorkspaceScopeQueryValue, StringComparison.OrdinalIgnoreCase))
+            {
+                _activeScope = SettingsScope.Workspace;
+            }
+            else if (string.Equals(ScopeQuery, SandboxCustomizationUiConstants.GlobalScopeQueryValue, StringComparison.OrdinalIgnoreCase))
+            {
+                _activeScope = SettingsScope.Global;
+            }
+
+            if (!string.IsNullOrWhiteSpace(TabQuery))
+            {
+                if (_activeScope == SettingsScope.Workspace && ValidWorkspaceTabs.Contains(TabQuery))
+                {
+                    _activeWorkspaceTab = TabQuery.ToLowerInvariant();
+                }
+                else if (_activeScope == SettingsScope.Global && ValidGlobalTabs.Contains(TabQuery))
+                {
+                    _activeGlobalTab = TabQuery.ToLowerInvariant();
+                }
+            }
         }
     }
 
