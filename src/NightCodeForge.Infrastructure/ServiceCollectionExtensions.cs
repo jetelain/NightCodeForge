@@ -223,6 +223,8 @@ public static class ServiceCollectionExtensions
         services.AddOptions<Execution.ContainerExecutorOptions>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Security.SecurityOptions>(
             NightCodeForge.Core.Security.SecurityOptions.SectionName);
+        services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Security.ContainerEgressOptions>(
+            NightCodeForge.Core.Security.ContainerEgressConstants.SectionName);
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Resilience.RetryPolicyOptions>(
             NightCodeForge.Core.Resilience.RetryPolicyOptions.SectionName);
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Resilience.LlmRetryPolicyOptions>(
@@ -246,6 +248,9 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IDevSkimSastRunner, Execution.DevSkimSastRunner>();
         services.TryAddSingleton<IDiffGuardConfigManager, Execution.DiffGuardConfigManager>();
         services.TryAddSingleton<NightCodeForge.Core.Services.Security.IMarkdownFetchSafetyService, NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>();
+        services.TryAddSingleton<NightCodeForge.Core.Services.Security.IEnvoyConfigGenerator, NightCodeForge.Core.Services.Security.EnvoyConfigGenerator>();
+        services.TryAddSingleton<NightCodeForge.Core.Services.Security.IContainerEgressSettingsService, NightCodeForge.Core.Services.Security.ContainerEgressSettingsService>();
+        services.TryAddSingleton<Execution.IEnvoyEgressProxyManager, Execution.EnvoyEgressProxyManager>();
         services.TryAddSingleton<Execution.IContainerNetworkSafetyConfigurator, Execution.ContainerNetworkSafetyConfigurator>();
         services.TryAddSingleton<IHostUserIdentityResolver, Execution.HostUserIdentityResolver>();
         services.TryAddSingleton<IWorkspacePathResolver, Execution.WorkspacePathResolver>();

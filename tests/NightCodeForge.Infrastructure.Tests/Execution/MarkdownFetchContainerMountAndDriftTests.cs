@@ -187,7 +187,13 @@ public sealed class MarkdownFetchContainerMountAndDriftTests : IDisposable
     public async Task ContainerEnvironmentFactory_MaterializesConfigAndWiresHashIntoStandardContainerOnly()
     {
         var safetyService = new MarkdownFetchSafetyService(_configPath, NullLogger<MarkdownFetchSafetyService>.Instance);
-        var configurator = new ContainerNetworkSafetyConfigurator(Options.Create(new SecurityOptions()), safetyService);
+        var egressSettingsMock = new Mock<IContainerEgressSettingsService>();
+        egressSettingsMock.Setup(s => s.GetConfig()).Returns(new ContainerEgressOptions());
+        var configurator = new ContainerNetworkSafetyConfigurator(
+            Options.Create(new SecurityOptions()),
+            safetyService,
+            egressSettingsMock.Object,
+            Mock.Of<IEnvoyEgressProxyManager>());
 
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(p => p.GetWorkspaceMemoryPath(It.IsAny<int>())).Returns<int>(id => Path.Combine(_tempDir, $"mem-{id}"));

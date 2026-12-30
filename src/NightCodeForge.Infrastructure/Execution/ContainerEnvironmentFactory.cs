@@ -460,49 +460,101 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
         await EnsureHostPackageCacheDirectoriesOnceAsync(options, cancellationToken);
 
-        if (resolvedStackSpec != null && isManagedImage)
+        EnvoySidecarSession? activeEgressSession = null;
+        try
         {
-            await _stackImageBuilder.EnsureImageReadyAsync(
-                resolvedStackSpec,
-                useWsl,
-                targetDistro,
-                _options.WslExecutable,
-                runtime.ContainerCliExecutable,
-                _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        if (options.IncludeAndroidSdk &&
-            scope.ScopeKind != SandboxScopeKind.SystemNightwatch &&
-            scope.SecurityTier != SandboxSecurityTier.RestrictedReadOnly)
-        {
-            var bootstrapImageTag = isManagedImage &&
-                                    resolvedStackSpec != null &&
-                                    string.IsNullOrWhiteSpace(resolvedStackSpec.CustomDockerfilePath) &&
-                                    (resolvedStackSpec.IncludeJdk || resolvedStackSpec.Stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
-                ? effectiveImage
-                : null;
-
-            var sdkResult = await _toolchainProvisioner.AndroidSdk.EnsureAndroidSdkProvisionedAsync(
-                runtime,
-                useWsl,
-                targetDistro,
-                _options.WslExecutable,
-                resolvedStackSpec?.Platform,
-                resolvedStackSpec?.AndroidApiLevels,
-                bootstrapImageTag: bootstrapImageTag,
-                _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
-                cancellationToken).ConfigureAwait(false);
-
-            if (!sdkResult.Succeeded)
+            if (resolvedStackSpec != null && isManagedImage)
             {
-                throw new InvalidOperationException(
-                    sdkResult.DiagnosticMessage ??
-                    $"Failed to provision Android SDK volume '{sdkResult.VolumeName}'.");
+                await _stackImageBuilder.EnsureImageReadyAsync(
+                    resolvedStackSpec,
+                    useWsl,
+                    targetDistro,
+                    _options.WslExecutable,
+                    runtime.ContainerCliExecutable,
+                    _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
+                    cancellationToken).ConfigureAwait(false);
             }
-        }
 
-        return new NightCodeForgeContainerExecutor(options, _processRunner, _containerLogger, _userIdentityResolver, _telemetryService);
+            if (options.IncludeAndroidSdk &&
+                scope.ScopeKind != SandboxScopeKind.SystemNightwatch &&
+                scope.SecurityTier != SandboxSecurityTier.RestrictedReadOnly)
+            {
+                var bootstrapImageTag = isManagedImage &&
+                                        resolvedStackSpec != null &&
+                                        string.IsNullOrWhiteSpace(resolvedStackSpec.CustomDockerfilePath) &&
+                                        (resolvedStackSpec.IncludeJdk || resolvedStackSpec.Stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
+                    ? effectiveImage
+                    : null;
+
+                var sdkResult = await _toolchainProvisioner.AndroidSdk.EnsureAndroidSdkProvisionedAsync(
+                    runtime,
+                    useWsl,
+                    targetDistro,
+                    _options.WslExecutable,
+                    resolvedStackSpec?.Platform,
+                    resolvedStackSpec?.AndroidApiLevels,
+                    bootstrapImageTag: bootstrapImageTag,
+                    _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (!sdkResult.Succeeded)
+                {
+                    throw new InvalidOperationException(
+                        sdkResult.DiagnosticMessage ??
+                        $"Failed to provision Android SDK volume '{sdkResult.VolumeName}'.");
+                }
+            }
+
+            var egressOptions = _networkSafetyConfigurator.EgressOptions;
+            if (!isRestrictedReadOnly && !options.DisableNetwork && !options.AirGappedMode && egressOptions.IsFilteringActive)
+            {
+                if (egressOptions.Profile == EgressProfile.StrictAirGapped)
+                {
+                    // StrictAirGapped permits zero outbound domains; enforce --network none directly with no sidecar.
+                    options.EgressFilteringEnabled = true;
+                    options.EgressProfile = EgressProfile.StrictAirGapped;
+                }
+                else
+                {
+                    activeEgressSession = await _networkSafetyConfigurator.EnvoyEgressProxyManager
+                        .EnsureSidecarRunningAsync(options, scope, egressOptions, runtime, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (activeEgressSession != null)
+                    {
+                        options.EgressFilteringEnabled = true;
+                        options.EgressProfile = egressOptions.Profile;
+                        options.EgressRedirectionMode = activeEgressSession.EffectiveMode;
+                        options.EgressSidecarContainerName = activeEgressSession.SidecarContainerName;
+                        options.EgressProxyNetworkName = activeEgressSession.ExplicitProxyNetwork;
+                        options.EgressProxyUrl = activeEgressSession.ExplicitProxyUrl;
+                    }
+                }
+            }
+
+            return new NightCodeForgeContainerExecutor(options, _processRunner, _containerLogger, _userIdentityResolver, _telemetryService);
+        }
+        catch
+        {
+            if (activeEgressSession != null)
+            {
+                try
+                {
+                    await _networkSafetyConfigurator.EnvoyEgressProxyManager
+                        .TeardownSidecarAsync(options, containerName, scope.TaskId, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception cleanupEx)
+                {
+                    _containerLogger.LogWarning(
+                        cleanupEx,
+                        "Failed to tear down Envoy egress sidecar '{SidecarName}' after container creation failure.",
+                        activeEgressSession.SidecarContainerName);
+                }
+            }
+
+            throw;
+        }
     }
 
     public Task<IExecutionEnvironment> CreateContainerEnvironmentAsync(
@@ -534,6 +586,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         };
 
         await RemoveContainerByTargetOptionsAsync(targetOptions, containerName, cancellationToken);
+        await TeardownEgressSidecarIfNeededAsync(targetOptions, containerName, scope.TaskId, scope.SecurityTier, cancellationToken);
     }
 
     public async Task RemoveTaskContainerAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default)
@@ -548,6 +601,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         var roContainerName = ContainerMountAndDriftBuilder.ApplySecurityTierSuffix(containerName, SandboxSecurityTier.RestrictedReadOnly);
         await RemoveContainerAsync(workspace, containerName, cancellationToken);
         await RemoveContainerAsync(workspace, roContainerName, cancellationToken);
+        await TeardownEgressSidecarIfNeededAsync(BuildDockerTargetOptions(workspace), containerName, taskId, SandboxSecurityTier.Standard, cancellationToken);
     }
 
     public async Task RemoveBaseContainerAsync(Workspace workspace, CancellationToken cancellationToken = default)
@@ -567,6 +621,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             SandboxScopeDescriptor.BuildTriageContainerBaseName(baseContainerName),
             SandboxSecurityTier.RestrictedReadOnly);
         await RemoveContainerAsync(workspace, triageContainerName, cancellationToken);
+        await TeardownEgressSidecarIfNeededAsync(BuildDockerTargetOptions(workspace), baseContainerName, taskId: null, SandboxSecurityTier.Standard, cancellationToken);
     }
 
     public async Task<IReadOnlyList<int>> ListTaskContainerIdsAsync(Workspace workspace, CancellationToken cancellationToken = default)
@@ -731,7 +786,10 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             return null;
         }
 
-        if (scope.DisableNetwork || _networkSafetyConfigurator.SecurityOptions.AirGappedMode)
+        var egressOptions = _networkSafetyConfigurator.EgressOptions;
+        if (scope.DisableNetwork ||
+            _networkSafetyConfigurator.SecurityOptions.AirGappedMode ||
+            (egressOptions.IsFilteringActive && egressOptions.Profile == EgressProfile.StrictAirGapped))
         {
             var sanitizedDir = ResolveSanitizedNuGetConfigDirectory();
             var offlineConfigPath = Path.Combine(sanitizedDir, NuGetOfflineConfigFileName);
@@ -1771,5 +1829,29 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         {
             _containerLogger.LogWarning(ex, "Failed to remove container {Container}", containerName);
         }
+    }
+
+    private async Task TeardownEgressSidecarIfNeededAsync(
+        ContainerExecutorOptions targetOptions,
+        string containerName,
+        int? taskId,
+        SandboxSecurityTier securityTier,
+        CancellationToken cancellationToken)
+    {
+        if (securityTier == SandboxSecurityTier.RestrictedReadOnly)
+        {
+            return;
+        }
+
+        var egressManager = _networkSafetyConfigurator.EnvoyEgressProxyManager;
+        if (!_networkSafetyConfigurator.EgressOptions.IsFilteringActive &&
+            !egressManager.HasActiveSidecar(containerName, taskId) &&
+            !egressManager.HasPersistedSidecarConfig(containerName, taskId))
+        {
+            return;
+        }
+
+        await egressManager.TeardownSidecarAsync(targetOptions, containerName, taskId, cancellationToken)
+            .ConfigureAwait(false);
     }
 }

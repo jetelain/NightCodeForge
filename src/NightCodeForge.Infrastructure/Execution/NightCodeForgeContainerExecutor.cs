@@ -358,6 +358,12 @@ ENV CARGO_HOME=/cache/cargo
     public bool DisableNetwork { get; set; } = false;
     public bool AirGappedMode { get; set; } = false;
     public IList<string> BlockedHosts { get; set; } = new List<string>();
+    public bool EgressFilteringEnabled { get; set; } = false;
+    public NightCodeForge.Core.Security.EgressProfile EgressProfile { get; set; } = NightCodeForge.Core.Security.EgressProfile.Unrestricted;
+    public NightCodeForge.Core.Security.EgressRedirectionMode EgressRedirectionMode { get; set; } = NightCodeForge.Core.Security.EgressRedirectionMode.Transparent;
+    public string? EgressSidecarContainerName { get; set; }
+    public string? EgressProxyNetworkName { get; set; }
+    public string? EgressProxyUrl { get; set; }
 }
 
 /// <summary>

@@ -59,6 +59,8 @@ public class EnvironmentDiagnosticShellServiceTests
 
         var networkSafetyMock = new Mock<IContainerNetworkSafetyConfigurator>();
         networkSafetyMock.SetupGet(n => n.SecurityOptions).Returns(new SecurityOptions());
+        networkSafetyMock.SetupGet(n => n.EgressOptions).Returns(new ContainerEgressOptions());
+        networkSafetyMock.SetupGet(n => n.EnvoyEgressProxyManager).Returns(Mock.Of<IEnvoyEgressProxyManager>());
         networkSafetyMock.Setup(n => n.EnsureMdfetchSafetyConfigAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(("/tmp/mdfetch-safety.json", "test-sha256"));
 

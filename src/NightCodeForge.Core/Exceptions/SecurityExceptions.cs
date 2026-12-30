@@ -95,3 +95,31 @@ public class MarkdownFetchSafetyConfigurationException : SecurityConfigurationEx
     {
     }
 }
+
+/// <summary>
+/// Exception thrown when container egress proxy configuration values, domain patterns, or persisted JSON are invalid.
+/// </summary>
+public class ContainerEgressConfigurationException : SecurityConfigurationException
+{
+    public ContainerEgressConfigurationException(string message) : base(message)
+    {
+    }
+
+    public ContainerEgressConfigurationException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// Exception thrown when managing an Envoy egress proxy sidecar container or its <c>iptables</c> rules fails.
+/// </summary>
+public class EnvoySidecarException : Exception
+{
+    public EnvoySidecarException(string message) : base(message)
+    {
+    }
+
+    public EnvoySidecarException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}

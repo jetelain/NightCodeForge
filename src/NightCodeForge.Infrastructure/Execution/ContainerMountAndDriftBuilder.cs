@@ -6,9 +6,11 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Execution;
 
@@ -86,6 +88,7 @@ public partial class ContainerMountAndDriftBuilder
     private const string MountInspectFormat = "{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}";
     private const string ImageInspectFormat = "{{.Config.Image}}";
     private const string ContainerImageIdInspectFormat = "{{.Image}}";
+    private const string ContainerIdInspectFormat = "{{.Id}}";
     private const string TargetImageIdInspectFormat = "{{.Id}}";
     private const string UserInspectFormat = "{{.Config.User}}";
     private const string RunningInspectFormat = "{{.State.Running}}";
@@ -103,6 +106,7 @@ public partial class ContainerMountAndDriftBuilder
     private const string GoTemplateNoValueMarker = "<no value>";
     private const string ReadonlyRootfsInspectFormat = "{{.HostConfig.ReadonlyRootfs}}";
     private const string NoneNetworkMode = "none";
+    private const string ContainerNetworkModePrefix = "container:";
     private const string ReadOnlyTmpfsOption = "ro";
     private const string BlockedHostLoopbackIp = "127.0.0.1";
     private const string DotnetDirectorySuffix = "/.dotnet";
@@ -670,7 +674,7 @@ public partial class ContainerMountAndDriftBuilder
                     isReadOnly: true);
             }
 
-            if (!options.IsRestrictedReadOnly && !options.DisableNetwork)
+            if (!IsNetworkNoneExpected(options))
             {
                 var (effectiveNpmPath, isNpmOverridden) = ResolvePackageCachePath(overrides?.NpmCachePath, options.NpmCachePath);
                 if (ShouldUseNamedVolumeForCache(options, isOsIndependent: false, isOverridden: isNpmOverridden))
@@ -1067,7 +1071,11 @@ public partial class ContainerMountAndDriftBuilder
             return $"Readonly rootfs mismatch: '{rawReadonlyRootfs}' vs '{options.IsRestrictedReadOnly.ToString().ToLowerInvariant()}'";
         }
 
-        var networkExpectedNone = options.IsRestrictedReadOnly || options.DisableNetwork;
+        var networkExpectedNone = IsNetworkNoneExpected(options);
+        var egressActive = IsEgressFilteringActive(options);
+        var isTransparentEgress = egressActive && options.EgressRedirectionMode == EgressRedirectionMode.Transparent;
+        var isExplicitProxyEgress = egressActive && options.EgressRedirectionMode == EgressRedirectionMode.ExplicitProxy;
+
         var networkResult = await runInspect(BuildDockerProcessSpec(
             options,
             ["inspect", "-f", NetworkModeInspectFormat, options.ContainerNameOrId],
@@ -1077,13 +1085,26 @@ public partial class ContainerMountAndDriftBuilder
             return $"Failed to inspect network mode of container (exit code {networkResult?.ExitCode ?? -1}): {networkResult?.StandardError}";
         }
 
-        var networkDrift = EvaluateNetworkModeDrift(networkResult.StandardOutput, expectNone: networkExpectedNone);
+        string? expectedSidecarContainerId = null;
+        if (isTransparentEgress && !string.IsNullOrWhiteSpace(options.EgressSidecarContainerName))
+        {
+            var sidecarIdResult = await runInspect(BuildDockerProcessSpec(
+                options,
+                ["inspect", "-f", ContainerIdInspectFormat, options.EgressSidecarContainerName.Trim()],
+                timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+            if (sidecarIdResult is { ExitCode: 0 } && !string.IsNullOrWhiteSpace(sidecarIdResult.StandardOutput))
+            {
+                expectedSidecarContainerId = sidecarIdResult.StandardOutput.Trim();
+            }
+        }
+
+        var networkDrift = EvaluateNetworkModeDrift(networkResult.StandardOutput, options, expectedSidecarContainerId);
         if (networkDrift != null)
         {
             return networkDrift;
         }
 
-        if (!networkExpectedNone)
+        if (!networkExpectedNone && !isTransparentEgress)
         {
             var blockedHosts = NormalizeBlockedHosts(options.BlockedHosts);
             var extraHostsResult = await runInspect(BuildDockerProcessSpec(
@@ -1196,6 +1217,30 @@ public partial class ContainerMountAndDriftBuilder
             if (staleOfflineUpperDrift != null)
             {
                 return staleOfflineUpperDrift;
+            }
+        }
+
+        if (isExplicitProxyEgress)
+        {
+            var expectedProxyUrl = ResolveEffectiveEgressProxyUrl(options);
+            foreach (var proxyVar in ContainerEgressConstants.ProxyEnvironmentVariableNames)
+            {
+                var proxyDrift = EvaluateRequiredEnvVarDrift(envResult.StandardOutput, proxyVar, expectedProxyUrl);
+                if (proxyDrift != null)
+                {
+                    return proxyDrift;
+                }
+            }
+        }
+        else
+        {
+            foreach (var proxyVar in ContainerEgressConstants.ProxyEnvironmentVariableNames)
+            {
+                var staleProxyDrift = EvaluateForbiddenEnvVarKeyDrift(envResult.StandardOutput, proxyVar);
+                if (staleProxyDrift != null)
+                {
+                    return staleProxyDrift;
+                }
             }
         }
 
@@ -1609,7 +1654,7 @@ public partial class ContainerMountAndDriftBuilder
             }
         }
 
-        if (options.IsRestrictedReadOnly || options.DisableNetwork)
+        if (IsNetworkNoneExpected(options))
         {
             var npmCacheDest = NormalizeContainerPath(ContainerExecutorOptions.ContainerNpmCachePath);
             if (actual.TryGetValue(npmCacheDest, out var npmMount) && !string.IsNullOrEmpty(npmMount.Source))
@@ -1797,19 +1842,99 @@ public partial class ContainerMountAndDriftBuilder
         return false;
     }
 
-    private static string? EvaluateNetworkModeDrift(string networkInspectOutput, bool expectNone)
+    private static bool IsNetworkNoneExpected(ContainerExecutorOptions options) =>
+        options.IsRestrictedReadOnly ||
+        options.DisableNetwork ||
+        options.AirGappedMode ||
+        (options.EgressFilteringEnabled && options.EgressProfile == EgressProfile.StrictAirGapped);
+
+    private static bool IsEgressFilteringActive(ContainerExecutorOptions options) =>
+        !IsNetworkNoneExpected(options) &&
+        options.EgressFilteringEnabled &&
+        options.EgressProfile != EgressProfile.Unrestricted;
+
+    private static string ResolveEffectiveEgressProxyNetworkName(ContainerExecutorOptions options) =>
+        !string.IsNullOrWhiteSpace(options.EgressProxyNetworkName)
+            ? options.EgressProxyNetworkName.Trim()
+            : ContainerEgressConstants.ExplicitProxyNetworkName;
+
+    private static string ResolveEffectiveEgressProxyUrl(ContainerExecutorOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(options.EgressProxyUrl))
+        {
+            throw new ContainerEgressConfigurationException(
+                "EgressProxyUrl must be set when ExplicitProxy egress filtering is enabled.");
+        }
+
+        return options.EgressProxyUrl.Trim();
+    }
+
+    private static string? EvaluateNetworkModeDrift(
+        string networkInspectOutput,
+        ContainerExecutorOptions options,
+        string? expectedSidecarContainerId = null)
     {
         var actualMode = (networkInspectOutput ?? string.Empty).Trim();
-        if (expectNone)
+
+        if (IsNetworkNoneExpected(options))
         {
             return string.Equals(actualMode, NoneNetworkMode, StringComparison.OrdinalIgnoreCase)
                 ? null
                 : $"Network mode mismatch: '{actualMode}' vs '{NoneNetworkMode}'";
         }
 
-        return string.Equals(actualMode, NoneNetworkMode, StringComparison.OrdinalIgnoreCase)
-            ? $"Network mode mismatch: '{actualMode}' vs online network"
-            : null;
+        if (IsEgressFilteringActive(options))
+        {
+            if (options.EgressRedirectionMode == EgressRedirectionMode.Transparent)
+            {
+                if (string.IsNullOrWhiteSpace(options.EgressSidecarContainerName))
+                {
+                    throw new ContainerEgressConfigurationException(
+                        "EgressSidecarContainerName must be set when Transparent egress filtering is enabled.");
+                }
+
+                var expectedContainerMode = $"{ContainerNetworkModePrefix}{options.EgressSidecarContainerName.Trim()}";
+                if (string.Equals(actualMode, expectedContainerMode, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                if (!string.IsNullOrWhiteSpace(expectedSidecarContainerId))
+                {
+                    var expectedContainerIdMode = $"{ContainerNetworkModePrefix}{expectedSidecarContainerId.Trim()}";
+                    if (string.Equals(actualMode, expectedContainerIdMode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                }
+
+                return $"Network mode mismatch: '{actualMode}' vs '{expectedContainerMode}'";
+            }
+
+            var expectedProxyNetwork = ResolveEffectiveEgressProxyNetworkName(options);
+            return string.Equals(actualMode, expectedProxyNetwork, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : $"Network mode mismatch: '{actualMode}' vs '{expectedProxyNetwork}'";
+        }
+
+        if (string.Equals(actualMode, NoneNetworkMode, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Network mode mismatch: '{actualMode}' vs online network";
+        }
+
+        if (actualMode.StartsWith(ContainerNetworkModePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Network mode mismatch: stale sidecar network '{actualMode}' when egress filtering is disabled";
+        }
+
+        if (string.Equals(actualMode, ContainerEgressConstants.ExplicitProxyNetworkName, StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(options.EgressProxyNetworkName) &&
+             string.Equals(actualMode, options.EgressProxyNetworkName.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return $"Network mode mismatch: stale egress proxy network '{actualMode}' when egress filtering is disabled";
+        }
+
+        return null;
     }
 
     private static string? EvaluateBlockedHostsDrift(string extraHostsInspectOutput, IReadOnlyList<string> expectedBlockedHosts)
@@ -1893,6 +2018,30 @@ public partial class ContainerMountAndDriftBuilder
                 string.Equals(value, forbiddenValue, StringComparison.OrdinalIgnoreCase))
             {
                 return $"Environment mismatch: stale {envVarName}='{forbiddenValue}'";
+            }
+        }
+
+        return null;
+    }
+
+    private static string? EvaluateForbiddenEnvVarKeyDrift(string envInspectOutput, string envVarName)
+    {
+        var envEntries = (envInspectOutput ?? string.Empty)
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var entry in envEntries)
+        {
+            var trimmed = entry.Trim();
+            var eqIdx = trimmed.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            var name = trimmed[..eqIdx];
+            if (string.Equals(name, envVarName, StringComparison.Ordinal))
+            {
+                return $"Environment mismatch: stale {envVarName}='{trimmed[(eqIdx + 1)..]}'";
             }
         }
 
@@ -2265,7 +2414,7 @@ public partial class ContainerMountAndDriftBuilder
 
         if (options.MountPackageCaches)
         {
-            var isOffline = options.IsRestrictedReadOnly || options.DisableNetwork;
+            var isOffline = IsNetworkNoneExpected(options);
             foreach (var (name, value) in ContainerExecutorOptions.PackageCacheEnvironment)
             {
                 if (string.Equals(name, ContainerExecutorOptions.CargoHomeEnvVarName, StringComparison.Ordinal) &&
@@ -2351,14 +2500,36 @@ public partial class ContainerMountAndDriftBuilder
             args.AddRange(["--pids-limit", options.PidsLimit.ToString()]);
         }
 
-        if (options.IsRestrictedReadOnly || options.DisableNetwork)
+        if (IsNetworkNoneExpected(options))
         {
             args.AddRange(["--network", NoneNetworkMode]);
             args.AddRange(["-e", $"{ContainerExecutorOptions.NpmConfigOfflineEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}"]);
             args.AddRange(["-e", $"{ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}"]);
         }
+        else if (IsEgressFilteringActive(options) && options.EgressRedirectionMode == EgressRedirectionMode.Transparent)
+        {
+            if (string.IsNullOrWhiteSpace(options.EgressSidecarContainerName))
+            {
+                throw new ContainerEgressConfigurationException(
+                    "EgressSidecarContainerName must be set when Transparent egress filtering is enabled.");
+            }
+
+            // Docker rejects --add-host when sharing another container's network namespace (--net=container:...).
+            args.Add($"--net={ContainerNetworkModePrefix}{options.EgressSidecarContainerName.Trim()}");
+        }
         else
         {
+            if (IsEgressFilteringActive(options) && options.EgressRedirectionMode == EgressRedirectionMode.ExplicitProxy)
+            {
+                var proxyNetwork = ResolveEffectiveEgressProxyNetworkName(options);
+                var proxyUrl = ResolveEffectiveEgressProxyUrl(options);
+                args.AddRange(["--network", proxyNetwork]);
+                foreach (var proxyVar in ContainerEgressConstants.ProxyEnvironmentVariableNames)
+                {
+                    args.AddRange(["-e", $"{proxyVar}={proxyUrl}"]);
+                }
+            }
+
             var blockedHosts = NormalizeBlockedHosts(options.BlockedHosts);
             if (!blockedHosts.Any(h => string.Equals(h, ContainerExecutorOptions.HostDockerInternalHostName, StringComparison.OrdinalIgnoreCase)))
             {

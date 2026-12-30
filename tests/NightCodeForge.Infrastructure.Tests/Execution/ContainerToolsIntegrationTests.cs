@@ -538,7 +538,16 @@ public class ContainerToolsIntegrationTests : IDisposable
             envOptions,
             new ContainerNetworkSafetyConfigurator(
                 Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
-                new NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService(NullLogger<NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>.Instance)),
+                new NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService(NullLogger<NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>.Instance),
+                new NightCodeForge.Core.Services.Security.ContainerEgressSettingsService(
+                    Options.Create(new NightCodeForge.Core.Security.ContainerEgressOptions()),
+                    new NightCodeForge.Core.Services.Security.EnvoyConfigGenerator(),
+                    NullLogger<NightCodeForge.Core.Services.Security.ContainerEgressSettingsService>.Instance),
+                new EnvoyEgressProxyManager(
+                    processRunner,
+                    new NightCodeForge.Core.Services.Security.EnvoyConfigGenerator(),
+                    runtimeDetector,
+                    NullLogger<EnvoyEgressProxyManager>.Instance)),
             pathResolverMock.Object,
             runtimeDetector,
             stackBuilder,

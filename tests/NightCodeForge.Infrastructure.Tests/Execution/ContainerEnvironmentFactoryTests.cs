@@ -793,4 +793,177 @@ public class ContainerEnvironmentFactoryTests
             sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: null));
         Assert.Contains("SDK bootstrap failed boom", ex.Message);
     }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_EgressDisabledByDefault_LaunchesZeroSidecars()
+    {
+        var egressManagerMock = new Mock<IEnvoyEgressProxyManager>();
+        var networkSafety = NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder
+            .CreateNetworkSafetyConfigurator(_securityOptions, new ContainerEgressOptions(), egressManagerMock.Object);
+
+        var sut = new ContainerEnvironmentFactory(
+            _processRunnerMock.Object,
+            _providerOptions,
+            networkSafety,
+            _pathResolverMock.Object,
+            _runtimeDetectorMock.Object,
+            _stackImageBuilderMock.Object,
+            _toolchainProvisioner,
+            _identityResolverMock.Object,
+            _telemetryMock.Object,
+            _logger)
+        {
+            IsWindowsOverride = false
+        };
+
+        var ws = new Workspace
+        {
+            Id = 91,
+            Name = "egress-default-off",
+            RepositoryPath = "/tmp/repo-91",
+            ContainerImage = "custom-image:1",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        var env = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: 5));
+
+        Assert.False(env.Options.EgressFilteringEnabled);
+        Assert.Equal(EgressProfile.Unrestricted, env.Options.EgressProfile);
+        Assert.Null(env.Options.EgressSidecarContainerName);
+        egressManagerMock.Verify(m => m.EnsureSidecarRunningAsync(
+            It.IsAny<ContainerExecutorOptions>(),
+            It.IsAny<SandboxScopeDescriptor>(),
+            It.IsAny<ContainerEgressOptions>(),
+            It.IsAny<ContainerRuntimeCapabilities>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_And_RemoveTaskContainerAsync_WireEgressSidecarLifecycle()
+    {
+        var egressOptions = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.Transparent
+        };
+        var egressManagerMock = new Mock<IEnvoyEgressProxyManager>();
+        egressManagerMock.Setup(m => m.EnsureSidecarRunningAsync(
+                It.IsAny<ContainerExecutorOptions>(),
+                It.IsAny<SandboxScopeDescriptor>(),
+                It.IsAny<ContainerEgressOptions>(),
+                It.IsAny<ContainerRuntimeCapabilities>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvoySidecarSession("ncf-envoy-task12", "/tmp/ncf-envoy-task12.yaml", EgressRedirectionMode.Transparent));
+
+        var networkSafety = NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder
+            .CreateNetworkSafetyConfigurator(_securityOptions, egressOptions, egressManagerMock.Object);
+
+        var sut = new ContainerEnvironmentFactory(
+            _processRunnerMock.Object,
+            _providerOptions,
+            networkSafety,
+            _pathResolverMock.Object,
+            _runtimeDetectorMock.Object,
+            _stackImageBuilderMock.Object,
+            _toolchainProvisioner,
+            _identityResolverMock.Object,
+            _telemetryMock.Object,
+            _logger)
+        {
+            IsWindowsOverride = false
+        };
+
+        var ws = new Workspace
+        {
+            Id = 92,
+            Name = "egress-on",
+            ContainerName = "ncf-wks-92",
+            RepositoryPath = "/tmp/repo-92",
+            ContainerImage = "custom-image:1",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        var standardEnv = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: 12));
+        Assert.True(standardEnv.Options.EgressFilteringEnabled);
+        Assert.Equal(EgressProfile.PackageRegistriesOnly, standardEnv.Options.EgressProfile);
+        Assert.Equal(EgressRedirectionMode.Transparent, standardEnv.Options.EgressRedirectionMode);
+        Assert.Equal("ncf-envoy-task12", standardEnv.Options.EgressSidecarContainerName);
+
+        // RestrictedReadOnly must bypass sidecar startup completely
+        var roEnv = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.RestrictedReadOnly, effectiveTaskId: 12));
+        Assert.False(roEnv.Options.EgressFilteringEnabled);
+        egressManagerMock.Verify(m => m.EnsureSidecarRunningAsync(
+            It.IsAny<ContainerExecutorOptions>(),
+            It.IsAny<SandboxScopeDescriptor>(),
+            It.IsAny<ContainerEgressOptions>(),
+            It.IsAny<ContainerRuntimeCapabilities>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+        await sut.RemoveTaskContainerAsync(ws, 12);
+
+        egressManagerMock.Verify(m => m.TeardownSidecarAsync(
+            It.IsAny<ContainerExecutorOptions>(),
+            "ncf-wks-92-task-12",
+            12,
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true, EgressProfile.PackageRegistriesOnly)]
+    [InlineData(false, EgressProfile.StrictAirGapped)]
+    public async Task CreateContainerEnvironmentAsync_AirGappedOrStrictAirGapped_SkipsSidecarAndEnforcesOffline(
+        bool airGappedMode,
+        EgressProfile profile)
+    {
+        var egressOptions = new ContainerEgressOptions { Enabled = true, Profile = profile };
+        var egressManagerMock = new Mock<IEnvoyEgressProxyManager>();
+        var networkSafety = NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder
+            .CreateNetworkSafetyConfigurator(Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }), egressOptions, egressManagerMock.Object);
+
+        var sut = new ContainerEnvironmentFactory(
+            _processRunnerMock.Object,
+            _providerOptions,
+            networkSafety,
+            _pathResolverMock.Object,
+            _runtimeDetectorMock.Object,
+            _stackImageBuilderMock.Object,
+            _toolchainProvisioner,
+            _identityResolverMock.Object,
+            _telemetryMock.Object,
+            _logger)
+        {
+            IsWindowsOverride = false
+        };
+
+        var ws = new Workspace
+        {
+            Id = 93,
+            Name = "egress-offline",
+            ContainerName = "ncf-wks-93",
+            RepositoryPath = "/tmp/repo-93",
+            ContainerImage = "custom-image:1",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        var env = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: 1));
+
+        egressManagerMock.Verify(m => m.EnsureSidecarRunningAsync(
+            It.IsAny<ContainerExecutorOptions>(),
+            It.IsAny<SandboxScopeDescriptor>(),
+            It.IsAny<ContainerEgressOptions>(),
+            It.IsAny<ContainerRuntimeCapabilities>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+
+        var args = ContainerMountAndDriftBuilder.BuildDockerRunArgs(env.Options);
+        var netIndex = args.IndexOf("--network");
+        Assert.True(netIndex >= 0);
+        Assert.Equal("none", args[netIndex + 1]);
+    }
 }

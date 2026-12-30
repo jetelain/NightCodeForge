@@ -124,10 +124,15 @@ public class TestExecutionEnvironmentProviderBuilder
         return mock.Object;
     }
 
-    public static IContainerNetworkSafetyConfigurator CreateNetworkSafetyConfigurator(IOptions<SecurityOptions> securityOptions)
+    public static IContainerNetworkSafetyConfigurator CreateNetworkSafetyConfigurator(
+        IOptions<SecurityOptions> securityOptions,
+        ContainerEgressOptions? egressOptions = null,
+        IEnvoyEgressProxyManager? egressProxyManager = null)
     {
         var mock = new Mock<IContainerNetworkSafetyConfigurator>();
         mock.SetupGet(n => n.SecurityOptions).Returns(securityOptions.Value);
+        mock.SetupGet(n => n.EgressOptions).Returns(egressOptions ?? new ContainerEgressOptions());
+        mock.SetupGet(n => n.EnvoyEgressProxyManager).Returns(egressProxyManager ?? Mock.Of<IEnvoyEgressProxyManager>());
         mock.Setup(n => n.EnsureMdfetchSafetyConfigAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(("/tmp/mdfetch-safety.json", "test-sha256"));
         return mock.Object;
