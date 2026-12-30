@@ -22,13 +22,10 @@ ncf server logs --launcher --tail 100
 - **`/dev-queue`** — Check whether a task is waiting on a workspace lock, paused globally, or blocked by a prerequisite DAG dependency.
 - **`/inspector`** — Review the exact tool calls, command outputs, and error messages for a failing stage.
 
-### 3. Container Shell & Environment Doctor (`/diagnostics/shell`)
+### 3. Sandbox Toolchains, Container Shell & Environment Doctor
 
-Open **Container Shell (`/diagnostics/shell`)** to:
-
-- Run **Environment Doctor** checks against the workspace's runtime and mount configuration.
-- Recreate a stale or broken task container cleanly.
-- Open an interactive diagnostic shell inside the environment to reproduce failing commands directly.
+- **`/settings` → 📦 Sandbox Toolchains** — Inspect the detected container runtime (Docker/Podman, rootless, SELinux, architecture), view/build/prune managed `v7` base and stack images (`ncf-agent-base:v7`, `ncf-agent-{stack}:v7`, `ncf-stack-*`), inspect/clear/re-provision named volumes (`ncf-ms-playwright-{arch}`, `ncf-android-sdk-{arch}`, `ncf-acp-tools-{arch}`, `ncf-cache-cargo-{arch}`), and verify container-native companion tools (`csnav`, `mdfetch`, `codecondenser`, `ncf`, `agy`).
+- **Container Shell (`/diagnostics/shell`)** — Run **Environment Doctor** checks (runtime/UID/SELinux, `/workspace` writability, image freshness, `DOTNET_ROLL_FORWARD`, workloads, `JAVA_HOME`/`ANDROID_HOME`/licenses, cache fallbacks, and named volume mounts), recreate a stale container cleanly, or open an interactive diagnostic shell.
 
 ### 4. Forge Doctor (Installer Maintenance Hub)
 
@@ -55,6 +52,10 @@ ncf transcript ./docs/transcripts --json --limit 25
 | Local GPU runs out of memory / slows down | Competing GPU workload or VRAM not reclaimed | Click **Pause Operations** to unload models; watch for the `GPU Reclaim Incomplete` badge if a local model process still holds VRAM. |
 | Deterministic baseline gate fails immediately | Wrong command in `.nightcodeforge/config.json` or dirty repo formatting | Run `ncf audit` and verify `buildCommand`, `testCommand`, and `formatCommand` run cleanly on `baseBranch`. |
 | `Standby (Locked)` in top bar | Ownership was handed off to another machine | Import the return bundle in `/handoff`, or use **Reclaim** (`ncf handoff reclaim`) if switching back directly. |
+| `NETSDK1147` (`maui-tizen` / `android` workload missing on Linux) | Multi-targeted `.NET` MAUI repo lacks explicit workloads in `.nightcodeforge/config.json` | Add `"dotnetWorkloads": ["maui-android", "maui-tizen"]` and `"includeAndroidSdk": true` under `"container"` in `.nightcodeforge/config.json`, then clear any pinned stock `ContainerImage` in Workspace Settings. |
+| `.nightcodeforge/config.json` workloads or stacks are ignored | Workspace `ContainerImage` is pinned to a stock tag (e.g., `ncf-agent-dotnet:v7` or `ncf-agent-base:latest`) | Open **Settings → Workspace Settings** and click **Use Auto-Resolved Stack Image** (leaving `ContainerImage` blank). |
+| Android SDK or `agy` volume empty / missing | Named volume (`ncf-android-sdk-{arch}` or `ncf-acp-tools-{arch}`) not yet provisioned (or blocked by `AirGappedMode`) | Open **Settings → 📦 Sandbox Toolchains** and click **Re-provision** on the volume (requires online access once; offline runs reuse the populated volume `:ro`). |
+| Headless Chromium fails to launch or renders tofu boxes | Outdated pre-12.45C image, missing browser download, or sandbox flags | Rebuild managed images (auto-triggered online via `ncf.dockerfile.sha12`), install Chromium via `Microsoft.Playwright.Program.Main(["install", "chromium"])` into `PLAYWRIGHT_BROWSERS_PATH` (`/cache/ms-playwright`), launch with `--no-sandbox --disable-dev-shm-usage`, and write PNGs to gitignored `artifacts/ui-audit/` for NCF's vision `read` tool. |
 
 ## Security Guardrails in v0.1
 
@@ -75,7 +76,7 @@ NightCodeForge is designed to run cleanly without internet access:
 - The Blazor Web UI serves all fonts, CSS, and assets locally with zero external CDN runtime dependencies.
 - All workflows, backlog mirroring (`docs/tasks/`), code review, and Git operations run locally on your machine.
 - Web search tooling deactivates cleanly in air-gapped configurations.
-- Future updates can be applied offline via `ncf upgrade --air-gapped --bundle <path>`.
+- Future updates can be applied offline via `ncf upgrade --air-gapped --bundle <path>`. Optional pre-exported OCI container image archives (`ncf-agent-base-v7-{arch}.tar`, `ncf-agent-{stack}-v7-{arch}.tar`) placed in the bundle directory are loaded automatically via `docker load -i` / `podman load -i`.
 
 ---
 

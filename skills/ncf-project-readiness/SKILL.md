@@ -1,6 +1,6 @@
 ---
 name: ncf-project-readiness
-version: 1
+version: 2
 description: Interactive remediation companion to ncf init and ncf audit; interprets scorecards, guides non-deterministic test and isolation fixes, and verifies readiness.
 ---
 
@@ -69,6 +69,33 @@ Always present a clear, prioritized action plan starting with 🔴 blockers.
 #### C. Remediation: Hardcoded Machine Paths
 - Search for absolute paths (`/home/`, `C:\Users\`, `D:\`) in source and test files.
 - Replace with `Path.Combine(AppContext.BaseDirectory, ...)` or injectable configuration parameters.
+
+#### D. Remediation: Container Toolchains, MAUI/Android & Visual Audits (`v0.2` / `v7` Images)
+NightCodeForge runs `ContainerSandbox` agents inside self-contained layered `v7` stack images (`ncf-agent-base:v7` → `ncf-agent-{stack}:v7` / `ncf-stack-{sha12}:v7`) without bind-mounting host SDKs. When a repository needs extra stacks, SDK versions, workloads, or visual verification, configure the optional `"container"` block in `.nightcodeforge/config.json`:
+
+```json
+"container": {
+  "stacks": ["dotnet"],
+  "sdkVersions": { "dotnet": "10.0" },
+  "dotnetWorkloads": ["maui-android", "maui-tizen"],
+  "includeAndroidSdk": true,
+  "androidApiLevels": ["android-36"],
+  "includePlaywrightDeps": false,
+  "platform": null,
+  "customDockerfile": null
+}
+```
+
+- **Supported stacks:** `dotnet`, `node`, `python`, `rust`, `go`, `jvm` (combine multiple in `stacks` for full-stack repos, e.g., `["dotnet", "node"]`).
+- **`.NET` MAUI / Android on Linux:**
+  - Auto-detection adds `maui-android` (or `android`), a **JDK-only** Temurin 21 layer (`JAVA_HOME=/opt/java/openjdk`, no Maven/Gradle bloat), and auto-bootstraps the `ncf-android-sdk-{arch}` named volume (`/opt/android-sdk` with `cmdline-tools`, `platform-tools`, `build-tools`, API platforms defaulting to `android-36`, and accepted licenses).
+  - Keep non-Android workloads **explicit**: multi-targeted `.NET` MAUI projects combining plain `net10.0` with `net10.0-android` and `<UseMaui>true</UseMaui>` on Linux often fail with `NETSDK1147` unless `"maui-tizen"` is listed in `dotnetWorkloads` (e.g., `["maui-android", "maui-tizen"]`).
+  - Use `androidApiLevels` (e.g., `["android-35", "android-36"]`) if a project targets a different Android API level, and `platform: "linux/amd64"` on ARM64 hosts (such as Apple Silicon macOS) when Android build-tools require emulation.
+- **Playwright Headless Chromium Visual Audits:**
+  - `ncf-agent-base:v7` already includes all 21 Ubuntu 24.04 `t64` Chromium runtime shared libraries, `fonts-noto-color-emoji`, Liberation/DejaVu fonts, and `PLAYWRIGHT_BROWSERS_PATH=/cache/ms-playwright` backed by the persistent `ncf-ms-playwright-{arch}` named volume (set `includePlaywrightDeps: true` only for extra Firefox/WebKit/`xvfb` dependencies).
+  - In `.NET` harnesses, install Chromium cleanly without `pwsh`/`npx` via `Microsoft.Playwright.Program.Main(["install", "chromium"])` and launch headless with `--no-sandbox` and `--disable-dev-shm-usage`.
+  - Write PNG screenshots and DOM geometry JSONs into a **gitignored workspace-relative folder** (e.g., `artifacts/ui-audit/`) — never `/tmp` — so NCF's canonical `read` tool can visually inspect them via vision without polluting `git status`/`git diff`. Document the command and output path in `AGENTS.md`.
+- **Avoid Pinned Stock Image Overrides:** In **Settings → Workspace Settings**, leave `ContainerImage` blank (auto-resolve). Pinning a stock tag like `ncf-agent-dotnet:v7` or `ncf-agent-base:latest` bypasses `.nightcodeforge/config.json`'s derived `ncf-stack-*` layers and workloads.
 
 ### Step 4: Re-Audit & Validate Green State
 Once code fixes are applied, re-run:

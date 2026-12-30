@@ -22,9 +22,14 @@ Your task is to inspect the project layout, configuration, and build/test setup 
 4. **Pillar 4: Isolation Readiness**
    - Are unit tests isolated from real external services (no live HTTP endpoints, no external database requirements, no cloud credentials)?
    - Are there hardcoded machine paths (e.g. `C:\Users\...` or `/home/...`) that will break in containerized or agent environments?
-5. **Pillar 5: NightCodeForge Configuration**
-   - Is `.nightcodeforge/config.json` defined with the correct stack preset, build, test, and format commands?
+5. **Pillar 5: NightCodeForge Configuration & Container Toolchains**
+   - Is `.nightcodeforge/config.json` defined with the correct stack preset (`dotnet`, `node`, `python`, `rust`, `go`, `jvm`), build, test, and format commands?
    - Are `.gitignore` and `.editorconfig` (LF line endings) properly configured?
+   - Does the repo need an optional `"container"` block in `.nightcodeforge/config.json`?
+     - Multiple stacks (e.g., `["dotnet", "node"]`) or custom `sdkVersions`?
+     - `.NET` MAUI / Android (`<UseMaui>true</UseMaui>`, `net*-android`): set `includeAndroidSdk: true`, optional `androidApiLevels` (default `["android-36"]`), and explicit `"dotnetWorkloads": ["maui-android", "maui-tizen"]` if targeting plain `net10.0` alongside `net10.0-android` on Linux (avoids `NETSDK1147`).
+     - Playwright / visual-audit harnesses: `ncf-agent-base:v7` already includes Chromium `t64` shared libs + `fonts-noto-color-emoji` (`includePlaywrightDeps: true` only for Firefox/WebKit/`xvfb`). Verify visual-audit screenshot output dirs (e.g., `artifacts/ui-audit/`) are in `.gitignore`, Chromium installs via `Microsoft.Playwright.Program.Main(["install", "chromium"])` with `--no-sandbox --disable-dev-shm-usage`, and `AGENTS.md` documents calling NCF's vision `read` tool on workspace-relative PNGs.
+     - Apple Silicon / ARM64 needing `linux/amd64` emulation (`platform`) or a repo-specific `customDockerfile`?
 
 ---
 
@@ -54,14 +59,23 @@ Provide the recommended configuration file tailored to the detected stack:
 
 ```json
 {
-  "codeStack": "<dotnet | node | python | rust | go>",
+  "codeStack": "<dotnet | node | python | rust | go | jvm>",
   "buildCommand": "<build command>",
   "testCommand": "<fast test command with category filter>",
   "formatCommand": "<format command>",
   "buildTimeoutSeconds": 180,
-  "testTimeoutSeconds": 180
+  "testTimeoutSeconds": 180,
+  "container": {
+    "stacks": ["<optional multi-stack list, omit block if single default stack is enough>"],
+    "sdkVersions": { "<stack>": "<optional version>" },
+    "dotnetWorkloads": ["<optional, e.g. maui-android, maui-tizen>"],
+    "includeAndroidSdk": false,
+    "androidApiLevels": ["<optional, default android-36>"],
+    "includePlaywrightDeps": false
+  }
 }
 ```
+*(Omit the `"container"` block when a single default `v7` stack image is sufficient, and leave Workspace `ContainerImage` blank in NCF Settings so NCF auto-resolves the image.)*
 
 ---
 
