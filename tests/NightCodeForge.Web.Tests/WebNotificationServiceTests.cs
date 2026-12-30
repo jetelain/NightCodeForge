@@ -485,7 +485,10 @@ public class WebNotificationServiceTests
         var hubMock = new Mock<OrchestratorHubClientConnection>(
             _nav,
             Mock.Of<Microsoft.Extensions.Logging.ILogger<OrchestratorHubClientConnection>>(),
-            WorkerStateTestHelper.Create(Mock.Of<NightCodeForge.Core.Interfaces.IOperationsTelemetryService>()));
+            WorkerStateTestHelper.Create(Mock.Of<NightCodeForge.Core.Interfaces.IOperationsTelemetryService>()),
+            TestHubConnectionHelper.CreateStubServer(),
+            TestHubConnectionHelper.CreateStubApiKeyStore(),
+            Mock.Of<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>());
         hubMock.Setup(h => h.StartAsync()).Returns(Task.CompletedTask);
 
         var service = new WebNotificationService(

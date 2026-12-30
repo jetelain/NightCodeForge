@@ -957,7 +957,10 @@ public class MonitoringPageTests : BunitContext
         var failingHub = new Mock<OrchestratorHubClientConnection>(
             new TestNavigationManager(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorHubClientConnection>.Instance,
-            _workerState);
+            _workerState,
+            TestHubConnectionHelper.CreateStubServer(),
+            TestHubConnectionHelper.CreateStubApiKeyStore(),
+            Mock.Of<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>());
         failingHub.Setup(h => h.StartAsync()).ThrowsAsync(new InvalidOperationException("Hub unreachable"));
 
         Services.AddSingleton<OrchestratorHubClientConnection>(failingHub.Object);
@@ -1060,7 +1063,10 @@ public class MonitoringPageTests : BunitContext
         var failingHub = new Mock<OrchestratorHubClientConnection>(
             new TestNavigationManager(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorHubClientConnection>.Instance,
-            _workerState);
+            _workerState,
+            TestHubConnectionHelper.CreateStubServer(),
+            TestHubConnectionHelper.CreateStubApiKeyStore(),
+            Mock.Of<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>());
         failingHub.Setup(h => h.StartAsync()).ThrowsAsync(new InvalidOperationException("Initial handshake failed"));
 
         Services.AddSingleton<OrchestratorHubClientConnection>(failingHub.Object);
@@ -1085,7 +1091,10 @@ public class MonitoringPageTests : BunitContext
         var failingHub = new Mock<OrchestratorHubClientConnection>(
             new TestNavigationManager(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorHubClientConnection>.Instance,
-            _workerState);
+            _workerState,
+            TestHubConnectionHelper.CreateStubServer(),
+            TestHubConnectionHelper.CreateStubApiKeyStore(),
+            Mock.Of<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>());
         failingHub.Setup(h => h.StartAsync()).ThrowsAsync(new InvalidOperationException("Hub unreachable"));
 
         Services.AddSingleton<OrchestratorHubClientConnection>(failingHub.Object);

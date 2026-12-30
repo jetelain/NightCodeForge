@@ -598,7 +598,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         try
         {
             var url = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory);
-            var opened = await _services.HostAppControl.OpenWebUiInBrowserAsync(url, _lifetimeToken)
+            var launchUrl = await CompanionOtpHelper
+                .ResolveAuthenticatedLaunchUrlAsync(InstallDirectory, url, "/", _lifetimeToken)
+                .ConfigureAwait(false);
+            var opened = await _services.HostAppControl.OpenWebUiInBrowserAsync(launchUrl, _lifetimeToken)
                 .ConfigureAwait(false);
 
             _dispatcher.Post(() =>
@@ -631,7 +634,10 @@ public sealed partial class MaintenanceHubViewModel : ObservableObject
         {
             var baseUrl = _services.HostAppControl.GetConfiguredWebUrl(InstallDirectory).Trim().TrimEnd('/');
             var handoffUrl = $"{baseUrl}{InstallerConstants.HandoffWebPath}";
-            var opened = await _services.HostAppControl.OpenWebUiInBrowserAsync(handoffUrl, _lifetimeToken)
+            var launchUrl = await CompanionOtpHelper
+                .ResolveAuthenticatedLaunchUrlAsync(InstallDirectory, baseUrl, InstallerConstants.HandoffWebPath, _lifetimeToken)
+                .ConfigureAwait(false);
+            var opened = await _services.HostAppControl.OpenWebUiInBrowserAsync(launchUrl, _lifetimeToken)
                 .ConfigureAwait(false);
 
             _dispatcher.Post(() =>

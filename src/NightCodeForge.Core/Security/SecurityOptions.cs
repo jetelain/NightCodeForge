@@ -34,6 +34,14 @@ public class SecurityOptions
     /// </summary>
     public bool EnableContentSecurityPolicy { get; set; } = true;
 
+    /// <summary>
+    /// Explicitly opts in to bypassing interactive Web UI authentication for direct loopback requests
+    /// (<c>127.0.0.1</c> / <c>::1</c>). Automatically refused whenever Tailscale Serve is enabled or active,
+    /// or when Kestrel is bound to any non-loopback address.
+    /// Default: false (authentication required everywhere, including localhost).
+    /// </summary>
+    public bool AllowUnauthenticatedLoopback { get; set; } = false;
+
     public static bool IsExplicitLoopbackHttpUri(Uri? uri)
     {
         if (uri is not { IsAbsoluteUri: true })

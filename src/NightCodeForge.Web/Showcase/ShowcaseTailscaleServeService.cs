@@ -17,6 +17,8 @@ public sealed class ShowcaseTailscaleServeService : ITailscaleServeService
 
     public TailscaleOptions GetCurrentOptions() => new() { AutoServe = false };
 
+    public bool IsRouteActive => false;
+
     public Task ApplyConfigurationAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogInformation("Suppressed Tailscale ApplyConfigurationAsync in showcase mode.");

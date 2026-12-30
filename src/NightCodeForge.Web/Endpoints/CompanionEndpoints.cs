@@ -5,9 +5,12 @@ using NightCodeForge.Agents.Inference;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Web.Auth;
 using NightCodeForge.Web.Services;
+using Pmad.LocalApi.Security;
 
 namespace NightCodeForge.Web.Endpoints;
 
@@ -82,33 +85,173 @@ public sealed record CreateCompanionIdeationResponse(
     [property: JsonPropertyName("ideationUrl")] string IdeationUrl);
 
 /// <summary>
+/// Optional request payload for minting a single-use browser pairing OTP via <c>POST /api/companion/auth/otp</c>.
+/// </summary>
+public sealed record CreateCompanionOtpRequest(
+    [property: JsonPropertyName("returnUrl")] string? ReturnUrl,
+    [property: JsonPropertyName("allowedNetworks")] IReadOnlyList<string>? AllowedNetworks,
+    [property: JsonPropertyName("keyValidForHours")] int? KeyValidForHours,
+    [property: JsonPropertyName("keyNamePrefix")] string? KeyNamePrefix);
+
+/// <summary>
+/// Response payload returned after issuing a single-use browser pairing OTP.
+/// </summary>
+public sealed record CreateCompanionOtpResponse(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("token")] string Token,
+    [property: JsonPropertyName("expiresAt")] DateTimeOffset ExpiresAt,
+    [property: JsonPropertyName("exchangePath")] string ExchangePath);
+
+/// <summary>
 /// Maps authenticated <c>/api/companion/*</c> Minimal API endpoints for local companion tools.
 /// </summary>
 public static class CompanionEndpoints
 {
     public const string RoutePrefix = "/api/companion";
     public const string DefaultBaseBranchFallback = "main";
+    public const string DefaultOtpKeyNamePrefix = "companion-ui";
+    public const int DefaultOtpKeyValidForHours = 168;
+    public const int MaxOtpKeyValidForHours = 720;
+    public static readonly TimeSpan CompanionOtpValidFor = TimeSpan.FromMinutes(2);
     public const string WorkspaceNotFoundErrorMessage = "Workspace not found.";
     public const string ReportMarkdownRequiredErrorMessage = "reportMarkdown is required.";
     public const string InvalidJsonPayloadErrorMessage = "Request body must be a valid JSON object.";
+    public const string InvalidOtpNetworkErrorMessage = "allowedNetworks must contain only 'local', 'lan', or 'tailscale'.";
+    public const string InvalidOtpKeyLifetimeErrorMessage = "keyValidForHours must be between 1 and 720.";
 
     /// <summary>
-    /// Registers companion discovery and triage handoff endpoints under <c>/api/companion</c>.
+    /// Registers companion discovery, OTP pairing, and triage handoff endpoints under <c>/api/companion</c>.
     /// </summary>
     public static RouteGroupBuilder MapCompanionEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
         var group = endpoints.MapGroup(RoutePrefix)
-            .AddEndpointFilter<CompanionApiKeyEndpointFilter>()
+            .RequireAuthorization(AuthPolicyNames.Companion)
             .DisableAntiforgery();
 
         group.MapGet("/config", GetConfig);
         group.MapGet("/workspaces", GetWorkspacesAsync);
+        group.MapPost("/auth/otp", IssueOtpAsync);
         group.MapPost("/workspaces/{workspaceId:int}/triage", TriggerAutomaticTriageAsync);
         group.MapPost("/workspaces/{workspaceId:int}/ideation", CreateIdeationDraftAsync);
 
         return group;
+    }
+
+    private static async Task<IResult> IssueOtpAsync(
+        HttpRequest httpRequest,
+        IOneTimePasswordStore otpStore,
+        CancellationToken cancellationToken)
+    {
+        CreateCompanionOtpRequest? request = null;
+        if (httpRequest.HasJsonContentType() && httpRequest.ContentLength is null or > 0)
+        {
+            try
+            {
+                request = await httpRequest.ReadFromJsonAsync<CreateCompanionOtpRequest>(cancellationToken);
+            }
+            catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
+            {
+                return Results.Json(
+                    new CompanionErrorResponse(InvalidJsonPayloadErrorMessage),
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+        }
+
+        var returnUrl = AuthEndpoints.SanitizeReturnUrl(request?.ReturnUrl);
+        var keyValidForHours = request?.KeyValidForHours ?? DefaultOtpKeyValidForHours;
+        if (keyValidForHours < 1 || keyValidForHours > MaxOtpKeyValidForHours)
+        {
+            return Results.Json(
+                new CompanionErrorResponse(InvalidOtpKeyLifetimeErrorMessage),
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!TryParseAllowedNetworks(request?.AllowedNetworks, out var allowedNetworks))
+        {
+            return Results.Json(
+                new CompanionErrorResponse(InvalidOtpNetworkErrorMessage),
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var keyNamePrefix = SanitizeKeyNamePrefix(request?.KeyNamePrefix);
+        var issuedResult = otpStore.Issue(new OneTimePasswordIssueOptions
+        {
+            Scopes = [ApiKeyScopes.WebUi],
+            OtpValidFor = CompanionOtpValidFor,
+            KeyValidFor = TimeSpan.FromHours(keyValidForHours),
+            KeyNamePrefix = keyNamePrefix,
+            OtpConstraints = new ApiKeyConstraints(AllowedNetworks: allowedNetworks),
+            BindKeyToRedeemContext = OneTimePasswordKeyBinding.All
+        });
+
+        if (!issuedResult.Success || issuedResult.Issued is null)
+        {
+            return Results.Json(
+                new CompanionErrorResponse(issuedResult.Error ?? "Failed to issue pairing OTP."),
+                statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        var issued = issuedResult.Issued;
+        var exchangePath = $"{AuthEndpoints.OtpExchangePath}?otp={Uri.EscapeDataString(issued.Token)}&returnUrl={Uri.EscapeDataString(returnUrl)}";
+
+        httpRequest.HttpContext.Response.Headers.CacheControl = "no-store, no-cache";
+        httpRequest.HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+
+        var response = new CreateCompanionOtpResponse(
+            Id: issued.Id,
+            Token: issued.Token,
+            ExpiresAt: issued.ExpiresAt,
+            ExchangePath: exchangePath);
+
+        return Results.Created(AuthEndpoints.OtpExchangePath, response);
+    }
+
+    private static bool TryParseAllowedNetworks(IReadOnlyList<string>? rawNetworks, out ApiKeyNetworkType mask)
+    {
+        if (rawNetworks is null || rawNetworks.Count == 0)
+        {
+            mask = ApiKeyNetworkType.Local;
+            return true;
+        }
+
+        mask = ApiKeyNetworkType.None;
+        foreach (var raw in rawNetworks)
+        {
+            switch (raw?.Trim().ToLowerInvariant())
+            {
+                case "local":
+                    mask |= ApiKeyNetworkType.Local;
+                    break;
+                case "lan":
+                    mask |= ApiKeyNetworkType.Lan;
+                    break;
+                case "tailscale":
+                    mask |= ApiKeyNetworkType.Tailscale;
+                    break;
+                default:
+                    mask = ApiKeyNetworkType.None;
+                    return false;
+            }
+        }
+
+        return mask != ApiKeyNetworkType.None;
+    }
+
+    private static string SanitizeKeyNamePrefix(string? rawPrefix)
+    {
+        if (string.IsNullOrWhiteSpace(rawPrefix))
+        {
+            return DefaultOtpKeyNamePrefix;
+        }
+
+        var sanitized = new string(rawPrefix.Trim()
+            .Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')
+            .Take(32)
+            .ToArray());
+
+        return string.IsNullOrWhiteSpace(sanitized) ? DefaultOtpKeyNamePrefix : sanitized;
     }
 
     private static IResult GetConfig(

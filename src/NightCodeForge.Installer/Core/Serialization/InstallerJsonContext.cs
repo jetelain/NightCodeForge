@@ -49,6 +49,16 @@ public sealed record HandoffHealthProbeDto(
     [property: JsonPropertyName("ownershipState")] string? OwnershipState,
     [property: JsonPropertyName("bootId")] string? BootId);
 
+public sealed record CreateCompanionOtpRequestDto(
+    [property: JsonPropertyName("returnUrl")] string? ReturnUrl,
+    [property: JsonPropertyName("keyNamePrefix")] string? KeyNamePrefix);
+
+public sealed record CreateCompanionOtpResponseDto(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("token")] string Token,
+    [property: JsonPropertyName("expiresAt")] DateTimeOffset ExpiresAt,
+    [property: JsonPropertyName("exchangePath")] string ExchangePath);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
@@ -62,6 +72,8 @@ public sealed record HandoffHealthProbeDto(
 [JsonSerializable(typeof(RouterRecommendationsDto))]
 [JsonSerializable(typeof(HandoffStateDto))]
 [JsonSerializable(typeof(HandoffHealthProbeDto))]
+[JsonSerializable(typeof(CreateCompanionOtpRequestDto))]
+[JsonSerializable(typeof(CreateCompanionOtpResponseDto))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(JsonArray))]
 [JsonSerializable(typeof(JsonNode))]

@@ -114,11 +114,12 @@ public class PwaManifestAndServiceWorkerTests
         Assert.Contains("/_blazor", swContent);
         Assert.Contains("/hubs/", swContent);
         Assert.Contains("/hangfire", swContent);
-        Assert.Contains("event.request.mode === 'navigate'", swContent);
-        Assert.Contains("caches.match('/')", swContent);
+        Assert.Contains("/auth/", swContent);
+        Assert.Contains("/login", swContent);
+        Assert.DoesNotContain("caches.match('/')", swContent);
         Assert.Contains("Response.error()", swContent);
 
-        // Dynamically parse PRECACHE_URLS array from service-worker.js and ensure each static file (excluding '/') physically exists in wwwroot
+        // Dynamically parse PRECACHE_URLS array from service-worker.js and ensure each static file physically exists in wwwroot
         var match = Regex.Match(swContent, @"const\s+PRECACHE_URLS\s*=\s*\[(?<urls>[^\]]+)\]", RegexOptions.Singleline);
         Assert.True(match.Success, "Could not parse PRECACHE_URLS array from service-worker.js");
 
@@ -126,11 +127,10 @@ public class PwaManifestAndServiceWorkerTests
             .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
             .ToList();
 
-        Assert.Contains("/", precacheList);
-        var staticUrls = precacheList.Where(u => u != "/").ToList();
-        Assert.Equal(12, staticUrls.Count);
+        Assert.DoesNotContain("/", precacheList);
+        Assert.Equal(12, precacheList.Count);
 
-        foreach (var relativeUrl in staticUrls)
+        foreach (var relativeUrl in precacheList)
         {
             var relativePath = relativeUrl.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
             var fullPath = Path.Combine(wwwroot, relativePath);

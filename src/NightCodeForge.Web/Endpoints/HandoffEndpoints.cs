@@ -1,6 +1,7 @@
 using System.Net;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Lifecycle;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Web.Lifecycle;
 using NightCodeForge.Web.Services;
 
@@ -29,9 +30,12 @@ public static class HandoffEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
 
         var group = endpoints.MapGroup(RoutePrefix);
-        group.MapGet("/bundles/{bundleId:guid}", DownloadBundle);
-        group.MapGet("/health", GetHealth);
-        group.MapPost(ShutdownPath, RequestShutdown);
+        group.MapGet("/bundles/{bundleId:guid}", DownloadBundle)
+            .RequireAuthorization(AuthPolicyNames.WebUiCookie);
+        group.MapGet("/health", GetHealth)
+            .AllowAnonymous();
+        group.MapPost(ShutdownPath, RequestShutdown)
+            .AllowAnonymous();
         return endpoints;
     }
 

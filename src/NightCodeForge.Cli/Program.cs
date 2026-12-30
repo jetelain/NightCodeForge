@@ -210,6 +210,30 @@ public static class Program
                 return await webCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
+            if (firstArg.Equals("auth", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintAuthHelp();
+                    return 0;
+                }
+
+                var options = ParseAuthOtpOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintAuthHelp();
+                    return 2;
+                }
+
+                var authCommand = AuthCommand.CreateDefault();
+                return await authCommand.ExecuteOtpAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
             if (firstArg.Equals("installer", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
@@ -959,6 +983,84 @@ public static class Program
         return options;
     }
 
+    public static AuthOtpOptions? ParseAuthOtpOptions(string[] args, out string? error)
+    {
+        error = null;
+        if (args.Length == 0 || !args[0].Trim().Equals("otp", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Expected auth subcommand 'otp'. Usage: ncf auth otp [options]";
+            return null;
+        }
+
+        var options = new AuthOtpOptions();
+        for (var i = 1; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            if (string.IsNullOrWhiteSpace(arg))
+            {
+                error = "Argument cannot be empty.";
+                return null;
+            }
+
+            if (TryReadValueOption(args, ref i, "--install-dir", out var installDirVal, out var readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.InstallDir = installDirVal;
+            }
+            else if (TryReadValueOption(args, ref i, "--return-url", out var returnUrlVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.ReturnUrl = returnUrlVal!;
+            }
+            else if (TryReadValueOption(args, ref i, "--networks", out var networksVal, out readErr))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                options.AllowedNetworks = networksVal!
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+            else if (TryReadValueOption(args, ref i, "--hours", out var hoursVal, out readErr, allowLeadingDashValue: true))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                if (!int.TryParse(hoursVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedHours) ||
+                    parsedHours < 1 || parsedHours > 720)
+                {
+                    error = $"Invalid value '{hoursVal}' for '--hours'. Expected an integer between 1 and 720.";
+                    return null;
+                }
+
+                options.KeyValidForHours = parsedHours;
+            }
+            else if (TryReadValueOption(args, ref i, "--timeout", out var timeoutVal, out readErr, allowLeadingDashValue: true))
+            {
+                if (readErr != null) { error = readErr; return null; }
+                if (!int.TryParse(timeoutVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTimeout) ||
+                    parsedTimeout <= 0)
+                {
+                    error = $"Invalid value '{timeoutVal}' for '--timeout'. Expected a positive integer (seconds).";
+                    return null;
+                }
+
+                options.TimeoutSeconds = parsedTimeout;
+            }
+            else if (arg.Equals("--no-open", StringComparison.OrdinalIgnoreCase) ||
+                     arg.Equals("--print-url", StringComparison.OrdinalIgnoreCase))
+            {
+                options.NoOpen = true;
+            }
+            else if (arg.Equals("--no-start", StringComparison.OrdinalIgnoreCase))
+            {
+                options.NoStart = true;
+            }
+            else
+            {
+                error = $"Unrecognized option '{arg}' for 'auth otp'.";
+                return null;
+            }
+        }
+
+        return options;
+    }
+
     public static InstallerOptions? ParseInstallerOptions(string[] args, out string? error)
     {
         error = null;
@@ -1082,6 +1184,7 @@ COMMANDS:
   handoff <subcommand> [options]   Sovereign Desktop <-> Laptop handoff (status/export/import/bindings/reclaim)
   server <subcommand> [options]    Control local NightCodeForge host (status/start/stop/restart/logs)
   web [page] [options]             Open NightCodeForge Web UI (aliases: ui, open)
+  auth otp [options]               Mint a 2-minute single-use browser pairing OTP URL
   installer [options] [-- args]    Launch the NightCodeForge Installer GUI or forward CLI args
   upgrade [options]                Run an in-place upgrade via NightCodeForge Installer
   --version, -v                    Display version information
@@ -1208,6 +1311,23 @@ OPTIONS:
   --no-start                       Fail instead of auto-starting when the server is unhealthy
   --no-open, --print-url           Print the resolved URL without opening a browser
   --root                           Do not auto-prefix the route with the current repo workspace ID
+  --timeout <sec>                  Auto-start readiness timeout in seconds (default: 30)
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintAuthHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf auth otp [options]
+
+OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --return-url <path>              Local destination path after pairing (default: /)
+  --networks <list>                Comma-separated allowed networks: local,lan,tailscale (default: local)
+  --hours <N>                      Session key lifetime in hours (1-720, default: 168)
+  --no-start                       Fail instead of auto-starting when the server is unhealthy
+  --no-open, --print-url           Print the 2-minute pairing URL without opening a browser
   --timeout <sec>                  Auto-start readiness timeout in seconds (default: 30)
   --help, -h                       Display this help message
 ");

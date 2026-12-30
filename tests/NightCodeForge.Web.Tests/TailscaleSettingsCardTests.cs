@@ -16,6 +16,7 @@ public class TailscaleSettingsCardTests : BunitContext
     private readonly Mock<ITailscaleConfigurationWriter> _configWriterMock = new();
     private readonly Mock<IOptionsMonitor<TailscaleOptions>> _optionsMonitorMock = new();
     private readonly Mock<IOptionsMonitor<SecurityOptions>> _securityOptionsMonitorMock = new();
+    private readonly Mock<IAccessManagementUiService> _accessManagementMock = new();
     private readonly ToastService _toastService;
     private TailscaleOptions _options = new();
     private SecurityOptions _securityOptions = new();
@@ -41,6 +42,8 @@ public class TailscaleSettingsCardTests : BunitContext
         Services.AddSingleton<ITailscaleConfigurationWriter>(_configWriterMock.Object);
         Services.AddSingleton<IOptionsMonitor<TailscaleOptions>>(_optionsMonitorMock.Object);
         Services.AddSingleton<IOptionsMonitor<SecurityOptions>>(_securityOptionsMonitorMock.Object);
+        Services.AddSingleton<IAccessManagementUiService>(_accessManagementMock.Object);
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton(_toastService);
     }
 
@@ -486,16 +489,49 @@ public class TailscaleSettingsCardTests : BunitContext
     }
 
     [Fact]
-    public void RendersV01SecurityBoundaryNotice_DocumentingTrustedLanTailnetAndHangfireLoopback()
+    public void RendersV02SecurityBoundaryNotice_DocumentingAuthenticatedSessionsAndHangfireLoopback()
     {
         var cut = Render<TailscaleSettingsCard>();
 
         var boundaryNotice = cut.Find("[data-testid='tailscale-security-boundary-notice']");
-        Assert.Contains("v0.1", boundaryNotice.TextContent);
-        Assert.Contains("trusted LAN or private Tailscale tailnet", boundaryNotice.TextContent);
         Assert.Contains("v0.2", boundaryNotice.TextContent);
+        Assert.Contains("cookie authentication", boundaryNotice.TextContent);
         Assert.Contains("12.43", boundaryNotice.TextContent);
         Assert.Contains("/hangfire", boundaryNotice.TextContent);
+    }
+
+    [Fact]
+    public void GenerateAndRevokeMobilePairingQr_CallsAccessManagementServiceAndTogglesCountdown()
+    {
+        _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(
+                TailscaleDaemonState.Active,
+                "tailscale 1.76.0",
+                "mybox.tail1234.ts.net",
+                "tail1234.ts.net",
+                "100.101.102.103",
+                "127.0.0.1:5270",
+                "https://ncf.tail1234.ts.net"));
+
+        _accessManagementMock.Setup(a => a.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net"))
+            .Returns(new MobilePairingQrResult(
+                true,
+                "otp-123",
+                "https://ncf.tail1234.ts.net/auth/otp?otp=abc",
+                "<svg></svg>",
+                DateTimeOffset.UtcNow.AddMinutes(2),
+                null));
+
+        var cut = Render<TailscaleSettingsCard>();
+        cut.Find("[data-testid='tailscale-generate-pairing-btn']").Click();
+
+        Assert.NotNull(cut.Find("[data-testid='tailscale-pairing-panel']"));
+        Assert.NotNull(cut.Find("[data-testid='tailscale-pairing-qr-code']"));
+        _accessManagementMock.Verify(a => a.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net"), Times.Once);
+
+        cut.Find("[data-testid='tailscale-revoke-pairing-btn']").Click();
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-pairing-panel']"));
+        _accessManagementMock.Verify(a => a.RevokePairingToken("otp-123"), Times.Once);
     }
 
     [Fact]

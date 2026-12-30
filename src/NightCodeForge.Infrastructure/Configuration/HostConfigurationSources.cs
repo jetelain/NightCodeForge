@@ -59,6 +59,8 @@ public enum UserConfigLoadStatus
 public static class HostConfigurationSources
 {
     public const string UserConfigDirectoryName = "config";
+    public const string DataProtectionKeysDirectoryName = "dataprotection-keys";
+    public const string OwnerPassphraseFileName = "owner-passphrase.json";
     private const string UserConfigFileName = "config.json";
     private const string AppsettingsFileName = "appsettings.json";
     private const string AppsettingsEnvironmentFileNameFormat = "appsettings.{0}.json";

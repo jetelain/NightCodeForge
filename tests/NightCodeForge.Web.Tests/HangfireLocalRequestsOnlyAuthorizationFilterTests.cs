@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using Hangfire;
 using Hangfire.Dashboard;
 using Hangfire.MemoryStorage;
@@ -7,8 +8,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NightCodeForge.Web.Auth;
 using NightCodeForge.Web.Services;
 using NightCodeForge.Web.Tailscale;
+using Pmad.LocalApi.AspNetCore;
+using Pmad.LocalApi.Security;
 
 namespace NightCodeForge.Web.Tests;
 
@@ -17,10 +21,32 @@ public class HangfireLocalRequestsOnlyAuthorizationFilterTests
     private sealed class StubDashboardContext(JobStorage storage, DashboardOptions options)
         : DashboardContext(storage, options);
 
-    private static AspNetCoreDashboardContext CreateContext(IPAddress? remoteIp, string? hostHeader = null)
+    private static ClaimsPrincipal CreateWebUiCookiePrincipal(
+        string authMethod = "cookie",
+        string scope = ApiKeyScopes.WebUi,
+        string authenticationType = LocalApiAuthenticationDefaults.CookieScheme)
+    {
+        Claim[] claims =
+        [
+            new(ClaimTypes.Name, "test-user"),
+            new(LocalApiClaimTypes.AuthMethod, authMethod),
+            new(LocalApiClaimTypes.Scope, scope)
+        ];
+
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType));
+    }
+
+    private static AspNetCoreDashboardContext CreateContext(
+        IPAddress? remoteIp,
+        string? hostHeader = null,
+        ClaimsPrincipal? user = null)
     {
         var httpContext = new DefaultHttpContext();
         httpContext.Connection.RemoteIpAddress = remoteIp;
+        if (user is not null)
+        {
+            httpContext.User = user;
+        }
         if (!string.IsNullOrEmpty(hostHeader))
         {
             httpContext.Request.Host = HostString.FromUriComponent(hostHeader);
@@ -36,12 +62,45 @@ public class HangfireLocalRequestsOnlyAuthorizationFilterTests
     [InlineData("127.0.0.1")]
     [InlineData("::1")]
     [InlineData("::ffff:127.0.0.1")]
-    public void Authorize_LoopbackRemoteIp_ReturnsTrue(string ip)
+    public void Authorize_LoopbackRemoteIpWithAuthenticatedWebUiCookie_ReturnsTrue(string ip)
     {
         var filter = new HangfireLocalRequestsOnlyAuthorizationFilter();
-        var context = CreateContext(IPAddress.Parse(ip), "example.com");
+        var context = CreateContext(IPAddress.Parse(ip), "example.com", CreateWebUiCookiePrincipal());
 
         Assert.True(filter.Authorize(context));
+    }
+
+    [Fact]
+    public void Authorize_LoopbackWithoutAuthenticationOrWrongMethodOrScope_ReturnsFalse()
+    {
+        var filter = new HangfireLocalRequestsOnlyAuthorizationFilter();
+
+        // Unauthenticated loopback request -> rejected
+        Assert.False(filter.Authorize(CreateContext(IPAddress.Loopback, "localhost")));
+
+        // API key auth method (even on loopback) -> rejected
+        Assert.False(filter.Authorize(CreateContext(
+            IPAddress.Loopback,
+            "localhost",
+            CreateWebUiCookiePrincipal(authMethod: "apikey", scope: ApiKeyScopes.Api, authenticationType: LocalApiAuthenticationDefaults.ApiKeyScheme))));
+
+        // Loopback bypass auth method -> rejected
+        Assert.False(filter.Authorize(CreateContext(
+            IPAddress.Loopback,
+            "localhost",
+            CreateWebUiCookiePrincipal(authMethod: LoopbackBypassAuthEvaluator.AuthMethodValue, scope: ApiKeyScopes.WebUi, authenticationType: LoopbackBypassAuthEvaluator.AuthenticationType))));
+
+        // Cookie with non-webui scope -> rejected
+        Assert.False(filter.Authorize(CreateContext(
+            IPAddress.Loopback,
+            "localhost",
+            CreateWebUiCookiePrincipal(authMethod: "cookie", scope: ApiKeyScopes.Api))));
+
+        // Showcase loopback mode -> allowed on loopback
+        Assert.True(filter.Authorize(CreateContext(
+            IPAddress.Loopback,
+            "localhost",
+            CreateWebUiCookiePrincipal(authMethod: ShowcaseLoopbackAuthHandler.AuthMethodValue, scope: ApiKeyScopes.WebUi))));
     }
 
     [Theory]
@@ -52,10 +111,10 @@ public class HangfireLocalRequestsOnlyAuthorizationFilterTests
     [InlineData("203.0.113.9", "localhost")]
     [InlineData("::ffff:192.168.1.50", "localhost")]
     [InlineData("::ffff:100.64.0.10", "127.0.0.1")]
-    public void Authorize_NonLoopbackRemoteIp_ReturnsFalseEvenWithLocalhostHostHeader(string ip, string hostHeader)
+    public void Authorize_NonLoopbackRemoteIp_ReturnsFalseEvenWithLocalhostHostHeaderAndCookie(string ip, string hostHeader)
     {
         var filter = new HangfireLocalRequestsOnlyAuthorizationFilter();
-        var context = CreateContext(IPAddress.Parse(ip), hostHeader);
+        var context = CreateContext(IPAddress.Parse(ip), hostHeader, CreateWebUiCookiePrincipal());
 
         Assert.False(filter.Authorize(context));
     }
@@ -75,6 +134,7 @@ public class HangfireLocalRequestsOnlyAuthorizationFilterTests
             var httpContext = new DefaultHttpContext();
             httpContext.Connection.RemoteIpAddress = peerIp;
             httpContext.Request.Host = HostString.FromUriComponent(hostHeader);
+            httpContext.User = CreateWebUiCookiePrincipal();
             if (!string.IsNullOrEmpty(xForwardedFor))
             {
                 httpContext.Request.Headers["X-Forwarded-For"] = xForwardedFor;
@@ -101,7 +161,7 @@ public class HangfireLocalRequestsOnlyAuthorizationFilterTests
         // Direct LAN client spoofing both X-Forwarded-For: 127.0.0.1 and Host: localhost -> rejected
         Assert.False(await RunThroughMiddlewareAsync(IPAddress.Parse("192.168.1.50"), "localhost", "127.0.0.1"));
 
-        // Direct loopback client without proxy forwarding -> allowed
+        // Direct loopback client without proxy forwarding (with valid webui cookie) -> allowed
         Assert.True(await RunThroughMiddlewareAsync(IPAddress.Loopback, "localhost:5270", null));
     }
 
@@ -112,7 +172,7 @@ public class HangfireLocalRequestsOnlyAuthorizationFilterTests
 
         Assert.False(filter.Authorize((DashboardContext)null!));
         Assert.False(filter.Authorize(new StubDashboardContext(new MemoryStorage(), new DashboardOptions())));
-        Assert.False(filter.Authorize(CreateContext(remoteIp: null, hostHeader: "localhost")));
+        Assert.False(filter.Authorize(CreateContext(remoteIp: null, hostHeader: "localhost", user: CreateWebUiCookiePrincipal())));
         Assert.False(HangfireLocalRequestsOnlyAuthorizationFilter.Authorize((HttpContext?)null));
     }
 }

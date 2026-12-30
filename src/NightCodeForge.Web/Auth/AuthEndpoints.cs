@@ -1,0 +1,290 @@
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.WebUtilities;
+using NightCodeForge.Core.Security;
+using Pmad.LocalApi.AspNetCore;
+using Pmad.LocalApi.Security;
+
+namespace NightCodeForge.Web.Auth;
+
+/// <summary>
+/// Maps HTTP authentication endpoints (<c>POST /auth/login</c> and <c>POST /auth/logout</c>)
+/// required for mutating DataProtection-encrypted cookies outside active Blazor Server circuits.
+/// </summary>
+public static class AuthEndpoints
+{
+    public const string LoginPagePath = "/login";
+    public const string LoginPostPath = "/auth/login";
+    public const string LogoutPostPath = "/auth/logout";
+    public const string OtpExchangePath = "/auth/otp";
+
+    public const string ErrorInvalidOtp = "invalid_otp";
+    public const string ErrorInvalidKey = "invalid_key";
+    public const string ErrorInvalidPassphrase = "invalid_passphrase";
+    public const string ErrorMissingCredentials = "missing_credentials";
+    public const string ErrorRateLimited = "rate_limited";
+    public const string ErrorInvalidCsrf = "invalid_csrf";
+
+    public const string ModeOtp = "otp";
+    public const string ModeApiKey = "apikey";
+    public const string ModePassphrase = "passphrase";
+
+    public const int PassphraseSessionValidDays = 7;
+    public const int MaxGeneratedKeyNameLength = 36;
+    private const string AuthRoutePrefix = "/auth";
+
+    public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        endpoints.MapPost(LoginPostPath, HandleLoginAsync)
+            .AllowAnonymous()
+            .DisableAntiforgery(); // Validated explicitly below so CSRF failures redirect cleanly to /login.
+
+        endpoints.MapPost(LogoutPostPath, HandleLogoutAsync)
+            .RequireAuthorization(AuthPolicyNames.WebUiCookie)
+            .DisableAntiforgery(); // Validated explicitly below.
+
+        return endpoints;
+    }
+
+    public static bool IsSafeLocalReturnUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.Length > 2048)
+        {
+            return false;
+        }
+
+        foreach (var ch in url)
+        {
+            if (ch < '!' || ch > '~')
+            {
+                return false;
+            }
+        }
+
+        if (url[0] != '/')
+        {
+            return false;
+        }
+
+        if (url.Length > 1 && (url[1] == '/' || url[1] == '\\'))
+        {
+            return false;
+        }
+
+        if (url.Contains('\\'))
+        {
+            return false;
+        }
+
+        var pathOnly = url.Split('?', '#')[0];
+        if (string.Equals(pathOnly, LoginPagePath, StringComparison.OrdinalIgnoreCase) ||
+            pathOnly.StartsWith($"{LoginPagePath}/", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(pathOnly, AuthRoutePrefix, StringComparison.OrdinalIgnoreCase) ||
+            pathOnly.StartsWith($"{AuthRoutePrefix}/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public static string SanitizeReturnUrl(string? rawReturnUrl) =>
+        IsSafeLocalReturnUrl(rawReturnUrl) ? rawReturnUrl! : "/";
+
+    public static string BuildLoginRedirectUrl(string? errorCode, string? returnUrl)
+    {
+        var query = new Dictionary<string, string?>();
+        if (!string.IsNullOrWhiteSpace(errorCode))
+        {
+            query["error"] = errorCode;
+        }
+
+        var safeReturn = SanitizeReturnUrl(returnUrl);
+        if (!string.Equals(safeReturn, "/", StringComparison.Ordinal))
+        {
+            query["returnUrl"] = safeReturn;
+        }
+
+        return query.Count == 0
+            ? LoginPagePath
+            : QueryHelpers.AddQueryString(LoginPagePath, query);
+    }
+
+    private static async Task<IResult> HandleLoginAsync(
+        HttpContext httpContext,
+        IAntiforgery antiforgery,
+        ILocalApiWebUiSessionService sessionService,
+        IApiKeyStore apiKeyStore,
+        IOwnerPassphraseService passphraseService,
+        LoginRateLimiter rateLimiter,
+        TimeProvider timeProvider,
+        ILoggerFactory loggerFactory)
+    {
+        ApplyNoStoreHeaders(httpContext);
+
+        try
+        {
+            await antiforgery.ValidateRequestAsync(httpContext).ConfigureAwait(false);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidCsrf, returnUrl: null));
+        }
+
+        IFormCollection form;
+        try
+        {
+            form = await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
+        }
+        catch (InvalidDataException)
+        {
+            return Results.Redirect(BuildLoginRedirectUrl(ErrorMissingCredentials, returnUrl: null));
+        }
+
+        var returnUrl = SanitizeReturnUrl(form["returnUrl"].FirstOrDefault());
+        var clientKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+        if (!rateLimiter.TryAcquire(clientKey, out var retryAfter))
+        {
+            var retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+            httpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Results.Redirect(BuildLoginRedirectUrl(ErrorRateLimited, returnUrl));
+        }
+
+        var mode = form["mode"].FirstOrDefault()?.Trim().ToLowerInvariant();
+        var otpToken = form["otp"].FirstOrDefault()?.Trim();
+        var apiKey = form["apiKey"].FirstOrDefault()?.Trim();
+        var passphrase = form["passphrase"].FirstOrDefault();
+
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            if (!string.IsNullOrWhiteSpace(otpToken))
+            {
+                mode = ModeOtp;
+            }
+            else if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                mode = ModeApiKey;
+            }
+            else if (!string.IsNullOrEmpty(passphrase))
+            {
+                mode = ModePassphrase;
+            }
+        }
+
+        var logger = loggerFactory.CreateLogger("NightCodeForge.Web.Auth.AuthEndpoints");
+
+        switch (mode)
+        {
+            case ModeOtp:
+            {
+                if (string.IsNullOrWhiteSpace(otpToken))
+                {
+                    rateLimiter.RecordFailure(clientKey);
+                    return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidOtp, returnUrl));
+                }
+
+                var redeem = await sessionService
+                    .ExchangeOtpForCookieAsync(httpContext, otpToken, httpContext.RequestAborted)
+                    .ConfigureAwait(false);
+                if (!redeem.Success)
+                {
+                    rateLimiter.RecordFailure(clientKey);
+                    return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidOtp, returnUrl));
+                }
+
+                rateLimiter.RecordSuccess(clientKey);
+                logger.LogInformation("Web UI login succeeded via pairing OTP from {Network}.", httpContext.GetApiKeyRequestContext().NetworkType);
+                return Results.Redirect(returnUrl);
+            }
+
+            case ModeApiKey:
+            {
+                if (string.IsNullOrWhiteSpace(apiKey))
+                {
+                    rateLimiter.RecordFailure(clientKey);
+                    return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidKey, returnUrl));
+                }
+
+                var requestContext = httpContext.GetApiKeyRequestContext();
+                var validation = apiKeyStore.ValidateKeyDetailed(apiKey, ApiKeyScopes.WebUi, requestContext);
+                if (!validation.IsValid || validation.KeyInfo is null || validation.IsDefaultKey)
+                {
+                    rateLimiter.RecordFailure(clientKey);
+                    return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidKey, returnUrl));
+                }
+
+                sessionService.SignInWithKey(httpContext, apiKey, validation.KeyInfo.ExpiresAt);
+                rateLimiter.RecordSuccess(clientKey);
+                logger.LogInformation("Web UI login succeeded via scoped API key '{KeyName}'.", validation.KeyInfo.Name);
+                return Results.Redirect(returnUrl);
+            }
+
+            case ModePassphrase:
+            {
+                if (!passphraseService.IsConfigured() || !passphraseService.VerifyPassphrase(passphrase))
+                {
+                    rateLimiter.RecordFailure(clientKey);
+                    return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidPassphrase, returnUrl));
+                }
+
+                var requestContext = httpContext.GetApiKeyRequestContext();
+                var constraints = new ApiKeyConstraints(
+                    AllowedNetworks: requestContext.NetworkType,
+                    Protocol: requestContext.Protocol,
+                    UserAgentFamily: requestContext.UserAgentFamily);
+
+                var keyName = $"web-passphrase-{timeProvider.GetUtcNow():yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..MaxGeneratedKeyNameLength];
+                var created = await apiKeyStore.CreateUserKeyAsync(keyName, new ApiKeyCreateOptions
+                {
+                    Scopes = [ApiKeyScopes.WebUi],
+                    ValidFor = TimeSpan.FromDays(PassphraseSessionValidDays),
+                    Constraints = constraints
+                }).ConfigureAwait(false);
+
+                if (!created.Success || created.Created is null)
+                {
+                    logger.LogError("Failed to mint session API key for owner passphrase login: {Error}", created.Error);
+                    return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidPassphrase, returnUrl));
+                }
+
+                sessionService.SignInWithKey(httpContext, created.Created.Key, created.Created.ExpiresAt);
+                rateLimiter.RecordSuccess(clientKey);
+                logger.LogInformation("Web UI login succeeded via owner passphrase (session key '{KeyName}').", created.Created.Name);
+                return Results.Redirect(returnUrl);
+            }
+
+            default:
+                rateLimiter.RecordFailure(clientKey);
+                return Results.Redirect(BuildLoginRedirectUrl(ErrorMissingCredentials, returnUrl));
+        }
+    }
+
+    private static async Task<IResult> HandleLogoutAsync(
+        HttpContext httpContext,
+        IAntiforgery antiforgery,
+        ILocalApiWebUiSessionService sessionService)
+    {
+        ApplyNoStoreHeaders(httpContext);
+
+        try
+        {
+            await antiforgery.ValidateRequestAsync(httpContext).ConfigureAwait(false);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return Results.BadRequest(new ApiAuthErrorResponse("Invalid antiforgery token.", ApiAuthErrorCodes.Forbidden));
+        }
+
+        await sessionService.SignOutAsync(httpContext, revokeKey: true, httpContext.RequestAborted).ConfigureAwait(false);
+        return Results.Redirect(LoginPagePath);
+    }
+
+    private static void ApplyNoStoreHeaders(HttpContext httpContext)
+    {
+        httpContext.Response.Headers.CacheControl = "no-store, no-cache";
+        httpContext.Response.Headers.Pragma = "no-cache";
+        httpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+    }
+}

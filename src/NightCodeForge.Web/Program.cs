@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Hangfire;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -14,6 +15,7 @@ using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Infrastructure.Handoff;
 using NightCodeForge.Infrastructure.Lifecycle;
 using NightCodeForge.Infrastructure.Showcase;
+using NightCodeForge.Web.Auth;
 using NightCodeForge.Web.Components;
 using NightCodeForge.Web.Endpoints;
 using NightCodeForge.Web.Lifecycle;
@@ -21,6 +23,7 @@ using NightCodeForge.Web.Middleware;
 using NightCodeForge.Web.Services;
 using NightCodeForge.Web.Showcase;
 using NightCodeForge.Web.Tailscale;
+using Pmad.LocalApi.AspNetCore;
 using Pmad.LocalApi.Security;
 using Serilog;
 using Serilog.Extensions.Logging;
@@ -209,6 +212,12 @@ try
     var operationsControlSection = builder.Configuration.GetSection(NightCodeForge.Core.Services.OperationsControlOptions.SectionName);
     builder.Services.Configure<NightCodeForge.Core.Services.OperationsControlOptions>(operationsControlSection);
     builder.Services.AddSingleton<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>(showcaseOverlayProvider);
+    // Register Data Protection, Pmad.LocalApi security/cookie/key auth, and policies BEFORE
+    // AddNightCodeForgeCoreAndInfrastructure so TryAddSingleton<IApiKeyStore> does not shadow DefaultKeyScopes.
+    builder.Services.AddNightCodeForgeWebAuth(
+        builder.Environment.ContentRootPath,
+        showcaseOverlayProvider.IsShowcaseEnabled,
+        bootstrapLoggerFactory.CreateLogger("NightCodeForge.Auth.Startup"));
     builder.Services.AddNightCodeForgeCoreAndInfrastructure(dbConnection);
     builder.Services.Configure<NightCodeForge.Agents.Inference.LlmProviderOptions>(llmProviderSection);
     builder.Services.Configure<NightCodeForge.Infrastructure.Inference.LlmEndpointOptions>(llmProviderSection);
@@ -387,11 +396,28 @@ try
     app.UseForwardedHeaders();
     if (!app.Environment.IsDevelopment())
     {
+        // ApiJsonExceptionHandler intercepts /api/* exceptions and returns JSON 500;
+        // non-API routes preserve /Error re-execution with HTTP 500 and IExceptionHandlerFeature.
         app.UseExceptionHandler("/Error", createScopeForErrors: true);
         // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
         app.UseHsts();
     }
     app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+    // Disable IStatusCodePagesFeature AFTER UseStatusCodePagesWithReExecute creates it,
+    // preventing HTML re-execution for /api/* 401/403/404/405/500 responses.
+    app.Use(static async (context, next) =>
+    {
+        if (ApiAuthorizationMiddlewareResultHandler.IsApiRequest(context.Request.Path))
+        {
+            var statusCodePagesFeature = context.Features.Get<IStatusCodePagesFeature>();
+            if (statusCodePagesFeature is not null)
+            {
+                statusCodePagesFeature.Enabled = false;
+            }
+        }
+
+        await next(context);
+    });
     if (HttpsRedirectionConfiguration.ShouldEnableHttpsRedirection(builder.Configuration))
     {
         app.UseHttpsRedirection();
@@ -399,14 +425,26 @@ try
 
     app.UseContentSecurityPolicy();
 
+    app.UseAuthentication();
+    if (!showcaseOverlayProvider.IsShowcaseEnabled)
+    {
+        app.UseMiddleware<LoopbackBypassMiddleware>();
+    }
+    app.UseAuthorization();
     app.UseAntiforgery();
 
     app.MapStaticAssets();
-    app.MapHub<NightCodeForge.Infrastructure.Hubs.OrchestratorHub>("/hubs/orchestrator");
+    app.MapLocalApiOtpExchange(AuthEndpoints.OtpExchangePath, options =>
+    {
+        options.FailureRedirectPath = $"{AuthEndpoints.LoginPagePath}?error={AuthEndpoints.ErrorInvalidOtp}";
+    });
+    app.MapAuthEndpoints();
+    app.MapHub<NightCodeForge.Infrastructure.Hubs.OrchestratorHub>("/hubs/orchestrator")
+        .RequireAuthorization(AuthPolicyNames.OrchestratorHub);
     app.MapCompanionEndpoints();
     app.MapHandoffEndpoints();
 
-    // Configure Hangfire Dashboard with local requests allowed
+    // Configure Hangfire Dashboard strictly for loopback requests with authenticated webui cookies.
     app.UseHangfireDashboard("/hangfire", new DashboardOptions
     {
         DashboardTitle = "NightCodeForge Dev-Queue Monitor",
@@ -415,7 +453,8 @@ try
     });
 
     app.MapRazorComponents<App>()
-        .AddInteractiveServerRenderMode();
+        .AddInteractiveServerRenderMode()
+        .RequireAuthorization();
 
     var appLifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
     var server = app.Services.GetRequiredService<IServer>();

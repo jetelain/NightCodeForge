@@ -1,6 +1,12 @@
+using System.Net;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.SignalR.Client;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
+using NightCodeForge.Core.Showcase;
+using Pmad.LocalApi.Security;
 
 namespace NightCodeForge.Web.Services;
 
@@ -13,6 +19,9 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
     private readonly NavigationManager _navigationManager;
     private readonly Microsoft.Extensions.Logging.ILogger<OrchestratorHubClientConnection> _logger;
     private readonly WorkerStateService _workerStateService;
+    private readonly IServer _server;
+    private readonly IApiKeyStore _apiKeyStore;
+    private readonly IShowcaseOverlayProvider _showcaseOverlayProvider;
     private readonly HashSet<int> _activeTaskGroups = new();
     private readonly object _taskGroupsLock = new();
     private readonly SemaphoreSlim _connectionGate = new(1, 1);
@@ -58,11 +67,17 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
     public OrchestratorHubClientConnection(
         NavigationManager navigationManager,
         Microsoft.Extensions.Logging.ILogger<OrchestratorHubClientConnection> logger,
-        WorkerStateService workerStateService)
+        WorkerStateService workerStateService,
+        IServer server,
+        IApiKeyStore apiKeyStore,
+        IShowcaseOverlayProvider showcaseOverlayProvider)
     {
         _navigationManager = navigationManager ?? throw new ArgumentNullException(nameof(navigationManager));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _workerStateService = workerStateService ?? throw new ArgumentNullException(nameof(workerStateService));
+        _server = server ?? throw new ArgumentNullException(nameof(server));
+        _apiKeyStore = apiKeyStore ?? throw new ArgumentNullException(nameof(apiKeyStore));
+        _showcaseOverlayProvider = showcaseOverlayProvider ?? throw new ArgumentNullException(nameof(showcaseOverlayProvider));
     }
 
     public virtual async Task StartAsync()
@@ -102,10 +117,16 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
 
             if (_hubConnection == null)
             {
-                var hubUri = _navigationManager.ToAbsoluteUri("/hubs/orchestrator");
+                var hubUri = ResolveLocalHubUri();
 
                 _hubConnection = new HubConnectionBuilder()
-                    .WithUrl(hubUri)
+                    .WithUrl(hubUri, options =>
+                    {
+                        if (!_showcaseOverlayProvider.IsShowcaseEnabled)
+                        {
+                            options.AccessTokenProvider = () => Task.FromResult<string?>(_apiKeyStore.GetDefaultKey());
+                        }
+                    })
                     .WithAutomaticReconnect(new[]
                     {
                         TimeSpan.Zero,
@@ -333,6 +354,100 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
 
     public void TriggerOperationsStatusChanged(bool isPaused, string? reclaimStatus, string? lastReclaimError) =>
         OnOperationsStatusChanged?.Invoke(isPaused, reclaimStatus, lastReclaimError);
+
+    internal Uri ResolveLocalHubUri()
+    {
+        var addresses = _server.Features.Get<IServerAddressesFeature>()?.Addresses;
+        if (addresses is null || addresses.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "Unable to resolve a local loopback Kestrel address for OrchestratorHub (no bound server addresses available). " +
+                "Refusing to fall back to the browser navigation origin to avoid sending default-key.dat off-loopback.");
+        }
+
+        Uri? httpCandidate = null;
+        Uri? httpsCandidate = null;
+
+        foreach (var raw in addresses.SelectMany(static a => a.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            if (!TryNormalizeLoopbackHubUri(raw, out var candidate) || candidate is null)
+            {
+                continue;
+            }
+
+            if (string.Equals(candidate.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            {
+                httpCandidate ??= candidate;
+            }
+            else if (string.Equals(candidate.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                httpsCandidate ??= candidate;
+            }
+        }
+
+        return httpCandidate
+            ?? httpsCandidate
+            ?? throw new InvalidOperationException(
+                "Unable to resolve a local loopback Kestrel address for OrchestratorHub from bound server addresses. " +
+                "Refusing to fall back to the browser navigation origin to avoid sending default-key.dat off-loopback.");
+    }
+
+    private static bool TryNormalizeLoopbackHubUri(string rawAddress, out Uri? hubUri)
+    {
+        hubUri = null;
+        if (string.IsNullOrWhiteSpace(rawAddress))
+        {
+            return false;
+        }
+
+        var trimmed = rawAddress.Trim();
+        var isIpv6Wildcard = trimmed.Contains("://[", StringComparison.Ordinal) &&
+            (trimmed.Contains("://[::]:", StringComparison.Ordinal) ||
+             trimmed.Contains("://[0:0:0:0:0:0:0:0]:", StringComparison.Ordinal));
+
+        var normalizedForParse = trimmed
+            .Replace("://+:", "://127.0.0.1:", StringComparison.Ordinal)
+            .Replace("://*:", "://127.0.0.1:", StringComparison.Ordinal)
+            .Replace("://0.0.0.0:", "://127.0.0.1:", StringComparison.Ordinal)
+            .Replace("://[::]:", "://[::1]:", StringComparison.Ordinal)
+            .Replace("://[0:0:0:0:0:0:0:0]:", "://[::1]:", StringComparison.Ordinal);
+
+        if (!Uri.TryCreate(normalizedForParse, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            uri.Port <= 0)
+        {
+            return false;
+        }
+
+        string loopbackHost;
+        var parsedHost = uri.Host.Trim('[', ']');
+        if (isIpv6Wildcard)
+        {
+            loopbackHost = $"[{SecurityOptions.LoopbackIpv6Address}]";
+        }
+        else if (string.Equals(parsedHost, SecurityOptions.LoopbackHostName, StringComparison.OrdinalIgnoreCase))
+        {
+            loopbackHost = SecurityOptions.LoopbackHostName;
+        }
+        else if (IPAddress.TryParse(parsedHost, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6)
+            {
+                ip = ip.MapToIPv4();
+            }
+
+            loopbackHost = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                ? $"[{SecurityOptions.LoopbackIpv6Address}]"
+                : SecurityOptions.LoopbackIpv4Address;
+        }
+        else
+        {
+            loopbackHost = SecurityOptions.LoopbackIpv4Address;
+        }
+
+        hubUri = new Uri($"{uri.Scheme}://{loopbackHost}:{uri.Port}{NightCodeForge.Infrastructure.Hubs.OrchestratorHub.HubUrl}");
+        return true;
+    }
 
     public async ValueTask DisposeAsync()
     {

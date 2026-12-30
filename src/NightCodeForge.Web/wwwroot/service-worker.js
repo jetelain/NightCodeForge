@@ -1,7 +1,6 @@
 // NightCodeForge PWA & Notification Service Worker
-const CACHE_NAME = 'ncf-cache-v8';
+const CACHE_NAME = 'ncf-cache-v9';
 const PRECACHE_URLS = [
-    '/',
     '/css/fonts.css',
     '/css/theme.css',
     '/css/base.css',
@@ -44,7 +43,9 @@ self.addEventListener('fetch', (event) => {
         url.pathname.startsWith('/_blazor') ||
         url.pathname.startsWith('/hubs/') ||
         url.pathname.startsWith('/hangfire') ||
-        url.pathname.startsWith('/api/')) {
+        url.pathname.startsWith('/api/') ||
+        url.pathname.startsWith('/auth/') ||
+        url.pathname === '/login') {
         return;
     }
     event.respondWith(
@@ -52,13 +53,6 @@ self.addEventListener('fetch', (event) => {
             const cached = await caches.match(event.request);
             if (cached) {
                 return cached;
-            }
-            // For navigational requests to sub-routes while offline, return the cached app shell (/)
-            if (event.request.mode === 'navigate') {
-                const shell = await caches.match('/');
-                if (shell) {
-                    return shell;
-                }
             }
             return Response.error();
         })

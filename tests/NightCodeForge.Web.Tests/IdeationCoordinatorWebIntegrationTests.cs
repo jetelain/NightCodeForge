@@ -361,6 +361,8 @@ public class IdeationCoordinatorWebIntegrationTests
             services.AddNightCodeForgeHangfire($"Data Source={tempHangfireDb}");
             services.AddSignalR();
             services.AddNightCodeForgeSignalRBridge();
+            services.AddSingleton(TestHubConnectionHelper.CreateStubServer());
+            services.AddSingleton(Mock.Of<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>());
             services.AddScoped<OrchestratorHubClientConnection>();
             services.AddScoped<IWebNotificationService, WebNotificationService>();
             services.AddScoped<WebNotificationService>(sp => (WebNotificationService)sp.GetRequiredService<IWebNotificationService>());

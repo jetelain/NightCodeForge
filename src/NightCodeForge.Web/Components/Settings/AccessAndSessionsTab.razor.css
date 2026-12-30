@@ -1,0 +1,219 @@
+.access-card {
+    padding: 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.access-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.access-title {
+    margin: 0 0 0.3rem 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.access-subtitle {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    max-width: 760px;
+}
+
+.access-header-actions {
+    display: flex;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.access-btn {
+    font-size: 0.86rem;
+    padding: 0.5rem 1rem;
+}
+
+.access-alert-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-md);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-soft);
+    font-size: 0.86rem;
+}
+
+.access-alert-close {
+    padding: 0.15rem 0.45rem;
+}
+
+.access-secret-banner {
+    padding: 1rem 1.15rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-amber);
+    background: var(--tint-amber-xs);
+}
+
+.access-secret-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text-amber-soft);
+    margin-bottom: 0.35rem;
+}
+
+.access-secret-desc {
+    margin: 0 0 0.6rem 0;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+.access-secret-value {
+    padding: 0.65rem 0.85rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-code);
+    font-size: 0.86rem;
+    word-break: break-all;
+    user-select: all;
+}
+
+.access-subcard {
+    padding: 1.35rem 1.5rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+}
+
+.access-subcard-title {
+    margin: 0 0 0.85rem 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.access-title-flush {
+    margin: 0;
+}
+
+.access-passphrase-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+}
+
+.access-empty {
+    margin: 0 0 0.75rem 0;
+    font-size: 0.86rem;
+    color: var(--text-secondary);
+}
+
+.access-table-wrap {
+    overflow-x: auto;
+}
+
+.access-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+.access-table th,
+.access-table td {
+    text-align: left;
+    padding: 0.6rem 0.7rem;
+    border-bottom: 1px solid var(--surface-row-divider);
+    vertical-align: middle;
+}
+
+.access-table th {
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.access-cell-name {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.access-cell-muted {
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.access-scope-badge {
+    margin-right: 0.35rem;
+    font-size: 0.74rem;
+}
+
+.access-revoke-btn {
+    padding: 0.3rem 0.65rem;
+    font-size: 0.78rem;
+}
+
+.access-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1rem;
+    margin-bottom: 0.9rem;
+}
+
+.access-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.access-scopes-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    margin-bottom: 1rem;
+}
+
+.access-scope-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+@media (max-width: 767.98px) {
+    .access-card {
+        padding: 1.25rem;
+    }
+
+    .access-subcard {
+        padding: 1rem;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .access-card {
+        padding: 1rem;
+    }
+
+    .access-form-grid {
+        grid-template-columns: 1fr;
+    }
+}

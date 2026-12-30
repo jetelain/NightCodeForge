@@ -163,6 +163,20 @@
             <span class="pill-icon">📬</span>
             <span class="pill-label">@(pendingQuestions > 0 ? $"{pendingQuestions} Question{(pendingQuestions > 1 ? "s" : "")}" : "Inbox")</span>
         </NavLink>
+
+        @if (_showSignOutButton)
+        {
+            <form method="post" action="@NightCodeForge.Web.Auth.AuthEndpoints.LogoutPostPath" class="nav-signout-form" data-enhance="false">
+                <AntiforgeryToken />
+                <button type="submit"
+                        class="forge-btn forge-btn-ghost forge-btn-sm nav-signout-btn"
+                        id="nav-btn-sign-out"
+                        title="Sign out and revoke this browser session key">
+                    <span aria-hidden="true">🚪</span>
+                    <span class="nav-signout-label">Sign Out</span>
+                </button>
+            </form>
+        }
     </div>
 </header>
 
@@ -247,9 +261,13 @@
     [Parameter]
     public EventCallback OnToggleMobileNav { get; set; }
 
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthStateTask { get; set; }
+
     private IReadOnlyList<Workspace> _workspaces = Array.Empty<Workspace>();
     private string _currentSection = "Overview";
     private bool _disposed;
+    private bool _showSignOutButton;
     private bool _isTogglingPause;
     private int _deferredTaskCount;
     private bool _showQuickNoteModal;
@@ -335,6 +353,22 @@
         await LoadWorkspacesAsync();
         UpdateCurrentSection(Navigation.Uri);
         await RefreshDeferredCountAsync();
+        await RefreshSignOutVisibilityAsync();
+    }
+
+    private async Task RefreshSignOutVisibilityAsync()
+    {
+        if (AuthStateTask is null)
+        {
+            _showSignOutButton = false;
+            return;
+        }
+
+        var authState = await AuthStateTask;
+        var authMethod = authState.User.FindFirst(Pmad.LocalApi.AspNetCore.LocalApiClaimTypes.AuthMethod)?.Value;
+        _showSignOutButton =
+            authState.User.Identity?.IsAuthenticated == true &&
+            string.Equals(authMethod, NightCodeForge.Core.Security.AuthMethodNames.Cookie, StringComparison.OrdinalIgnoreCase);
     }
 
     private async void HandleOperationsStateChanged(bool isPaused)

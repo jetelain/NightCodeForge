@@ -8,8 +8,11 @@
 @inject ITailscaleConfigurationWriter ConfigWriter
 @inject IOptionsMonitor<TailscaleOptions> OptionsMonitor
 @inject IOptionsMonitor<SecurityOptions> SecurityOptionsMonitor
+@inject IAccessManagementUiService AccessManagement
+@inject TimeProvider TimeProvider
 @inject ToastService ToastService
 @inject IJSRuntime JSRuntime
+@implements IDisposable
 
 <div class="forge-card mt-3 ts-card">
     <!-- Header -->
@@ -82,14 +85,14 @@
         </div>
     }
 
-    <!-- v0.1 Security Boundary Notice -->
+    <!-- v0.2 Security Boundary Notice -->
     <div class="mb-4 ts-security-notice" data-testid="tailscale-security-boundary-notice">
         <div class="ts-security-notice-title">
             <span>🛡️</span>
-            <span>v0.1 Security Boundary: Trusted LAN &amp; Private Tailnet Only</span>
+            <span>v0.2 Security Boundary: Authenticated Sessions &amp; Private Tailnet Pairing</span>
         </div>
         <p class="ts-security-notice-body">
-            NightCodeForge <code class="font-mono">v0.1</code> does not include Web UI authentication (planned for <code class="font-mono">v0.2</code> / Step <code class="font-mono">12.43</code>) and assumes a trusted LAN or private Tailscale tailnet. Do not expose NightCodeForge to untrusted public networks or Tailscale Funnel. The <code class="font-mono">/hangfire</code> queue dashboard is restricted strictly to local loopback connections (<code class="font-mono">127.0.0.1</code> / <code class="font-mono">::1</code>).
+            NightCodeForge <code class="font-mono">v0.2</code> enforces scoped DataProtection-encrypted cookie authentication and single-use Tailscale QR pairing (Step <code class="font-mono">12.43</code>). Do not expose NightCodeForge to untrusted public networks or Tailscale Funnel. The <code class="font-mono">/hangfire</code> queue dashboard remains restricted strictly to local loopback connections (<code class="font-mono">127.0.0.1</code> / <code class="font-mono">::1</code>) with an authenticated <code class="font-mono">webui</code> session cookie.
         </p>
     </div>
 
@@ -122,23 +125,69 @@
                         </button>
                     </div>
                     <p class="ts-onboarding-desc">
-                        Scan the QR code with your mobile camera or barcode scanner while connected to your tailnet to open NightCodeForge on your phone or tablet and install it as a standalone PWA.
+                        Scan the read-only MagicDNS URL QR code for reference, or generate a single-use 2-minute Mobile Pairing QR code to authenticate your phone or tablet into a 30-day session pinned to Tailscale HTTPS and your mobile browser.
                     </p>
+                    <div class="ts-pairing-actions">
+                        <button type="button"
+                                class="forge-btn forge-btn-primary ts-pairing-btn"
+                                @onclick="GeneratePairingQr"
+                                data-testid="tailscale-generate-pairing-btn">
+                            📱 Generate Mobile Pairing QR (2 min)
+                        </button>
+                        @if (_pairingResult is { Success: true, OtpId: not null })
+                        {
+                            <button type="button"
+                                    class="forge-btn forge-btn-outline ts-pairing-btn"
+                                    @onclick="RevokePendingPairing"
+                                    data-testid="tailscale-revoke-pairing-btn">
+                                ✕ Revoke Pending Pairing
+                            </button>
+                        }
+                    </div>
+                    @if (_pairingResult is { Success: true, ExpiresAt: not null })
+                    {
+                        <div class="ts-pairing-status" data-testid="tailscale-pairing-panel">
+                            <div class="ts-pairing-meta">
+                                <span class="forge-badge badge-teal">Single-Use OTP Active</span>
+                                <span class="font-mono ts-pairing-countdown" data-testid="tailscale-pairing-countdown">
+                                    Expires in @AccessManagementUiService.FormatCountdown(_pairingResult.ExpiresAt.Value, TimeProvider.GetUtcNow())
+                                </span>
+                            </div>
+                            <p class="ts-pairing-hint">
+                                Scanning mints a 30-day <code class="font-mono">webui</code> cookie bound to <code class="font-mono">Tailscale | Local</code>, <code class="font-mono">https</code>, and your device browser family. The OTP token is never logged or saved to disk.
+                            </p>
+                        </div>
+                    }
                 </div>
 
-                @if (!string.IsNullOrWhiteSpace(_qrSvg))
-                {
-                    <div class="ts-qr-col">
-                        <div class="qr-code-box" data-testid="tailscale-qr-code">
-                            <div class="ts-qr-svg-wrap">
-                                @((MarkupString)_qrSvg)
+                <div class="ts-qr-stack">
+                    @if (_pairingResult is { Success: true, QrSvg: not null })
+                    {
+                        <div class="ts-qr-col">
+                            <div class="qr-code-box ts-pairing-qr-box" data-testid="tailscale-pairing-qr-code">
+                                <div class="ts-qr-svg-wrap">
+                                    @((MarkupString)_pairingResult.QrSvg)
+                                </div>
                             </div>
+                            <span class="ts-qr-caption">
+                                Single-Use Pairing QR (2 min)
+                            </span>
                         </div>
-                        <span class="ts-qr-caption">
-                            ISO/IEC 18004 Standard QR
-                        </span>
-                    </div>
-                }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(_qrSvg))
+                    {
+                        <div class="ts-qr-col">
+                            <div class="qr-code-box" data-testid="tailscale-qr-code">
+                                <div class="ts-qr-svg-wrap">
+                                    @((MarkupString)_qrSvg)
+                                </div>
+                            </div>
+                            <span class="ts-qr-caption">
+                                ISO/IEC 18004 Standard QR
+                            </span>
+                        </div>
+                    }
+                </div>
             </div>
         }
         else
@@ -369,6 +418,9 @@
     private TailscaleOptions _editableOptions = new();
     private TailscaleStatusSnapshot? _snapshot;
     private string? _qrSvg;
+    private MobilePairingQrResult? _pairingResult;
+    private Timer? _countdownTimer;
+    private bool _disposed;
     private string? _errorMessage;
     private bool _isSaving;
     private bool _isServiceMode;
@@ -547,5 +599,82 @@
         {
             ToastService.Show("Clipboard Notice", $"Could not copy URL: {ex.Message}", ToastLevel.Warning);
         }
+    }
+
+    private void GeneratePairingQr()
+    {
+        if (string.IsNullOrWhiteSpace(_snapshot?.MagicDnsUrl))
+        {
+            return;
+        }
+
+        RevokePendingPairing();
+        _pairingResult = AccessManagement.IssueTailscaleMobilePairingQr(_snapshot.MagicDnsUrl);
+        if (!_pairingResult.Success)
+        {
+            _errorMessage = _pairingResult.ErrorMessage;
+            return;
+        }
+
+        StartCountdownTimer();
+        ToastService.Show("Mobile Pairing QR Ready", "Scan within 2 minutes to authenticate your mobile browser.", ToastLevel.Success);
+    }
+
+    private void RevokePendingPairing()
+    {
+        if (_pairingResult?.OtpId is { Length: > 0 } otpId)
+        {
+            AccessManagement.RevokePairingToken(otpId);
+        }
+
+        _pairingResult = null;
+        StopCountdownTimer();
+    }
+
+    private void StartCountdownTimer()
+    {
+        StopCountdownTimer();
+        _countdownTimer = new Timer(_ =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                _ = InvokeAsync(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    if (_pairingResult?.ExpiresAt is { } expiresAt && TimeProvider.GetUtcNow() >= expiresAt)
+                    {
+                        _pairingResult = null;
+                        StopCountdownTimer();
+                    }
+
+                    StateHasChanged();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                // Component disposed between timer callback check and InvokeAsync dispatch.
+            }
+        }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    private void StopCountdownTimer()
+    {
+        _countdownTimer?.Dispose();
+        _countdownTimer = null;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        StopCountdownTimer();
     }
 }

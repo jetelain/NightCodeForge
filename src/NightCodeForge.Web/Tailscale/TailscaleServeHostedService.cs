@@ -14,6 +14,9 @@ public interface ITailscaleServeService
     /// <summary>Returns a clone of the currently effective Tailscale options (including any in-memory hot-applied override).</summary>
     TailscaleOptions GetCurrentOptions();
 
+    /// <summary>Returns true when a <c>tailscale serve</c> route is currently active for this host.</summary>
+    bool IsRouteActive { get; }
+
     /// <summary>Applies the current options: configures the route when enabled, tears it down when disabled.</summary>
     Task ApplyConfigurationAsync(CancellationToken cancellationToken = default);
 
@@ -58,7 +61,7 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     private IDisposable? _securityOptionsSubscription;
     private CancellationTokenRegistration _startedRegistration;
     private bool _serverStarted;
-    private bool _routeActive;
+    private volatile bool _routeActive;
     private string? _activeServiceName;
 
     private TailscaleOptions? _optionsOverride;
@@ -87,6 +90,8 @@ public class TailscaleServeHostedService : IHostedService, ITailscaleServeServic
     }
 
     public TailscaleOptions GetCurrentOptions() => (_optionsOverride ?? _options.CurrentValue).Clone();
+
+    public bool IsRouteActive => _routeActive;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {

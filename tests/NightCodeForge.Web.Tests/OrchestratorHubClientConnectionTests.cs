@@ -286,12 +286,53 @@ public class OrchestratorHubClientConnectionTests
         var nav = new TestNavigationManager();
         var logger = Moq.Mock.Of<Microsoft.Extensions.Logging.ILogger<OrchestratorHubClientConnection>>();
         var workerState = WorkerStateTestHelper.Create(Moq.Mock.Of<NightCodeForge.Core.Interfaces.IOperationsTelemetryService>());
+        var server = TestHubConnectionHelper.CreateStubServer();
+        var apiKeyStore = TestHubConnectionHelper.CreateStubApiKeyStore();
+        var showcase = Moq.Mock.Of<NightCodeForge.Core.Showcase.IShowcaseOverlayProvider>();
 
-        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(null!, logger, workerState));
-        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, null!, workerState));
-        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, logger, null!));
+        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(null!, logger, workerState, server, apiKeyStore, showcase));
+        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, null!, workerState, server, apiKeyStore, showcase));
+        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, logger, null!, server, apiKeyStore, showcase));
+        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, logger, workerState, null!, apiKeyStore, showcase));
+        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, logger, workerState, server, null!, showcase));
+        Assert.Throws<ArgumentNullException>(() => new OrchestratorHubClientConnection(nav, logger, workerState, server, apiKeyStore, null!));
 
-        var valid = new OrchestratorHubClientConnection(nav, logger, workerState);
+        var valid = new OrchestratorHubClientConnection(nav, logger, workerState, server, apiKeyStore, showcase);
         Assert.NotNull(valid);
+    }
+
+    [Fact]
+    public void ResolveLocalHubUri_NormalizesWildcardKestrelAddressToLoopback_InsteadOfNavigationOrigin()
+    {
+        var nav = new TestNavigationManager("https://ncf.tail1234.ts.net/");
+        var server = TestHubConnectionHelper.CreateStubServer("http://0.0.0.0:5270");
+        var connection = TestHubConnectionHelper.Create(nav: nav, server: server);
+
+        var uri = connection.ResolveLocalHubUri();
+
+        Assert.Equal("http://127.0.0.1:5270/hubs/orchestrator", uri.ToString());
+    }
+
+    [Fact]
+    public void ResolveLocalHubUri_PreservesIpv6LoopbackFamily()
+    {
+        var nav = new TestNavigationManager("https://ncf.tail1234.ts.net/");
+        var serverV6 = TestHubConnectionHelper.CreateStubServer("http://[::1]:5270");
+        var connV6 = TestHubConnectionHelper.Create(nav: nav, server: serverV6);
+        Assert.Equal("http://[::1]:5270/hubs/orchestrator", connV6.ResolveLocalHubUri().ToString());
+
+        var serverV6Wildcard = TestHubConnectionHelper.CreateStubServer("http://[::]:5271");
+        var connV6Wildcard = TestHubConnectionHelper.Create(nav: nav, server: serverV6Wildcard);
+        Assert.Equal("http://[::1]:5271/hubs/orchestrator", connV6Wildcard.ResolveLocalHubUri().ToString());
+    }
+
+    [Fact]
+    public void ResolveLocalHubUri_WhenNoBoundAddressAvailable_FailsFastInsteadOfHairpinning()
+    {
+        var nav = new TestNavigationManager("https://ncf.tail1234.ts.net/");
+        var emptyServer = TestHubConnectionHelper.CreateStubServer();
+        var connection = TestHubConnectionHelper.Create(nav: nav, server: emptyServer);
+
+        Assert.Throws<InvalidOperationException>(() => connection.ResolveLocalHubUri());
     }
 }

@@ -1,11 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Playwright;
 using NightCodeForge.Infrastructure.Data;
+using Pmad.LocalApi.Security;
 using Xunit;
 
 namespace NightCodeForge.Web.Tests.E2E;
@@ -44,6 +48,79 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
 
     public string BaseUrl { get; private set; } = string.Empty;
     public string TempDbPath => _tempDbPath;
+    public string ContentRootPath => _tempContentRoot;
+
+    /// <summary>
+    /// Reads the running test host's <c>config/default-key.dat</c> and mints a single-use pairing OTP
+    /// via <c>POST /api/companion/auth/otp</c>, returning the <c>/auth/otp?otp=...</c> exchange path.
+    /// </summary>
+    public async Task<string> MintPairingExchangePathAsync(
+        string returnUrl = "/",
+        string[]? allowedNetworks = null,
+        Dictionary<string, string>? extraHeaders = null)
+    {
+        var reader = DefaultKeyReader.CreateForApp(
+            appDirectoryName: "NightCodeForge",
+            unixDotDirectoryName: "nightcodeforge",
+            homeEnvironmentVariable: "NIGHTCODEFORGE_HOME",
+            configDirectory: _tempContentRoot);
+
+        var defaultKey = reader.ReadDefaultKey()
+            ?? throw new InvalidOperationException($"Could not read default-key.dat under '{_tempContentRoot}'.");
+
+        using var http = new HttpClient { BaseAddress = new Uri(BaseUrl) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/companion/auth/otp")
+        {
+            Content = JsonContent.Create(new
+            {
+                returnUrl,
+                allowedNetworks = allowedNetworks ?? new[] { "local", "tailscale" },
+                keyNamePrefix = "e2e-ui"
+            })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", defaultKey);
+        if (extraHeaders is not null)
+        {
+            foreach (var (key, value) in extraHeaders)
+            {
+                request.Headers.TryAddWithoutValidation(key, value);
+            }
+        }
+
+        using var response = await http.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("exchangePath").GetString()
+            ?? throw new InvalidOperationException("OTP response did not include exchangePath.");
+    }
+
+    /// <summary>
+    /// Authenticates a Playwright browser context via the single-use OTP exchange endpoint.
+    /// </summary>
+    public async Task AuthenticateContextAsync(
+        IBrowserContext context,
+        string returnUrl = "/",
+        string[]? allowedNetworks = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var exchangePath = await MintPairingExchangePathAsync(returnUrl, allowedNetworks);
+        var page = await context.NewPageAsync();
+        try
+        {
+            var response = await page.GotoAsync($"{BaseUrl}{exchangePath}");
+            Assert.NotNull(response);
+            Assert.True(response!.Ok, $"OTP exchange failed with status {response.Status} at {page.Url}");
+            Assert.False(
+                page.Url.Contains("/login", StringComparison.OrdinalIgnoreCase),
+                $"OTP exchange redirected back to login page: {page.Url}");
+        }
+        finally
+        {
+            await page.CloseAsync();
+        }
+    }
 
     public async Task InitializeAsync()
     {
@@ -73,17 +150,25 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
 
     public async Task<IBrowserContext> CreateContextAsync(
         ViewportSize? viewport = null,
-        IEnumerable<KeyValuePair<string, string>>? extraHttpHeaders = null)
+        IEnumerable<KeyValuePair<string, string>>? extraHttpHeaders = null,
+        bool authenticate = true)
     {
         var videoDir = Path.Combine(Directory.GetCurrentDirectory(), "artifacts", "videos");
         Directory.CreateDirectory(videoDir);
 
-        return await _browser.NewContextAsync(new BrowserNewContextOptions
+        var context = await _browser.NewContextAsync(new BrowserNewContextOptions
         {
             ViewportSize = viewport ?? new ViewportSize { Width = 1440, Height = 900 },
             RecordVideoDir = videoDir,
             ExtraHTTPHeaders = extraHttpHeaders
         });
+
+        if (authenticate)
+        {
+            await AuthenticateContextAsync(context);
+        }
+
+        return context;
     }
 
     public async Task SeedDatabaseAsync(Func<AppDbContext, Task> seedAction)
@@ -344,7 +429,7 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
             await Task.Delay(300);
             try
             {
-                var check = await http.GetAsync(BaseUrl);
+                var check = await http.GetAsync($"{BaseUrl}/api/handoff/health");
                 if (check.IsSuccessStatusCode)
                 {
                     return;

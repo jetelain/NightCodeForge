@@ -1,0 +1,338 @@
+@namespace NightCodeForge.Web.Components.Settings
+@using NightCodeForge.Core.Security
+@using NightCodeForge.Web.Auth
+@using NightCodeForge.Web.Services
+@using Pmad.LocalApi.Security
+@inject IAccessManagementUiService AccessManagement
+@inject ToastService ToastService
+
+<div class="forge-card access-card" data-testid="access-sessions-card">
+    <div class="access-header">
+        <div>
+            <h3 class="access-title">🔑 Access, Active Sessions &amp; Scoped API Keys</h3>
+            <p class="access-subtitle">
+                Manage active browser sessions, pending pairing tokens, least-privilege API keys for CLI/automation tools, and the optional owner passphrase.
+            </p>
+        </div>
+        <div class="access-header-actions">
+            <button type="button"
+                    class="forge-btn forge-btn-outline access-btn"
+                    @onclick="Refresh"
+                    data-testid="access-refresh-btn">
+                ↻ Refresh
+            </button>
+            <button type="button"
+                    class="forge-btn forge-btn-secondary access-btn"
+                    @onclick="PruneExpiredAsync"
+                    data-testid="access-prune-btn">
+                🧹 Prune Expired
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <div class="access-alert-error" role="alert" data-testid="access-error-alert">
+            <span>@_errorMessage</span>
+            <button type="button" class="forge-btn-ghost access-alert-close" @onclick="() => _errorMessage = null">✕</button>
+        </div>
+    }
+
+    @if (_newlyCreatedKey is not null)
+    {
+        <div class="access-secret-banner" role="status" data-testid="access-created-key-banner">
+            <div class="access-secret-title">
+                <span>Save API Key Now — Shown Once</span>
+                <button type="button" class="forge-btn-ghost access-alert-close" @onclick="() => _newlyCreatedKey = null">✕</button>
+            </div>
+            <p class="access-secret-desc">
+                Key <code class="font-mono">@_newlyCreatedKey.KeyName</code> (scopes: <code class="font-mono">@string.Join(", ", _newlyCreatedKey.Scopes)</code>) is stored only as a salted SHA-256 hash. Copy it now:
+            </p>
+            <div class="access-secret-value font-mono" data-testid="access-created-key-value">@_newlyCreatedKey.RawKeyOnce</div>
+        </div>
+    }
+
+    <!-- Active Sessions & User API Keys -->
+    <section class="forge-subcard access-subcard">
+        <h4 class="access-subcard-title">Active Sessions &amp; Named API Keys (@_userKeys.Count)</h4>
+        @if (_userKeys.Count == 0)
+        {
+            <p class="access-empty">No named user keys or active browser sessions are stored in <code class="font-mono">config/api-keys.json</code>.</p>
+        }
+        else
+        {
+            <div class="access-table-wrap">
+                <table class="access-table" data-testid="access-keys-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Scopes</th>
+                            <th>Constraints</th>
+                            <th>Expires</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var key in _userKeys)
+                        {
+                            <tr @key="key.Name">
+                                <td class="font-mono access-cell-name">@key.Name</td>
+                                <td>
+                                    @foreach (var scope in key.Scopes)
+                                    {
+                                        <span class="forge-badge badge-indigo access-scope-badge font-mono">@scope</span>
+                                    }
+                                </td>
+                                <td class="access-cell-muted">@AccessManagementUiService.FormatConstraintsSummary(key.Constraints)</td>
+                                <td class="access-cell-muted font-mono">@(key.ExpiresAt?.ToString("yyyy-MM-dd HH:mm 'UTC'") ?? "Never")</td>
+                                <td>
+                                    <button type="button"
+                                            class="forge-btn forge-btn-outline access-revoke-btn"
+                                            @onclick="() => RevokeKeyAsync(key.Name)"
+                                            data-testid="@($"revoke-key-{key.Name}")">
+                                        Revoke
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <!-- Create Scoped API Key -->
+    <section class="forge-subcard access-subcard">
+        <h4 class="access-subcard-title">Create Named Scoped API Key</h4>
+        <div class="access-form-grid">
+            <div class="access-field">
+                <label for="access-new-key-name" class="forge-field-label">Key Name</label>
+                <input id="access-new-key-name"
+                       type="text"
+                       class="forge-input font-mono"
+                       placeholder="ci-reader"
+                       @bind="_newKeyName"
+                       data-testid="access-new-key-name" />
+            </div>
+            <div class="access-field">
+                <label for="access-new-key-days" class="forge-field-label">Lifetime (Days, blank = never)</label>
+                <input id="access-new-key-days"
+                       type="number"
+                       class="forge-input font-mono"
+                       min="1"
+                       max="@AccessManagementUiService.MaxScopedKeyDays"
+                       @bind="_newKeyDays"
+                       data-testid="access-new-key-days" />
+            </div>
+        </div>
+        <div class="access-scopes-row">
+            @foreach (var scope in ControlPlaneScopes.AssignableApiScopes)
+            {
+                var isSelected = _selectedScopes.Contains(scope);
+                <label class="access-scope-option">
+                    <input type="checkbox"
+                           checked="@isSelected"
+                           @onchange="e => ToggleScope(scope, (bool)(e.Value ?? false))"
+                           data-testid="@($"access-scope-{scope}")" />
+                    <span class="font-mono">@scope</span>
+                </label>
+            }
+        </div>
+        <button type="button"
+                class="forge-btn forge-btn-primary access-btn"
+                @onclick="CreateScopedKeyAsync"
+                data-testid="access-create-key-btn">
+            ➕ Create API Key
+        </button>
+    </section>
+
+    <!-- Pending OTPs -->
+    <section class="forge-subcard access-subcard">
+        <h4 class="access-subcard-title">Pending One-Time Pairing Tokens (@_pendingOtps.Count)</h4>
+        @if (_pendingOtps.Count == 0)
+        {
+            <p class="access-empty">No pending pairing tokens.</p>
+        }
+        else
+        {
+            <div class="access-table-wrap">
+                <table class="access-table" data-testid="access-otps-table">
+                    <thead>
+                        <tr>
+                            <th>Token ID</th>
+                            <th>Scopes</th>
+                            <th>Expires</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var otp in _pendingOtps)
+                        {
+                            <tr @key="otp.Id">
+                                <td class="font-mono access-cell-name">@otp.Id</td>
+                                <td>
+                                    @foreach (var scope in otp.Scopes)
+                                    {
+                                        <span class="forge-badge badge-teal access-scope-badge font-mono">@scope</span>
+                                    }
+                                </td>
+                                <td class="access-cell-muted font-mono">@otp.ExpiresAt.ToString("HH:mm:ss 'UTC'")</td>
+                                <td>
+                                    <button type="button"
+                                            class="forge-btn forge-btn-outline access-revoke-btn"
+                                            @onclick="() => RevokeOtp(otp.Id)"
+                                            data-testid="@($"revoke-otp-{otp.Id}")">
+                                        Revoke
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <!-- Optional Owner Passphrase -->
+    <section class="forge-subcard access-subcard">
+        <div class="access-passphrase-header">
+            <h4 class="access-subcard-title access-title-flush">Optional Owner Passphrase</h4>
+            <span class="forge-badge @(_passphraseConfigured ? "badge-teal" : "badge-gray")" data-testid="access-passphrase-status">
+                @(_passphraseConfigured ? $"Configured ({_passphraseBackend})" : "Not Configured")
+            </span>
+        </div>
+        <p class="access-empty">
+            Optional fallback for signing in on <code class="font-mono">/login</code> when CLI or QR pairing is unavailable. Minimum @OwnerPassphraseService.MinimumPassphraseLength characters.
+        </p>
+        <div class="access-form-grid">
+            <div class="access-field">
+                <label for="access-passphrase-input" class="forge-field-label">New Owner Passphrase</label>
+                <input id="access-passphrase-input"
+                       type="password"
+                       class="forge-input"
+                       autocomplete="new-password"
+                       placeholder="At least @OwnerPassphraseService.MinimumPassphraseLength characters..."
+                       @bind="_newPassphrase"
+                       data-testid="access-passphrase-input" />
+            </div>
+        </div>
+        <div class="access-header-actions">
+            <button type="button"
+                    class="forge-btn forge-btn-primary access-btn"
+                    @onclick="SavePassphraseAsync"
+                    data-testid="access-save-passphrase-btn">
+                Save Passphrase
+            </button>
+            @if (_passphraseConfigured)
+            {
+                <button type="button"
+                        class="forge-btn forge-btn-outline access-btn"
+                        @onclick="ClearPassphraseAsync"
+                        data-testid="access-clear-passphrase-btn">
+                    Clear Passphrase
+                </button>
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    private IReadOnlyList<ApiKeyInfo> _userKeys = [];
+    private IReadOnlyList<OneTimePasswordInfo> _pendingOtps = [];
+    private readonly HashSet<string> _selectedScopes = new(StringComparer.Ordinal) { ControlPlaneScopes.ApiRead };
+    private string _newKeyName = string.Empty;
+    private int? _newKeyDays = AccessManagementUiService.DefaultScopedKeyDays;
+    private AccessKeyCreationResult? _newlyCreatedKey;
+    private bool _passphraseConfigured;
+    private string _passphraseBackend = OwnerPassphraseService.BackendNone;
+    private string _newPassphrase = string.Empty;
+    private string? _errorMessage;
+
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        _userKeys = AccessManagement.GetActiveUserKeys();
+        _pendingOtps = AccessManagement.GetPendingPairingTokens();
+        _passphraseConfigured = AccessManagement.IsOwnerPassphraseConfigured();
+        _passphraseBackend = AccessManagement.GetOwnerPassphraseBackendDescription();
+    }
+
+    private void ToggleScope(string scope, bool enabled)
+    {
+        if (enabled)
+        {
+            _selectedScopes.Add(scope);
+        }
+        else
+        {
+            _selectedScopes.Remove(scope);
+        }
+    }
+
+    private async Task CreateScopedKeyAsync()
+    {
+        _errorMessage = null;
+        var result = await AccessManagement.CreateScopedApiKeyAsync(_newKeyName, _selectedScopes, _newKeyDays);
+        if (!result.Success)
+        {
+            _errorMessage = result.ErrorMessage;
+            return;
+        }
+
+        _newlyCreatedKey = result;
+        _newKeyName = string.Empty;
+        Refresh();
+        ToastService.Show("API Key Created", $"Created '{result.KeyName}'. Copy it now — it will not be shown again.", ToastLevel.Success);
+    }
+
+    private async Task RevokeKeyAsync(string keyName)
+    {
+        _errorMessage = null;
+        if (await AccessManagement.RevokeUserKeyAsync(keyName))
+        {
+            ToastService.Show("Key Revoked", $"Revoked '{keyName}'.", ToastLevel.Success);
+            Refresh();
+        }
+    }
+
+    private async Task PruneExpiredAsync()
+    {
+        var count = await AccessManagement.PruneExpiredKeysAsync();
+        ToastService.Show("Prune Complete", $"Removed {count} expired key(s).", ToastLevel.Info);
+        Refresh();
+    }
+
+    private void RevokeOtp(string otpId)
+    {
+        if (AccessManagement.RevokePairingToken(otpId))
+        {
+            ToastService.Show("Pairing Token Revoked", $"Revoked token '{otpId}'.", ToastLevel.Success);
+            Refresh();
+        }
+    }
+
+    private async Task SavePassphraseAsync()
+    {
+        _errorMessage = null;
+        try
+        {
+            await AccessManagement.SetOwnerPassphraseAsync(_newPassphrase, CancellationToken.None);
+            _newPassphrase = string.Empty;
+            Refresh();
+            ToastService.Show("Owner Passphrase Saved", "Owner passphrase login is now enabled.", ToastLevel.Success);
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+    }
+
+    private async Task ClearPassphraseAsync()
+    {
+        _errorMessage = null;
+        await AccessManagement.ClearOwnerPassphraseAsync(CancellationToken.None);
+        Refresh();
+        ToastService.Show("Owner Passphrase Cleared", "Owner passphrase login is now disabled.", ToastLevel.Info);
+    }
+}

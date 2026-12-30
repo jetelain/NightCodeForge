@@ -16,6 +16,7 @@ public sealed class WebCommand
     private readonly IServerHealthClient _healthClient;
     private readonly ServerCommand _serverCommand;
     private readonly IBrowserLauncher _browserLauncher;
+    private readonly ICompanionOtpClient _otpClient;
     private readonly Func<string, string?> _getEnv;
     private readonly string? _workingDirectory;
     private readonly Func<string?>? _registryInstallLocationLookup;
@@ -28,11 +29,33 @@ public sealed class WebCommand
         Func<string, string?> getEnv,
         string? workingDirectory,
         Func<string?>? registryInstallLocationLookup)
+        : this(
+            livenessChecker,
+            healthClient,
+            serverCommand,
+            browserLauncher,
+            new HttpCompanionOtpClient(),
+            getEnv,
+            workingDirectory,
+            registryInstallLocationLookup)
+    {
+    }
+
+    public WebCommand(
+        IProcessLivenessChecker livenessChecker,
+        IServerHealthClient healthClient,
+        ServerCommand serverCommand,
+        IBrowserLauncher browserLauncher,
+        ICompanionOtpClient otpClient,
+        Func<string, string?> getEnv,
+        string? workingDirectory,
+        Func<string?>? registryInstallLocationLookup)
     {
         _livenessChecker = livenessChecker ?? throw new ArgumentNullException(nameof(livenessChecker));
         _healthClient = healthClient ?? throw new ArgumentNullException(nameof(healthClient));
         _serverCommand = serverCommand ?? throw new ArgumentNullException(nameof(serverCommand));
         _browserLauncher = browserLauncher ?? throw new ArgumentNullException(nameof(browserLauncher));
+        _otpClient = otpClient ?? throw new ArgumentNullException(nameof(otpClient));
         _getEnv = getEnv ?? throw new ArgumentNullException(nameof(getEnv));
         _workingDirectory = workingDirectory;
         _registryInstallLocationLookup = registryInstallLocationLookup;
@@ -129,7 +152,8 @@ public sealed class WebCommand
                 workspaceId = WorkspaceContextDetector.TryDetectWorkspaceId(instance, cwd);
             }
 
-            var finalUrl = $"{baseUrl}{WebPageCatalog.BuildRoutePath(pageTarget, workspaceId)}";
+            var routePath = WebPageCatalog.BuildRoutePath(pageTarget, workspaceId);
+            var finalUrl = $"{baseUrl}{routePath}";
             try
             {
                 SystemBrowserLauncher.ValidateHttpOrHttpsUrl(finalUrl);
@@ -140,14 +164,31 @@ public sealed class WebCommand
                 return WebConstants.ExitCodeFailure;
             }
 
-            writeLine(finalUrl);
-
             if (options.NoOpen)
             {
+                writeLine(finalUrl);
                 return WebConstants.ExitCodeSuccess;
             }
 
-            if (!_browserLauncher.TryOpen(finalUrl, out var openError))
+            var launchUrl = finalUrl;
+            var issued = await _otpClient.TryIssueOtpAsync(
+                instance.ConfigDirectory,
+                baseUrl,
+                new CompanionOtpIssueRequest(
+                    ReturnUrl: routePath,
+                    AllowedNetworks: null,
+                    KeyValidForHours: null,
+                    KeyNamePrefix: "cli-ui"),
+                cancellationToken).ConfigureAwait(false);
+
+            if (issued is not null && !string.IsNullOrWhiteSpace(issued.ExchangePath) && issued.ExchangePath.StartsWith('/'))
+            {
+                launchUrl = $"{baseUrl.TrimEnd('/')}{issued.ExchangePath}";
+            }
+
+            writeLine(finalUrl);
+
+            if (!_browserLauncher.TryOpen(launchUrl, out var openError))
             {
                 writeError($"[ncf] {openError ?? "Failed to open browser."}");
                 return WebConstants.ExitCodeFailure;

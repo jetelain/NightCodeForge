@@ -452,6 +452,10 @@ config/default-key.dat
 **/config/default-key.dat
 config/api-keys.json
 **/config/api-keys.json
+config/dataprotection-keys/
+**/config/dataprotection-keys/
+config/owner-passphrase.json
+**/config/owner-passphrase.json
 config/machine-bindings.json
 **/config/machine-bindings.json
 config/handoff-state.json

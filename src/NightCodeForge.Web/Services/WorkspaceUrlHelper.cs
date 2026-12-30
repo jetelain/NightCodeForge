@@ -13,6 +13,8 @@ public static class WorkspaceUrlHelper
     {
         "Error",
         "not-found",
+        "login",
+        "auth",
         "hangfire",
         "handoff",
         "_blazor",

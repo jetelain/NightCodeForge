@@ -29,6 +29,8 @@
     <PackageReference Include="Semi.Avalonia" Version="12.1.0.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Pmad.KeySharp" Version="0.1.0" />
+    <PackageReference Include="Pmad.LocalApi.Client" Version="0.1.1" />
+    <PackageReference Include="Pmad.LocalApi.Security" Version="0.1.1" />
     <!-- Explicit transitive pin overriding 0.21.2 from Avalonia.Desktop to resolve NU1903 (GHSA-xrw6-gwf8-vvr9). -->
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.95.2" />
   </ItemGroup>

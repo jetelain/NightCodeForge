@@ -1,0 +1,138 @@
+@page "/login"
+@layout Layout.AuthLayout
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@attribute [Microsoft.AspNetCore.Components.ExcludeFromInteractiveRouting]
+@using NightCodeForge.Web.Auth
+@inject IOwnerPassphraseService PassphraseService
+
+<PageTitle>Sign In - NightCodeForge</PageTitle>
+
+<div class="login-card forge-card" id="login-card">
+    <div class="login-header">
+        <div class="login-brand-row">
+            <img src="favicon.svg" alt="NightCodeForge" class="login-logo" />
+            <div>
+                <h1 class="login-title">NightCodeForge</h1>
+                <p class="login-subtitle">Air-Gapped Local Authentication</p>
+            </div>
+        </div>
+        <span class="forge-badge badge-indigo login-badge">Secured Session</span>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <div class="login-alert" id="login-error-alert" role="alert">
+            <span aria-hidden="true">⚠️</span>
+            <span>@_errorMessage</span>
+        </div>
+    }
+
+    <div class="login-onboarding" id="login-onboarding">
+        <h2 class="login-section-heading">Recommended Sign-In</h2>
+        <ul class="login-onboarding-list">
+            <li><strong>CLI:</strong> Run <code class="font-mono">ncf open</code> or <code class="font-mono">ncf auth otp</code> to open a signed-in browser tab automatically.</li>
+            <li><strong>Installer:</strong> Click <strong>Open Web UI</strong> in the NightCodeForge Maintenance Hub.</li>
+            <li><strong>Mobile / Tailscale:</strong> Scan the 2-minute Mobile Pairing QR code from <strong>Settings &rarr; Remote &amp; Tailscale</strong> on an authenticated desktop session.</li>
+        </ul>
+    </div>
+
+    <form method="post" action="@AuthEndpoints.LoginPostPath" class="login-form" id="login-form-otp" data-enhance="false">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@_safeReturnUrl" />
+        <input type="hidden" name="mode" value="@AuthEndpoints.ModeOtp" />
+
+        <label for="login-otp-input" class="forge-field-label login-label">One-Time Pairing Token (OTP)</label>
+        <div class="login-input-row">
+            <input id="login-otp-input"
+                   name="otp"
+                   type="text"
+                   class="forge-input font-mono login-input"
+                   autocomplete="one-time-code"
+                   placeholder="Paste 2-minute pairing token..."
+                   required />
+            <button type="submit" class="forge-btn forge-btn-primary login-submit-btn" id="login-otp-submit">
+                Pair Browser
+            </button>
+        </div>
+    </form>
+
+    <div class="login-divider">
+        <span>or sign in with another credential</span>
+    </div>
+
+    @if (_passphraseConfigured)
+    {
+        <form method="post" action="@AuthEndpoints.LoginPostPath" class="login-form login-form-secondary" id="login-form-passphrase" data-enhance="false">
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@_safeReturnUrl" />
+            <input type="hidden" name="mode" value="@AuthEndpoints.ModePassphrase" />
+
+            <label for="login-passphrase-input" class="forge-field-label login-label">Owner Passphrase</label>
+            <div class="login-input-row">
+                <input id="login-passphrase-input"
+                       name="passphrase"
+                       type="password"
+                       class="forge-input login-input"
+                       autocomplete="current-password"
+                       placeholder="Enter owner passphrase..."
+                       required />
+                <button type="submit" class="forge-btn forge-btn-secondary login-submit-btn" id="login-passphrase-submit">
+                    Sign In
+                </button>
+            </div>
+        </form>
+    }
+
+    <form method="post" action="@AuthEndpoints.LoginPostPath" class="login-form login-form-secondary" id="login-form-apikey" data-enhance="false">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@_safeReturnUrl" />
+        <input type="hidden" name="mode" value="@AuthEndpoints.ModeApiKey" />
+
+        <label for="login-apikey-input" class="forge-field-label login-label">Scoped <code class="font-mono">webui</code> API Key</label>
+        <div class="login-input-row">
+            <input id="login-apikey-input"
+                   name="apiKey"
+                   type="password"
+                   class="forge-input font-mono login-input"
+                   autocomplete="off"
+                   placeholder="Paste webui-scoped API key..."
+                   required />
+            <button type="submit" class="forge-btn forge-btn-outline login-submit-btn" id="login-apikey-submit">
+                Use Key
+            </button>
+        </div>
+        <p class="login-hint">
+            Machine companion keys (<code class="font-mono">default-key.dat</code>, <code class="font-mono">api</code> scope) are intentionally rejected by browser login.
+        </p>
+    </form>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? ErrorCode { get; set; }
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    private string _safeReturnUrl = "/";
+    private string? _errorMessage;
+    private bool _passphraseConfigured;
+
+    protected override void OnParametersSet()
+    {
+        _safeReturnUrl = AuthEndpoints.SanitizeReturnUrl(ReturnUrl);
+        _passphraseConfigured = PassphraseService.IsConfigured();
+        _errorMessage = ResolveErrorMessage(ErrorCode);
+    }
+
+    private static string? ResolveErrorMessage(string? errorCode) => errorCode switch
+    {
+        AuthEndpoints.ErrorInvalidOtp => "The pairing token is invalid, expired, or was already used. Generate a new pairing token and try again.",
+        AuthEndpoints.ErrorInvalidKey => "The provided API key is invalid, expired, restricted from this network/browser, or missing the 'webui' scope.",
+        AuthEndpoints.ErrorInvalidPassphrase => "Invalid owner passphrase.",
+        AuthEndpoints.ErrorMissingCredentials => "Enter a pairing token, scoped API key, or owner passphrase to sign in.",
+        AuthEndpoints.ErrorRateLimited => "Too many failed sign-in attempts from this address. Please wait a few minutes and try again.",
+        AuthEndpoints.ErrorInvalidCsrf => "Your sign-in form expired. Please reload and submit again.",
+        _ => null
+    };
+}

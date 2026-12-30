@@ -27,11 +27,14 @@ public class TailscaleForwardedHeadersE2ETests
     [Fact]
     public async Task BlazorCircuit_ConnectsAndNavigates_BehindForwardedHeaders()
     {
-        await using var context = await _fixture.CreateContextAsync(extraHttpHeaders: new Dictionary<string, string>
-        {
-            [ForwardedProtoHeader] = "https",
-            [ForwardedForHeader] = TailnetClientAddress
-        });
+        await using var context = await _fixture.CreateContextAsync(
+            extraHttpHeaders: new Dictionary<string, string>
+            {
+                [ForwardedProtoHeader] = "https",
+                [ForwardedForHeader] = TailnetClientAddress
+            },
+            authenticate: false);
+        await _fixture.AuthenticateContextAsync(context, returnUrl: "/", allowedNetworks: ["tailscale"]);
         var page = await context.NewPageAsync();
         page.SetDefaultTimeout(PageTimeoutMs);
 

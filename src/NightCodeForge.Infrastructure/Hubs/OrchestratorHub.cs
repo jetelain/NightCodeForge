@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Hubs;
 
@@ -6,6 +8,7 @@ namespace NightCodeForge.Infrastructure.Hubs;
 /// SignalR hub providing real-time telemetry streaming for task execution, Git events, and worker state.
 /// Blazor interactive clients can subscribe to specific task groups to receive fine-grained token and tool streams.
 /// </summary>
+[Authorize(Policy = AuthPolicyNames.OrchestratorHub)]
 public class OrchestratorHub : Hub<IOrchestratorHubClient>
 {
     public const string HubUrl = "/hubs/orchestrator";

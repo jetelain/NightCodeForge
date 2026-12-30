@@ -168,6 +168,8 @@ public class HandoffSecurityTests : IDisposable
     [InlineData("config/default-key.dat")]
     [InlineData("config/user-keys.dat")]
     [InlineData("config/api-keys.json")]
+    [InlineData("config/dataprotection-keys/key-1.xml")]
+    [InlineData("config/owner-passphrase.json")]
     [InlineData("config/any.dat")]
     [InlineData("workspaces/abc/dot-nightcodeforge/default-key.dat")]
     [InlineData("workspaces/abc/dot-nightcodeforge/config.json")]

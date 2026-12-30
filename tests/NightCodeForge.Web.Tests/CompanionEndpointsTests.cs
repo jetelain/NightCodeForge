@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,8 +16,10 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Web.Auth;
 using NightCodeForge.Web.Endpoints;
 using NightCodeForge.Web.Tests.Fixtures;
+using Pmad.LocalApi.AspNetCore;
 using Pmad.LocalApi.Security;
 
 namespace NightCodeForge.Web.Tests;
@@ -67,7 +70,7 @@ public sealed class CompanionEndpointsTests : IDisposable
         {
             Content = JsonContent.Create(new { reportMarkdown = "# Bug" })
         };
-        badHeaderRequest.Headers.Add(CompanionApiKeyEndpointFilter.ApiKeyHeaderName, "wrong-key");
+        badHeaderRequest.Headers.Add("X-Api-Key", "wrong-key");
         var badHeaderResponse = await client.SendAsync(badHeaderRequest);
         await AssertUnauthorizedJsonAsync(badHeaderResponse);
 
@@ -115,20 +118,20 @@ public sealed class CompanionEndpointsTests : IDisposable
 
         // X-Api-Key fallback
         using var xApiKeyRequest = new HttpRequestMessage(HttpMethod.Get, "/api/companion/config");
-        xApiKeyRequest.Headers.Add(CompanionApiKeyEndpointFilter.ApiKeyHeaderName, validKey);
+        xApiKeyRequest.Headers.Add("X-Api-Key", validKey);
         var xApiKeyResponse = await client.SendAsync(xApiKeyRequest);
         Assert.Equal(HttpStatusCode.OK, xApiKeyResponse.StatusCode);
 
         // Valid Bearer overrides invalid X-Api-Key
         using var validBearerBadXKey = new HttpRequestMessage(HttpMethod.Get, "/api/companion/config");
         validBearerBadXKey.Headers.Authorization = new AuthenticationHeaderValue("Bearer", validKey);
-        validBearerBadXKey.Headers.Add(CompanionApiKeyEndpointFilter.ApiKeyHeaderName, "wrong-key");
+        validBearerBadXKey.Headers.Add("X-Api-Key", "wrong-key");
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(validBearerBadXKey)).StatusCode);
 
         // Invalid Bearer takes precedence over valid X-Api-Key -> 401
         using var badBearerValidXKey = new HttpRequestMessage(HttpMethod.Get, "/api/companion/config");
         badBearerValidXKey.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "wrong-key");
-        badBearerValidXKey.Headers.Add(CompanionApiKeyEndpointFilter.ApiKeyHeaderName, validKey);
+        badBearerValidXKey.Headers.Add("X-Api-Key", validKey);
         await AssertUnauthorizedJsonAsync(await client.SendAsync(badBearerValidXKey));
     }
 
@@ -589,6 +592,28 @@ public sealed class CompanionEndpointsTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ApiRoutes_WhenUnmatched404OrWrongMethod405_NeverRewriteToHtmlNotFoundPage()
+    {
+        await using var host = await CreateHostAsync();
+        using var client = CreateClient(host);
+
+        var notFoundResp = await client.GetAsync("/api/does-not-exist");
+        Assert.Equal(HttpStatusCode.NotFound, notFoundResp.StatusCode);
+        Assert.NotEqual("text/html", notFoundResp.Content.Headers.ContentType?.MediaType);
+        Assert.DoesNotContain("<html>", await notFoundResp.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+
+        var methodNotAllowedResp = await client.DeleteAsync("/api/companion/config");
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, methodNotAllowedResp.StatusCode);
+        Assert.NotEqual("text/html", methodNotAllowedResp.Content.Headers.ContentType?.MediaType);
+        Assert.DoesNotContain("<html>", await methodNotAllowedResp.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+
+        // Non-API 404 still re-executes to /not-found HTML
+        var htmlNotFoundResp = await client.GetAsync("/nonexistent-ui-page");
+        Assert.Equal(HttpStatusCode.NotFound, htmlNotFoundResp.StatusCode);
+        Assert.Equal("text/html", htmlNotFoundResp.Content.Headers.ContentType?.MediaType);
+    }
+
     private async Task<WebApplication> CreateHostAsync(
         InMemoryWorkspaceRepository? workspaceRepo = null,
         InMemoryTaskRepository? taskRepo = null,
@@ -606,12 +631,7 @@ public sealed class CompanionEndpointsTests : IDisposable
 
         var effectiveTimeProvider = timeProvider ?? TimeProvider.System;
         builder.Services.AddSingleton(effectiveTimeProvider);
-        builder.Services.AddSingleton<IKeyProtector>(_ => KeyProtectorFactory.CreatePlatformDefault());
-        builder.Services.AddSingleton<IApiKeyStore>(sp => new ApiKeyStore(
-            Path.Combine(_tempRoot, "config"),
-            sp.GetRequiredService<IKeyProtector>(),
-            sp.GetRequiredService<ILogger<ApiKeyStore>>(),
-            sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddNightCodeForgeWebAuth(_tempRoot, isShowcaseMode: false, bootstrapLogger: null);
         builder.Services.AddSingleton<ICompanionTriageDraftStore>(sp =>
             new CompanionTriageDraftStore(sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<IApiKeySecretStore>(secretStore ?? new FakeApiKeySecretStore());
@@ -626,9 +646,28 @@ public sealed class CompanionEndpointsTests : IDisposable
         var app = builder.Build();
         app.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();
 
-        // Register StatusCodePagesMiddleware just like Program.cs to prove error JSON bodies are never rewritten to HTML.
+        // Register StatusCodePagesMiddleware just like Program.cs, disabling IStatusCodePagesFeature AFTER it creates it.
         app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+        app.Use(static async (context, next) =>
+        {
+            if (ApiAuthorizationMiddlewareResultHandler.IsApiRequest(context.Request.Path))
+            {
+                var statusCodePagesFeature = context.Features.Get<IStatusCodePagesFeature>();
+                if (statusCodePagesFeature is not null)
+                {
+                    statusCodePagesFeature.Enabled = false;
+                }
+            }
+
+            await next(context);
+        });
         app.MapGet("/not-found", () => Results.Content("<html>not-found</html>", "text/html"));
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapLocalApiOtpExchange(AuthEndpoints.OtpExchangePath, options =>
+        {
+            options.FailureRedirectPath = $"{AuthEndpoints.LoginPagePath}?error={AuthEndpoints.ErrorInvalidOtp}";
+        });
         app.MapCompanionEndpoints();
 
         await app.StartAsync();
@@ -646,8 +685,11 @@ public sealed class CompanionEndpointsTests : IDisposable
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(
-            CompanionApiKeyEndpointFilter.UnauthorizedErrorMessage,
+            ApiAuthorizationMiddlewareResultHandler.UnauthorizedMessage,
             doc.RootElement.GetProperty("error").GetString());
+        Assert.Equal(
+            NightCodeForge.Core.Security.ApiAuthErrorCodes.Unauthorized,
+            doc.RootElement.GetProperty("code").GetString());
     }
 
     private sealed class FixedTimeProvider : TimeProvider
