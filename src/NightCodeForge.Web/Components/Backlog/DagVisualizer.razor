@@ -1,46 +1,64 @@
 @namespace NightCodeForge.Web.Components.Backlog
+@using Microsoft.JSInterop
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Dependencies
 @using NightCodeForge.Web.Services
 @inject IDagLayoutEngine LayoutEngine
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<DagVisualizer> Logger
 
-<div class="dag-visualizer-container card-glass">
-    <!-- Toolbar -->
-    <div class="dag-toolbar">
-        <div class="dag-toolbar-left">
-            <span class="dag-toolbar-title">Directed Acyclic Dependency Graph</span>
-            <span class="dag-node-count-badge">@Tasks.Count Nodes &bull; @ValidDependenciesCount Edges</span>
-        </div>
-        <div class="dag-toolbar-right">
-            <div class="zoom-controls">
-                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="ZoomOut" title="Zoom Out">−</button>
-                <span class="zoom-level-text font-mono">@((int)(_zoomScale * 100))%</span>
-                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="ZoomIn" title="Zoom In">+</button>
-                <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="ResetZoom" title="Reset Zoom">Reset</button>
+<div class="dag-visualizer-container @(_showLegend ? "legend-open" : "")">
+    <!-- Floating Top-Left Meta & Collapsible Legend Overlay -->
+    <div class="dag-overlay dag-overlay-left @(_showLegend ? "legend-open" : "")"
+         @onkeydown="HandleLegendKeyDown">
+        <span class="dag-node-count-badge" title="Directed Acyclic Dependency Graph">
+            @Tasks.Count Nodes &bull; @_validDependenciesCount Edges
+        </span>
+        <button type="button"
+                class="forge-btn forge-btn-secondary forge-btn-xs dag-legend-toggle-btn @(_showLegend ? "active" : "")"
+                aria-expanded="@(_showLegend ? "true" : "false")"
+                aria-controls="dag-legend-popover"
+                @onclick="ToggleLegend"
+                title="Toggle DAG Legend">
+            Legend @(_showLegend ? "▴" : "▾")
+        </button>
+
+        @if (_showLegend)
+        {
+            <div class="dag-legend-backdrop" @onclick="CloseLegend"></div>
+            <div class="dag-legend-popover card-glass" id="dag-legend-popover" role="region" aria-label="DAG Legend">
+                <div class="legend-item"><span class="legend-dot status-running"></span><span>Running</span></div>
+                <div class="legend-item"><span class="legend-dot status-suggested"></span><span>Suggested</span></div>
+                <div class="legend-item"><span class="legend-dot status-ready-run"></span><span>Open (Ready)</span></div>
+                <div class="legend-item"><span class="legend-dot status-blocked"></span><span>Open (Blocked)</span></div>
+                <div class="legend-item"><span class="legend-dot status-inflight"></span><span>In-Flight</span></div>
+                <div class="legend-item"><span class="legend-dot status-ready"></span><span>Ready for Review</span></div>
+                <div class="legend-item"><span class="legend-dot status-closed"></span><span>Closed</span></div>
+                <div class="legend-item"><span class="legend-line edge-completed"></span><span>Satisfied Prereq</span></div>
+                <div class="legend-item"><span class="legend-line edge-pending"></span><span>Pending Prereq</span></div>
             </div>
+        }
+    </div>
+
+    <!-- Floating Top-Right Zoom Controls Overlay -->
+    <div class="dag-overlay dag-overlay-right">
+        <div class="zoom-controls card-glass">
+            <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="ZoomOut" title="Zoom Out">−</button>
+            <span class="zoom-level-text font-mono">@((int)Math.Round(_zoomScale * 100))%</span>
+            <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="ZoomIn" title="Zoom In">+</button>
+            <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs dag-fit-btn" @onclick="FitToViewportAsync" title="Fit DAG to Viewport">Fit</button>
+            <button type="button" class="forge-btn forge-btn-secondary forge-btn-xs" @onclick="ResetZoom" title="Reset Zoom">Reset</button>
         </div>
     </div>
 
-    <!-- Legend -->
-    <div class="dag-legend">
-        <div class="legend-item"><span class="legend-dot status-running" style="background: #10b981; box-shadow: 0 0 6px #10b981;"></span><span>Running</span></div>
-        <div class="legend-item"><span class="legend-dot status-suggested"></span><span>Suggested</span></div>
-        <div class="legend-item"><span class="legend-dot status-ready-run"></span><span>Open (Ready)</span></div>
-        <div class="legend-item"><span class="legend-dot status-blocked"></span><span>Open (Blocked)</span></div>
-        <div class="legend-item"><span class="legend-dot status-inflight"></span><span>In-Flight</span></div>
-        <div class="legend-item"><span class="legend-dot status-ready"></span><span>Ready for Review</span></div>
-        <div class="legend-item"><span class="legend-dot status-closed"></span><span>Closed</span></div>
-        <div class="legend-item"><span class="legend-line edge-completed"></span><span>Satisfied Prereq</span></div>
-        <div class="legend-item"><span class="legend-line edge-pending"></span><span>Pending Prereq</span></div>
-    </div>
+    <!-- Interactive Full-Canvas SVG Graph Surface -->
+    <div class="dag-canvas-viewport" id="@ViewportElementId">
 
-    <!-- Interactive SVG Graph Surface -->
-    <div class="dag-canvas-viewport">
         @if (Tasks.Count == 0)
         {
             <div class="dag-empty-state">
-                <span style="font-size: 2.5rem; margin-bottom: 0.5rem;">🕸️</span>
+                <span class="dag-empty-icon">🕸️</span>
                 <h4>No Tasks in Active Workspace</h4>
                 <p>Propose tasks via Ideation chat or create new backlog items to visualize the DAG topology.</p>
             </div>
@@ -50,8 +68,7 @@
             <svg class="dag-svg"
                  width="@_graphLayout.GetZoomedWidthInvariant(_zoomScale)"
                  height="@_graphLayout.GetZoomedHeightInvariant(_zoomScale)"
-                 viewBox="@_graphLayout.ViewBox"
-                 style="display: block; transition: width 0.15s ease, height 0.15s ease;">
+                 viewBox="@_graphLayout.ViewBox">
 
                 <!-- 1. Render Edges Layer -->
                 <g class="dag-edges-layer">
@@ -78,8 +95,7 @@
 
                         <g class="dag-node-group status-@task.Status.ToString().ToLowerInvariant() @(node.IsRunning ? "node-running" : "") @(node.IsBlocked ? "node-blocked" : "") @(node.IsReadyToExecute ? "node-ready" : "") @(node.IsInFlight ? "node-inflight" : "")"
                            transform="@node.Transform"
-                           @onclick="() => HandleNodeClick(task)"
-                           style="cursor: pointer;">
+                           @onclick="() => HandleNodeClick(task)">
 
                             <!-- Node Box Container -->
                             <rect width="220"
@@ -158,6 +174,9 @@
 </div>
 
 @code {
+    public const string ViewportElementId = "dag-canvas-viewport";
+    public const string GetElementClientSizeJsFunction = "NightCodeForge.getElementClientSize";
+
     [Parameter] public IReadOnlyList<ForgeTask> Tasks { get; set; } = Array.Empty<ForgeTask>();
     [Parameter] public IReadOnlyList<ForgeTask>? AllTasks { get; set; }
     [Parameter] public IReadOnlyList<(int TaskId, int DependsOnTaskId)> Dependencies { get; set; } = Array.Empty<(int, int)>();
@@ -167,20 +186,62 @@
     [Parameter] public EventCallback<ForgeTask> OnInspectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
 
-    private float _zoomScale = 1.0f;
-    private DagGraphLayout _graphLayout = new();
+    private const string EscapeKey = "Escape";
 
-    private int ValidDependenciesCount => Dependencies.Count(d =>
-        Tasks.Any(t => t.Id == d.TaskId) && Tasks.Any(t => t.Id == d.DependsOnTaskId));
+    private float _zoomScale = DagFitZoomCalculator.DefaultZoom;
+    private bool _showLegend;
+    private int _validDependenciesCount;
+    private DagGraphLayout _graphLayout = new();
 
     protected override void OnParametersSet()
     {
+        var taskIds = Tasks.Select(t => t.Id).ToHashSet();
+        _validDependenciesCount = Dependencies.Count(d => taskIds.Contains(d.TaskId) && taskIds.Contains(d.DependsOnTaskId));
         _graphLayout = LayoutEngine.ComputeLayout(Tasks, Dependencies, ActiveTaskId, AllTasks ?? Tasks, RunningTaskIds);
     }
 
-    private void ZoomIn() => _zoomScale = Math.Min(2.0f, _zoomScale + 0.15f);
-    private void ZoomOut() => _zoomScale = Math.Max(0.4f, _zoomScale - 0.15f);
-    private void ResetZoom() => _zoomScale = 1.0f;
+    private void ToggleLegend() => _showLegend = !_showLegend;
+    private void CloseLegend() => _showLegend = false;
+
+    private void HandleLegendKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == EscapeKey)
+        {
+            _showLegend = false;
+        }
+    }
+    private void ZoomIn() => _zoomScale = DagFitZoomCalculator.ZoomIn(_zoomScale);
+    private void ZoomOut() => _zoomScale = DagFitZoomCalculator.ZoomOut(_zoomScale);
+    private void ResetZoom() => _zoomScale = DagFitZoomCalculator.DefaultZoom;
+
+    private async Task FitToViewportAsync()
+    {
+        if (Tasks.Count == 0)
+        {
+            _zoomScale = DagFitZoomCalculator.DefaultZoom;
+            return;
+        }
+
+        try
+        {
+            var size = await JS.InvokeAsync<DagViewportSize?>(GetElementClientSizeJsFunction, ViewportElementId);
+            if (size is not null)
+            {
+                _zoomScale = DagFitZoomCalculator.CalculateFitZoom(
+                    _graphLayout.Width,
+                    _graphLayout.Height,
+                    size.Width,
+                    size.Height);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "DAG viewport measurement unavailable; falling back to default zoom.");
+        }
+
+        _zoomScale = DagFitZoomCalculator.DefaultZoom;
+    }
 
     private async Task HandleNodeClick(ForgeTask task)
     {

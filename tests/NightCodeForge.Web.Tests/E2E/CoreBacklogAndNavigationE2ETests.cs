@@ -463,29 +463,22 @@ public class CoreBacklogAndNavigationE2ETests : IAsyncLifetime
         await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10000 });
         await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10000 });
 
-        // Assert Task #2 card displays dependency count badge (🔗 1 Prereqs)
-        var card2Text = await card2.InnerTextAsync();
-        Assert.Contains("1 Prereqs", card2Text);
+        // Assert Task #2 card displays prerequisite chip referencing Task #1
+        var card2PrereqChip = card2.Locator($".kanban-prereq-chips a:has-text('#{task1.Id}')");
+        await card2PrereqChip.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
 
-        // 4. Test filtering via status chips
-        // Click Suggested filter chip
-        var suggestedFilter = _page.Locator(".stat-chip:has-text('Suggested')");
-        await suggestedFilter.ClickAsync();
-        await _page.WaitForSelectorAsync(".stat-chip.active:has-text('Suggested')", new PageWaitForSelectorOptions { Timeout = 10000 });
+        // 4. Test filtering via status dropdown
+        var statusSelect = _page.Locator("select.toolbar-filter-select");
+        await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = nameof(TaskOverallStatus.Suggested) });
         await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
         await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 5000 });
 
-        // Click Open filter chip
-        var openFilter = _page.Locator(".stat-chip:has-text('Open')");
-        await openFilter.ClickAsync();
-        await _page.WaitForSelectorAsync(".stat-chip.active:has-text('Open')", new PageWaitForSelectorOptions { Timeout = 10000 });
+        await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = nameof(TaskOverallStatus.Open) });
         await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
         await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 5000 });
 
-        // Reset filter by clicking Total
-        var totalFilter = _page.Locator(".stat-chip:has-text('Total')");
-        await totalFilter.ClickAsync();
-        await _page.WaitForSelectorAsync(".stat-chip.active:has-text('Total')", new PageWaitForSelectorOptions { Timeout = 10000 });
+        // Reset filter to All Statuses
+        await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = "ALL" });
         await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
         await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
 

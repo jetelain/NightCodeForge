@@ -29,6 +29,7 @@ public class BacklogPageTests : BunitContext
 
     public BacklogPageTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _workspaceState = new WorkspaceStateService();
         _taskRepository = new InMemoryTaskRepository();
         _depStore = new InMemoryTaskDependencyStore();
@@ -96,12 +97,36 @@ public class BacklogPageTests : BunitContext
 
         var cut = Render<Backlog>();
 
-        Assert.Contains("Forge Engine", cut.Find(".backlog-header").TextContent);
+        Assert.NotEmpty(cut.FindAll(".backlog-header"));
+        Assert.Empty(cut.FindAll(".backlog-header h1"));
+        Assert.Empty(cut.FindAll(".backlog-stats-bar"));
+        Assert.Empty(cut.FindAll("#backlog-empty-hero"));
         Assert.Contains("Setup Roslyn compiler", cut.Markup);
         Assert.Contains("Add DAG visualizer", cut.Markup);
+        Assert.Equal("2 active →", cut.Find("#backlog-all-tasks-link").TextContent.Trim());
+    }
 
-        // Stats chips
-        Assert.Contains("2", cut.Find(".stat-chip.active .stat-chip-val").TextContent);
+    [Fact]
+    public void WhenWorkspaceHasZeroTasks_RendersEmptyDiscoveryHeroWithOnboardingCtas()
+    {
+        var workspace = new Workspace
+        {
+            Id = 99,
+            Name = "Brand New Repo",
+            RepositoryPath = "C:\\Projects\\BrandNew",
+            DefaultBaseBranch = "main"
+        };
+        _workspaceState.SetActiveWorkspace(workspace);
+
+        var cut = Render<Backlog>();
+
+        var hero = cut.Find("#backlog-empty-hero");
+        Assert.Contains("Backlog & Visual DAG", hero.TextContent);
+        Assert.Contains("Brand New Repo", hero.TextContent);
+        Assert.NotNull(cut.Find("#btn-create-task"));
+        Assert.NotNull(cut.Find("#btn-sync-docs-tasks"));
+        Assert.Contains("Ideate / Propose Tasks", hero.TextContent);
+        Assert.Empty(cut.FindAll(".backlog-header"));
     }
 
     [Fact]
@@ -270,5 +295,54 @@ public class BacklogPageTests : BunitContext
 
         Assert.EndsWith("/w/8/inspector/42", nav.Uri);
         Assert.DoesNotContain("/tasks/42", nav.Uri);
+    }
+
+    [Fact]
+    public async Task WhenInitialLoadIsPending_DoesNotFlashEmptyDiscoveryHero()
+    {
+        var tcs = new TaskCompletionSource<IReadOnlyList<ForgeTask>>();
+        var pendingRepo = new Moq.Mock<ITaskRepository>();
+        pendingRepo
+            .Setup(r => r.GetByWorkspaceIdAsync(Moq.It.IsAny<int>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns(tcs.Task);
+        Services.AddSingleton<ITaskRepository>(pendingRepo.Object);
+
+        var workspace = new Workspace { Id = 12, Name = "Loading Repo", RepositoryPath = "C:\\Projects\\Loading" };
+        _workspaceState.SetActiveWorkspace(workspace);
+
+        var cut = Render<Backlog>();
+
+        Assert.Empty(cut.FindAll("#backlog-empty-hero"));
+        Assert.NotEmpty(cut.FindAll(".backlog-loading-state"));
+
+        // Completing load with zero tasks reveals the empty hero
+        tcs.SetResult(Array.Empty<ForgeTask>());
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("#backlog-empty-hero")));
+        Assert.Empty(cut.FindAll(".backlog-loading-state"));
+    }
+
+    [Fact]
+    public async Task SubsequentSignalRReload_DoesNotUnmountDagVisualizerOrResetZoom()
+    {
+        var workspace = new Workspace { Id = 13, Name = "Live DAG", RepositoryPath = "C:\\Projects\\LiveDag" };
+        _workspaceState.SetActiveWorkspace(workspace);
+
+        var task = new ForgeTask { Id = 60, WorkspaceId = 13, Title = "Persistent DAG Node", Status = TaskOverallStatus.Open };
+        await _taskRepository.CreateAsync(task);
+
+        var cut = Render<Backlog>();
+
+        cut.FindAll(".view-toggle-btn").First(b => b.TextContent.Contains("Visual DAG")).Click();
+        cut.FindAll(".zoom-controls button").First(b => b.TextContent == "+").Click();
+        Assert.Contains("115%", cut.Find(".zoom-level-text").TextContent);
+
+        // Broadcast a live update and verify DAG remains mounted with zoom preserved
+        _hubConnection.TriggerStageTransition(60, "implementation", "Agentic", "Running");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.NotEmpty(cut.FindAll(".dag-visualizer-container"));
+            Assert.Empty(cut.FindAll(".backlog-loading-state"));
+            Assert.Contains("115%", cut.Find(".zoom-level-text").TextContent);
+        });
     }
 }

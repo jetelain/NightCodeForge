@@ -63,7 +63,6 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **12.70** | [📋 Step 12.70: Backlog, Kanban & Visual DAG Streamlined Layout](STEP_12_70_BACKLOG_KANBAN_DAG_STREAMLINED_LAYOUT.md) | Zero-task discovery hero & compact 1–2 row active toolbar (removing duplicate actions & `.backlog-stats-bar`), full-fit 5-column Kanban with collapsible empty/terminal rails and auto-expand, title-only low-noise cards (dropping description snippets & redundant `Details`, quieting `Reject`/`Link`), full-canvas Visual DAG with floating collapsible legend & `Fit` zoom control, and legacy inline `style=` CSS cleanup. | Planned (`v0.2`) |
 | **12.71** | [⏸️ Step 12.71: Return Task to Suggested (Suspend & Rework Lifecycle)](STEP_12_71_RETURN_TASK_TO_SUGGESTED_SUSPEND_WORKFLOW.md) | Reversible Core transition returning `Open`/`Reviewed`/`Implemented`/`Ready`/`Failed`/`Cancelled` tasks back to neutral `Suggested` (clearing pending questions/badges, superseding `StageRun` convs, cleaning container/worktree when started, preserving spec/attachments/DAG dependencies and keeping `docs/tasks/*.md` active), `POST /api/v1/tasks/{id}/demote`, `ncf task demote\|suspend`, confirmation modal & entry points across Task Detail/Drawer, Inspector, Review, Inbox, and Kanban card `⋯` menu. | Planned (`v0.2`) |
 
 ---

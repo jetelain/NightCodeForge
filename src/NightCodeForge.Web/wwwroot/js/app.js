@@ -943,6 +943,35 @@ window.NightCodeForge = window.NightCodeForge || {};
         }
     };
 
+    /**
+     * Returns the visible content-box width and height (clientWidth/clientHeight minus computed padding)
+     * of an element, or null if missing.
+     * @param {string} elementId
+     * @returns {{ width: number, height: number } | null}
+     */
+    window.NightCodeForge.getElementClientSize = function (elementId) {
+        if (!elementId || typeof document === 'undefined') {
+            return null;
+        }
+        const el = document.getElementById(elementId);
+        if (!el) {
+            return null;
+        }
+        let width = el.clientWidth || 0;
+        let height = el.clientHeight || 0;
+        if (window.getComputedStyle) {
+            const style = window.getComputedStyle(el);
+            const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+            const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+            width = Math.max(0, width - padX);
+            height = Math.max(0, height - padY);
+        }
+        return {
+            width: width,
+            height: height
+        };
+    };
+
     let commandPaletteKeyHandler = null;
     let commandPaletteFocusTrapHandler = null;
     let commandPaletteLastFocused = null;

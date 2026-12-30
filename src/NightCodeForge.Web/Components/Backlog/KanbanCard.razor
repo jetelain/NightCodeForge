@@ -12,52 +12,57 @@
     var isSuspendedByBlockers = TaskDependencyPresentationHelper.IsSuspendedByBlockers(Task, AllTasks, PrerequisiteIds, isRunning);
     var stalledOrFailedBlockers = TaskDependencyPresentationHelper.GetStalledOrFailedBlockers(unclosedBlockers);
     var prerequisiteItems = TaskDependencyPresentationHelper.ResolvePrerequisiteItems(Task, AllTasks, WorkspaceId, PrerequisiteIds);
+    var canReject = Task.Status != TaskOverallStatus.Closed && Task.Status != TaskOverallStatus.Rejected;
 }
 
-<div class="kanban-card task-card card-glass @(Task.IsWaitingForHuman ? "card-waiting-human" : "") @(isRunning ? "card-running" : "") @(isSuspendedByBlockers ? "card-suspended" : "")"
+<div class="kanban-card task-card @(Task.IsWaitingForHuman ? "card-waiting-human" : "") @(isRunning ? "card-running" : "") @(isSuspendedByBlockers ? "card-suspended" : "") @(_showActionsMenu || _showPriorityMenu ? "menu-open" : "")"
      id="kanban-card-@Task.Id"
      @onclick="HandleClick"
+     @onkeydown="HandleKeyDown"
      role="button"
      tabindex="0"
      aria-label="ForgeTask #@Task.Id: @Task.Title">
 
     <!-- Card Top Bar -->
     <div class="card-top-bar">
-        <div style="display: flex; align-items: center; gap: 0.4rem;">
+        <div class="card-top-left">
             <span class="card-id font-mono">#@Task.Id</span>
 
             <!-- Inline Priority Popover Selector -->
-            <div class="priority-badge-wrapper" style="position: relative; display: inline-block;">
+            <div class="priority-badge-wrapper">
                 <button type="button"
                         class="forge-badge badge-priority-@Task.Priority priority-popover-btn"
+                        aria-haspopup="menu"
+                        aria-expanded="@(_showPriorityMenu ? "true" : "false")"
                         @onclick="TogglePriorityMenu"
                         @onclick:stopPropagation="true"
-                        title="Click to change priority (Current: P@Task.Priority - @TaskPriority.GetLabel(Task.Priority))"
-                        style="cursor: pointer; border: 1px solid var(--border-subtle); display: inline-flex; align-items: center; gap: 2px; padding: 2px 6px; font-size: 0.75rem;">
+                        title="Click to change priority (Current: P@Task.Priority - @TaskPriority.GetLabel(Task.Priority))">
                     <span>P@(Task.Priority)</span>
-                    <span style="font-size: 0.65rem; opacity: 0.7;">▾</span>
+                    <span class="priority-caret">▾</span>
                 </button>
 
                 @if (_showPriorityMenu)
                 {
+                    <div class="card-menu-backdrop"
+                         @onclick="CloseMenus"
+                         @onclick:stopPropagation="true"></div>
                     <div class="priority-popover card-glass"
                          @onclick:stopPropagation="true"
-                         style="position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; min-width: 140px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); padding: 4px; display: flex; flex-direction: column; gap: 2px;">
+                         @onkeydown="HandleKeyDown">
                         @foreach (var p in TaskPriority.All)
                         {
                             var isCurrent = Task.Priority == p;
                             <button type="button"
                                     class="priority-menu-item @(isCurrent ? "active" : "")"
-                                    @onclick="() => SelectPriorityAsync(p)"
-                                    style="display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border: none; border-radius: var(--radius-sm); background: @(isCurrent ? "rgba(99, 102, 241, 0.2)" : "transparent"); color: var(--text-primary); cursor: pointer; font-size: 0.78rem; text-align: left;">
-                                <div style="display: flex; align-items: center; gap: 6px;">
-                                    <span class="badge-dot" style="width: 7px; height: 7px; border-radius: 50%; background: @TaskPriority.GetBadgeColor(p);"></span>
-                                    <span style="font-weight: @(isCurrent ? "700" : "500");">P@(p)</span>
-                                    <span style="color: var(--text-muted); font-size: 0.72rem;">@TaskPriority.GetLabel(p)</span>
-                                </div>
+                                    @onclick="() => SelectPriorityAsync(p)">
+                                <span class="priority-menu-item-left">
+                                    <span class="badge-dot badge-dot-p@(p)"></span>
+                                    <span class="priority-menu-code @(isCurrent ? "is-current" : "")">P@(p)</span>
+                                    <span class="priority-menu-label">@TaskPriority.GetLabel(p)</span>
+                                </span>
                                 @if (isCurrent)
                                 {
-                                    <span style="color: var(--accent-indigo); font-size: 0.75rem;">✓</span>
+                                    <span class="priority-menu-check">✓</span>
                                 }
                             </button>
                         }
@@ -65,33 +70,74 @@
                 }
             </div>
         </div>
-        <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+
+        <div class="card-top-right">
             @if (Task.Difficulty > TaskDifficulty.Standard)
             {
-                <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(Task.Difficulty)"
-                      style="font-size: 0.7rem; padding: 2px 6px; @TaskDifficultyPresentationHelper.GetBadgeStyle(Task.Difficulty)"
+                <span class="forge-badge card-meta-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(Task.Difficulty)"
                       title="@TaskDifficultyPresentationHelper.GetDescription(Task.Difficulty)">
                     @TaskDifficultyPresentationHelper.GetDisplayLabel(Task.Difficulty)
                 </span>
             }
-            <span class="forge-badge @MergeModeHelper.GetBadgeClass(Task.MergeMode)" style="font-size: 0.7rem; padding: 2px 6px;">
+            <span class="forge-badge card-meta-badge @MergeModeHelper.GetBadgeClass(Task.MergeMode)">
                 @MergeModeHelper.GetShortLabel(Task.MergeMode)
             </span>
+
+            <div class="card-actions-menu-wrapper">
+                <button type="button"
+                        class="card-actions-menu-btn"
+                        id="card-actions-trigger-@Task.Id"
+                        aria-haspopup="menu"
+                        aria-expanded="@(_showActionsMenu ? "true" : "false")"
+                        aria-label="More actions for task #@Task.Id"
+                        title="More actions"
+                        @onclick="ToggleActionsMenu"
+                        @onclick:stopPropagation="true"
+                        @onkeydown="HandleKeyDown">
+                    ⋯
+                </button>
+
+                @if (_showActionsMenu)
+                {
+                    <div class="card-menu-backdrop"
+                         @onclick="CloseMenus"
+                         @onclick:stopPropagation="true"></div>
+                    <div class="card-actions-menu"
+                         role="menu"
+                         @onclick:stopPropagation="true"
+                         @onkeydown="HandleKeyDown">
+                        <button type="button"
+                                class="card-menu-item"
+                                role="menuitem"
+                                @onclick="HandleLinkDependenciesFromMenu"
+                                title="Manage Dependencies">
+                            🔗 @(prerequisiteItems.Count > 0 ? $"Dependencies ({prerequisiteItems.Count})" : "Link Dependencies")
+                        </button>
+                        @if (canReject)
+                        {
+                            <div class="card-menu-divider"></div>
+                            <button type="button"
+                                    class="card-menu-item danger reject-btn"
+                                    role="menuitem"
+                                    @onclick="HandleRejectFromMenu"
+                                    title="Reject Task">
+                                🗑️ Reject
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
         </div>
     </div>
 
-    <!-- Title & Description Preview -->
+    <!-- Title-Only Scan Target -->
     <h4 class="card-title">@Task.Title</h4>
-    @if (!string.IsNullOrWhiteSpace(Task.Description))
-    {
-        <p class="card-desc-snippet">@TruncateDescription(Task.Description, 100)</p>
-    }
 
     <!-- Status & Gating Indicators -->
     <div class="card-status-row">
         @if (TaskCostPresentationHelper.ComputeTaskCost(Task) is { HasCostData: true } cardCostSummary)
         {
-            <span class="forge-badge badge-neutral font-mono" style="font-size: 0.72rem; padding: 2px 6px;" title="@TaskCostPresentationHelper.BuildCostBreakdownTooltip(cardCostSummary)">
+            <span class="forge-badge badge-neutral font-mono card-cost-badge" title="@TaskCostPresentationHelper.BuildCostBreakdownTooltip(cardCostSummary)">
                 💰 @TaskCostPresentationHelper.FormatCost(cardCostSummary.TotalCost, cardCostSummary.Currency)
             </span>
         }
@@ -115,44 +161,44 @@
             </a>
             @if (!string.IsNullOrWhiteSpace(Task.CurrentStageId))
             {
-                <span class="forge-badge badge-purple" style="font-size: 0.75rem;">
+                <span class="forge-badge badge-purple card-status-badge">
                     Stage: @Task.CurrentStageId
                 </span>
             }
         }
         else if (Task.Status == TaskOverallStatus.Closed)
         {
-            <span class="forge-badge badge-emerald" style="font-size: 0.75rem;">
+            <span class="forge-badge badge-emerald card-status-badge">
                 ✅ Closed
             </span>
             @if (TaskRecencyAndRetentionHelper.IsRecentTerminal(Task))
             {
-                <span class="forge-badge badge-amber badge-recent-terminal" id="badge-recent-@Task.Id" style="font-size: 0.72rem; padding: 2px 6px;">
+                <span class="forge-badge badge-amber badge-recent-terminal card-recent-badge" id="badge-recent-@Task.Id">
                     @TaskRecencyAndRetentionHelper.RecentBadgeText
                 </span>
             }
         }
         else if (Task.Status == TaskOverallStatus.Rejected)
         {
-            <span class="forge-badge badge-crimson" style="font-size: 0.75rem;">
+            <span class="forge-badge badge-crimson card-status-badge">
                 Archived
             </span>
         }
         else if (Task.Status == TaskOverallStatus.Failed)
         {
-            <span class="forge-badge badge-crimson" style="font-size: 0.75rem;">
+            <span class="forge-badge badge-crimson card-status-badge">
                 ❌ Failed
             </span>
             @if (TaskRecencyAndRetentionHelper.IsRecentTerminal(Task))
             {
-                <span class="forge-badge badge-amber badge-recent-terminal" id="badge-recent-@Task.Id" style="font-size: 0.72rem; padding: 2px 6px;">
+                <span class="forge-badge badge-amber badge-recent-terminal card-recent-badge" id="badge-recent-@Task.Id">
                     @TaskRecencyAndRetentionHelper.RecentBadgeText
                 </span>
             }
         }
         else if (Task.Status == TaskOverallStatus.Ready)
         {
-            <span class="forge-badge badge-teal" style="font-size: 0.75rem;">
+            <span class="forge-badge badge-teal card-status-badge">
                 Ready for Review
             </span>
         }
@@ -170,7 +216,7 @@
         }
         else if (!string.IsNullOrWhiteSpace(Task.CurrentStageId) || Task.Status == TaskOverallStatus.Reviewed || Task.Status == TaskOverallStatus.Implemented)
         {
-            <span class="forge-badge badge-purple" style="font-size: 0.75rem;">
+            <span class="forge-badge badge-purple card-status-badge">
                 @(string.IsNullOrWhiteSpace(Task.CurrentStageId) ? Task.Status.ToString() : Task.CurrentStageId)
             </span>
         }
@@ -200,44 +246,22 @@
         </div>
     }
 
-    <!-- Card Bottom Actions -->
-    <div class="card-actions-row">
-        @if (Task.Status == TaskOverallStatus.Suggested)
-        {
+    @if (Task.Status == TaskOverallStatus.Suggested)
+    {
+        <div class="card-actions-row">
             <button type="button"
                     class="forge-btn forge-btn-primary forge-btn-xs promote-btn"
                     @onclick="HandlePromote"
                     @onclick:stopPropagation="true">
                 🚀 Triage
             </button>
-        }
-        @if (Task.Status != TaskOverallStatus.Closed && Task.Status != TaskOverallStatus.Rejected)
-        {
-            <button type="button"
-                    class="forge-btn forge-btn-danger forge-btn-xs reject-btn"
-                    @onclick="HandleReject"
-                    @onclick:stopPropagation="true"
-                    title="Reject Task">
-                🗑️ Reject
-            </button>
-        }
-        <button type="button"
-                class="forge-btn forge-btn-secondary forge-btn-xs"
-                @onclick="HandleLinkDependencies"
-                @onclick:stopPropagation="true"
-                title="Manage Dependencies">
-            🔗 @(prerequisiteItems.Count > 0 ? $"{prerequisiteItems.Count} Prereqs" : "Link")
-        </button>
-        <button type="button"
-                class="forge-btn forge-btn-secondary forge-btn-xs"
-                @onclick="HandleClick"
-                @onclick:stopPropagation="true">
-            Details
-        </button>
-    </div>
+        </div>
+    }
 </div>
 
 @code {
+    private const string EscapeKey = "Escape";
+
     [Parameter, EditorRequired] public ForgeTask Task { get; set; } = default!;
     [Parameter] public IReadOnlyList<ForgeTask> AllTasks { get; set; } = Array.Empty<ForgeTask>();
     [Parameter] public IReadOnlyList<int>? PrerequisiteIds { get; set; }
@@ -252,6 +276,7 @@
     [Parameter] public int? WorkspaceId { get; set; }
 
     private bool _showPriorityMenu;
+    private bool _showActionsMenu;
 
     private bool CheckIsRunning()
     {
@@ -268,7 +293,28 @@
 
     private void TogglePriorityMenu()
     {
+        _showActionsMenu = false;
         _showPriorityMenu = !_showPriorityMenu;
+    }
+
+    private void ToggleActionsMenu()
+    {
+        _showPriorityMenu = false;
+        _showActionsMenu = !_showActionsMenu;
+    }
+
+    private void CloseMenus()
+    {
+        _showPriorityMenu = false;
+        _showActionsMenu = false;
+    }
+
+    private void HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == EscapeKey)
+        {
+            CloseMenus();
+        }
     }
 
     private async Task SelectPriorityAsync(int newPriority)
@@ -348,6 +394,7 @@
     }
 
     private async Task HandleClick() => await OnClick.InvokeAsync(Task);
+
     private async Task HandleInspect()
     {
         if (OnInspect.HasDelegate)
@@ -359,13 +406,18 @@
             Navigation.NavigateTo($"/inspector/{Task.Id}");
         }
     }
-    private async Task HandlePromote() => await OnPromote.InvokeAsync(Task);
-    private async Task HandleReject() => await OnReject.InvokeAsync(Task);
-    private async Task HandleLinkDependencies() => await OnLinkDependencies.InvokeAsync(Task);
 
-    private static string TruncateDescription(string desc, int maxLength)
+    private async Task HandlePromote() => await OnPromote.InvokeAsync(Task);
+
+    private async Task HandleRejectFromMenu()
     {
-        if (string.IsNullOrWhiteSpace(desc) || desc.Length <= maxLength) return desc;
-        return desc.Substring(0, maxLength).TrimEnd() + "...";
+        _showActionsMenu = false;
+        await OnReject.InvokeAsync(Task);
+    }
+
+    private async Task HandleLinkDependenciesFromMenu()
+    {
+        _showActionsMenu = false;
+        await OnLinkDependencies.InvokeAsync(Task);
     }
 }

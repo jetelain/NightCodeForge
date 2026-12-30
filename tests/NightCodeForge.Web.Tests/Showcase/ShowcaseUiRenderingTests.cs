@@ -231,6 +231,8 @@ public class ShowcaseUiRenderingTests : BunitContext
         Assert.Empty(navCut.FindAll("#nav-btn-retry-deferred"));
         Assert.Empty(navCut.FindAll("#nav-btn-resume-operations"));
 
+        JSInterop.Setup<string?>(KanbanColumnCollapseState.LoadJsFunction, KanbanColumnCollapseState.StorageKey)
+            .SetResult(null);
         var backlogCut = Render<Backlog>();
         Assert.Empty(backlogCut.FindAll("#backlog-paused-banner"));
     }

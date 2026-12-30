@@ -264,6 +264,9 @@ public class MobileResponsiveLayoutE2ETests : IAsyncLifetime
         await _page.GotoAsync($"{_fixture.BaseUrl}/w/{ws.Id}/backlog", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await _page.WaitForSelectorAsync(".backlog-header", new PageWaitForSelectorOptions { Timeout = PageReadyTimeoutMs });
 
+        // Phone breakpoint (<= 479.98px) hides #nav-btn-new-task in TopNavBar; verify compact Backlog toolbar fallback is visible.
+        Assert.True(await _page.Locator("#btn-create-task-phone").IsVisibleAsync(), $"Phone New Task link must be visible at {width}x{height}.");
+
         // TaskDetailDrawer is not hosted by any page yet, so exercise its stylesheet contract on a synthetic instance.
         await _page.EvaluateAsync(@"() => {
             const overlay = document.createElement('div');

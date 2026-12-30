@@ -9,6 +9,11 @@ namespace NightCodeForge.Web.Tests;
 
 public class KanbanBoardAndCardTests : BunitContext
 {
+    public KanbanBoardAndCardTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+    }
+
     [Fact]
     public void KanbanCard_RendersPriorityAndMergeMode()
     {
@@ -343,6 +348,141 @@ public class KanbanBoardAndCardTests : BunitContext
         Assert.Empty(cut.FindAll("#badge-running-202"));
         Assert.DoesNotContain("card-running", cut.Find("#kanban-card-201").ClassName);
         Assert.DoesNotContain("card-running", cut.Find("#kanban-card-202").ClassName);
+    }
+
+    [Fact]
+    public void KanbanCard_IsTitleOnlyWithoutDescriptionSnippetOrDetailsButton()
+    {
+        var task = new ForgeTask
+        {
+            Id = 301,
+            Title = "Concise Scan Title",
+            Description = "### Summary\nRaw markdown should not appear on card",
+            Status = TaskOverallStatus.Open
+        };
+
+        var cut = Render<KanbanCard>(p => p.Add(c => c.Task, task));
+
+        Assert.Contains("Concise Scan Title", cut.Find(".card-title").TextContent);
+        Assert.Empty(cut.FindAll(".card-desc-snippet"));
+        Assert.DoesNotContain("### Summary", cut.Markup);
+        Assert.DoesNotContain(cut.FindAll("button"), b => b.TextContent.Trim() == "Details");
+    }
+
+    [Fact]
+    public void KanbanCard_OverflowMenu_SupportsDependenciesRejectAndEscapeWithoutNavigating()
+    {
+        var task = new ForgeTask { Id = 302, Title = "Menu Task", Status = TaskOverallStatus.Open };
+        bool cardClicked = false;
+        bool linkInvoked = false;
+        bool rejectInvoked = false;
+
+        var cut = Render<KanbanCard>(p => p
+            .Add(c => c.Task, task)
+            .Add(c => c.OnClick, EventCallback.Factory.Create<ForgeTask>(this, _ => cardClicked = true))
+            .Add(c => c.OnLinkDependencies, EventCallback.Factory.Create<ForgeTask>(this, _ => linkInvoked = true))
+            .Add(c => c.OnReject, EventCallback.Factory.Create<ForgeTask>(this, _ => rejectInvoked = true)));
+
+        // Menu starts closed
+        Assert.Empty(cut.FindAll(".card-actions-menu"));
+
+        // Open menu & close via Escape on trigger
+        var trigger = cut.Find("#card-actions-trigger-302");
+        Assert.Equal("false", trigger.GetAttribute("aria-expanded"));
+        trigger.Click();
+        Assert.Equal("true", cut.Find("#card-actions-trigger-302").GetAttribute("aria-expanded"));
+        Assert.NotEmpty(cut.FindAll(".card-actions-menu"));
+        cut.Find("#card-actions-trigger-302").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        Assert.Empty(cut.FindAll(".card-actions-menu"));
+        Assert.Equal("false", cut.Find("#card-actions-trigger-302").GetAttribute("aria-expanded"));
+
+        // Open menu & close via Escape inside menu
+        cut.Find("#card-actions-trigger-302").Click();
+        cut.Find(".card-actions-menu").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        Assert.Empty(cut.FindAll(".card-actions-menu"));
+
+        // Open menu & close via backdrop click without triggering card navigation
+        cut.Find("#card-actions-trigger-302").Click();
+        Assert.Contains("menu-open", cut.Find("#kanban-card-302").ClassName);
+        cut.Find(".card-menu-backdrop").Click();
+        Assert.Empty(cut.FindAll(".card-actions-menu"));
+        Assert.DoesNotContain("menu-open", cut.Find("#kanban-card-302").ClassName);
+        Assert.False(cardClicked);
+
+        // Open menu & click Dependencies
+        cut.Find("#card-actions-trigger-302").Click();
+        cut.Find("button[title='Manage Dependencies']").Click();
+        Assert.True(linkInvoked);
+        Assert.False(cardClicked);
+        Assert.Empty(cut.FindAll(".card-actions-menu"));
+
+        // Open menu & click Reject
+        cut.Find("#card-actions-trigger-302").Click();
+        cut.Find("button.reject-btn").Click();
+        Assert.True(rejectInvoked);
+        Assert.False(cardClicked);
+    }
+
+    [Fact]
+    public void KanbanBoard_PersistsColumnCollapsePreferencesViaLocalStorageInterop()
+    {
+        var loadInvocation = JSInterop
+            .Setup<string?>(
+                NightCodeForge.Web.Services.KanbanColumnCollapseState.LoadJsFunction,
+                NightCodeForge.Web.Services.KanbanColumnCollapseState.StorageKey)
+            .SetResult("{\"Closed\":true}");
+        var saveInvocation = JSInterop
+            .Setup<bool>(
+                NightCodeForge.Web.Services.KanbanColumnCollapseState.SaveJsFunction,
+                _ => true)
+            .SetResult(true);
+
+        var openTask = new ForgeTask { Id = 410, Title = "Open Item", Status = TaskOverallStatus.Open };
+        var closedTask = new ForgeTask { Id = 411, Title = "Closed Item", Status = TaskOverallStatus.Closed };
+
+        var cut = Render<KanbanBoard>(p => p.Add(b => b.Tasks, new[] { openTask, closedTask }));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Single(loadInvocation.Invocations);
+            Assert.Contains("is-collapsed", cut.Find(".column-closed").ClassName);
+        });
+
+        cut.Find(".column-closed button.column-rail-btn").Click();
+
+        Assert.DoesNotContain("is-collapsed", cut.Find(".column-closed").ClassName);
+        var saved = Assert.Single(saveInvocation.Invocations[NightCodeForge.Web.Services.KanbanColumnCollapseState.SaveJsFunction]);
+        Assert.Equal(NightCodeForge.Web.Services.KanbanColumnCollapseState.StorageKey, saved.Arguments[0]);
+        Assert.Contains("\"Closed\":false", saved.Arguments[1]?.ToString());
+    }
+
+    [Fact]
+    public void KanbanBoard_AutoCollapsesEmptyNonClosedColumns_AndAutoExpandsWhenTaskArrives()
+    {
+        var openTask = new ForgeTask { Id = 401, Title = "Open Item", Status = TaskOverallStatus.Open };
+        var closedTask = new ForgeTask { Id = 402, Title = "Closed Item", Status = TaskOverallStatus.Closed };
+
+        var cut = Render<KanbanBoard>(p => p.Add(b => b.Tasks, new[] { openTask, closedTask }));
+
+        Assert.Contains("is-collapsed", cut.Find(".column-suggested").ClassName);
+        Assert.Contains("is-collapsed", cut.Find(".column-inflight").ClassName);
+        Assert.Contains("is-collapsed", cut.Find(".column-ready").ClassName);
+        Assert.DoesNotContain("is-collapsed", cut.Find(".column-open").ClassName);
+        Assert.DoesNotContain("is-collapsed", cut.Find(".column-closed").ClassName);
+
+        // Task enters previously empty Ready for Review column -> auto-expands immediately
+        var readyTask = new ForgeTask { Id = 403, Title = "Ready Item", Status = TaskOverallStatus.Ready };
+        cut.Render(p => p.Add(b => b.Tasks, new[] { openTask, closedTask, readyTask }));
+
+        Assert.DoesNotContain("is-collapsed", cut.Find(".column-ready").ClassName);
+        Assert.Contains("Ready Item", cut.Find(".column-ready").TextContent);
+
+        // User can opt-in collapse Closed & Archived column and expand back on rail click
+        cut.Find(".column-closed button.column-collapse-btn").Click();
+        Assert.Contains("is-collapsed", cut.Find(".column-closed").ClassName);
+
+        cut.Find(".column-closed button.column-rail-btn").Click();
+        Assert.DoesNotContain("is-collapsed", cut.Find(".column-closed").ClassName);
     }
 }
 

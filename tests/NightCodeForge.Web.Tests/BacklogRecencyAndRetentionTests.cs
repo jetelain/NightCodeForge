@@ -257,10 +257,10 @@ public class BacklogRecencyAndRetentionTests : BunitContext
         // Closed Ancient is NOT displayed in the Kanban cards
         Assert.DoesNotContain("Closed Ancient", cut.Markup);
 
-        // Stats bar contains the link to All Tasks with the 1 archived task count
+        // Streamlined toolbar contains the compact link to All Tasks with active and archived counts
         var allTasksLink = cut.Find("#backlog-all-tasks-link");
         Assert.NotNull(allTasksLink);
-        Assert.Contains("View All Tasks (1 archived >7d)", allTasksLink.TextContent);
+        Assert.Contains("2 active · 1 archived (>7d) →", allTasksLink.TextContent);
         Assert.Contains($"/w/{ws.Id}/tasks", allTasksLink.GetAttribute("href"));
     }
 }

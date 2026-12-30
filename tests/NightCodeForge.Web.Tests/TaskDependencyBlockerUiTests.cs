@@ -31,6 +31,7 @@ public class TaskDependencyBlockerUiTests : BunitContext
 
     public TaskDependencyBlockerUiTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _depEngine = new DependencyResolutionEngine(_depStore);
         _hubConnection = TestHubConnectionHelper.Create();
         _toastService = TestServices.CreateToastService();
@@ -505,6 +506,7 @@ public class TaskDependencyBlockerUiTests : BunitContext
 
         var cut = Render<Backlog>();
 
+        cut.Find("button.card-actions-menu-btn").Click();
         cut.Find("button[title='Manage Dependencies']").Click();
 
         var modal = cut.Find(".dependency-linking-modal");

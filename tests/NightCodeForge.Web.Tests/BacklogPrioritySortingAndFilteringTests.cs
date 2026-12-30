@@ -24,6 +24,7 @@ public class BacklogPrioritySortingAndFilteringTests : BunitContext
 
     public BacklogPrioritySortingAndFilteringTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _workspaceState = new WorkspaceStateService();
         _taskRepository = new InMemoryTaskRepository();
         _depStore = new InMemoryTaskDependencyStore();

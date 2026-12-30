@@ -29,6 +29,7 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
 
     public BacklogPageRejectionAndFilterTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         _taskRepository = new InMemoryTaskRepository();
         _workspaceRepository = new InMemoryWorkspaceRepository();
         _depStore = new InMemoryTaskDependencyStore();
@@ -72,21 +73,34 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
     }
 
     [Fact]
-    public void BacklogPage_PriorityFilterButtons_HavePriorityFilterBtnAndStatChipClasses()
+    public async Task BacklogPage_PriorityFilterButtons_RenderCompactlyWithoutStatsBar()
     {
         var ws = new Workspace { Id = 1, Name = "Test Project", RepositoryPath = "C:\\Repo" };
         _workspaceState.SetActiveWorkspace(ws);
+        await _taskRepository.CreateAsync(new ForgeTask { Id = 1, WorkspaceId = 1, Title = "Seed Task", Status = TaskOverallStatus.Open });
 
         var cut = Render<Backlog>();
 
+        Assert.Empty(cut.FindAll(".backlog-stats-bar"));
         var priorityButtons = cut.FindAll("button.priority-filter-btn");
         Assert.Equal(5, priorityButtons.Count);
 
         foreach (var btn in priorityButtons)
         {
-            Assert.Contains("stat-chip", btn.ClassName);
             Assert.False(string.IsNullOrWhiteSpace(btn.TextContent));
         }
+    }
+
+    [Fact]
+    public void BacklogPage_WhenEmptyWorkspace_RendersDiscoveryHeroInsteadOfPriorityButtons()
+    {
+        var ws = new Workspace { Id = 1, Name = "Empty Project", RepositoryPath = "C:\\Repo" };
+        _workspaceState.SetActiveWorkspace(ws);
+
+        var cut = Render<Backlog>();
+
+        Assert.NotEmpty(cut.FindAll("#backlog-empty-hero"));
+        Assert.Empty(cut.FindAll("button.priority-filter-btn"));
     }
 
     [Fact]
@@ -185,6 +199,7 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
             .Add(c => c.Task, task)
             .Add(c => c.OnReject, (t) => { rejected = t; }));
 
+        cut.Find("button.card-actions-menu-btn").Click();
         var rejectBtn = cut.Find("button.reject-btn");
         await rejectBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
@@ -239,33 +254,32 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
     }
 
     [Fact]
-    public async Task BacklogPage_ClickingInFlightStatChip_ActivatesStatChip()
+    public async Task BacklogPage_SelectingInFlightStatusDropdown_FiltersOnlyInFlightTasks()
     {
         var ws = new Workspace { Id = 1, Name = "Test Project", RepositoryPath = "C:\\Repo" };
         _workspaceState.SetActiveWorkspace(ws);
+        await _taskRepository.CreateAsync(new ForgeTask { Id = 20, WorkspaceId = 1, Title = "Queued Open Task", Status = TaskOverallStatus.Open });
+        await _taskRepository.CreateAsync(new ForgeTask { Id = 21, WorkspaceId = 1, Title = "Active Reviewed Task", Status = TaskOverallStatus.Reviewed });
 
         var cut = Render<Backlog>();
 
-        var chips = cut.FindAll(".backlog-stats-bar .stat-chip");
-        var inFlightChip = chips.First(c => c.TextContent.Contains("In-Flight"));
+        var select = cut.Find("select.toolbar-filter-select");
+        select.Change(TaskOverallStatus.Reviewed.ToString());
 
-        await inFlightChip.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
-
-        var updatedInFlightChip = cut.FindAll(".backlog-stats-bar .stat-chip").First(c => c.TextContent.Contains("In-Flight"));
-        Assert.Contains("active", updatedInFlightChip.ClassName);
+        Assert.Contains("Active Reviewed Task", cut.Markup);
+        Assert.DoesNotContain("Queued Open Task", cut.Markup);
     }
 
     [Fact]
-    public void BacklogPage_RendersRejectedStatChip_AndDropdownHasCancelledAndFailed()
+    public async Task BacklogPage_StatusDropdownHasCancelledFailedAndRejected_WithoutStatsBar()
     {
         var ws = new Workspace { Id = 1, Name = "Test Project", RepositoryPath = "C:\\Repo" };
         _workspaceState.SetActiveWorkspace(ws);
+        await _taskRepository.CreateAsync(new ForgeTask { Id = 1, WorkspaceId = 1, Title = "Active Task", Status = TaskOverallStatus.Open });
 
         var cut = Render<Backlog>();
 
-        var rejectedChip = cut.FindAll(".backlog-stats-bar .stat-chip")
-            .FirstOrDefault(c => c.TextContent.Contains("Rejected"));
-        Assert.NotNull(rejectedChip);
+        Assert.Empty(cut.FindAll(".backlog-stats-bar"));
 
         var select = cut.Find("select.toolbar-filter-select");
         var options = select.QuerySelectorAll("option");
@@ -293,6 +307,7 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
 
         var cut = Render<Backlog>();
 
+        cut.Find("button.card-actions-menu-btn").Click();
         var rejectBtn = cut.Find("button.reject-btn");
         await rejectBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
@@ -308,7 +323,7 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
     }
 
     [Fact]
-    public async Task BacklogPage_ClickingRejectedStatChip_FiltersOnlyRejectedTasks()
+    public async Task BacklogPage_SelectingRejectedStatusDropdown_FiltersOnlyRejectedTasks()
     {
         var ws = new Workspace { Id = 1, Name = "Test Project", RepositoryPath = "C:\\Repo" };
         _workspaceState.SetActiveWorkspace(ws);
@@ -321,10 +336,8 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
 
         var cut = Render<Backlog>();
 
-        var rejectedChip = cut.FindAll(".backlog-stats-bar .stat-chip")
-            .First(c => c.TextContent.Contains("Rejected"));
-
-        await rejectedChip.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        var select = cut.Find("select.toolbar-filter-select");
+        select.Change(TaskOverallStatus.Rejected.ToString());
 
         Assert.Contains("Archived Rejected Task", cut.Markup);
         Assert.DoesNotContain("Still Open Task", cut.Markup);

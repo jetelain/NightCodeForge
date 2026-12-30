@@ -12,6 +12,7 @@ public class DagVisualizerTests : BunitContext
 {
     public DagVisualizerTests()
     {
+        JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IDagLayoutEngine, DagLayoutEngine>();
     }
 
@@ -196,5 +197,61 @@ public class DagVisualizerTests : BunitContext
 
         Assert.EndsWith("/w/9/inspector/77", nav.Uri);
         Assert.Null(selected);
+    }
+
+    [Fact]
+    public void LegendOverlay_StartsCollapsed_AndTogglesPopoverOnClickEscapeAndBackdrop()
+    {
+        var tasks = new List<ForgeTask> { new() { Id = 1, Title = "Item" } };
+        var cut = Render<DagVisualizer>(p => p.Add(v => v.Tasks, tasks));
+
+        Assert.Empty(cut.FindAll("#dag-legend-popover"));
+        Assert.Equal("false", cut.Find("button.dag-legend-toggle-btn").GetAttribute("aria-expanded"));
+
+        cut.Find("button.dag-legend-toggle-btn").Click();
+        Assert.Equal("true", cut.Find("button.dag-legend-toggle-btn").GetAttribute("aria-expanded"));
+        Assert.Contains("legend-open", cut.Find(".dag-overlay-left").ClassName);
+        var popover = cut.Find("#dag-legend-popover");
+        Assert.Contains("Running", popover.TextContent);
+        Assert.Contains("Satisfied Prereq", popover.TextContent);
+
+        // Close via Escape
+        cut.Find(".dag-overlay-left").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        Assert.Empty(cut.FindAll("#dag-legend-popover"));
+        Assert.Equal("false", cut.Find("button.dag-legend-toggle-btn").GetAttribute("aria-expanded"));
+
+        // Re-open and close via backdrop click
+        cut.Find("button.dag-legend-toggle-btn").Click();
+        Assert.NotEmpty(cut.FindAll("#dag-legend-popover"));
+        cut.Find(".dag-legend-backdrop").Click();
+        Assert.Empty(cut.FindAll("#dag-legend-popover"));
+    }
+
+    [Fact]
+    public async Task FitZoomControl_ComputesClampedZoomFromMeasuredViewport()
+    {
+        JSInterop.Setup<DagViewportSize?>(DagVisualizer.GetElementClientSizeJsFunction, DagVisualizer.ViewportElementId)
+            .SetResult(new DagViewportSize(500.0, 300.0));
+
+        var tasks = new List<ForgeTask>
+        {
+            new() { Id = 1, Title = "A" },
+            new() { Id = 2, Title = "B" },
+            new() { Id = 3, Title = "C" },
+            new() { Id = 4, Title = "D" }
+        };
+        var deps = new List<(int, int)> { (2, 1), (3, 2), (4, 3) };
+
+        var cut = Render<DagVisualizer>(p => p
+            .Add(v => v.Tasks, tasks)
+            .Add(v => v.Dependencies, deps));
+
+        Assert.Contains("100%", cut.Find(".zoom-level-text").TextContent);
+
+        await cut.InvokeAsync(() => cut.Find("button.dag-fit-btn").Click());
+
+        var percentText = cut.Find(".zoom-level-text").TextContent.Trim().TrimEnd('%');
+        Assert.True(int.TryParse(percentText, out var percent));
+        Assert.InRange(percent, 20, 99);
     }
 }

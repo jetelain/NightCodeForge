@@ -1,197 +1,74 @@
 @namespace NightCodeForge.Web.Components.Backlog
+@using Microsoft.JSInterop
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Web.Services
+@inject IJSRuntime JS
+@inject ILogger<KanbanBoard> Logger
 
 <div class="kanban-board-container">
     <div class="kanban-columns-grid">
-        @{
-            var runningIds = EffectiveRunningTaskIds;
-        }
-        <!-- Column 1: Suggested / Triage -->
-        @{
-            var suggestedTasks = Tasks.Where(t => BacklogStatusClassifier.GetColumn(t, runningTaskIds: runningIds, allTasks: AllTasks ?? Tasks, prerequisiteIds: GetPrereqsOrNull(t.Id)) == BacklogKanbanColumn.Suggested).ToList();
-        }
-        <div class="kanban-column column-suggested">
-            <div class="column-header">
-                <div class="column-title-group">
-                    <span class="column-icon">💡</span>
-                    <span class="column-title">Suggested (Triage)</span>
-                </div>
-                <span class="column-count-badge">@suggestedTasks.Count</span>
-            </div>
-            <div class="column-cards-container">
-                @if (suggestedTasks.Count == 0)
+        @foreach (var column in _columns)
+        {
+            var isCollapsed = _collapseState.IsCollapsed(column.Column);
+            <div class="kanban-column @column.CssClass @(isCollapsed ? "is-collapsed" : "")">
+                @if (isCollapsed)
                 {
-                    <div class="column-empty-state">No suggested tasks awaiting triage</div>
+                    <button type="button"
+                            class="column-rail-btn"
+                            title="@($"Expand {column.Title} ({column.Tasks.Count})")"
+                            aria-label="@($"Expand {column.Title} column")"
+                            aria-expanded="false"
+                            @onclick="() => ToggleColumnCollapseAsync(column.Column)">
+                        <span class="column-count-badge">@column.Tasks.Count</span>
+                        <span class="column-icon">@column.Icon</span>
+                        <span class="column-title">@column.Title</span>
+                    </button>
                 }
                 else
                 {
-                    @foreach (var task in suggestedTasks)
-                    {
-                        var prereqs = GetPrereqsOrNull(task.Id);
-                        <KanbanCard Task="task"
-                                    AllTasks="AllTasks ?? Tasks"
-                                    PrerequisiteIds="prereqs"
-                                    IsRunning="IsTaskRunning(task)"
-                                    OnClick="OnTaskSelected"
-                                    OnInspect="OnInspectTask"
-                                    OnPromote="OnPromoteTask"
-                                    OnReject="OnRejectTask"
-                                    OnLinkDependencies="OnLinkDependencies"
-                                    OnPriorityChanged="OnPriorityChanged" />
-                    }
+                    <div class="column-header">
+                        <div class="column-title-group">
+                            <span class="column-icon">@column.Icon</span>
+                            <span class="column-title">@column.Title</span>
+                        </div>
+                        <div class="column-header-actions">
+                            <span class="column-count-badge">@column.Tasks.Count</span>
+                            <button type="button"
+                                    class="column-collapse-btn"
+                                    title="@($"Collapse {column.Title}")"
+                                    aria-label="@($"Collapse {column.Title} column")"
+                                    aria-expanded="true"
+                                    @onclick="() => ToggleColumnCollapseAsync(column.Column)">
+                                ▸
+                            </button>
+                        </div>
+                    </div>
+                    <div class="column-cards-container">
+                        @if (column.Tasks.Count == 0)
+                        {
+                            <div class="column-empty-state">@column.EmptyText</div>
+                        }
+                        else
+                        {
+                            @foreach (var task in column.Tasks)
+                            {
+                                var prereqs = GetPrereqsOrNull(task.Id);
+                                <KanbanCard Task="task"
+                                            AllTasks="AllTasks ?? Tasks"
+                                            PrerequisiteIds="prereqs"
+                                            IsRunning="IsTaskRunning(task)"
+                                            OnClick="OnTaskSelected"
+                                            OnInspect="OnInspectTask"
+                                            OnPromote="OnPromoteTask"
+                                            OnReject="OnRejectTask"
+                                            OnLinkDependencies="OnLinkDependencies"
+                                            OnPriorityChanged="OnPriorityChanged" />
+                            }
+                        }
+                    </div>
                 }
             </div>
-        </div>
-
-        <!-- Column 2: Open / Backlog -->
-        @{
-            var openTasks = Tasks.Where(t => BacklogStatusClassifier.GetColumn(t, runningTaskIds: runningIds, allTasks: AllTasks ?? Tasks, prerequisiteIds: GetPrereqsOrNull(t.Id)) == BacklogKanbanColumn.Open).ToList();
         }
-        <div class="kanban-column column-open">
-            <div class="column-header">
-                <div class="column-title-group">
-                    <span class="column-icon">📂</span>
-                    <span class="column-title">Open (Backlog)</span>
-                </div>
-                <span class="column-count-badge">@openTasks.Count</span>
-            </div>
-            <div class="column-cards-container">
-                @if (openTasks.Count == 0)
-                {
-                    <div class="column-empty-state">No open tasks in backlog</div>
-                }
-                else
-                {
-                    @foreach (var task in openTasks)
-                    {
-                        var prereqs = GetPrereqsOrNull(task.Id);
-                        <KanbanCard Task="task"
-                                    AllTasks="AllTasks ?? Tasks"
-                                    PrerequisiteIds="prereqs"
-                                    IsRunning="IsTaskRunning(task)"
-                                    OnClick="OnTaskSelected"
-                                    OnInspect="OnInspectTask"
-                                    OnPromote="OnPromoteTask"
-                                    OnReject="OnRejectTask"
-                                    OnLinkDependencies="OnLinkDependencies"
-                                    OnPriorityChanged="OnPriorityChanged" />
-                    }
-                }
-            </div>
-        </div>
-
-        <!-- Column 3: In-Flight -->
-        @{
-            var inFlightTasks = Tasks.Where(t => BacklogStatusClassifier.GetColumn(t, runningTaskIds: runningIds, allTasks: AllTasks ?? Tasks, prerequisiteIds: GetPrereqsOrNull(t.Id)) == BacklogKanbanColumn.InFlight).ToList();
-        }
-        <div class="kanban-column column-inflight">
-            <div class="column-header">
-                <div class="column-title-group">
-                    <span class="column-icon">⚡</span>
-                    <span class="column-title">In-Flight</span>
-                </div>
-                <span class="column-count-badge">@inFlightTasks.Count</span>
-            </div>
-            <div class="column-cards-container">
-                @if (inFlightTasks.Count == 0)
-                {
-                    <div class="column-empty-state">No tasks currently executing</div>
-                }
-                else
-                {
-                    @foreach (var task in inFlightTasks)
-                    {
-                        var prereqs = GetPrereqsOrNull(task.Id);
-                        <KanbanCard Task="task"
-                                    AllTasks="AllTasks ?? Tasks"
-                                    PrerequisiteIds="prereqs"
-                                    IsRunning="IsTaskRunning(task)"
-                                    OnClick="OnTaskSelected"
-                                    OnInspect="OnInspectTask"
-                                    OnPromote="OnPromoteTask"
-                                    OnReject="OnRejectTask"
-                                    OnLinkDependencies="OnLinkDependencies"
-                                    OnPriorityChanged="OnPriorityChanged" />
-                    }
-                }
-            </div>
-        </div>
-
-        <!-- Column 4: Ready for Review -->
-        @{
-            var readyTasks = Tasks.Where(t => BacklogStatusClassifier.GetColumn(t, runningTaskIds: runningIds, allTasks: AllTasks ?? Tasks, prerequisiteIds: GetPrereqsOrNull(t.Id)) == BacklogKanbanColumn.ReadyForReview).ToList();
-        }
-        <div class="kanban-column column-ready">
-            <div class="column-header">
-                <div class="column-title-group">
-                    <span class="column-icon">🔍</span>
-                    <span class="column-title">Ready for Review</span>
-                </div>
-                <span class="column-count-badge">@readyTasks.Count</span>
-            </div>
-            <div class="column-cards-container">
-                @if (readyTasks.Count == 0)
-                {
-                    <div class="column-empty-state">No tasks awaiting review</div>
-                }
-                else
-                {
-                    @foreach (var task in readyTasks)
-                    {
-                        var prereqs = GetPrereqsOrNull(task.Id);
-                        <KanbanCard Task="task"
-                                    AllTasks="AllTasks ?? Tasks"
-                                    PrerequisiteIds="prereqs"
-                                    IsRunning="IsTaskRunning(task)"
-                                    OnClick="OnTaskSelected"
-                                    OnInspect="OnInspectTask"
-                                    OnPromote="OnPromoteTask"
-                                    OnReject="OnRejectTask"
-                                    OnLinkDependencies="OnLinkDependencies"
-                                    OnPriorityChanged="OnPriorityChanged" />
-                    }
-                }
-            </div>
-        </div>
-
-        <!-- Column 5: Closed & Terminal -->
-        @{
-            var closedTasks = Tasks.Where(t => BacklogStatusClassifier.GetColumn(t, runningTaskIds: runningIds, allTasks: AllTasks ?? Tasks, prerequisiteIds: GetPrereqsOrNull(t.Id)) == BacklogKanbanColumn.Closed).ToList();
-            var orderedClosedTasks = TaskRecencyAndRetentionHelper.OrderClosedColumnTasks(closedTasks).ToList();
-        }
-        <div class="kanban-column column-closed">
-            <div class="column-header">
-                <div class="column-title-group">
-                    <span class="column-icon">🏁</span>
-                    <span class="column-title">Closed &amp; Archived</span>
-                </div>
-                <span class="column-count-badge">@closedTasks.Count</span>
-            </div>
-            <div class="column-cards-container">
-                @if (closedTasks.Count == 0)
-                {
-                    <div class="column-empty-state">No closed or archived tasks</div>
-                }
-                else
-                {
-                    @foreach (var task in orderedClosedTasks)
-                    {
-                        var prereqs = GetPrereqsOrNull(task.Id);
-                        <KanbanCard Task="task"
-                                    AllTasks="AllTasks ?? Tasks"
-                                    PrerequisiteIds="prereqs"
-                                    IsRunning="IsTaskRunning(task)"
-                                    OnClick="OnTaskSelected"
-                                    OnInspect="OnInspectTask"
-                                    OnPromote="OnPromoteTask"
-                                    OnReject="OnRejectTask"
-                                    OnLinkDependencies="OnLinkDependencies"
-                                    OnPriorityChanged="OnPriorityChanged" />
-                    }
-                }
-            </div>
-        </div>
     </div>
 </div>
 
@@ -208,8 +85,105 @@
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
     [Parameter] public EventCallback<(ForgeTask Task, int NewPriority)> OnPriorityChanged { get; set; }
 
+    private sealed record ColumnDescriptor(
+        BacklogKanbanColumn Column,
+        string CssClass,
+        string Icon,
+        string Title,
+        string EmptyText,
+        IReadOnlyList<ForgeTask> Tasks);
+
+    private readonly KanbanColumnCollapseState _collapseState = new();
+    private List<ColumnDescriptor> _columns = [];
+    private Dictionary<BacklogKanbanColumn, int> _currentCounts = new();
+    private bool _userToggledBeforeHydration;
+
     private HashSet<int> EffectiveRunningTaskIds =>
         TaskInspectorGroupingHelper.ResolveRunningTaskIds(ActiveTaskId, RunningTaskIds);
+
+    protected override void OnParametersSet()
+    {
+        var runningIds = EffectiveRunningTaskIds;
+        var lookupTasks = AllTasks ?? Tasks;
+
+        var grouped = new Dictionary<BacklogKanbanColumn, List<ForgeTask>>();
+        foreach (var col in KanbanColumnCollapseState.ManagedColumns)
+        {
+            grouped[col] = [];
+        }
+
+        foreach (var task in Tasks)
+        {
+            var col = BacklogStatusClassifier.GetColumn(
+                task,
+                runningTaskIds: runningIds,
+                allTasks: lookupTasks,
+                prerequisiteIds: GetPrereqsOrNull(task.Id));
+
+            if (grouped.TryGetValue(col, out var list))
+            {
+                list.Add(task);
+            }
+        }
+
+        var closedOrdered = TaskRecencyAndRetentionHelper.OrderClosedColumnTasks(grouped[BacklogKanbanColumn.Closed]).ToList();
+
+        _columns =
+        [
+            new(BacklogKanbanColumn.Suggested, "column-suggested", "💡", "Suggested (Triage)", "No suggested tasks awaiting triage", grouped[BacklogKanbanColumn.Suggested]),
+            new(BacklogKanbanColumn.Open, "column-open", "📂", "Open (Backlog)", "No open tasks in backlog", grouped[BacklogKanbanColumn.Open]),
+            new(BacklogKanbanColumn.InFlight, "column-inflight", "⚡", "In-Flight", "No tasks currently executing", grouped[BacklogKanbanColumn.InFlight]),
+            new(BacklogKanbanColumn.ReadyForReview, "column-ready", "🔍", "Ready for Review", "No tasks awaiting review", grouped[BacklogKanbanColumn.ReadyForReview]),
+            new(BacklogKanbanColumn.Closed, "column-closed", "🏁", "Closed & Archived", "No closed or archived tasks", closedOrdered)
+        ];
+
+        _currentCounts = _columns.ToDictionary(c => c.Column, c => c.Tasks.Count);
+        _collapseState.ObserveColumnCounts(_currentCounts);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _userToggledBeforeHydration)
+        {
+            return;
+        }
+
+        try
+        {
+            var stored = await JS.InvokeAsync<string?>(
+                KanbanColumnCollapseState.LoadJsFunction,
+                KanbanColumnCollapseState.StorageKey);
+
+            if (!_userToggledBeforeHydration && !string.IsNullOrWhiteSpace(stored))
+            {
+                if (_collapseState.LoadFromStorageJson(stored, _currentCounts))
+                {
+                    StateHasChanged();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "LocalStorage column collapse load unavailable; using defaults.");
+        }
+    }
+
+    private async Task ToggleColumnCollapseAsync(BacklogKanbanColumn column)
+    {
+        _userToggledBeforeHydration = true;
+        _collapseState.ToggleCollapsed(column);
+        try
+        {
+            await JS.InvokeAsync<bool>(
+                KanbanColumnCollapseState.SaveJsFunction,
+                KanbanColumnCollapseState.StorageKey,
+                _collapseState.ToStorageJson());
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(ex, "LocalStorage column collapse save unavailable; keeping in-memory state.");
+        }
+    }
 
     private IReadOnlyList<int>? GetPrereqsOrNull(int taskId) =>
         TaskDependencies != null && TaskDependencies.TryGetValue(taskId, out var deps) ? deps : null;
